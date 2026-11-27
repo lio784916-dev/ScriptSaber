@@ -1,0 +1,7 @@
+saber 0.0 // Provisional language version for the Rust core prototype.
+
+blade {
+    box {
+        size = (52mm, 32mm, 700mm)
+    }
+}

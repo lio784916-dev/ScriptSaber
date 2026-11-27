@@ -1,0 +1,12 @@
+{
+  "id": "ScriptSaber.TestHarness",
+  "name": "ScriptSaber Test Harness",
+  "author": "ScriptSaber contributors",
+  "version": "0.1.0",
+  "gameVersion": "1.40.8",
+  "description": "Runs ScriptSaber's opt-in gameplay capture and assertions.",
+  "dependsOn": {
+    "BSIPA": "^4.3.6",
+    "ScriptSaber": "=0.1.0-preview.2"
+  }
+}

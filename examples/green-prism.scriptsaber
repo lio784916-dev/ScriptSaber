@@ -1,0 +1,9 @@
+saber 0.0
+
+blade {
+    box { size = (52mm, 32mm, 700mm) }
+    material {
+        color = #40C080
+        emission = 1.5
+    }
+}

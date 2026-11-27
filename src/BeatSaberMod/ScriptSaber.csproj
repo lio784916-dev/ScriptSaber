@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>8.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <ManagedDir>$(BeatSaberDir)/Beat Saber_Data/Managed</ManagedDir>
+    <ScriptSaberNativeDll Condition="'$(ScriptSaberNativeDll)' == ''">$(MSBuildThisFileDirectory)../../target/x86_64-pc-windows-msvc/release/scriptsaber_core.dll</ScriptSaberNativeDll>
+    <BuildScriptSaberSurfaceBundle Condition="'$(ScriptSaberSurfaceBundle)' == ''">true</BuildScriptSaberSurfaceBundle>
+    <ScriptSaberSurfaceBundle Condition="'$(ScriptSaberSurfaceBundle)' == ''">$(MSBuildThisFileDirectory)../../target/surface-shader/scriptsaber-surface.bundle</ScriptSaberSurfaceBundle>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Interop/ScriptSaberNative.cs" Link="Interop/ScriptSaberNative.cs" />
+    <Compile Include="../Unity/UnityMeshAdapter.cs" Link="Unity/UnityMeshAdapter.cs" />
+    <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber_core.dll" CopyToOutputDirectory="Always" />
+    <EmbeddedResource Include="manifest.json" LogicalName="ScriptSaber.manifest.json" />
+    <EmbeddedResource Include="$(ScriptSaberSurfaceBundle)" LogicalName="ScriptSaber.Surface.bundle" />
+    <Reference Include="BGLib.AppFlow" HintPath="$(ManagedDir)/BGLib.AppFlow.dll" Private="false" />
+    <Reference Include="BGLib.UnityExtension" HintPath="$(ManagedDir)/BGLib.UnityExtension.dll" Private="false" />
+    <Reference Include="Main" HintPath="$(ManagedDir)/Main.dll" Private="false" />
+    <Reference Include="GameplayCore" HintPath="$(ManagedDir)/GameplayCore.dll" Private="false" />
+    <Reference Include="IPA.Loader" HintPath="$(ManagedDir)/IPA.Loader.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(ManagedDir)/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AssetBundleModule" HintPath="$(ManagedDir)/UnityEngine.AssetBundleModule.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(BeatSaberDir)/Libs/0Harmony.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="BuildSurfaceShaderBundle"
+          Condition="'$(DesignTimeBuild)' != 'true' And '$(BuildScriptSaberSurfaceBundle)' == 'true'"
+          Inputs="$(MSBuildThisFileDirectory)../Shaders/Surface.shader;$(MSBuildThisFileDirectory)../../tools/BuildSurfaceShader.ps1;$(MSBuildThisFileDirectory)../../tools/SurfaceShaderBuild.cs"
+          Outputs="$(ScriptSaberSurfaceBundle)">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../../tools/BuildSurfaceShader.ps1&quot;" />
+  </Target>
+
+  <Target Name="CheckSurfaceShaderBundle" BeforeTargets="PrepareForBuild" DependsOnTargets="BuildSurfaceShaderBundle"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('$(ScriptSaberSurfaceBundle)')"
+           Text="Build the ScriptSaber surface shader bundle or pass its path as ScriptSaberSurfaceBundle." />
+  </Target>
+
+  <Target Name="CheckGameReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(ManagedDir)/Main.dll') Or !Exists('$(ManagedDir)/BGLib.AppFlow.dll') Or !Exists('$(ManagedDir)/BGLib.UnityExtension.dll') Or !Exists('$(ManagedDir)/IPA.Loader.dll') Or !Exists('$(BeatSaberDir)/Libs/0Harmony.dll')"
+           Text="Set BeatSaberDir to a PC Beat Saber 1.40.8 directory with BSIPA installed." />
+    <Error Condition="!Exists('$(ScriptSaberNativeDll)')"
+           Text="Build the Windows DLL with cargo build --release --target x86_64-pc-windows-msvc, or set ScriptSaberNativeDll to the DLL path." />
+  </Target>
+</Project>

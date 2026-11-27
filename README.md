@@ -66,6 +66,12 @@ saber "Crystal" version 1.0 {
 
 ## ドキュメント
 
+- [PC 版 Mod で角柱の色と発光を指定する](docs/pc-mod.md#角柱の色と発光) · [動作する DSL サンプル](examples/green-prism.scriptsaber)
+- [刃と柄に個別の形状・材質を指定する](docs/pc-mod.md#刃と柄を組み合わせる) · [2 部品の DSL サンプル](examples/blade-and-handle.scriptsaber)
+- [Etched Saber の先細りの刃を作る](docs/pc-mod.md#輪郭を押し出して先細りの刃を作る) · [動作する刃の作例](examples/etched-blade.scriptsaber)
+- [Etched Saber の部品を組み合わせる](docs/pc-mod.md#名前付きの部品を組み合わせる) · [動作する静的な作例](examples/etched-saber-static.scriptsaber)
+- [Etched Saber のリブの色を左右の速度で変える](docs/pc-mod.md#左右の速度でリブの色を更新する) · [動作する速度連動の作例](examples/etched-saber-motion.scriptsaber)
+- [Etched Saber の模様と MatCap を組み合わせる](docs/pc-mod.md#模様と-matcap-を組み合わせる) · [動作する全体作例](examples/design/etched-saber.scriptsaber)
 - [プロジェクト構想書 (`docs/concept.md`)](docs/concept.md) — 背景、確定要件、アーキテクチャ、設計思想、ロードマップの詳細
 
 ## 今後の予定

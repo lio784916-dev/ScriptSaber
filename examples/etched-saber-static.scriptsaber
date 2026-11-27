@@ -1,0 +1,38 @@
+let etchedSteel = material()
+    .color(#A4ADB9)
+    .emission(1.15)
+
+let wrappedGrip = material().color(#465369)
+let ribRest = #275D88
+
+blade {
+    let guide = box(40mm, 12mm, 700mm).move(z = 350mm)
+
+    let section = path2(-20mm, 0mm)
+        .cubicTo(control1 = (-15mm, 8mm), control2 = (15mm, 8mm), end = (20mm, 0mm))
+        .lineTo(0mm, -5mm)
+        .close()
+
+    let body = section.extrude(700mm, endScale = 0.15).material(etchedSteel)
+
+    let rib = cylinder(1.5mm, 680mm)
+        .move(y = 7mm, z = 350mm)
+        .material(etchedSteel)
+        .color(ribRest)
+        .emission(1.5)
+
+    delete guide
+}
+
+grip {
+    let handle = cylinder(20mm, 150mm)
+        .move(z = -75mm)
+        .material(wrappedGrip)
+
+    let collar = cylinder(22mm, 8mm)
+        .move(z = -6mm)
+        .material(etchedSteel)
+        .color(#C7A67A)
+}
+
+trail {}

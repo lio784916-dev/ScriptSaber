@@ -1,0 +1,29 @@
+{
+  "version": "3.3.0",
+  "bpmEvents": [],
+  "rotationEvents": [],
+  "colorNotes": [],
+  "bombNotes": [],
+  "obstacles": [],
+  "sliders": [],
+  "burstSliders": [],
+  "waypoints": [],
+  "basicBeatmapEvents": [
+    { "b": 0, "et": 0, "i": 5, "f": 0.55 },
+    { "b": 0, "et": 1, "i": 1, "f": 0.55 },
+    { "b": 0, "et": 4, "i": 5, "f": 0.45 }
+  ],
+  "colorBoostBeatmapEvents": [],
+  "lightColorEventBoxGroups": [],
+  "lightRotationEventBoxGroups": [],
+  "lightTranslationEventBoxGroups": [],
+  "vfxEventBoxGroups": [],
+  "_fxEventsCollection": {
+    "_fl": [],
+    "_il": []
+  },
+  "basicEventTypesWithKeywords": {
+    "d": []
+  },
+  "useNormalEventsAsCompatibleEvents": false
+}

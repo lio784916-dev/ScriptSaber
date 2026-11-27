@@ -1,0 +1,6 @@
+saber "Compact Prism" version 0.1 {
+    part blade {
+        box width=52mm depth=32mm length=700mm
+        color = player.color
+    }
+}
