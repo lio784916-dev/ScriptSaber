@@ -1,12 +1,10 @@
 use std::collections::HashMap;
-use std::io::Write;
+use std::fmt::{self, Display, Formatter, Write};
 use std::ops::Range;
 use std::sync::Arc;
 
 use scriptsaber_core::{GeometryChange, GeometryStep};
 use serde_json::{Value, json};
-
-use crate::Result;
 
 pub fn span(range: &Range<usize>) -> Value {
     json!({"start": range.start, "end": range.end})
@@ -24,23 +22,43 @@ fn call(stop: usize, step: &GeometryStep) -> Value {
     })
 }
 
-pub fn write_stops(steps: &[GeometryStep], context: &Value, out: &mut impl Write) -> Result<()> {
-    out.write_all(b"{\"steps\":[")?;
-    for (index, step) in steps.iter().enumerate() {
-        if index != 0 {
-            out.write_all(b",")?;
+pub struct Steps<'a> {
+    pub(crate) steps: &'a [GeometryStep],
+    pub(crate) metadata: Value,
+}
+
+impl Steps<'_> {
+    pub fn entries(&self) -> impl Iterator<Item = Value> + '_ {
+        self.steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| call(index + 1, step))
+    }
+
+    pub fn metadata(&self) -> &Value {
+        &self.metadata
+    }
+}
+
+impl Display for Steps<'_> {
+    fn fmt(&self, out: &mut Formatter<'_>) -> fmt::Result {
+        out.write_str("{\"steps\":[")?;
+        for (index, step) in self.entries().enumerate() {
+            if index != 0 {
+                out.write_char(',')?;
+            }
+            write!(out, "{step}")?;
         }
-        serde_json::to_writer(&mut *out, &call(index + 1, step))?;
+        out.write_char(']')?;
+        for (key, value) in self
+            .metadata
+            .as_object()
+            .expect("view metadata is an object")
+        {
+            write!(out, ",{}:{value}", json!(key))?;
+        }
+        out.write_char('}')
     }
-    out.write_all(b"]")?;
-    for (key, value) in context.as_object().expect("view metadata is an object") {
-        out.write_all(b",")?;
-        serde_json::to_writer(&mut *out, key)?;
-        out.write_all(b":")?;
-        serde_json::to_writer(&mut *out, value)?;
-    }
-    out.write_all(b"}\n")?;
-    Ok(())
 }
 
 pub fn view(steps: &[GeometryStep], stop: usize) -> Value {

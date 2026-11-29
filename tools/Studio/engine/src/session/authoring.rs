@@ -2,6 +2,7 @@ use scriptsaber_core::analysis::completion::{
     CompletionKind, ParameterForm, ParameterHint, SignatureHelp,
 };
 use scriptsaber_core::analysis::{Dimension, Scope, ValueType, analyze};
+use scriptsaber_core::{MeshKind, open};
 use serde_json::{Value, json};
 
 use crate::{Result, editing::parse_replacements, geometry::span};
@@ -9,6 +10,22 @@ use crate::{Result, editing::parse_replacements, geometry::span};
 use super::Session;
 
 impl Session {
+    pub fn check(&self) -> Result<Value> {
+        let definition = open(self.current().as_bytes())?;
+        let meshes: Vec<_> = definition
+            .meshes()
+            .iter()
+            .map(|mesh| {
+                let block = match mesh.kind() {
+                    MeshKind::Blade => "blade",
+                    MeshKind::Grip => "grip",
+                };
+                format!("{block}.{}", mesh.name())
+            })
+            .collect();
+        Ok(json!({ "meshes": meshes }))
+    }
+
     pub fn replace_text(&mut self, base: u64, input: &str) -> Result<Value> {
         self.require_revision(base)?;
         let edits = parse_replacements(self.current(), input)?;

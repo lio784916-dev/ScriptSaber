@@ -1,18 +1,14 @@
-mod editing;
+mod cli_session;
 mod files;
-mod geometry;
 mod render;
-mod session;
 
-use std::error::Error;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use scriptsaber_core::{MeshKind, open};
-use session::Session;
-
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+use cli_session::CliSession;
+use serde_json::json;
+use studio_engine::{CommandOutput, Result};
 
 const USAGE: &str = "\
 Usage:
@@ -112,142 +108,20 @@ fn parse_args() -> std::result::Result<Invocation, String> {
 }
 
 fn run_command(
-    session: &mut Session,
+    session: &mut CliSession,
     command: &str,
     arg: &str,
     out: &mut impl Write,
 ) -> Result<bool> {
-    if !arg.is_empty()
-        && !matches!(
-            command,
-            "replace"
-                | "replace-text"
-                | "cursor"
-                | "complete"
-                | "step"
-                | "dump"
-                | "begin-drag"
-                | "preview-drag"
-                | "commit-edit"
-                | "cancel-edit"
-                | "undo"
-                | "redo"
-                | "render"
-        )
-    {
-        return Err(format!("unexpected argument for {command}").into());
-    }
     match command {
+        "save" | "help" | "quit" if !arg.is_empty() => {
+            return Err(format!("unexpected argument for {command}").into());
+        }
         "replace" => {
             if arg.is_empty() {
                 return Err("replace requires a UTF-8 file path".into());
             }
             session.replace(Path::new(arg))?;
-        }
-        "replace-text" => {
-            let (base, replacements) = arg
-                .split_once(char::is_whitespace)
-                .filter(|(_, replacements)| !replacements.trim().is_empty())
-                .ok_or("replace-text requires BASE_REVISION JSON_ARRAY")?;
-            let base = integer(base, "base revision")?;
-            writeln!(
-                out,
-                "{}",
-                session.replace_text(base, replacements.trim_start())?
-            )?;
-        }
-        "cursor" => {
-            let position = || -> Option<(i64, i64)> {
-                let mut fields = arg.split_whitespace();
-                let line = fields.next()?.parse().ok()?;
-                let column = fields.next()?.parse().ok()?;
-                if fields.next().is_some() {
-                    return None;
-                }
-                Some((line, column))
-            };
-            let (line, column) = position().ok_or("cursor requires two integers: line column")?;
-            session.move_cursor(line, column)?;
-        }
-        "show" => out.write_all(session.current().as_bytes())?,
-        "status" => writeln!(out, "{}", session.status())?,
-        "check" => {
-            let definition = open(session.current().as_bytes())?;
-            let meshes: Vec<_> = definition
-                .meshes()
-                .iter()
-                .map(|mesh| {
-                    let block = match mesh.kind() {
-                        MeshKind::Blade => "blade",
-                        MeshKind::Grip => "grip",
-                    };
-                    format!("{block}.{}", mesh.name())
-                })
-                .collect();
-            writeln!(out, "{}", serde_json::json!({ "meshes": meshes }))?;
-        }
-        "diagnostics" => writeln!(out, "{}", session.diagnostics())?,
-        "complete" => {
-            let offset = if arg.is_empty() {
-                None
-            } else {
-                Some(integer(arg.trim_end(), "byte offset")?)
-            };
-            writeln!(out, "{}", session.complete(offset)?)?;
-        }
-        "steps" => session.write_steps(out)?,
-        "step" => {
-            let requested = if arg.is_empty() {
-                None
-            } else {
-                Some(
-                    arg.trim_end()
-                        .parse()
-                        .map_err(|_| "step requires a nonnegative integer stop number")?,
-                )
-            };
-            session.step(requested, out)?;
-            return Ok(true);
-        }
-        "controls" => writeln!(out, "{}", session.controls()?)?,
-        "begin-drag" => {
-            let [base, displayed, stop, step, role] =
-                arguments(arg, "begin-drag requires BASE DISPLAY STOP STEP ROLE")?;
-            let base = integer(base, "base revision")?;
-            let displayed = integer(displayed, "displayed revision")?;
-            let stop = integer(stop, "stop")?;
-            let step = integer(step, "control step")?;
-            writeln!(
-                out,
-                "{}",
-                session.begin_drag(base, displayed, stop, step, role)?
-            )?;
-        }
-        "preview-drag" => {
-            let [id, sequence, x, y] =
-                arguments(arg, "preview-drag requires ID SEQUENCE X_MM Y_MM")?;
-            let id = integer(id, "edit ID")?;
-            let sequence = integer(sequence, "sequence")?;
-            let position = [millimeters(x)?, millimeters(y)?];
-            writeln!(out, "{}", session.preview_drag(id, sequence, position)?)?;
-        }
-        "commit-edit" => {
-            let [id, sequence] = arguments(arg, "commit-edit requires ID SEQUENCE")?;
-            let id = integer(id, "edit ID")?;
-            let sequence = integer(sequence, "sequence")?;
-            writeln!(out, "{}", session.commit_edit(id, sequence)?)?;
-        }
-        "cancel-edit" => {
-            let id = integer(arg.trim_end(), "edit ID")?;
-            writeln!(out, "{}", session.cancel_edit(id)?)?;
-        }
-        "undo" => {
-            let revision = integer(arg.trim_end(), "base revision")?;
-            writeln!(out, "{}", session.undo(revision)?)?;
-        }
-        "redo" => {
-            let revision = integer(arg.trim_end(), "base revision")?;
-            writeln!(out, "{}", session.redo(revision)?)?;
         }
         "render" => {
             if arg.is_empty() {
@@ -256,38 +130,42 @@ fn run_command(
             writeln!(out, "{}", session.render(Path::new(arg))?)?;
         }
         "save" => session.save()?,
-        "dump" if arg.is_empty() => out.write_all(session.snapshot()?.as_bytes())?,
-        "dump" => session.dump(Path::new(arg))?,
+        "dump" if !arg.is_empty() => session.dump(Path::new(arg))?,
         "help" => out.write_all(COMMANDS.as_bytes())?,
         "quit" => return Ok(false),
-        _ => return Err(format!("unknown command: {command}").into()),
+        _ => {
+            let handled = session.engine.execute(command, arg, |response| {
+                match response {
+                    CommandOutput::Text(text) => out.write_all(text.as_bytes())?,
+                    CommandOutput::Steps(steps) => writeln!(out, "{steps}")?,
+                    CommandOutput::Json(mut value) => {
+                        if command == "status" {
+                            value["source"] =
+                                json!(session.source.as_deref().map(Path::to_string_lossy));
+                        }
+                        writeln!(out, "{value}")?;
+                    }
+                }
+                if command == "step" {
+                    out.flush()?;
+                }
+                Ok(())
+            })?;
+            if !handled {
+                let message = if arg.is_empty() {
+                    format!("unknown command: {command}")
+                } else {
+                    format!("unexpected argument for {command}")
+                };
+                return Err(message.into());
+            }
+            if command == "step" {
+                return Ok(true);
+            }
+        }
     }
     out.flush()?;
     Ok(true)
-}
-
-fn arguments<'a, const N: usize>(arg: &'a str, usage: &str) -> Result<[&'a str; N]> {
-    arg.split_whitespace()
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| usage.into())
-}
-
-fn integer<T: std::str::FromStr>(field: &str, name: &str) -> Result<T> {
-    field
-        .parse()
-        .map_err(|_| format!("{name} requires a nonnegative integer").into())
-}
-
-fn millimeters(field: &str) -> Result<Option<f64>> {
-    if field == "-" {
-        return Ok(None);
-    }
-    Ok(Some(
-        field
-            .parse()
-            .map_err(|_| "expected a position in millimeters or -")?,
-    ))
 }
 
 fn run(invocation: Invocation) -> Result<()> {
@@ -301,15 +179,15 @@ fn run(invocation: Invocation) -> Result<()> {
             out.flush()?;
             return Ok(());
         }
-        Invocation::Open(path) => Session::open(&path)?,
-        Invocation::Restore { state, source } => Session::restore(&state, source.as_deref())?,
+        Invocation::Open(path) => CliSession::open(&path)?,
+        Invocation::Restore { state, source } => CliSession::restore(&state, source.as_deref())?,
     };
     let stdin = io::stdin();
     let interactive = stdin.is_terminal();
     let mut input = stdin.lock();
     let mut out = io::stdout().lock();
     if interactive {
-        eprintln!("Opened {}. Type help for commands.", session.name());
+        eprintln!("Opened {}. Type help for commands.", session.engine.name());
     }
     let mut line = String::new();
     loop {

@@ -1,9 +1,9 @@
-use std::{collections::HashSet, fmt::Write, ops::Range, path::Path, sync::Arc};
+use std::{collections::HashSet, fmt::Write, ops::Range, sync::Arc};
 
 use scriptsaber_core::Diagnostic;
 use toml::{Table, Value};
 
-use crate::{Result, files};
+use crate::Result;
 
 use super::{
     Session,
@@ -16,10 +16,8 @@ const EXECUTION_STATE_VERSION: i64 = 2;
 const SHARED_STATE_VERSION: i64 = 3;
 
 impl Session {
-    pub fn restore(state_path: &Path, source_path: Option<&Path>) -> Result<Self> {
-        let state_path = files::resolve(state_path)?;
-        let text = files::read_text(&state_path)?;
-        let state: Table = text.strip_prefix('\u{feff}').unwrap_or(&text).parse()?;
+    pub fn restore(text: &str) -> Result<Self> {
+        let state: Table = text.strip_prefix('\u{feff}').unwrap_or(text).parse()?;
         let version = state.get("version").and_then(Value::as_integer);
         let format = state.get("format").and_then(Value::as_str);
         let version = version
@@ -52,12 +50,6 @@ impl Session {
         let saved_ref = referenced_source(document, sources, "document", "saved")?;
         let current_ref = referenced_source(document, sources, "document", "current")?;
 
-        let source = source_path.map(files::resolve).transpose()?;
-        if let Some(source) = &source
-            && files::same_file(source, &state_path)?
-        {
-            return Err("the source file and state file must be different".into());
-        }
         let current: Arc<str> = current_ref.text.into();
         let revision = 1;
         let preview = Preview::new(current.clone(), revision);
@@ -75,8 +67,6 @@ impl Session {
         };
         let mut session = Self {
             name: name.to_owned(),
-            source,
-            restored_state: Some(state_path),
             saved: saved_ref.text.into(),
             current,
             line: 1,

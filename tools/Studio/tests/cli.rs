@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 
@@ -53,12 +53,12 @@ impl Studio {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        process
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(commands.as_bytes())
-            .unwrap();
+        let input = process.stdin.take().unwrap().write_all(commands.as_bytes());
+        // A rejected invocation can close stdin before the commands are sent.
+        // The caller checks its exit status and diagnostic from the process output.
+        if let Err(error) = input {
+            assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
+        }
         process
     }
 

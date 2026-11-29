@@ -1,26 +1,24 @@
-use std::io::Write as IoWrite;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use scriptsaber_core::SceneHandle;
+use scriptsaber_core::{GeometryScene, SceneHandle};
 use serde_json::{Value as Json, json};
 
 use crate::{
     Result,
     editing::{self, Replacement},
-    files, geometry, render,
+    geometry::{self, Steps},
 };
 
 mod authoring;
+mod command;
 mod preview;
 mod snapshot;
 
+pub use command::CommandOutput;
 use preview::{Changes, Preview};
 
 pub struct Session {
     name: String,
-    source: Option<PathBuf>,
-    restored_state: Option<PathBuf>,
     saved: Arc<str>,
     current: Arc<str>,
     line: usize,
@@ -58,17 +56,14 @@ struct Draft {
 }
 
 impl Session {
-    pub fn open(path: &Path) -> Result<Self> {
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or("expected a file with a Unicode name")?;
-        let source = files::resolve(path)?;
-        let text: Arc<str> = files::read_text(&source)?.into();
+    pub fn new(name: impl Into<String>, text: impl Into<Arc<str>>) -> Result<Self> {
+        let name = name.into();
+        if name.is_empty() {
+            return Err("a document name is required".into());
+        }
+        let text = text.into();
         Ok(Self {
-            name: name.to_owned(),
-            source: Some(source),
-            restored_state: None,
+            name,
             saved: text.clone(),
             current: text.clone(),
             line: 1,
@@ -89,6 +84,16 @@ impl Session {
 
     pub fn current(&self) -> &str {
         &self.current
+    }
+
+    /// The revision's text to pass to a host save operation.
+    pub fn current_source(&self) -> Arc<str> {
+        self.current.clone()
+    }
+
+    /// Record the text after the host has successfully saved it.
+    pub fn mark_saved(&mut self, text: Arc<str>) {
+        self.saved = text;
     }
 
     pub fn move_cursor(&mut self, line: i64, column: i64) -> Result<()> {
@@ -121,11 +126,11 @@ impl Session {
         Ok(())
     }
 
-    pub fn replace(&mut self, path: &Path) -> Result<()> {
-        let text = files::read_text(path)?;
-        if text != *self.current {
+    pub fn replace(&mut self, text: impl Into<Arc<str>>) -> Result<()> {
+        let text = text.into();
+        if text != self.current {
             self.record_edit(HistoryEdit::Whole {
-                text: text.into(),
+                text,
                 line: 1,
                 column: 1,
             })?;
@@ -143,16 +148,21 @@ impl Session {
         Ok(self.active_preview().displayed_stop(self.revision))
     }
 
-    pub fn write_steps(&self, out: &mut impl IoWrite) -> Result<()> {
+    pub fn steps(&self) -> Steps<'_> {
         let preview = self.active_preview();
-        geometry::write_stops(
-            &preview.displayed.geometry.steps,
-            &preview.view_metadata(self.revision),
-            out,
-        )
+        Steps {
+            steps: &preview.displayed.geometry.steps,
+            metadata: preview.view_metadata(self.revision),
+        }
     }
 
-    pub fn step(&mut self, requested: Option<usize>, out: &mut impl IoWrite) -> Result<()> {
+    /// Deliver the prospective view before selecting it. If publication fails,
+    /// the previous view stays selected.
+    pub fn step(
+        &mut self,
+        requested: Option<usize>,
+        publish: impl FnOnce(Json) -> Result<()>,
+    ) -> Result<()> {
         let visible = self.active_preview();
         let selected = visible.navigate(requested)?;
         let cancel = self.drag.as_ref().is_some_and(|drag| {
@@ -169,8 +179,7 @@ impl Session {
             selected.displayed.stop(),
         );
         append_fields(&mut view, selected.view_metadata(self.revision));
-        writeln!(out, "{view}")?;
-        out.flush()?;
+        publish(view)?;
         if cancel {
             self.drag = None;
         }
@@ -514,47 +523,18 @@ impl Session {
         })
     }
 
-    pub fn render(&self, path: &Path) -> Result<Json> {
-        let path = files::resolve(path)?;
-        for protected in [&self.source, &self.restored_state].into_iter().flatten() {
-            if files::same_file(protected, &path)? {
-                return Err(
-                    "the PNG file must be different from the source and session files".into(),
-                );
-            }
-        }
-        let preview = self.active_preview();
-        let png = render::png(&preview.displayed.geometry.scene)?;
-        files::write_new(&path, &png)?;
-        Ok(preview.displayed_stop(self.revision))
+    pub fn scene(&self) -> &GeometryScene {
+        &self.active_preview().displayed.geometry.scene
     }
 
-    pub fn save(&mut self) -> Result<()> {
-        let source = self
-            .source
-            .as_deref()
-            .ok_or("restore with --source FILE to choose where save writes")?;
-        files::write_text(source, &self.current)?;
-        self.saved.clone_from(&self.current);
-        Ok(())
-    }
-
-    pub fn dump(&self, path: &Path) -> Result<()> {
-        let path = files::resolve(path)?;
-        if let Some(source) = &self.source
-            && files::same_file(source, &path)?
-        {
-            return Err("the state file must be different from the source file".into());
-        }
-        files::write_text(&path, &self.snapshot()?)?;
-        Ok(())
+    pub fn displayed_stop(&self) -> Json {
+        self.active_preview().displayed_stop(self.revision)
     }
 
     pub fn status(&self) -> Json {
         let preview = self.active_preview();
         let mut status = json!({
             "name": self.name,
-            "source": self.source.as_deref().map(Path::to_string_lossy),
             "dirty": self.saved != self.current,
             "cursor": {"line": self.line, "column": self.column},
             "stop": preview.displayed.stop(),
@@ -678,23 +658,15 @@ fn cursor_position(text: &str, mut offset: usize) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
 
-    const ETCHED: &str = include_str!("../../../examples/design/etched-saber.scriptsaber");
+    const ETCHED: &str = include_str!("../../../../examples/design/etched-saber.scriptsaber");
 
     #[test]
     fn stale_commands_and_failed_changes_preserve_the_active_drag() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("etched.scriptsaber");
-        let replacement = folder.path().join("replace.scriptsaber");
-        let state = folder.path().join("session.toml");
-        fs::write(&source, ETCHED).unwrap();
-        fs::write(&replacement, "replacement body").unwrap();
-        let mut session = Session::open(&source).unwrap();
+        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
 
-        session.step(Some(4), &mut Vec::new()).unwrap();
+        session.step(Some(4), |_| Ok(())).unwrap();
         assert!(session.begin_drag(0, 1, 4, 4, "control1").is_err());
         assert!(session.begin_drag(1, 1, 5, 4, "control1").is_err());
         assert!(session.begin_drag(1, 2, 4, 4, "control1").is_err());
@@ -709,28 +681,25 @@ mod tests {
         assert!(session.cancel_edit(2).is_err());
         assert!(session.undo(1).is_err());
         assert!(session.redo(1).is_err());
-        assert!(session.replace(&folder.path().join("missing")).is_err());
         assert!(session.snapshot().is_err());
-        assert!(session.dump(&state).is_err());
-        assert!(!state.exists());
         assert_eq!(session.controls().unwrap(), controls);
         assert_eq!(
             session.status()["displayedStop"]["revision"],
             preview["revision"]
         );
 
-        session.step(Some(3), &mut Vec::new()).unwrap();
+        session.step(Some(3), |_| Ok(())).unwrap();
         assert_eq!(
             session.status()["displayedStop"],
             json!({"revision": 1, "stop": 3})
         );
         assert!(session.commit_edit(1, 2).is_err());
 
-        session.step(Some(4), &mut Vec::new()).unwrap();
+        session.step(Some(4), |_| Ok(())).unwrap();
         let begin = session.begin_drag(1, 1, 4, 4, "control1").unwrap();
         assert_eq!(begin["editId"], 2);
         session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
-        session.replace(&replacement).unwrap();
+        session.replace("replacement body").unwrap();
         assert!(session.commit_edit(2, 1).is_err());
         assert_eq!(session.current(), "replacement body");
         assert_eq!(session.undo(4).unwrap(), json!({"revision": 5, "stop": 4}));
@@ -739,18 +708,15 @@ mod tests {
 
     #[test]
     fn drag_history_tracks_the_live_cursor_and_noop_keeps_redo() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("etched.scriptsaber");
-        fs::write(&source, ETCHED).unwrap();
-        let mut session = Session::open(&source).unwrap();
+        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
         let column = ETCHED.lines().nth(28).unwrap().find("control2").unwrap() + 1;
         session.move_cursor(29, column as i64).unwrap();
-        session.step(Some(4), &mut Vec::new()).unwrap();
+        session.step(Some(4), |_| Ok(())).unwrap();
         session.begin_drag(1, 1, 4, 4, "control1").unwrap();
         session.preview_drag(1, 1, [Some(-12.5), None]).unwrap();
         session.commit_edit(1, 1).unwrap();
         assert_eq!((session.line, session.column), (29, column + 2));
-        session.step(Some(5), &mut Vec::new()).unwrap();
+        session.step(Some(5), |_| Ok(())).unwrap();
         assert_eq!(session.undo(3).unwrap(), json!({"revision": 4, "stop": 5}));
         assert_eq!((session.line, session.column), (29, column));
         assert_eq!(session.current(), ETCHED);
@@ -768,37 +734,33 @@ mod tests {
 
     #[test]
     fn failed_steps_preserve_the_position_and_an_incomplete_whole_edit_keeps_the_old_view() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("working.scriptsaber");
-        let replacement = folder.path().join("replacement.scriptsaber");
-        fs::write(
-            &source,
-            include_str!("../../../examples/green-prism.scriptsaber"),
-        )
-        .unwrap();
-        fs::write(&replacement, "blade {\n    delete missing\n}\n").unwrap();
-        let mut session = Session::open(&source).unwrap();
+        let text = include_str!("../../../../examples/green-prism.scriptsaber");
+        let mut session = Session::new("working.scriptsaber", text).unwrap();
         let mut out = Vec::new();
-        session.step(None, &mut out).unwrap();
+        session.step(None, record(&mut out)).unwrap();
         session.move_cursor(3, 2).unwrap();
         let selected = session.snapshot().unwrap();
         let original_output = out.clone();
-        assert!(session.step(None, &mut out).is_err());
-        assert!(session.step(Some(99), &mut out).is_err());
-        assert!(session.replace(&folder.path().join("absent")).is_err());
+        assert!(session.step(None, record(&mut out)).is_err());
+        assert!(session.step(Some(99), record(&mut out)).is_err());
+        assert!(
+            session
+                .step(Some(0), |_| Err("output failed".into()))
+                .is_err()
+        );
         assert_eq!(session.snapshot().unwrap(), selected);
         assert_eq!(out, original_output);
 
-        session.replace(&source).unwrap();
+        session.replace(text).unwrap();
         assert_eq!(session.preview.displayed.stop(), 1);
         assert_eq!((session.line, session.column), (1, 1));
 
-        session.replace(&replacement).unwrap();
+        session.replace("blade {\n    delete missing\n}\n").unwrap();
         assert_eq!(session.preview.displayed.stop(), 1);
         assert!(session.preview.is_stale());
-        assert!(session.step(None, &mut out).is_err());
+        assert!(session.step(None, record(&mut out)).is_err());
         assert_eq!(out, original_output);
-        session.step(Some(0), &mut out).unwrap();
+        session.step(Some(0), record(&mut out)).unwrap();
         assert_eq!(session.status()["displayedStop"]["revision"], 1);
         assert_eq!(session.status()["displayedStop"]["stop"], 0);
         assert_eq!(session.status()["displayedStop"]["requestedStop"], 1);
@@ -806,25 +768,21 @@ mod tests {
 
     #[test]
     fn drag_cancellation_and_interruption_keep_independent_step_navigation() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("etched.scriptsaber");
-        fs::write(&source, ETCHED).unwrap();
-        let mut session = Session::open(&source).unwrap();
-        let mut output = Vec::new();
+        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
 
-        session.step(Some(4), &mut output).unwrap();
+        session.step(Some(4), |_| Ok(())).unwrap();
         session.begin_drag(1, 1, 4, 4, "control1").unwrap();
         session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
-        session.step(Some(5), &mut output).unwrap();
+        session.step(Some(5), |_| Ok(())).unwrap();
         assert_eq!(
             session.cancel_edit(1).unwrap(),
             json!({"revision": 1, "stop": 5})
         );
 
-        session.step(Some(4), &mut output).unwrap();
+        session.step(Some(4), |_| Ok(())).unwrap();
         session.begin_drag(1, 1, 4, 4, "control1").unwrap();
         session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
-        session.step(Some(5), &mut output).unwrap();
+        session.step(Some(5), |_| Ok(())).unwrap();
         let offset = ETCHED.find("40mm").unwrap();
         let broken = json!([{"start": offset,"end": offset + 4,"text": "0mm"}]);
         let edit = session.replace_text(1, &broken.to_string()).unwrap();
@@ -841,15 +799,12 @@ mod tests {
 
     #[test]
     fn rejected_ranges_and_xy_motion_leave_the_latest_draft_commit_eligible() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("etched.scriptsaber");
         let text = format!(
             "let shared = 8mm\n{}",
             ETCHED.replace("(-15mm, 8mm)", "(-15mm, shared)")
         );
-        fs::write(&source, &text).unwrap();
-        let mut session = Session::open(&source).unwrap();
-        session.step(Some(4), &mut Vec::new()).unwrap();
+        let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
+        session.step(Some(4), |_| Ok(())).unwrap();
         session.begin_drag(1, 1, 4, 4, "control1").unwrap();
         session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
         let controls = session.controls().unwrap();
@@ -882,12 +837,9 @@ mod tests {
 
     #[test]
     fn a_candidate_that_breaks_the_section_cannot_be_committed() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("triangle.scriptsaber");
         let text = "blade { let shape = path2(0mm, 0mm).lineTo(5mm, 0mm).lineTo(0mm, 5mm).close() let body = shape.extrude(50mm) }";
-        fs::write(&source, text).unwrap();
-        let mut session = Session::open(&source).unwrap();
-        session.step(Some(3), &mut Vec::new()).unwrap();
+        let mut session = Session::new("working.scriptsaber", text).unwrap();
+        session.step(Some(3), |_| Ok(())).unwrap();
         let controls = session.controls().unwrap();
         session.begin_drag(1, 1, 3, 3, "end").unwrap();
         session.preview_drag(1, 1, [None, Some(4.0)]).unwrap();
@@ -913,8 +865,6 @@ mod tests {
 
     #[test]
     fn a_repaired_control_can_commit_with_an_independent_diagnostic_beyond_it() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("triangle.scriptsaber");
         let path = "let edge = path2(0mm, 0mm).lineTo(1mm, 0mm).lineTo(2mm, 0mm).close()";
         for (rest, operation) in [
             ("delete missing", "delete"),
@@ -933,9 +883,8 @@ mod tests {
             ),
         ] {
             let text = format!("blade {{ {path} {rest} }}");
-            fs::write(&source, &text).unwrap();
-            let mut session = Session::open(&source).unwrap();
-            session.step(Some(3), &mut Vec::new()).unwrap();
+            let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
+            session.step(Some(3), |_| Ok(())).unwrap();
             session.begin_drag(1, 1, 3, 3, "end").unwrap();
             let preview = session.preview_drag(1, 1, [None, Some(2.0)]).unwrap();
             assert_ne!(preview["committable"], false, "{rest}: {preview}");
@@ -952,17 +901,14 @@ mod tests {
 
     #[test]
     fn a_repair_cannot_commit_geometry_that_breaks_a_dependent_mesh() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("triangle.scriptsaber");
         let path = "let edge = path2(0mm, 0mm).lineTo(1mm, 0mm).lineTo(2mm, 0mm).close()";
         for (mesh, operation) in [
             ("edge.extrude(50mm, endScale = 0.25)", "extrude"),
             ("edge.extrude(50mm).move(y = 1mm)", "move"),
         ] {
             let text = format!("blade {{ {path} let body = {mesh} }}");
-            fs::write(&source, &text).unwrap();
-            let mut session = Session::open(&source).unwrap();
-            session.step(Some(3), &mut Vec::new()).unwrap();
+            let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
+            session.step(Some(3), |_| Ok(())).unwrap();
             session.begin_drag(1, 1, 3, 3, "end").unwrap();
             let preview = session.preview_drag(1, 1, [None, Some(1e-42)]).unwrap();
             assert_eq!(preview["evaluationStopped"]["operation"]["name"], operation);
@@ -979,11 +925,8 @@ mod tests {
 
     #[test]
     fn a_collapsed_call_anchor_survives_until_its_name_is_typed_again() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("etched.scriptsaber");
-        fs::write(&source, ETCHED).unwrap();
-        let mut session = Session::open(&source).unwrap();
-        session.step(Some(2), &mut Vec::new()).unwrap();
+        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
+        session.step(Some(2), |_| Ok(())).unwrap();
         let name = "move(z = 350mm)";
         let start = ETCHED.find(name).unwrap();
         let removed = json!([{"start": start, "end": start + name.len(), "text": ""}]);
@@ -999,11 +942,8 @@ mod tests {
 
     #[test]
     fn renaming_a_binding_and_an_argument_keeps_the_call_selected() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("etched.scriptsaber");
-        fs::write(&source, ETCHED).unwrap();
-        let mut session = Session::open(&source).unwrap();
-        session.step(Some(4), &mut Vec::new()).unwrap();
+        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
+        session.step(Some(4), |_| Ok(())).unwrap();
 
         let declaration = ETCHED.find("let section").unwrap() + "let ".len();
         let use_site = ETCHED.find("section.extrude").unwrap();
@@ -1024,17 +964,12 @@ mod tests {
 
     #[test]
     fn a_step_past_the_successful_prefix_reports_why_evaluation_stopped() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("etched.scriptsaber");
         let call = "section.extrude(700mm, endScale = 0.15).material(etchedSteel)";
         let text = ETCHED.replacen(call, "section.", 1);
-        fs::write(&source, &text).unwrap();
-        let mut session = Session::open(&source).unwrap();
-        let mut steps = Vec::new();
-        session.write_steps(&mut steps).unwrap();
-        let steps = serde_json::from_slice::<Json>(&steps).unwrap();
-        let halt = &steps["evaluationStopped"];
-        assert_eq!(steps["steps"].as_array().unwrap().len(), 6);
+        let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
+        let steps = session.steps();
+        assert_eq!(steps.entries().count(), 6);
+        let halt = steps.metadata()["evaluationStopped"].clone();
         assert_eq!(
             halt["range"]["start"],
             text.find("section.").unwrap() + "section.".len()
@@ -1045,17 +980,17 @@ mod tests {
         );
 
         let mut output = Vec::new();
-        session.step(Some(6), &mut output).unwrap();
+        session.step(Some(6), record(&mut output)).unwrap();
         let status = session.status();
-        assert_eq!(&status["evaluationStopped"], halt);
-        assert_eq!(
-            &serde_json::from_slice::<Json>(&output).unwrap()["evaluationStopped"],
-            halt
-        );
+        assert_eq!(status["evaluationStopped"], halt);
+        assert_eq!(output[0]["evaluationStopped"], halt);
 
         let old_output = output.clone();
         for stop in [None, Some(7)] {
-            let error = session.step(stop, &mut output).unwrap_err().to_string();
+            let error = session
+                .step(stop, record(&mut output))
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("after geometry stop 6 on line 33, column 24"));
             assert!(error.contains(halt["message"].as_str().unwrap()));
         }
@@ -1065,11 +1000,8 @@ mod tests {
 
     #[test]
     fn a_cursor_inside_a_replacement_is_clamped_to_a_unicode_boundary() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("etched.scriptsaber");
         let text = format!("// abcd\r\n{ETCHED}");
-        fs::write(&source, &text).unwrap();
-        let mut session = Session::open(&source).unwrap();
+        let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
         session.move_cursor(1, 5).unwrap();
         let replaced = json!([{"start": 3, "end": 7, "text": "刀c"}]);
         session.replace_text(1, &replaced.to_string()).unwrap();
@@ -1077,41 +1009,10 @@ mod tests {
         assert!(session.current().starts_with("// 刀c\r\n"));
     }
 
-    #[test]
-    fn failed_write_leaves_files_and_both_buffers_intact() {
-        let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("working.scriptsaber");
-        let replacement = folder.path().join("replacement.scriptsaber");
-        let dump = folder.path().join("state.toml");
-        fs::write(&source, "original").unwrap();
-        fs::write(&replacement, "edited").unwrap();
-        fs::write(&dump, "old state").unwrap();
-        let mut session = Session::open(&source).unwrap();
-        session.replace(&replacement).unwrap();
-
-        let paths = [&source, &dump];
-        let modes = paths.map(|path| fs::metadata(path).unwrap().permissions());
-        for (path, mode) in paths.into_iter().zip(&modes) {
-            let mut readonly = mode.clone();
-            readonly.set_readonly(true);
-            fs::set_permissions(path, readonly).unwrap();
+    fn record(out: &mut Vec<Json>) -> impl FnOnce(Json) -> Result<()> + '_ {
+        |view| {
+            out.push(view);
+            Ok(())
         }
-        let save = session.save();
-        let write_dump = session.dump(&dump);
-        for (path, mode) in paths.into_iter().zip(modes) {
-            fs::set_permissions(path, mode).unwrap();
-        }
-
-        for result in [save, write_dump] {
-            let error = result.unwrap_err();
-            assert_eq!(
-                error.downcast_ref::<std::io::Error>().unwrap().kind(),
-                std::io::ErrorKind::PermissionDenied
-            );
-        }
-        assert_eq!(fs::read_to_string(source).unwrap(), "original");
-        assert_eq!(fs::read_to_string(dump).unwrap(), "old state");
-        assert_eq!(&*session.saved, "original");
-        assert_eq!(session.current(), "edited");
     }
 }
