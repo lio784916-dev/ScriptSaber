@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 
 [workspace]
-members = ["engine"]
+members = ["engine", "wasm"]
 default-members = [".", "engine"]
 
 [dependencies]

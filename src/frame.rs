@@ -134,6 +134,7 @@ impl FrameProgram {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn decode(bytes: &[u8], mesh_count: usize) -> Option<Self> {
         let (&[program_mesh_count, _, _], _) = read_header(bytes)?;
         if usize::from(program_mesh_count) != mesh_count {
@@ -147,6 +148,7 @@ impl FrameProgram {
         })
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes
     }

@@ -14,6 +14,7 @@ pub mod analysis;
 mod extrusion;
 mod frame;
 mod mesh;
+#[cfg(not(target_family = "wasm"))]
 mod native;
 mod surface;
 mod syntax;

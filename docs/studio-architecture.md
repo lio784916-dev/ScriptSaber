@@ -20,6 +20,47 @@ Web 版と Windows ローカル版は、成熟したエディター部品（Code
 
 論理機能は CLI で先行実装できる。パス、画面、入出力の処理をアダプターが担い、同じ Engine の論理コマンドを WASM・ネイティブのどちらからも使える構成で機能の一致を担保する。`examples/` の公式作例を Engine に同梱し、CLI の一覧取得と名前指定で開く操作を共通化している。Web 版の初回利用は、同梱作例を開き、編集して `.scriptsaber` をダウンロードするまで外部ファイルを用意せずに進められる。
 
+## WebAssembly ABI v1
+
+`studio-wasm` は `studio-engine` に依存する `cdylib`。`tools/Studio` で以下を実行すると、`target/wasm32-unknown-unknown/release/studio_wasm.wasm` ができる。Rust の `wasm32-unknown-unknown` ターゲットを使う。
+
+```sh
+RUSTFLAGS="-D warnings" cargo build --locked -p studio-wasm --target wasm32-unknown-unknown --release
+cargo test --locked -p studio-wasm
+```
+
+WASM インスタンスはセッションと入出力バッファを所有し、同じインスタンス内で再利用しないハンドルを発行する。呼び出しは同期。すべての引数と戻り値を 32 ビット符号なしの値として扱う。JavaScript が WASM の `i32` を受け取る場合は `>>> 0` で変換する。コアの C ABI はネイティブターゲットに組み込み、WASM の関数エクスポートは以下の Studio ABI に絞る。
+
+| エクスポート | 契約 |
+| --- | --- |
+| `memory` | バッファの読み書きに使う線形メモリ。 |
+| `studio_alloc_v1(length)` | `length` バイトのゼロ初期化済み入力バッファを確保し、ハンドルを返す。失敗は `0`。 |
+| `studio_buffer_ptr_v1(buffer)` / `studio_buffer_len_v1(buffer)` / `studio_buffer_kind_v1(buffer)` | バッファの先頭アドレス、バイト長、種別を返す。無効なハンドルではいずれも `0`。空の有効なバッファはアドレスと長さが `0`、種別が有効値。 |
+| `studio_free_v1(buffer)` | 入力または応答バッファを解放する。成功は `1`、無効なハンドルは `0`。 |
+| `studio_session_example_v1(name)` | 内蔵作例名を入力バッファで渡し、新しいセッションを作る。 |
+| `studio_session_new_v1(name, source)` | ファイル名と本文をそれぞれ入力バッファで渡し、新しいセッションを作る。本文は BOM や CRLF を含め、そのまま保持する。構文が書きかけの本文も開き、`diagnostics` で診断できる。 |
+| `studio_execute_v1(session, command)` | セッションに `replace-text 1 [{"start":0,"end":0,"text":"// コメント\n"}]` のような論理コマンドを UTF-8 で 1 件渡す。`examples` で一覧を取得し、`example NAME` で同じセッション内の文書を切り替える。`show` は現在の本文をバイト単位で返す。`scene`、`diagnostics`、`complete` などの JSON は Engine の出力を渡す。 |
+| `studio_session_drop_v1(session)` | セッションを破棄する。 |
+
+セッションの操作は応答バッファのハンドルを返す。応答用のハンドルを確保できなければ、操作前に `0` を返す。入力は呼び出し元が解放する。応答もコピー後に解放する。解放まではバッファの長さは一定で、別の操作やセッション破棄をまたいで保持できる。書き込みは入力バッファの範囲内で行う。各メモリアクセスの直前にアドレスと最新の `memory.buffer` からビューを作る。`TextDecoder` で本文を読む場合は `{ fatal: true, ignoreBOM: true }` で先頭 BOM も保持する。
+
+| 種別コード | 意味 | ペイロード |
+| --- | --- | --- |
+| `0` | 無効なバッファ | なし |
+| `1` | 入力バッファ | 呼び出し元が書き込む UTF-8 |
+| `2` | 応答本文なし（`cursor`、セッション破棄など） | 空 |
+| `3` | テキスト | UTF-8 の本文 |
+| `4` | JSON | UTF-8 の JSON |
+| `5` | セッション作成成功 | セッションハンドルの十進 UTF-8 表記 |
+| `6` | 無効なセッション | UTF-8 のエラーメッセージ |
+| `7` | 無効な入力バッファ | UTF-8 のエラーメッセージ |
+| `8` | 不正な UTF-8 | UTF-8 のエラーメッセージ |
+| `9` | 未知のコマンド | UTF-8 のエラーメッセージ |
+| `10` | Engine が返したエラー | UTF-8 のエラーメッセージ |
+| `11` | セッションハンドルを使い切った | UTF-8 のエラーメッセージ |
+
+ブラウザーでドロップしたファイルに切り替えるときは、ファイル名と元のバイト列で新しいセッションを作る。種別 `5` の応答を受け取った時点で新しいセッションに切り替え、以前のセッションを破棄できる。本文の版番号と編集履歴は新しいセッションから始まる。
+
 ## Studio Engine の状態と操作
 
 現行 CLI は起動したセッションにコマンドを順に渡す。GUI では画面上の操作と貼り付けた論理コマンドから、同じセッションの編集処理を呼ぶ。
