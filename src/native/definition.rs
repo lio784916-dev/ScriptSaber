@@ -41,7 +41,7 @@ pub(super) fn encode_definition(definition: &SaberDefinition) -> Vec<u8> {
     if definition
         .meshes()
         .iter()
-        .any(|mesh| !mesh.material.surface.is_empty())
+        .any(|mesh| mesh.surface().is_some())
     {
         let frame = definition
             .frame
@@ -53,7 +53,7 @@ pub(super) fn encode_definition(definition: &SaberDefinition) -> Vec<u8> {
         bytes.extend((frame.len() as u64).to_le_bytes());
         bytes.extend(static_definition);
         for mesh in definition.meshes() {
-            encode_surface(&mut bytes, mesh.material.surface);
+            encode_surface(&mut bytes, &mesh.material.surface);
         }
         bytes.extend(frame);
         return bytes;

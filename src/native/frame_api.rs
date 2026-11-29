@@ -1,6 +1,6 @@
 use std::{panic::catch_unwind, ptr};
 
-use crate::frame::{FrameColor, MAX_FRAME_STEPS, evaluate};
+use crate::frame::{MAX_FRAME_STEPS, evaluate_program, valid_speed};
 
 use super::{Status, decode_definition, input_bytes, valid_buffer};
 
@@ -9,6 +9,13 @@ use super::{Status, decode_definition, input_bytes, valid_buffer};
 struct FrameProgramResult {
     program_bytes: usize,
     max_updates: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FrameColor {
+    mesh_index: u32,
+    color_srgb: u32,
 }
 
 /// Copies the immutable frame program into caller-owned storage.
@@ -42,7 +49,7 @@ unsafe extern "C" fn scriptsaber_frame_program_v1(
         Ok(None) => return Status::InvalidDefinition,
         Err(_) => return Status::InternalError,
     };
-    let Some(frame) = value.frame else {
+    let Some(frame) = value.frame_program() else {
         return Status::PartMissing;
     };
     let frame_bytes = frame.bytes();
@@ -50,7 +57,7 @@ unsafe extern "C" fn scriptsaber_frame_program_v1(
     unsafe {
         result.write(FrameProgramResult {
             program_bytes: frame_bytes.len(),
-            max_updates: frame.max_updates(),
+            max_updates: frame.update_count(),
         });
     }
     if program_capacity < frame_bytes.len() {
@@ -83,8 +90,7 @@ unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
     unsafe { count.write(0) };
     if !valid_buffer(program, program_len)
         || !valid_buffer(updates, update_capacity)
-        || !speed.is_finite()
-        || speed < 0.0
+        || !valid_speed(speed)
     {
         return Status::InvalidArgument;
     }
@@ -92,8 +98,8 @@ unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
     // SAFETY: The checked input range is initialized for the call.
     let bytes = unsafe { input_bytes(program, program_len) };
     let (scratch, updates_written) = match catch_unwind(|| {
-        let mut scratch = [FrameColor::default(); MAX_FRAME_STEPS];
-        let written = evaluate(bytes, speed, &mut scratch)?;
+        let mut scratch = [crate::FrameColor::default(); MAX_FRAME_STEPS];
+        let written = evaluate_program(bytes, speed, &mut scratch)?;
         Some((scratch, written))
     }) {
         Ok(Some(result)) => result,
@@ -105,8 +111,16 @@ unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
     if update_capacity < updates_written {
         return Status::BufferTooSmall;
     }
-    // SAFETY: Every valid program has at least one update. The caller supplies enough disjoint space.
-    unsafe { ptr::copy_nonoverlapping(scratch.as_ptr(), updates, updates_written) };
+    for (index, update) in scratch[..updates_written].iter().enumerate() {
+        let [red, green, blue] = update.color_srgb;
+        // SAFETY: The caller supplies enough writable, disjoint space for all updates.
+        unsafe {
+            updates.add(index).write(FrameColor {
+                mesh_index: update.mesh_index as u32,
+                color_srgb: u32::from_be_bytes([0, red, green, blue]),
+            });
+        }
+    }
     Status::Ok
 }
 
@@ -173,8 +187,8 @@ mod tests {
                 blade.b.color(mix(#010203, pale, t))
             }
         "#;
-        let definition = encode_definition(&open(source).unwrap());
-        let program = read_program(&definition, 3);
+        let definition = open(source).unwrap();
+        let program = read_program(&encode_definition(&definition), 3);
         let mut output = [FrameColor::default(); 3];
         run_abi(&program, 4.0, &mut output, 3);
         assert_eq!(
@@ -194,6 +208,14 @@ mod tests {
                 },
             ]
         );
+        let rust_program = definition.frame_program().unwrap();
+        assert_eq!(rust_program.update_count(), output.len());
+        let mut rust_output = [crate::FrameColor::default(); 3];
+        assert_eq!(rust_program.evaluate(4.0, &mut rust_output), Ok(3));
+        for (native, rust) in output.iter().zip(rust_output) {
+            assert_eq!(native.mesh_index as usize, rust.mesh_index);
+            assert_eq!(native.color_srgb.to_be_bytes()[1..], rust.color_srgb);
+        }
         run_abi(&program, 16.0, &mut output, 3);
         assert_eq!(output[2].color_srgb, 0xA36943);
 
@@ -233,13 +255,19 @@ mod tests {
             );
             assert!(matches!(status, Status::BufferTooSmall));
             assert_eq!(count, 1);
-            for speed in [-1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for (speed, capacity) in [
+                (-1.0, 1),
+                (f32::NAN, 1),
+                (f32::INFINITY, 1),
+                (f32::NEG_INFINITY, 1),
+                (f32::NAN, 0),
+            ] {
                 let status = scriptsaber_evaluate_frame_v1(
                     program.as_ptr(),
                     program.len(),
                     speed,
                     output.as_mut_ptr(),
-                    1,
+                    capacity,
                     &mut count,
                 );
                 assert!(matches!(status, Status::InvalidArgument));
@@ -353,20 +381,22 @@ mod tests {
             };
             let mut output = [sentinel; 2];
             let mut count = usize::MAX;
-            // SAFETY: All supplied ranges are live and disjoint.
-            let status = unsafe {
-                scriptsaber_evaluate_frame_v1(
-                    program.as_ptr(),
-                    program.len(),
-                    speed,
-                    output.as_mut_ptr(),
-                    output.len(),
-                    &mut count,
-                )
-            };
-            assert!(matches!(status, Status::InvalidDefinition));
-            assert_eq!(count, 0);
-            assert_eq!(output, [sentinel; 2]);
+            for capacity in [output.len(), output.len() - 1] {
+                // SAFETY: All supplied ranges are live and disjoint.
+                let status = unsafe {
+                    scriptsaber_evaluate_frame_v1(
+                        program.as_ptr(),
+                        program.len(),
+                        speed,
+                        output.as_mut_ptr(),
+                        capacity,
+                        &mut count,
+                    )
+                };
+                assert!(matches!(status, Status::InvalidDefinition));
+                assert_eq!(count, 0);
+                assert_eq!(output, [sentinel; 2]);
+            }
             run_abi(&program, 0.0, &mut output, 2);
             assert_eq!(output[1].color_srgb, 0);
         }

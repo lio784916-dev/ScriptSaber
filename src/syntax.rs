@@ -1,15 +1,21 @@
-use std::{collections::HashMap, error::Error, fmt, str};
+use std::{collections::HashMap, error::Error, fmt, ops::Range, str};
 
 use crate::{
     BladeColor, BladeMaterial, Geometry, MAX_EMISSION, MeshDefinition, MeshKind, SaberDefinition,
-    extrusion::{CUBIC_STEPS, MAX_SECTION_POINTS, SectionPoint, append_cubic},
+    extrusion::{CUBIC_STEPS, MAX_SECTION_POINTS, Section, SectionPoint, append_cubic},
     frame::FrameProgram,
     valid_dimension,
 };
 
 mod frame;
+mod geometry_scene;
+mod geometry_steps;
 mod static_scene;
 mod surface;
+pub use geometry_scene::{GeometryScene, SceneHandle, SceneMesh, SceneSection, geometry_scene};
+use geometry_scene::{SceneCapture, ScenePoint};
+use geometry_steps::{Bounds, GeometryTrace};
+pub use geometry_steps::{GeometryChange, GeometryStep, geometry_steps};
 use static_scene::{GlobalValue, MeshBudget};
 
 const PROVISIONAL_VERSION: &str = "0.0";
@@ -28,30 +34,47 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     fn at(prefix: &str, message: String) -> Self {
-        let mut line = 1;
-        let mut column = 1;
-        let mut after_cr = false;
-        for ch in prefix.strip_prefix('\u{feff}').unwrap_or(prefix).chars() {
-            match ch {
-                '\r' => {
-                    line += 1;
-                    column = 1;
-                }
-                '\n' if after_cr => {}
-                '\n' => {
-                    line += 1;
-                    column = 1;
-                }
-                _ => column += 1,
-            }
-            after_cr = ch == '\r';
-        }
-
+        let mut location = SourceLocation::new();
+        location.advance(prefix.strip_prefix('\u{feff}').unwrap_or(prefix));
         Self {
             message,
             byte_offset: prefix.len(),
-            line,
-            column,
+            line: location.line,
+            column: location.column,
+        }
+    }
+}
+
+struct SourceLocation {
+    line: usize,
+    column: usize,
+    after_cr: bool,
+}
+
+impl SourceLocation {
+    fn new() -> Self {
+        Self {
+            line: 1,
+            column: 1,
+            after_cr: false,
+        }
+    }
+
+    fn advance(&mut self, source: &str) {
+        for ch in source.chars() {
+            match ch {
+                '\r' => {
+                    self.line += 1;
+                    self.column = 1;
+                }
+                '\n' if self.after_cr => {}
+                '\n' => {
+                    self.line += 1;
+                    self.column = 1;
+                }
+                _ => self.column += 1,
+            }
+            self.after_cr = ch == '\r';
         }
     }
 }
@@ -67,6 +90,10 @@ impl Error for Diagnostic {}
 /// Reads and validates a complete UTF-8 definition supplied by the caller.
 /// The returned definition owns its data independently of the input bytes.
 pub fn open(bytes: &[u8]) -> Result<SaberDefinition, Diagnostic> {
+    parser(bytes)?.definition()
+}
+
+fn parser(bytes: &[u8]) -> Result<Parser<'_>, Diagnostic> {
     let source = str::from_utf8(bytes).map_err(|error| {
         let prefix = str::from_utf8(&bytes[..error.valid_up_to()]).expect("valid UTF-8 prefix");
         Diagnostic::at(prefix, "input is not valid UTF-8".into())
@@ -76,16 +103,23 @@ pub fn open(bytes: &[u8]) -> Result<SaberDefinition, Diagnostic> {
     } else {
         0
     };
-    Parser { source, offset }.definition()
+    Ok(Parser {
+        source,
+        offset,
+        geometry_trace: None,
+        scene: None,
+    })
 }
 
 struct Parser<'a> {
     source: &'a str,
     offset: usize,
+    geometry_trace: Option<GeometryTrace<'a>>,
+    scene: Option<SceneCapture>,
 }
 
 impl<'a> Parser<'a> {
-    fn definition(mut self) -> Result<SaberDefinition, Diagnostic> {
+    fn definition(&mut self) -> Result<SaberDefinition, Diagnostic> {
         self.skip_trivia();
         let start = self.offset;
         let has_version = self.take_word() == "saber";
@@ -132,11 +166,11 @@ impl<'a> Parser<'a> {
                         || self.source[body_start..].starts_with('}');
                     self.offset = body_start;
                     if named {
-                        let blade = self.named_block(MeshKind::Blade, &globals, &mut budget)?;
-                        if blade.is_empty() {
+                        let before_blade = meshes.len();
+                        self.named_block(MeshKind::Blade, &globals, &mut budget, &mut meshes)?;
+                        if meshes.len() == before_blade {
                             return Err(self.error(body_start, "blade must contain a visible mesh"));
                         }
-                        meshes.extend(blade);
                     } else {
                         if !has_version {
                             return Err(
@@ -146,6 +180,7 @@ impl<'a> Parser<'a> {
                         let mesh = self.box_part("blade", MeshKind::Blade)?;
                         self.reserve_mesh(&mut budget, start, mesh.geometry.vertex_count())?;
                         meshes.push(mesh);
+                        self.record_scene_meshes(&meshes, None);
                     }
                     has_blade = true;
                 }
@@ -154,11 +189,12 @@ impl<'a> Parser<'a> {
                     let mesh = self.box_part("handle", MeshKind::Grip)?;
                     self.reserve_mesh(&mut budget, start, mesh.geometry.vertex_count())?;
                     meshes.push(mesh);
+                    self.record_scene_meshes(&meshes, None);
                     has_grip = true;
                 }
                 "grip" if !has_grip => {
                     self.punctuation('{')?;
-                    meshes.extend(self.named_block(MeshKind::Grip, &globals, &mut budget)?);
+                    self.named_block(MeshKind::Grip, &globals, &mut budget, &mut meshes)?;
                     has_grip = true;
                 }
                 "trail" if !has_trail => {
@@ -199,17 +235,21 @@ impl<'a> Parser<'a> {
         Ok(SaberDefinition { meshes, frame })
     }
 
-    fn box_part(&mut self, part_name: &str, kind: MeshKind) -> Result<MeshDefinition, Diagnostic> {
+    fn box_part(
+        &mut self,
+        part_name: &'a str,
+        kind: MeshKind,
+    ) -> Result<MeshDefinition, Diagnostic> {
         let mut size_meters = None;
         let mut material = None;
-        let size_meters = loop {
+        let (size_meters, box_start) = loop {
             self.skip_trivia();
             let start = self.offset;
             if self.consume('}') {
                 break size_meters.ok_or_else(|| self.error(start, "expected `box`"))?;
             }
             match self.take_word() {
-                "box" if size_meters.is_none() => size_meters = Some(self.box_size()?),
+                "box" if size_meters.is_none() => size_meters = Some((self.box_size()?, start)),
                 "material" if material.is_none() => material = Some(self.material()?),
                 name @ ("box" | "material") => {
                     return Err(self.error(start, format!("duplicate {part_name} block `{name}`")));
@@ -220,31 +260,57 @@ impl<'a> Parser<'a> {
                 _ => return Err(self.error(start, "expected `}` or `material`")),
             }
         };
-        Ok(MeshDefinition::new(
+        let mesh = MeshDefinition::new(
             part_name,
             kind,
             Geometry::LegacyBox(size_meters),
             material.unwrap_or_default(),
-        ))
+        );
+        self.record_new_mesh(box_start, "box", part_name, &mesh);
+        Ok(mesh)
     }
 
-    fn section_path(&mut self) -> Result<Vec<SectionPoint>, Diagnostic> {
+    fn section_path(
+        &mut self,
+        path_start: usize,
+        target: (MeshKind, &'a str),
+        meshes: &[MeshDefinition],
+    ) -> Result<Section, Diagnostic> {
+        let mut handles = Vec::new();
+        let point = self.section_point()?;
         let mut section = vec![SectionPoint {
-            position: self.section_point()?,
+            position: point.position_m,
             smooth: false,
         }];
+        self.record_scene_section(meshes, &section, false, &mut handles, [("start", point)]);
+        let mut bounds = self
+            .geometry_trace
+            .as_ref()
+            .map(|_| Bounds::new(section[0].position));
+        if let Some(bounds) = bounds {
+            self.record_geometry(path_start, "path2", target, bounds.section(1, false));
+        }
         loop {
             self.skip_trivia();
             if !self.consume('.') {
                 return Err(self.error(self.offset, "expected `.lineTo`, `.cubicTo`, or `.close`"));
             }
             let (method, start) = self.identifier()?;
+            let previous_points = section.len();
             match method {
                 "lineTo" if section.len() < MAX_SECTION_POINTS => {
+                    let point = self.section_point()?;
                     section.push(SectionPoint {
-                        position: self.section_point()?,
+                        position: point.position_m,
                         smooth: false,
                     });
+                    self.record_scene_section(
+                        meshes,
+                        &section,
+                        false,
+                        &mut handles,
+                        [("end", point)],
+                    );
                 }
                 "cubicTo" if section.len() + CUBIC_STEPS <= MAX_SECTION_POINTS => {
                     self.punctuation('(')?;
@@ -260,11 +326,35 @@ impl<'a> Parser<'a> {
                     self.punctuation('=')?;
                     let end = self.section_point()?;
                     self.punctuation(')')?;
-                    append_cubic(&mut section, [control1, control2, end]);
+                    append_cubic(
+                        &mut section,
+                        [control1.position_m, control2.position_m, end.position_m],
+                    );
+                    self.record_scene_section(
+                        meshes,
+                        &section,
+                        false,
+                        &mut handles,
+                        [("control1", control1), ("control2", control2), ("end", end)],
+                    );
                 }
                 "close" => {
                     self.punctuation('(')?;
                     self.punctuation(')')?;
+                    let section = Section::new(section).ok_or_else(|| {
+                        self.error(path_start, "path2 must enclose a simple section with nonzero area and representable dimensions")
+                    })?;
+                    self.record_scene_section(meshes, &section.points, true, &mut handles, []);
+                    if bounds.is_some() {
+                        let bounds =
+                            Bounds::from_points(section.points.iter().map(|point| point.position));
+                        self.record_geometry(
+                            start,
+                            method,
+                            target,
+                            bounds.section(section.points.len(), true),
+                        );
+                    }
                     return Ok(section);
                 }
                 "lineTo" | "cubicTo" => {
@@ -275,22 +365,35 @@ impl<'a> Parser<'a> {
                 }
                 _ => return Err(self.error(start, "expected `lineTo`, `cubicTo`, or `close`")),
             }
+            if let Some(bounds) = &mut bounds {
+                bounds.extend(
+                    section[previous_points..]
+                        .iter()
+                        .map(|point| point.position),
+                );
+                self.record_geometry(start, method, target, bounds.section(section.len(), false));
+            }
         }
     }
 
-    fn section_point(&mut self) -> Result<[f32; 2], Diagnostic> {
+    fn section_point(&mut self) -> Result<ScenePoint, Diagnostic> {
         self.punctuation('(')?;
-        let x = self.section_coordinate()?;
+        let (x, x_span) = self.section_coordinate()?;
         self.punctuation(',')?;
-        let y = self.section_coordinate()?;
+        let (y, y_span) = self.section_coordinate()?;
         self.punctuation(')')?;
-        Ok([x, y])
+        Ok(ScenePoint {
+            position_m: [x, y],
+            coordinates: [Some(x_span), Some(y_span)],
+        })
     }
 
-    fn section_coordinate(&mut self) -> Result<f32, Diagnostic> {
+    fn section_coordinate(&mut self) -> Result<(f32, Range<usize>), Diagnostic> {
         self.skip_trivia();
-        let start = self.offset;
-        self.signed_length(start, "section coordinate must be representable in meters")
+        self.signed_length_with_span(
+            self.offset,
+            "section coordinate must be representable in meters",
+        )
     }
 
     fn end_scale(&mut self) -> Result<f32, Diagnostic> {
@@ -445,6 +548,10 @@ impl<'a> Parser<'a> {
     }
 
     fn meters(&mut self) -> Result<f64, Diagnostic> {
+        self.meters_with_span().map(|(meters, _)| meters)
+    }
+
+    fn meters_with_span(&mut self) -> Result<(f64, Range<usize>), Diagnostic> {
         let start = self.offset;
         if !self.consume('-') {
             self.consume('+');
@@ -463,16 +570,25 @@ impl<'a> Parser<'a> {
         let value = self.source[start..unit_start]
             .parse::<f64>()
             .map_err(|_| self.error(start, "invalid decimal dimension"))?;
-        Ok(value / units_per_meter)
+        Ok((value / units_per_meter, start..unit_start))
     }
 
     fn signed_length(&mut self, start: usize, message: &str) -> Result<f32, Diagnostic> {
-        let value = self.meters()?;
+        self.signed_length_with_span(start, message)
+            .map(|(meters, _)| meters)
+    }
+
+    fn signed_length_with_span(
+        &mut self,
+        start: usize,
+        message: &str,
+    ) -> Result<(f32, Range<usize>), Diagnostic> {
+        let (value, span) = self.meters_with_span()?;
         let meters = value as f32;
         if !meters.is_finite() || (meters == 0.0 && value != 0.0) {
             return Err(self.error(start, message));
         }
-        Ok(meters)
+        Ok((meters, span))
     }
 
     fn decimal_digits(&mut self) -> Option<(&'a str, &'a str)> {

@@ -1,5 +1,6 @@
 /.local-notes/
 /target/
+/tools/Studio/target/
 /tests/InteropSmoke/bin/
 /tests/InteropSmoke/obj/
 /tests/ScriptSaber.TestHarness/bin/

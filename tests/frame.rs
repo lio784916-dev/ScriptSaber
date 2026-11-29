@@ -1,9 +1,10 @@
 use std::fmt::Write;
 
-use scriptsaber_core::{build_mesh, open};
+use scriptsaber_core::{FrameColor, FrameEvaluationError, build_mesh, open};
 
 const STATIC: &[u8] = include_bytes!("../examples/etched-saber-static.scriptsaber");
 const MOTION: &[u8] = include_bytes!("../examples/etched-saber-motion.scriptsaber");
+const FULL: &[u8] = include_bytes!("../examples/design/etched-saber.scriptsaber");
 const BLADE: &str = "blade { let rib = cylinder(1.5mm, 680mm) }\n";
 
 #[test]
@@ -13,6 +14,93 @@ fn motion_sample_keeps_the_static_geometry_and_materials() {
     assert_eq!(still.meshes(), moving.meshes());
     for (still, moving) in still.meshes().iter().zip(moving.meshes()) {
         assert_eq!(build_mesh(still), build_mesh(moving));
+    }
+}
+
+#[test]
+fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
+    let sentinel = FrameColor {
+        mesh_index: usize::MAX,
+        color_srgb: [255; 3],
+    };
+    for source in [MOTION, FULL] {
+        let definition = open(source).unwrap();
+        let program = definition.frame_program().unwrap();
+        assert_eq!(program.update_count(), 1);
+        let mut updates = [sentinel; 2];
+        for (speed, color_srgb) in [
+            (0.0, [0x27, 0x5D, 0x88]),
+            (8.0, [0x80, 0xE8, 0xF2]),
+            (4.0, [0x54, 0xA3, 0xBD]),
+            (f32::MAX, [0x80, 0xE8, 0xF2]),
+            (0.0, [0x27, 0x5D, 0x88]),
+        ] {
+            assert_eq!(program.evaluate(speed, &mut updates), Ok(1));
+            assert_eq!(definition.meshes()[updates[0].mesh_index].name(), "rib");
+            assert_eq!(updates[0].color_srgb, color_srgb);
+            assert_eq!(updates[1], sentinel);
+        }
+    }
+}
+
+#[test]
+fn definitions_without_color_updates_have_no_frame_program() {
+    assert!(open(STATIC).unwrap().frame_program().is_none());
+    for body in ["", "let t = saber.speed"] {
+        let source = format!("{BLADE}on frame {{ {body} }}");
+        assert!(open(source.as_bytes()).unwrap().frame_program().is_none());
+    }
+}
+
+#[test]
+fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
+    let tiny = format!("0.{}1", "0".repeat(299));
+    let huge = format!("1{}", "0".repeat(308));
+    for (first, second, speed) in [(&tiny, &huge, f32::MAX), (&huge, &tiny, f32::from_bits(1))] {
+        let source = format!(
+            "{BLADE}on frame {{\n\
+                blade.rib.color(#ABCDEF)\n\
+                let t = saber.speed / (8m / 1s) / {first} / {second}\n\
+                blade.rib.color(mix(#000000, #FFFFFF, t))\n\
+             }}"
+        );
+        let definition = open(source.as_bytes()).unwrap();
+        let program = definition.frame_program().unwrap();
+        let sentinel = FrameColor {
+            mesh_index: usize::MAX,
+            color_srgb: [255; 3],
+        };
+        let mut updates = [sentinel; 2];
+        for capacity in [updates.len(), updates.len() - 1] {
+            assert_eq!(
+                program.evaluate(speed, &mut updates[..capacity]),
+                Err(FrameEvaluationError::UnrepresentableNumber)
+            );
+            assert_eq!(updates, [sentinel; 2]);
+        }
+        for (speed, capacity) in [
+            (-1.0, 2),
+            (f32::NAN, 2),
+            (f32::INFINITY, 2),
+            (f32::NEG_INFINITY, 2),
+            (f32::NAN, 1),
+        ] {
+            assert_eq!(
+                program.evaluate(speed, &mut updates[..capacity]),
+                Err(FrameEvaluationError::InvalidSpeed)
+            );
+            assert_eq!(updates, [sentinel; 2]);
+        }
+        assert_eq!(
+            program.evaluate(0.0, &mut updates[..1]),
+            Err(FrameEvaluationError::BufferTooSmall { required: 2 })
+        );
+        assert_eq!(updates, [sentinel; 2]);
+        assert_eq!(program.evaluate(0.0, &mut updates), Ok(2));
+        assert_eq!(
+            updates.map(|update| update.color_srgb),
+            [[0xAB, 0xCD, 0xEF], [0, 0, 0]]
+        );
     }
 }
 

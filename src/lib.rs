@@ -1,4 +1,4 @@
-//! Unity-independent ScriptSaber parsing and static mesh generation.
+//! Unity-independent ScriptSaber parsing, mesh generation, and frame evaluation.
 //!
 //! Static definitions contain named blade and grip meshes with individual
 //! materials. Lengths use `mm`, `cm`, or `m`. Whitespace and `//` comments
@@ -7,6 +7,8 @@
 //! Pass the source bytes to [`open`], then use [`build_mesh`] for each entry
 //! in [`SaberDefinition::meshes`]. [`build`] and [`build_handle`] select the
 //! first blade and grip mesh, respectively. The caller owns the data.
+//! Read each mesh's surface effects through [`MeshDefinition::surface`].
+//! Use [`SaberDefinition::frame_program`] to evaluate color updates for one hand.
 
 mod extrusion;
 mod frame;
@@ -15,8 +17,15 @@ mod native;
 mod surface;
 mod syntax;
 
+pub use frame::{FrameColor, FrameEvaluationError, FrameProgram};
 pub use mesh::{Mesh, build, build_handle, build_mesh};
-pub use syntax::{Diagnostic, open};
+pub use surface::{
+    ColorTexture, MatCap, MatCapLight, Noise, NormalMap, Stripes, Surface, TextureAxis,
+};
+pub use syntax::{
+    Diagnostic, GeometryChange, GeometryScene, GeometryStep, SceneHandle, SceneMesh, SceneSection,
+    geometry_scene, geometry_steps, open,
+};
 
 const MAX_EMISSION: u32 = 8;
 const MAX_MESHES: usize = 32;
@@ -26,7 +35,7 @@ const MAX_VERTICES: usize = 20_000;
 #[derive(Debug, PartialEq)]
 pub struct SaberDefinition {
     meshes: Vec<MeshDefinition>,
-    frame: Option<frame::FrameProgram>,
+    frame: Option<FrameProgram>,
 }
 
 /// A validated named mesh in the blade or grip block.
@@ -64,6 +73,14 @@ impl MeshDefinition {
     pub fn material(&self) -> BladeMaterial {
         self.material.base
     }
+
+    /// Returns the evaluated surface settings after all source-ordered updates.
+    /// Returns `None` for a mesh with no texture, normal map, or MatCap.
+    /// The base color and emission are available through [`Self::material`].
+    pub fn surface(&self) -> Option<&Surface> {
+        let surface = &self.material.surface;
+        (!surface.is_empty()).then_some(surface)
+    }
 }
 
 /// The block containing a visible mesh.
@@ -86,6 +103,11 @@ impl SaberDefinition {
     /// Returns surviving meshes in the order in which the source created them.
     pub fn meshes(&self) -> &[MeshDefinition] {
         &self.meshes
+    }
+
+    /// Returns the reusable frame program if `on frame` writes any mesh colors.
+    pub fn frame_program(&self) -> Option<&FrameProgram> {
+        self.frame.as_ref()
     }
 
     fn first(&self, kind: MeshKind) -> Option<&MeshDefinition> {

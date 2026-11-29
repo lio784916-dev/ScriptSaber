@@ -1,5 +1,6 @@
 use std::panic::catch_unwind;
 
+use crate::MeshDefinition;
 use crate::surface::{
     ColorTexture, MAX_LIGHTS, MAX_STRIPE_REPEAT, MatCap, MatCapLight, Noise, NormalMap, Stripes,
     Surface, TextureAxis,
@@ -48,8 +49,8 @@ struct SurfaceLight {
 
 const _: () = assert!(std::mem::size_of::<SurfaceResult>() == SURFACE_BYTES);
 
-impl From<Surface> for SurfaceResult {
-    fn from(surface: Surface) -> Self {
+impl From<&Surface> for SurfaceResult {
+    fn from(surface: &Surface) -> Self {
         let mut result = Self::default();
         match surface.texture {
             Some(ColorTexture::Stripes(stripes)) => {
@@ -162,7 +163,7 @@ impl SurfaceResult {
             matcap,
         };
         // Unused fields must carry their zero defaults.
-        (Self::from(surface) == self).then_some(surface)
+        (Self::from(&surface) == self).then_some(surface)
     }
 }
 
@@ -199,7 +200,7 @@ fn unpack_rgb(packed: u32) -> Option<[u8; 3]> {
     (alpha == 0).then_some([red, green, blue])
 }
 
-pub(super) fn encode_surface(bytes: &mut Vec<u8>, surface: Surface) {
+pub(super) fn encode_surface(bytes: &mut Vec<u8>, surface: &Surface) {
     let result = SurfaceResult::from(surface);
     let fields = [
         result.flags,
@@ -305,13 +306,13 @@ unsafe extern "C" fn scriptsaber_mesh_surface_v1(
         Ok(None) => return Status::InvalidDefinition,
         Err(_) => return Status::InternalError,
     };
-    let Some(mesh) = value.meshes().get(index as usize) else {
+    let Some(surface) = value
+        .meshes()
+        .get(index as usize)
+        .and_then(MeshDefinition::surface)
+    else {
         return Status::PartMissing;
     };
-    let surface = mesh.material.surface;
-    if surface.is_empty() {
-        return Status::PartMissing;
-    }
     // SAFETY: The caller provides a writable result record.
     unsafe { result.write(surface.into()) };
     Status::Ok
@@ -319,12 +320,7 @@ unsafe extern "C" fn scriptsaber_mesh_surface_v1(
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        BladeColor, build_mesh,
-        frame::{FrameColor, MAX_FRAME_STEPS, evaluate},
-        native::encode_definition,
-        open,
-    };
+    use crate::{BladeColor, FrameColor, build_mesh, native::encode_definition, open};
 
     use super::*;
 
@@ -348,6 +344,15 @@ mod tests {
         let [body, rib, handle, collar] = definition.meshes() else {
             panic!("expected four meshes");
         };
+        for (index, mesh) in definition.meshes().iter().enumerate() {
+            let rust_surface = mesh.surface().unwrap();
+            assert_eq!(
+                surface(&encoded, index as u32, Status::Ok),
+                SurfaceResult::from(rust_surface),
+                "surface of {}",
+                mesh.name(),
+            );
+        }
         for (mesh, rgb, emission) in [
             (body, [0xA4, 0xAD, 0xB9], 1.0),
             (rib, [0x27, 0x5D, 0x88], 1.5),
@@ -406,14 +411,14 @@ mod tests {
             }
         );
 
-        let frame = round_trip.frame.as_ref().unwrap();
-        let mut updates = [FrameColor::default(); MAX_FRAME_STEPS];
-        assert_eq!(evaluate(frame.bytes(), 4.0, &mut updates), Some(1));
+        let frame = round_trip.frame_program().unwrap();
+        let mut updates = [FrameColor::default(); 1];
+        assert_eq!(frame.evaluate(4.0, &mut updates), Ok(1));
         assert_eq!(
             updates[0],
             FrameColor {
                 mesh_index: 1,
-                color_srgb: 0x54A3BD
+                color_srgb: [0x54, 0xA3, 0xBD]
             }
         );
         assert_eq!(surface(&encoded, 1, Status::Ok), steel);
@@ -442,6 +447,7 @@ mod tests {
         let decoded = decode_definition(&encoded).unwrap();
         assert_eq!(decoded, definition);
         assert!(decoded.frame.is_none());
+        assert!(definition.meshes()[1].surface().is_none());
         let first = surface(&encoded, 0, Status::Ok);
         assert_eq!(
             first,

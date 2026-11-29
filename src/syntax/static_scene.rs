@@ -7,7 +7,7 @@ use crate::{
     surface::{MatCap, StaticMaterial},
 };
 
-use super::{Diagnostic, Parser, surface::Pattern};
+use super::{Diagnostic, GeometryChange, Parser, geometry_steps::MeshBounds, surface::Pattern};
 
 pub(super) enum GlobalValue {
     Material(StaticMaterial),
@@ -60,13 +60,14 @@ impl<'a> Parser<'a> {
         kind: MeshKind,
         globals: &HashMap<&str, GlobalValue>,
         budget: &mut MeshBudget,
-    ) -> Result<Vec<MeshDefinition>, Diagnostic> {
+        meshes: &mut Vec<MeshDefinition>,
+    ) -> Result<(), Diagnostic> {
         let mut locals = HashMap::new();
-        let mut meshes = Vec::new();
+        let block_start = meshes.len();
         loop {
             self.skip_trivia();
             if self.consume('}') {
-                return Ok(meshes);
+                return Ok(());
             }
             let start = self.offset;
             match self.take_word() {
@@ -79,30 +80,32 @@ impl<'a> Parser<'a> {
                     let (head, value_start) = self.identifier()?;
                     self.skip_trivia();
                     let value = if head == "path2" && self.rest().starts_with('(') {
-                        let path = Section::new(self.section_path()?).ok_or_else(|| {
-                            self.error(value_start, "path2 must enclose a simple section with nonzero area and representable dimensions")
-                        })?;
-                        LocalValue::Path(path)
+                        LocalValue::Path(self.section_path(value_start, (kind, name), meshes)?)
                     } else {
-                        let geometry = self.mesh_geometry(head, value_start, &locals, budget)?;
+                        let (geometry, operation, operation_start) =
+                            self.mesh_geometry(head, value_start, &locals, budget)?;
                         let mut mesh =
                             MeshDefinition::new(name, kind, geometry, BladeMaterial::default());
-                        self.mesh_operations(&mut mesh, globals, &locals)?;
+                        let bounds = self.record_new_mesh(operation_start, operation, name, &mesh);
+                        self.record_scene_meshes(meshes, Some(&mesh));
+                        self.mesh_operations(&mut mesh, name, globals, &locals, bounds, meshes)?;
                         meshes.push(mesh);
                         LocalValue::Mesh
                     };
                     locals.insert(name, value);
                 }
                 "delete" => {
-                    let (name, start) = self.identifier()?;
+                    let (name, name_start) = self.identifier()?;
                     let Some(LocalValue::Mesh) = locals.remove(name) else {
-                        return Err(self.error(start, format!("unknown mesh `{name}`")));
+                        return Err(self.error(name_start, format!("unknown mesh `{name}`")));
                     };
-                    let index = meshes
+                    let index = meshes[block_start..]
                         .iter()
                         .position(|mesh| mesh.name() == name)
                         .expect("active mesh binding refers to a live mesh");
-                    budget.release(meshes.remove(index));
+                    budget.release(meshes.remove(block_start + index));
+                    self.record_geometry(start, "delete", (kind, name), GeometryChange::Delete);
+                    self.record_scene_meshes(meshes, None);
                 }
                 _ => return Err(self.error(start, "expected `let`, `delete`, or `}`")),
             }
@@ -115,7 +118,7 @@ impl<'a> Parser<'a> {
         start: usize,
         locals: &HashMap<&str, LocalValue>,
         budget: &mut MeshBudget,
-    ) -> Result<Geometry, Diagnostic> {
+    ) -> Result<(Geometry, &'static str, usize), Diagnostic> {
         if self.rest().starts_with('(') {
             match head {
                 "box" => {
@@ -127,7 +130,7 @@ impl<'a> Parser<'a> {
                     self.punctuation(',')?;
                     let z = self.dimension('Z', true)?;
                     self.punctuation(')')?;
-                    return Ok(Geometry::Box([x, y, z]));
+                    return Ok((Geometry::Box([x, y, z]), "box", start));
                 }
                 "cylinder" => {
                     self.reserve_mesh(budget, start, CYLINDER_VERTICES)?;
@@ -143,7 +146,7 @@ impl<'a> Parser<'a> {
                             "cylinder dimensions must produce a representable mesh",
                         ));
                     }
-                    return Ok(cylinder);
+                    return Ok((cylinder, "cylinder", start));
                 }
                 _ => {}
             }
@@ -164,7 +167,9 @@ impl<'a> Parser<'a> {
         self.reserve_mesh(budget, start, section.vertex_count())?;
         self.punctuation('.')?;
         self.word("extrude")?;
-        self.extrusion(section).map(Geometry::Extrusion)
+        let operation_start = self.offset - "extrude".len();
+        self.extrusion(section)
+            .map(|extrusion| (Geometry::Extrusion(extrusion), "extrude", operation_start))
     }
 
     pub(super) fn reserve_mesh(
@@ -221,8 +226,11 @@ impl<'a> Parser<'a> {
     fn mesh_operations(
         &mut self,
         mesh: &mut MeshDefinition,
+        name: &'a str,
         globals: &HashMap<&str, GlobalValue>,
         locals: &HashMap<&str, LocalValue>,
+        bounds: Option<MeshBounds>,
+        meshes: &[MeshDefinition],
     ) -> Result<(), Diagnostic> {
         self.skip_trivia();
         while self.consume('.') {
@@ -259,6 +267,15 @@ impl<'a> Parser<'a> {
                 }
             }
             self.punctuation(')')?;
+            if let Some(bounds) = &bounds {
+                self.record_geometry(
+                    start,
+                    method,
+                    (mesh.kind, name),
+                    bounds.mesh(mesh.translation),
+                );
+            }
+            self.record_scene_meshes(meshes, Some(mesh));
             self.skip_trivia();
         }
         Ok(())

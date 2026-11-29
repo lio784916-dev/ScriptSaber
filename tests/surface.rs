@@ -1,9 +1,120 @@
-use scriptsaber_core::open;
+use scriptsaber_core::{ColorTexture, Noise, NormalMap, Stripes, Surface, TextureAxis, open};
 
 const PREFIX: &str = "let grain = texture.noise(scale = 1.5mm, seed = 7)\n";
 const BLADE: &str = "\nblade { let b = box(1mm, 1mm, 1mm) }";
 const LIGHT: &str =
     ".light(angle = 0deg, tilt = 90deg, intensity = 1, color = #FFFFFF, width = 12deg)";
+
+#[test]
+fn reads_the_evaluated_etched_saber_surfaces() {
+    let definition = open(include_bytes!(
+        "../examples/design/etched-saber.scriptsaber"
+    ))
+    .unwrap();
+    let [body, rib, handle, collar] = definition.meshes() else {
+        panic!("expected four surviving meshes");
+    };
+    assert_eq!(
+        [body.name(), rib.name(), handle.name(), collar.name()],
+        ["body", "rib", "handle", "collar"]
+    );
+
+    let steel: &Surface = body.surface().unwrap();
+    assert_eq!(rib.surface(), Some(steel));
+    assert_eq!(collar.surface(), Some(steel));
+    let grain = Noise {
+        scale: 0.0015,
+        seed: 7,
+    };
+    assert_eq!(
+        steel.texture,
+        Some(ColorTexture::Noise {
+            noise: grain,
+            range: [0.82, 1.0],
+        })
+    );
+    assert_eq!(
+        steel.normal_map,
+        Some(NormalMap {
+            noise: grain,
+            height: 0.00008,
+        })
+    );
+
+    let matcap = steel.matcap.as_ref().unwrap();
+    assert_eq!(matcap.color, [0x25, 0x30, 0x43]);
+    let [first, second] = matcap.lights() else {
+        panic!("expected two MatCap lights");
+    };
+    for (light, direction, cos_width, intensity, color) in [
+        (
+            first,
+            [-0.405580, 0.405580, 0.819152],
+            0.978148,
+            1.0,
+            [255; 3],
+        ),
+        (
+            second,
+            [0.526541, -0.627507, 0.573576],
+            0.906308,
+            0.4,
+            [0xA3, 0xCF, 0xFF],
+        ),
+    ] {
+        for (actual, expected) in light.direction.into_iter().zip(direction) {
+            assert!((actual - expected).abs() < 1e-6);
+        }
+        assert!((light.cos_width - cos_width).abs() < 1e-6);
+        assert_eq!(light.intensity, intensity);
+        assert_eq!(light.color, color);
+    }
+
+    assert_eq!(
+        handle.surface(),
+        Some(&Surface {
+            texture: Some(ColorTexture::Stripes(Stripes {
+                axis: TextureAxis::V,
+                repeat: 12,
+                colors: [[255; 3], [128; 3]],
+            })),
+            normal_map: None,
+            matcap: None,
+        })
+    );
+}
+
+#[test]
+fn plain_meshes_have_no_surface_effects() {
+    let definition = open(
+        br#"
+        let stripes = texture.stripes(along = u, repeat = 3, colors = (#ABCDEF, #012345))
+        let striped = material().texture(stripes)
+        let plain = material().color(#654321).emission(2)
+        blade {
+            let a = box(1mm, 1mm, 1mm).material(striped)
+            let b = box(1mm, 1mm, 1mm).material(striped).material(plain)
+            let c = box(1mm, 1mm, 1mm)
+        }
+    "#,
+    )
+    .unwrap();
+    let [striped, replaced, bare] = definition.meshes() else {
+        panic!("expected three meshes");
+    };
+    assert!(matches!(
+        striped.surface().unwrap().texture,
+        Some(ColorTexture::Stripes(Stripes {
+            axis: TextureAxis::U,
+            ..
+        }))
+    ));
+    assert!(replaced.surface().is_none());
+    assert!(bare.surface().is_none());
+
+    let legacy = open(include_bytes!("../examples/compact-prism-core.scriptsaber")).unwrap();
+    assert!(legacy.meshes()[0].surface().is_none());
+}
 
 #[test]
 fn rejects_invalid_surface_arguments_and_types_at_the_source() {

@@ -1,3 +1,5 @@
+use std::{error::Error, fmt};
+
 use crate::MAX_MESHES;
 
 const PROGRAM_HEADER: [u8; 4] = *b"SSF\x01";
@@ -37,15 +39,55 @@ pub(crate) enum Instruction {
     },
 }
 
-#[derive(Debug, PartialEq)]
-pub(crate) struct FrameProgram {
+/// The reusable color updates defined by an `on frame` block.
+#[derive(PartialEq)]
+pub struct FrameProgram {
     bytes: Vec<u8>,
-    max_updates: usize,
+    update_count: usize,
 }
 
 impl FrameProgram {
-    pub fn compile(mesh_count: usize, instructions: &[Instruction]) -> Self {
-        let max_updates = instructions
+    /// Returns the number of color updates on each successful evaluation.
+    ///
+    /// Allocate that many entries once and reuse the buffer for future frames.
+    pub fn update_count(&self) -> usize {
+        self.update_count
+    }
+
+    /// Evaluates the program for one hand at a speed in meters per second.
+    ///
+    /// Call this separately for each hand. The program keeps no state between
+    /// evaluations. On success, returns the number of entries written to
+    /// `updates` in source order, including repeated writes to the same mesh.
+    /// Any entries past the returned count are left untouched.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a negative or non-finite speed or an
+    /// unrepresentable arithmetic result. If evaluation succeeds but the
+    /// slice is shorter than [`Self::update_count`], returns
+    /// [`FrameEvaluationError::BufferTooSmall`]. Errors leave all entries
+    /// in `updates` untouched.
+    pub fn evaluate(
+        &self,
+        speed_mps: f32,
+        updates: &mut [FrameColor],
+    ) -> Result<usize, FrameEvaluationError> {
+        if !valid_speed(speed_mps) {
+            return Err(FrameEvaluationError::InvalidSpeed);
+        }
+        let mut scratch = [FrameColor::default(); MAX_FRAME_STEPS];
+        let count = evaluate_program(&self.bytes, speed_mps, &mut scratch)
+            .ok_or(FrameEvaluationError::UnrepresentableNumber)?;
+        let output = updates
+            .get_mut(..count)
+            .ok_or(FrameEvaluationError::BufferTooSmall { required: count })?;
+        output.copy_from_slice(&scratch[..count]);
+        Ok(count)
+    }
+
+    pub(crate) fn compile(mesh_count: usize, instructions: &[Instruction]) -> Self {
+        let update_count = instructions
             .iter()
             .filter(|op| matches!(op, Instruction::Color { .. }))
             .count();
@@ -53,7 +95,7 @@ impl FrameProgram {
         bytes.extend([
             mesh_count as u8,
             instructions.len() as u8,
-            max_updates as u8,
+            update_count as u8,
         ]);
         for instruction in instructions {
             match *instruction {
@@ -86,39 +128,82 @@ impl FrameProgram {
                 }
             }
         }
-        Self { bytes, max_updates }
+        Self {
+            bytes,
+            update_count,
+        }
     }
 
-    pub fn decode(bytes: &[u8], mesh_count: usize) -> Option<Self> {
+    pub(crate) fn decode(bytes: &[u8], mesh_count: usize) -> Option<Self> {
         let (&[program_mesh_count, _, _], _) = read_header(bytes)?;
         if usize::from(program_mesh_count) != mesh_count {
             return None;
         }
         let mut scratch = [FrameColor::default(); MAX_FRAME_STEPS];
-        let max_updates = evaluate(bytes, 0.0, &mut scratch)?;
+        let update_count = evaluate_program(bytes, 0.0, &mut scratch)?;
         Some(Self {
             bytes: bytes.to_vec(),
-            max_updates,
+            update_count,
         })
     }
 
-    pub fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes
     }
+}
 
-    pub fn max_updates(&self) -> usize {
-        self.max_updates
+impl fmt::Debug for FrameProgram {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrameProgram")
+            .field("update_count", &self.update_count)
+            .finish_non_exhaustive()
     }
 }
 
-#[repr(C)]
+/// A replacement color for one mesh on the evaluated hand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FrameColor {
-    pub mesh_index: u32,
-    pub color_srgb: u32,
+pub struct FrameColor {
+    /// Zero-based index into [`crate::SaberDefinition::meshes`].
+    pub mesh_index: usize,
+    /// Opaque sRGB channels in red, green, blue order, each in 0 through 255.
+    pub color_srgb: [u8; 3],
 }
 
-pub(crate) fn evaluate(
+/// A failed evaluation of an [`on frame` program](FrameProgram).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameEvaluationError {
+    /// The speed is negative or non-finite.
+    InvalidSpeed,
+    /// A numeric operation overflowed or rounded a nonzero result to zero.
+    UnrepresentableNumber,
+    /// The output slice has fewer entries than the program writes.
+    BufferTooSmall {
+        /// Number of entries needed.
+        required: usize,
+    },
+}
+
+impl fmt::Display for FrameEvaluationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSpeed => f.write_str("frame speed must be finite and nonnegative"),
+            Self::UnrepresentableNumber => {
+                f.write_str("frame arithmetic result is unrepresentable")
+            }
+            Self::BufferTooSmall { required } => {
+                write!(f, "frame output requires {required} entries")
+            }
+        }
+    }
+}
+
+impl Error for FrameEvaluationError {}
+
+pub(crate) fn valid_speed(speed: f32) -> bool {
+    speed.is_finite() && speed >= 0.0
+}
+
+pub(crate) fn evaluate_program(
     bytes: &[u8],
     speed: f32,
     output: &mut [FrameColor; MAX_FRAME_STEPS],
@@ -178,7 +263,7 @@ pub(crate) fn evaluate(
                     _ => return None,
                 };
                 output[updates] = FrameColor {
-                    mesh_index: u32::from(mesh),
+                    mesh_index: usize::from(mesh),
                     color_srgb: mix(from, to, amount),
                 };
                 updates += 1;
@@ -192,7 +277,7 @@ pub(crate) fn evaluate(
     (updates == max_updates && bytes.is_empty()).then_some(updates)
 }
 
-fn mix(from: u32, to: u32, amount: f64) -> u32 {
+fn mix(from: u32, to: u32, amount: f64) -> [u8; 3] {
     let amount = amount.clamp(0.0, 1.0);
     let [_, ar, ag, ab] = from.to_be_bytes();
     let [_, br, bg, bb] = to.to_be_bytes();
@@ -200,7 +285,7 @@ fn mix(from: u32, to: u32, amount: f64) -> u32 {
         let (a, b) = (f64::from(a), f64::from(b));
         (a + (b - a) * amount).round() as u8
     };
-    u32::from_be_bytes([0, channel(ar, br), channel(ag, bg), channel(ab, bb)])
+    [channel(ar, br), channel(ag, bg), channel(ab, bb)]
 }
 
 fn read_header(bytes: &[u8]) -> Option<(&[u8; 3], &[u8])> {
