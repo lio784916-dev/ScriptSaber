@@ -15,6 +15,13 @@ export const baselineGates = {
   "webgl2-foreground-pixels": "A draw with at least 250 visible non-black pixels that differ from the clear color",
 };
 
+export function measureWebGlStatus(gl, gate) {
+  gate("webgl2-context", gl ? { version: gl.version, lost: gl.lost } : null,
+    gl?.version?.startsWith("WebGL 2.0") && gl.lost === false);
+  gate("webgl2-program-link", gl?.links ?? null,
+    gl?.links.length > 0 && gl.links.every(program => program.linked));
+}
+
 export async function measureBaseline(page, successfulWasmResponses, gate) {
   const layout = await page.evaluate(() => {
     const tolerance = 1;
@@ -99,10 +106,7 @@ export async function measureBaseline(page, successfulWasmResponses, gate) {
     instances?.length > 0 && successfulWasmResponses.length > 0);
 
   const gl = probe?.gl;
-  gate("webgl2-context", gl ? { version: gl.version, lost: gl.lost } : null,
-    gl?.version?.startsWith("WebGL 2.0") && gl.lost === false);
-  gate("webgl2-program-link", gl?.links ?? null,
-    gl?.links.length > 0 && gl.links.every(program => program.linked));
+  measureWebGlStatus(gl, gate);
   gate("webgl2-foreground-pixels", gl ? { draws: gl.draws, frame: gl.frame } : null,
     gl?.draws > 0 && gl.frame?.width > 0 && gl.frame?.height > 0 && gl.frame?.foregroundPixels >= 250);
 }

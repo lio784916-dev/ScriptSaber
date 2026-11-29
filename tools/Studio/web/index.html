@@ -19,26 +19,28 @@
             <span>Built-in example</span>
             <select id="example-select" data-testid="example-select" disabled></select>
           </label>
+          <div class="history-actions" role="group" aria-label="Editing history">
+            <button type="button" id="undo" data-testid="undo" aria-keyshortcuts="Control+Z Meta+Z" title="Undo (Ctrl/⌘+Z)" disabled>Undo</button>
+            <button type="button" id="redo" data-testid="redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" title="Redo (Ctrl/⌘+Shift+Z)" disabled>Redo</button>
+          </div>
+          <button type="button" class="download-button" id="download-source" data-testid="download-source" disabled>Download source</button>
         </div>
       </header>
 
-      <main class="workspace">
+      <main class="workspace" id="drop-zone" data-testid="drop-zone">
         <div class="authoring">
           <section class="panel editor-panel" aria-labelledby="source-title" data-testid="editor-pane">
             <div class="panel-heading">
               <h2 id="source-title">Source</h2>
-              <span class="panel-meta" id="source-mode">Read only</span>
+              <span class="panel-meta">Drop .scriptsaber to open</span>
             </div>
             <div class="document-tab">
               <span class="document-icon" aria-hidden="true">&lt;/&gt;</span>
               <span id="document-name">Loading source…</span>
+              <span class="document-dirty" id="document-dirty" hidden>Modified</span>
             </div>
-            <div class="source-editor" data-testid="source-editor">
-              <div class="read-only-editor" tabindex="0" aria-label="Source code">
-                <pre id="line-numbers" aria-hidden="true"></pre>
-                <pre id="source-code"></pre>
-              </div>
-            </div>
+            <div class="source-editor" id="source-editor" data-testid="source-editor"></div>
+            <div class="signature-hint" id="argument-hint" data-testid="argument-hint" role="status" hidden></div>
           </section>
 
           <section class="panel diagnostics-panel" aria-labelledby="diagnostics-title" data-testid="diagnostics-pane">
@@ -66,10 +68,14 @@
             <span id="renderer-mode" hidden>WebGL2 · Basic lighting</span>
           </div>
         </section>
+        <p class="drop-indicator" id="drop-indicator" data-testid="drop-indicator" role="status" hidden>
+          <span>Drop a .scriptsaber file to open it</span>
+        </p>
       </main>
 
       <footer class="status-bar" data-testid="studio-status">
         <span class="engine-status" id="engine-status" data-state="loading" role="status">Starting Studio Engine…</span>
+        <span class="file-notice" id="file-notice" data-testid="file-notice" role="status" hidden></span>
       </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>

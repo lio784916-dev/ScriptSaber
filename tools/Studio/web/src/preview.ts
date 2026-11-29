@@ -14,6 +14,7 @@ interface RenderHand {
 }
 
 export interface RenderScene {
+  source: { currentRevision: number; displayedRevision: number; stop: number; totalSteps: number; stale: boolean };
   camera: { yawDeg: number; pitchDeg: number; rollDeg: number };
   hands: { left: RenderHand; right: RenderHand };
   evaluationStopped: { line: number; column: number; message: string } | null;
@@ -104,6 +105,11 @@ export class WebGlPreview {
     this.fitHeight = geometry.height;
     this.draw();
     return { sabers: hands.length, meshes: geometry.meshCount, triangles: this.indexCount / 3 };
+  }
+
+  clear() {
+    this.indexCount = 0;
+    this.draw();
   }
 
   private draw() {

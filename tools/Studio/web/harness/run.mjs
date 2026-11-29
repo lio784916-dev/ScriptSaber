@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { baselineGates, measureBaseline } from "./baseline.mjs";
+import { baselineGates, measureBaseline, measureWebGlStatus } from "./baseline.mjs";
 import { installBrowserProbe, readBrowserProbe } from "./browser-probe.mjs";
+import { editorGates, editorScreenshots, runEditContextScenario, runEditorScenarios } from "./editor-scenarios.mjs";
 import { serveDist } from "./static-server.mjs";
 
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -12,12 +13,17 @@ const viewport = { width: 1440, height: 900 };
 const startupTimeout = 30_000;
 const runTimeout = 60_000;
 const closeTimeout = 5_000;
-const pngNames = ["full-page.png", "preview-canvas.png"];
+const screenshotTargets = {
+  "full-page.png": null,
+  "preview-canvas.png": "preview-canvas",
+  ...editorScreenshots,
+};
 const requiredGates = {
   startup: "Serve dist and navigate to it using Chromium within 30 seconds",
   ...baselineGates,
+  ...editorGates,
   "webgl2-errors": "gl.getError() returns 0 and no WebGL2 errors were observed",
-  screenshots: "A 1440 × 900 full-page PNG and a non-empty preview canvas PNG",
+  screenshots: "All required scenario PNGs, with 1440 × 900 full-page images and non-empty preview canvas images",
   "page-errors": "0 uncaught page errors or crashes",
   "console-errors": "0 console.error messages",
   "external-network": "0 external network requests",
@@ -121,7 +127,7 @@ function pngDimensions(image) {
 
 async function publish(dir, run, logs, captures) {
   const artifacts = ["result.json", "harness.log", ...Object.keys(captures)].sort();
-  if (run.passed && pngNames.some(name => !artifacts.includes(name))) {
+  if (run.passed && Object.keys(screenshotTargets).some(name => !artifacts.includes(name))) {
     throw new Error("Missing required passing-run screenshot");
   }
 
@@ -181,10 +187,27 @@ async function run() {
   }
 
   const startupDeadline = started + startupTimeout;
+  const traffic = [];
   let http;
   let browserServer;
-  let traffic;
+  let browser;
   let page;
+  async function newPage(options = {}) {
+    const context = await browser.newContext({ viewport, deviceScaleFactor: 1, serviceWorkers: "block", ...options });
+    context.setDefaultTimeout(5_000);
+    const observed = await monitor(context, http.url, log);
+    traffic.push(observed);
+    await context.addInitScript(installBrowserProbe);
+    return context.newPage();
+  }
+
+  async function waitForStudio(target, deadline) {
+    await before(deadline, timeout => target.locator(
+      '[data-testid="studio-app"][data-ready="true"], [data-testid="studio-app"][data-ready="error"]',
+    ).waitFor({ timeout }));
+    await target.evaluate(() => document.fonts.ready.then(() => true));
+  }
+
   try {
     await before(startupDeadline, async () => {
       enter("serve-dist");
@@ -211,14 +234,11 @@ async function run() {
         return;
       }
       browserServer = launched;
-      const browser = await before(startupDeadline, timeout => chromium.connect(browserServer.wsEndpoint(), { timeout }));
+      browser = await before(startupDeadline, timeout => chromium.connect(browserServer.wsEndpoint(), { timeout }));
       log("browser", { version: browser.version(), pid: browserServer.process().pid });
 
       enter("configure-browser");
-      const context = await browser.newContext({ viewport, deviceScaleFactor: 1, serviceWorkers: "block" });
-      traffic = await monitor(context, http.url, log);
-      await context.addInitScript(installBrowserProbe);
-      page = await context.newPage();
+      page = await newPage();
 
       enter("navigate");
       const response = await before(startupDeadline, timeout => page.goto(http.url.href, {
@@ -229,29 +249,41 @@ async function run() {
     });
 
     const runDeadline = Date.now() + runTimeout;
+    async function capture(name, screenshotPage = page) {
+      const target = screenshotTargets[name] === null ? screenshotPage : screenshotPage.getByTestId(screenshotTargets[name]);
+      captures[name] = await before(runDeadline, timeout => target.screenshot({ animations: "disabled", timeout }));
+    }
+
     await before(runDeadline, async () => {
       enter("wait-for-studio");
-      await before(runDeadline, timeout => page.locator(
-        '[data-testid="studio-app"][data-ready="true"], [data-testid="studio-app"][data-ready="error"]',
-      ).waitFor({ timeout }));
-      await page.evaluate(() => document.fonts.ready.then(() => true));
+      await waitForStudio(page, runDeadline);
 
       enter("measure-baseline");
-      await measureBaseline(page, traffic.wasmResponses, gate);
+      await measureBaseline(page, traffic[0].wasmResponses, gate);
 
-      enter("capture-screenshots");
-      captures["full-page.png"] = await before(runDeadline, timeout => page.screenshot({ animations: "disabled", timeout }));
-      captures["preview-canvas.png"] = await before(runDeadline, timeout => page.getByTestId("preview-canvas")
-        .screenshot({ animations: "disabled", timeout }));
-      const fullPage = pngDimensions(captures["full-page.png"]);
-      const previewCanvas = pngDimensions(captures["preview-canvas.png"]);
-      gate("screenshots", { fullPage, previewCanvas }, fullPage.width === viewport.width &&
-        fullPage.height === viewport.height && previewCanvas.width > 0 && previewCanvas.height > 0);
+      enter("capture-baseline");
+      await capture("full-page.png");
+      await capture("preview-canvas.png");
+      await runEditorScenarios(page, enter, gate, capture);
+
+      enter("edit-context-surrogates");
+      // CodeMirror activates the browser EditContext on the Android Chromium profile.
+      const android = await newPage({
+        isMobile: true,
+        userAgent: `Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browser.version()} Mobile Safari/537.36`,
+      });
+      await before(runDeadline, timeout => android.goto(http.url.href, { waitUntil: "load", timeout }));
+      await waitForStudio(android, runDeadline);
+      await runEditContextScenario(android, gate, name => capture(name, android));
 
       enter("check-webgl2-errors");
       const gl = (await readBrowserProbe(page))?.gl;
-      gate("webgl2-errors", gl ? { lastError: gl.error, observedErrors: gl.errors } : null,
-        gl?.error === 0 && gl.errors.length === 0);
+      const androidGl = (await readBrowserProbe(android))?.gl;
+      measureWebGlStatus(gl, gate);
+      gate("webgl2-errors", {
+        lastError: gl?.error ?? null, observedErrors: gl?.errors ?? null,
+        android: { lastError: androidGl?.error ?? null, observedErrors: androidGl?.errors ?? null },
+      }, gl?.error === 0 && gl.errors.length === 0 && androidGl?.error === 0 && androidGl.errors.length === 0);
     });
   } catch (error) {
     controller.abort();
@@ -286,11 +318,25 @@ async function run() {
   controller.abort();
   gate("cleanup", cleanupFailures, cleanupFailures.length === 0);
 
-  if (traffic) {
-    gate("page-errors", traffic.pageErrors, traffic.pageErrors.length === 0);
-    gate("console-errors", traffic.consoleErrors, traffic.consoleErrors.length === 0);
-    gate("external-network", [...traffic.external], traffic.external.size === 0);
-    gate("failed-network", traffic.failed, traffic.failed.length === 0);
+  if (traffic.length > 0) {
+    const pageErrors = traffic.flatMap(context => context.pageErrors);
+    const consoleErrors = traffic.flatMap(context => context.consoleErrors);
+    const external = traffic.flatMap(context => [...context.external]);
+    const failed = traffic.flatMap(context => context.failed);
+    gate("page-errors", pageErrors, pageErrors.length === 0);
+    gate("console-errors", consoleErrors, consoleErrors.length === 0);
+    gate("external-network", external, external.length === 0);
+    gate("failed-network", failed, failed.length === 0);
+  }
+  enter("check-screenshots");
+  try {
+    const dimensions = Object.fromEntries(Object.keys(screenshotTargets).map(name =>
+      [name, captures[name] ? pngDimensions(captures[name]) : null]));
+    gate("screenshots", dimensions, Object.entries(dimensions).every(([name, size]) => size &&
+      (screenshotTargets[name] === null ? size.width === viewport.width && size.height === viewport.height :
+        size.width > 0 && size.height > 0)));
+  } catch (error) {
+    gate("screenshots", failure(error), false);
   }
   for (const name of Object.keys(requiredGates)) {
     if (!gates.has(name)) gate(name, null, false);

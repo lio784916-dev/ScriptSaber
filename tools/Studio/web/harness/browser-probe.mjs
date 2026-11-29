@@ -3,6 +3,7 @@
 export function installBrowserProbe() {
   const canvasContexts = new WeakMap();
   const observations = new WeakMap();
+  const referenceFrames = new Map();
   const wasmInstances = [];
   const glPrototype = WebGL2RenderingContext.prototype;
 
@@ -64,7 +65,22 @@ export function installBrowserProbe() {
       if (differsFromClear && alpha > 2 && Math.max(red, green, blue) > 2) foregroundPixels += 1;
       hash = Math.imul(hash ^ (red | green << 8 | blue << 16 | alpha << 24), 16777619);
     }
-    return { width, height, clear, foregroundPixels, hash: (hash >>> 0).toString(16).padStart(8, "0") };
+    return {
+      metrics: { width, height, clear, foregroundPixels, hash: (hash >>> 0).toString(16).padStart(8, "0") },
+      pixels: new Uint32Array(pixels.buffer),
+    };
+  }
+
+  function compareFrames(frame, reference, name) {
+    if (!frame || !reference) return null;
+    const sameSize = frame.metrics.width === reference.metrics.width && frame.metrics.height === reference.metrics.height;
+    if (!sameSize) return { reference: name, sameSize, changedPixels: null };
+
+    let changedPixels = 0;
+    for (let index = 0; index < frame.pixels.length; index += 1) {
+      if (frame.pixels[index] !== reference.pixels[index]) changedPixels += 1;
+    }
+    return { reference: name, sameSize, changedPixels };
   }
 
   for (const method of ["clear", "drawArrays", "drawElements"]) {
@@ -85,7 +101,7 @@ export function installBrowserProbe() {
 
   Object.defineProperty(globalThis, Symbol.for("ScriptSaber.WebHarness"), {
     value: {
-      read(canvas) {
+      read(canvas, { saveAs, compareTo } = {}) {
         const gl = canvasContexts.get(canvas);
         if (!gl) return { wasmInstances, gl: null };
 
@@ -93,17 +109,19 @@ export function installBrowserProbe() {
         const version = gl.getParameter(gl.VERSION);
         const lost = gl.isContextLost();
         const error = gl.getError();
+        const comparison = compareTo ? compareFrames(frame, referenceFrames.get(compareTo), compareTo) : null;
+        if (saveAs && frame) referenceFrames.set(saveAs, frame);
         return {
           wasmInstances,
-          gl: { version, lost, error, errors, links, draws, frame },
+          gl: { version, lost, error, errors, links, draws, frame: frame?.metrics ?? null, comparison },
         };
       },
     },
   });
 }
 
-export async function readBrowserProbe(page) {
-  return page.evaluate(() => globalThis[Symbol.for("ScriptSaber.WebHarness")]?.read(
-    document.querySelector('[data-testid="preview-canvas"]'),
-  ) ?? null);
+export async function readBrowserProbe(page, options) {
+  return page.evaluate(options => globalThis[Symbol.for("ScriptSaber.WebHarness")]?.read(
+    document.querySelector('[data-testid="preview-canvas"]'), options,
+  ) ?? null, options);
 }
