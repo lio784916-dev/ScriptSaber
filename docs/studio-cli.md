@@ -1,6 +1,6 @@
 # ScriptSaber Studio CLI
 
-Studio CLI で 1 個の UTF-8 `.scriptsaber` を開き、未保存の本文を編集できます。書きかけの式に補完と診断を出し、評価できた形を固定構図の PNG で確認できます。保存済み・編集中・表示中の本文とカーソル、形状の停止状態は別のセッションに引き継げます。Windows x64 では `scriptsaber-studio.exe` 単体で実行できます。[ScriptSaber Studio の完成像](studio-vision.md)
+Studio CLI で 1 個の UTF-8 `.scriptsaber` や内蔵作例を開き、未保存の本文を編集できます。書きかけでも補完と診断を使い、評価できた形、左右の姿勢と速度による色変化をシーン JSON と PNG で確認できます。本文、カーソル、停止位置、描画・実行設定は TOML で引き継げます。Windows x64 では `scriptsaber-studio.exe` 単体で実行できます。[ScriptSaber Studio の完成像](studio-vision.md)
 
 ## Windows x64 用にビルドする
 
@@ -10,13 +10,48 @@ Studio CLI で 1 個の UTF-8 `.scriptsaber` を開き、未保存の本文を�
 $previousRustFlags = $env:RUSTFLAGS
 try {
     $env:RUSTFLAGS = '-C target-feature=+crt-static'
-    cargo build --locked --manifest-path tools/Studio/Cargo.toml --target-dir target --target x86_64-pc-windows-msvc --release
+    cargo build --locked --manifest-path tools/Studio/Cargo.toml -p scriptsaber-studio --target-dir target --target x86_64-pc-windows-msvc --release
 } finally {
     $env:RUSTFLAGS = $previousRustFlags
 }
 ```
 
-生成された `target\x86_64-pc-windows-msvc\release\scriptsaber-studio.exe` を使用します。別の PC に配布するときは、この exe をコピーします。
+生成された `target\x86_64-pc-windows-msvc\release\scriptsaber-studio.exe` を使用します。別の PC に配布するときはこの exe をコピーします。配布用の配置先は `target\studio-windows-x64\scriptsaber-studio.exe` です。
+
+### Engine の WASM ビルドを確認する
+
+CLI と共通の `studio-engine` をリポジトリのルートからビルドします。Engine、`scriptsaber-core` および Engine のシリアライズ用ライブラリが対象です。CLI のファイル処理と CPU 描画はネイティブの実行ファイルに入ります。
+
+```powershell
+rustup target add wasm32-unknown-unknown
+$previousRustFlags = $env:RUSTFLAGS
+try {
+    $env:RUSTFLAGS = '-D warnings'
+    cargo build --locked --manifest-path tools/Studio/Cargo.toml -p studio-engine --target-dir target --target wasm32-unknown-unknown
+} finally {
+    $env:RUSTFLAGS = $previousRustFlags
+}
+```
+
+WASM ビルドは GUI の接続に使うライブラリです。ブラウザーで使う画面と配布は次の開発段階で実装します。[公式 Studio の配布と実装順序](development-roadmap.md#公式-studio-の配布と実装順序)
+
+## 内蔵作例から始める
+
+リポジトリの作例ファイルが手元にない場合も、配布用 exe 一つで一覧表示と読み込みができます。`examples` と `example NAME` は起動時とセッション内のどちらでも使えます。
+
+```powershell
+$studio = '.\target\studio-windows-x64\scriptsaber-studio.exe'
+& $studio examples
+& $studio example green-prism
+```
+
+`examples` は `green-prism`、`blade-and-handle`、`etched-saber` などの名前を JSON で返します。セッション内の `example NAME` は新しい文書を開き、表示設定を引き継ぎます。前の文書の保存先と編集履歴はそこで終了します。
+
+内蔵作例から作ったセイバーを保存するときは、まずセッションで `dump target\my-saber.toml` を実行して終了します。次のように新しい `.scriptsaber` を保存先に指定して復元します。編集済みの本文が `save` でそのファイルに書き出されます。
+
+```powershell
+'save' | & $studio restore target\my-saber.toml --source target\my-saber.scriptsaber
+```
 
 ## 編集状態を書き出す
 
@@ -49,7 +84,7 @@ quit
 
 ## 保存前に編集中の本文を検査する
 
-`open` または `restore` で始めたセッションで `check` を実行すると、編集中の本文を PC 版 Mod と同じ `scriptsaber-core` で検査します。次の例では Etched Saber の作例を取り込み、保存前に確認します。
+`open`、`restore`、`example` で始めたセッションで `check` を実行すると、編集中の本文を PC 版 Mod と同じ `scriptsaber-core` で検査します。次の例では Etched Saber の作例を取り込み、保存前に確認します。
 
 ```text
 replace examples\design\etched-saber.scriptsaber
@@ -105,7 +140,7 @@ step 0
 
 ## 停止中の形を PNG にする
 
-Etched Saber を開き、次のコマンドを入力します。`render` には新しいファイル名を指定します。二枚の PNG を同じ構図で見比べると、停止 13 で刃を覆っていた箱形の `blade.guide` が消え、停止 14 では先細りの刃と細いリブが見えます。部品の色は形状を識別するためのものです。
+Etched Saber を開き、次のコマンドを入力します。`render` には新しいファイル名を指定します。二枚の PNG を同じ構図で見比べると、停止 13 で刃を覆っていた箱形の `blade.guide` が消え、停止 14 では先細りの刃と細いリブが見えます。各部品を表示時点の基本色で描き、`frame on` のときは左右それぞれの更新色を反映します。
 
 ```text
 step 13
@@ -115,6 +150,72 @@ render target\without-guide.png
 ```
 
 形状が画面の外へ出た場合は、見える範囲を描きます。表示するメッシュ頂点・輪郭・制御点のいずれかの座標が ±1,000,000 m を超える場合や、メッシュの描画量が上限を超える場合は、画像出力を中止して理由を返します。
+
+## カメラ、左右の姿勢、フレーム入力を設定する
+
+| コマンド | 動作 |
+| --- | --- |
+| `camera [get\|reset]` | 現在のカメラを読むか既定値へ戻す。引数なしは `get` |
+| `camera set YAW PITCH ROLL DISTANCE_M [TARGET_X_M TARGET_Y_M TARGET_Z_M]` | カメラの向き、距離と注視点を設定する。注視点の省略時は現在の値を使う |
+| `pose SIDE [get\|reset]` | 片側の姿勢を読むか既定値へ戻す。`reset` 後もその手の速度は保持する |
+| `pose SIDE set VISIBLE X_M Y_M Z_M RX_DEG RY_DEG RZ_DEG` | 片側の表示、セイバーの位置と回転を設定する。`VISIBLE` は `true` または `false` |
+| `speed SIDE [get\|reset\|MPS]` | 片側の `saber.speed` を読むか m/s で設定する。`reset` で 0 に戻す |
+| `frame [get\|on\|off\|reset]` | `on frame` の適用を読む、有効にする、無効にする。`reset` で既定値の `off` に戻す |
+| `scene` | 現在の描画シーンを JSON で取得する |
+
+`SIDE` は `left` または `right` です。`pose`、`speed`、`frame` の省略可能な動作引数は、指定しなければ `get` になります。数値は小数点を `.` で指定します。角度は度で −360〜360、注視点と位置の各軸は m で ±1,000,000、カメラ距離は 0.01〜1,000,000 m です。速度は単精度で表現できる有限の非負値を指定します。値が範囲外なら設定は適用されません。設定は本文編集、Undo・Redo、ステップ移動を通して保持されます。
+
+既定のカメラは `(0, 0, 0.3)` m を向き、yaw 約 18.435°、pitch 約 26.565°、roll 0°、距離 1 m です。左右とも表示し、左を `(0, 0.12, 0)` m、右を `(0, −0.12, 0)` m に置きます。左右の回転と速度は 0 です。フレームを有効にすると、表示中のソースと停止位置で利用できるプログラムを左右の速度で独立に評価します。
+
+### シーン JSON と PNG の座標・色
+
+- `source` は表示中と編集中の版、停止位置とその要求を示します。`highlight` は現在の停止に対応する操作です。`evaluationStopped` には現在の編集の評価が止まった理由を示します。ソース範囲は指定された版の 0 始まりの半開 UTF-8 バイト範囲です。
+- `camera` と `hands.left.pose` / `hands.right.pose` は構図・配置・表示・速度を示します。`meshes` は手ごとの描画対象です。`positionsM` はセイバー座標の m、`normals` は同じ座標系の単位ベクトル、`uvs` は無次元、`indices` は頂点配列への 0 始まりの三角形インデックスです。XY が断面、+Z が刃先方向です。姿勢はセイバー座標の X、Y、Z の順に回転し、プレビュー空間で位置を加えます。非表示の手のメッシュと解析結果も JSON で確認できます。
+- `baseColorSrgb` と `frameColorSrgb` は RGB 各 0〜255 の sRGB 色です。`colorSrgb` がその手の描画で使う色です。フレームで更新がなければ基本色を使います。片手のフレーム評価に失敗した場合は、その手の `frameError` に理由が入り、基本色で描画します。`emission` は発光倍率です。
+- `surface` の縞は UV 軸と UV 一単位当たりの繰り返し回数、3D ノイズはセイバー座標での格子間隔 `scaleM`、`seed`、色倍率の範囲を持ちます。法線摂動の `heightM` は m です。MatCap 灯の `direction` は視点座標の単位ベクトルで、+X が右、+Y が上、+Z が視点方向です。`cosWidth` は角度幅の余弦、`intensity` は強度です。材質の色も sRGB のバイト値です。CPU PNG は形状、配置、基本色とフレーム色を確認するための描画です。縞・ノイズ・法線摂動・MatCap と発光表現の描画は WebGL2 の実装範囲です。
+- `section` はセイバー座標の XY 輪郭を m で保持し、制御点の位置、編集可能範囲、操作の由来を含みます。PNG の左は左右のメッシュを描く正投影、右は固定の XY 断面です。左では注視点がパネル中央になり、距離 1 m で 660 px/m、距離を増やすと縮小します。右の格子は 10 mm 間隔で、カメラと左右の姿勢の変更から独立しています。
+
+### Etched Saber の左右色と TOML 復元を試す
+
+PowerShell で、ビルド済みまたは配布用 exe のパスを指定して実行します。作例は exe から読み込みます。作業フォルダーを試行ごとに作るので、既存の PNG を上書きせずに繰り返せます。
+
+```powershell
+$studio = (Resolve-Path '.\target\studio-windows-x64\scriptsaber-studio.exe').Path
+$work = Join-Path (Get-Location).Path ('target\studio-view-' + [Guid]::NewGuid().ToString('N'))
+$utf8 = [Text.UTF8Encoding]::new($false)
+New-Item -ItemType Directory -Force $work | Out-Null
+Push-Location $work
+try {
+    $reply = @(
+        'step 21'
+        'camera set 15 25 6 1.1 0 0 0.32'
+        'pose left set true 0 0.12 0 0 0 0'
+        'pose right set true 0 -0.12 0 0 0 8'
+        'speed left 0'
+        'speed right 8'
+        'frame on'
+        'scene'
+        'render etched.png'
+        'dump etched.toml'
+    ) | & $studio example etched-saber
+    if ($LASTEXITCODE -ne 0) { throw 'Etched Saber commands failed' }
+    [IO.File]::WriteAllText((Join-Path $work 'scene.json'), $reply[-2], $utf8)
+    $scene = $reply[-2] | ConvertFrom-Json
+    foreach ($side in @('left', 'right')) {
+        $rib = $scene.hands.$side.meshes | Where-Object { $_.name -eq 'blade.rib' }
+        [PSCustomObject]@{ Side = $side; ColorSrgb = $rib.colorSrgb -join ',' }
+    }
+    'render restored.png' | & $studio restore etched.toml | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+    if ((Get-FileHash etched.png).Hash -ne (Get-FileHash restored.png).Hash) {
+        throw 'Restored PNG differs'
+    }
+} finally {
+    Pop-Location
+}
+```
+
+停止 21 の `blade.rib` は左が `39,93,136`、右が `128,232,242` になります。作業フォルダーの `scene.json` と `etched.png` で確認できます。`etched.toml` から作例ファイルを使わずに復元し、`restored.png` と最初の画像の SHA-256 を照合します。
 
 ## 断面の制御点を動かして戻す
 
@@ -143,6 +244,70 @@ render target\section-undo.png
 `commit-edit` に編集 ID と最後の順序番号を渡すと、一連の移動が本文の一回の編集として確定します。`undo` と `redo` には直前の応答または `status` にある確定版の `revision` を渡します。途中で取り消すには `cancel-edit` に編集 ID を渡します。`save` は確定した本文を保存します。編集中のセッションを `dump` するには、先に移動を確定するか取り消してください。
 
 `controls` の `provenance` には X、Y の順に座標の由来が入ります。引数に直接書いた数値には `editable` に符号付きの数値部分の範囲と元の単位が付きます。計算式や名前の参照では `expression` と、名前を使った箇所 `references[].reference`、参照先 `references[].binding` をたどれます。編集できない軸を含めて座標を指定すると更新全体がエラーになります。もう一方だけを編集するには、編集できない軸に `-` を渡します。本文の別の箇所に診断があっても、対象の制御点で編集条件を満たせば移動を確定できます。ドラッグ中に別の本文編集が確定すると、前の編集 ID は無効になります。
+
+## AI に状態を渡し、回答を貼り付ける
+
+`ai-context` は現在の確定本文、診断一覧、カーソル、停止状態、カメラ、左右の姿勢と速度、フレーム設定を Markdown として出力します。末尾の TOML ブロックは `restore` で使える内容です。復元用 TOML だけを取得するには `dump [FILE]` を使います。ドラッグ中は先に編集を確定するか取り消します。
+
+| コマンド | 入力と動作 |
+| --- | --- |
+| `paste-source [BASE_REVISION] JSON_STRING` | `.scriptsaber` 本文を一回の編集として置換する。プレーンテキストと Markdown のバッククォートで囲んだコードブロックに対応する。版の省略時は現在の確定版を使う |
+| `paste-commands JSON_STRING` | 改行で区切った論理コマンドを先頭から実行する。空行を飛ばし、成功時は `commands` に元の行番号、コマンド名、応答を順に返す |
+
+どちらも改行や引用符を JSON でエスケープして、一行のコマンドにします。`paste-source` が複数のコードブロックを見つけた場合は、`scriptsaber` または `.scriptsaber` とラベルの付いたブロックが一つだけあれば採用します。候補が複数ある場合や閉じていないフェンスがある場合は本文を保持してエラーを返します。貼り付けたソースに書きかけの式があっても、診断や補完を使いながら編集できます。
+
+`paste-commands` は最初に失敗した行を 1 始まりで示し、そこで実行を止めます。先に成功した操作は適用済みです。同じ文書で確定した本文変更は一件にまとめ、通常の `undo` 一回で戻せます。バッチ内で明示的に実行する `undo`、`redo`、`example` はそこで履歴のまとまりを区切ります。本文を戻しても、カメラ・姿勢・速度・フレーム設定は保持します。`replace FILE`、`save`、`render FILE`、`dump FILE` などの CLI ファイル操作や入れ子の `paste-commands` はバッチの対象外です。
+
+### PowerShell で AI の出力と一回の Undo を試す
+
+前の Etched Saber の手順で作った `$studio`、`$work`、`$utf8` を使います。Windows PowerShell ではパイプで渡す本文と標準出力を UTF-8 として扱い、取得した AI 用のテキストを UTF-8 で保存します。
+
+````powershell
+$snapshot = Join-Path $work 'etched.toml'
+$previousInputEncoding = $OutputEncoding
+$previousOutputEncoding = [Console]::OutputEncoding
+try {
+    $OutputEncoding = $utf8
+    [Console]::OutputEncoding = $utf8
+    $context = 'ai-context' | & $studio restore $snapshot
+    if ($LASTEXITCODE -ne 0) { throw 'AI context export failed' }
+    [IO.File]::WriteAllLines((Join-Path $work 'ai-context.md'), [string[]]$context, $utf8)
+
+    $original = 'show' | & $studio restore $snapshot
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the original source' }
+    $answer = @'
+```scriptsaber
+saber 0.0
+// 緑の直方体に変更
+blade {
+    box { size = (52mm, 32mm, 700mm) }
+    material { color = #40C080 }
+}
+```
+'@
+    $paste = 'paste-source 1 ' + (ConvertTo-Json -InputObject $answer -Compress)
+    $reply = @($paste, 'check', 'undo 2', 'show') | & $studio restore $snapshot
+    if ($LASTEXITCODE -ne 0) { throw 'Source paste or undo failed' }
+    ($reply[1] | ConvertFrom-Json).meshes
+    $afterUndo = $reply | Select-Object -Skip 3
+    if (($afterUndo -join "`n") -cne ($original -join "`n")) {
+        throw 'Undo did not restore the source'
+    }
+} finally {
+    $OutputEncoding = $previousInputEncoding
+    [Console]::OutputEncoding = $previousOutputEncoding
+}
+````
+
+`ai-context.md` をチャットに貼り付けて相談できます。ここでは回答例のコードブロックを貼り付けると、`check` が `blade.blade` を返し、一回の Undo で Etched Saber の本文に戻ります。
+
+複数の論理コマンドを渡す場合も、PowerShell で JSON 文字列に変換します。
+
+```powershell
+$commands = "speed left 4`nframe on`nspeed left"
+$batch = 'paste-commands ' + (ConvertTo-Json -InputObject $commands -Compress)
+$batch | & $studio restore (Join-Path $work 'etched.toml')
+```
 
 ## Etched Saber で書きかけの式を試す
 
@@ -199,15 +364,18 @@ quit
 
 状態ファイルの `[document]` にはファイル名と `saved`、`current` の参照、`[cursor]` には行と列、`[sources]` には参照された本文が入ります。本文が同じなら 1 件を共有します。本文は複数行の文字列で出力します。CRLF は CR を `\r` として表し、LF は実際の改行として残します。
 
-状態の内容に応じて `dump` が形式を選びます。`restore` は v1、v2、v3 に対応しています。
+状態の内容に応じて `dump` が形式を選びます。`restore` は v1、v2、v3、v4 に対応しています。カメラ・姿勢・速度・フレームがすべて既定値なら v1〜v3 のいずれかになります。
 
 | 版 | 書き出す状態 |
 | --- | --- |
 | v1 | 現在の本文を表示し、停止要求が通常の 0 |
 | v2 | 現在の本文全体を評価でき、停止位置が 1 以上。`[execution].stop` を記録 |
 | v3 | 旧版を表示中、現在版を部分評価して正の停止位置を表示中、または停止 0 に戻った理由を保持している |
+| v4 | カメラ、左右の姿勢・速度、フレームのいずれかが既定値と異なる。v3 と同じ `[execution]` に加え、`[view]`、`[view.camera]`、`[view.left]` と `[view.right]` を記録 |
 
-v3 の `[execution]` には表示中の本文の参照 `displayed_source` と `displayed_stop` が入ります。操作への停止要求があれば、`[execution.requested]` の `source`、`stop`、`operation`、`target` が要求の由来を記録します。`name_range` と `call_range` は、その操作の名前と呼び出しを `current` 上に対応付けた半開バイト範囲を TOML の 2 要素配列 `[start, end]` として保持します。名前の範囲は呼び出しの範囲に含まれます。停止 0 に戻った理由を保持する場合は `reset_reason` に `missing-operation` または `ambiguous-operation` が入ります。復元時は本文ごとに対応する停止を評価し直します。
+v3 と v4 の `[execution]` には表示中の本文の参照 `displayed_source` と `displayed_stop` が入ります。操作への停止要求があれば、`[execution.requested]` の `source`、`stop`、`operation`、`target` が要求の由来を記録します。`name_range` と `call_range` は、その操作の名前と呼び出しを `current` 上に対応付けた半開バイト範囲を TOML の 2 要素配列 `[start, end]` として保持します。名前の範囲は呼び出しの範囲に含まれます。停止 0 に戻った理由を保持する場合は `reset_reason` に `missing-operation` または `ambiguous-operation` が入ります。復元時は本文ごとに対応する停止を評価し直します。
+
+v4 の `[view]` は `frame_enabled`、`[view.camera]` は `target_m`、`yaw_deg`、`pitch_deg`、`roll_deg`、`distance_m` を記録します。`[view.left]` と `[view.right]` の項目は `visible`、`position_m`、`rotation_deg`、`speed_mps` です。復元時もコマンドと同じ単位・値域が適用されます。
 
 ### 旧版の表示を別のセッションへ渡す
 
@@ -253,6 +421,11 @@ quit
 
 ## テスト
 
+次のワークスペースコマンドで CLI と Engine の両方を検証できます。
+
 ```powershell
 cargo test --locked --manifest-path tools/Studio/Cargo.toml --target-dir target
+cargo fmt --all --manifest-path tools/Studio/Cargo.toml -- --check
+cargo clippy --locked --manifest-path tools/Studio/Cargo.toml --all-targets -- -D warnings
+cargo doc --locked --manifest-path tools/Studio/Cargo.toml --no-deps
 ```

@@ -4,7 +4,7 @@ ScriptSaber Studio が目指すのは、1 個の `.scriptsaber` を開き、ソ�
 
 ## 起動とファイルの扱い
 
-公式 Studio は Web 版と Windows ローカル版で同じ画面を提供します。どちらでも、埋め込まれた複数の公式作例をすぐに開き、ソース編集、3D プレビュー、2D 断面の表示と制御点の操作を使えます。
+GUI の完成時には、公式 Studio は Web 版と Windows ローカル版で同じ画面を提供します。どちらでも、埋め込まれた複数の公式作例をすぐに開き、ソース編集、3D プレビュー、2D 断面の表示と制御点の操作を使えます。
 
 - **Web 版。** GitHub Pages のリンクを開くだけで、インストールなしで使い始められます。Engine はブラウザー内で WASM として動きます。持ち込みは `.scriptsaber` のドラッグ＆ドロップ、持ち出しはブラウザーのダウンロードを使います。ローカルファイルシステム API に依存せず、主要ブラウザーで同じ手順を使えます。初回はその場で作例を開き、少し変更した `.scriptsaber` をダウンロードできます。
 - **Windows ローカル版。** 単体 exe で専用ウィンドウを起動し、ローカルの `.scriptsaber` を直接開いて上書き保存できます。ウィンドウはインプロセス IPC でネイティブの Engine に接続し、ローカル HTTP / WebSocket サーバーやブラウザータブを使いません。作業を開始するだけなら、同梱の作例も使えます。
@@ -50,8 +50,10 @@ ScriptSaber Studio が目指すのは、1 個の `.scriptsaber` を開き、ソ�
 
 ## 現在できることと残っていること
 
-現在の Windows x64 向け Rust CLI では、`replace-text` で本文を編集し、`diagnostics` と `complete` で書きかけの本文の診断・補完・引数ヒントを取得できます。`check` は確定本文全体を PC 版 Mod と同じ厳格な処理で検査します。`steps` と `step` では、その時点で評価できた呼び出しと断面・部品の変化を確認し、`render` で固定構図の PNG を出力できます。[現行 CLI の使い方](studio-cli.md)
+現在の Windows x64 向け CLI では、`replace-text` で本文を編集し、`diagnostics` と `complete` で書きかけの本文の診断・補完・引数ヒントを取得できます。`check` は確定本文全体を PC 版 Mod と同じ厳格な処理で検査します。`steps` と `step` ではその時点で評価できた呼び出しを確認し、`scene` と `render` でカメラ、左右の姿勢、`on frame` 適用後の色を含む結果を JSON と PNG にできます。[現行 CLI の使い方](studio-cli.md)
 
 ベジェ制御点の直接記述された座標は、本文の別箇所に問題があっても編集できます。確定前の曲線も画像に出せて、一回の Undo で元の本文と形に戻せます。`dump` と `restore` は旧版の表示を含むセッションを共有でき、元のセイバーファイルがない環境でも同じ表示から作業を続けられます。[断面の制御点を動かして戻す](studio-cli.md#断面の制御点を動かして戻す) · [旧版の表示を別のセッションへ渡す](studio-cli.md#旧版の表示を別のセッションへ渡す)
 
-次に `studio-engine` の WASM ビルドを確認し、自由なカメラと左右の姿勢、外部入力・イベント、内蔵作例、AI 協調、シーン出力とセッション共有を CLI で使えるようにします。その後に、共通の Web UI、WebGL2 の表面描画、GitHub Pages での公開、ローカル版の専用ウィンドウと CLI ライブ連携を実装します。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
+`example` で内蔵作例を開き、`ai-context` で制作状態を共有し、`paste-source` や `paste-commands` で回答を適用できます。セッション TOML にはカメラ、左右の姿勢・速度、フレームの設定も含められます。[AI に状態を渡し、回答を貼り付ける](studio-cli.md#ai-に状態を渡し回答を貼り付ける)
+
+`studio-engine` の WASM ビルドを確認済みです。次は、共通の Web UI、WebGL2 の表面描画、GitHub Pages での公開、ローカル版の専用ウィンドウと CLI ライブ連携を実装します。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)

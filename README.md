@@ -4,7 +4,7 @@
 
 ScriptSaber は、Beat Saber のカスタムセイバーを **自己完結した単一のプレーンテキストファイル（`.scriptsaber`）** として記述・配布・利用するための、オープンな記述言語と PC 版 Beat Saber 向け Mod を開発するプロジェクトです。
 
-PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 のソロプレイで利用できます。言語の正式仕様は今後確定します。ScriptSaber Studio の Rust CLI は、編集中の本文を検査し、形状を呼び出しごとに確認できます。本文、カーソル、形状の停止位置も保存・復元できます。
+PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 のソロプレイで利用できます。言語の正式仕様は今後確定します。ScriptSaber Studio の CLI では、内蔵作例や自分の本文を開き、補完・診断、形状をたどる操作、左右のセイバーの PNG 描画を使えます。制作状態を TOML で共有し、AI 相談用の出力や回答の貼り付けも使えます。
 
 ## 特徴
 
@@ -33,7 +33,7 @@ blade {
 
 - [PC 版 Mod のビルド・インストール手順](docs/pc-mod.md)
 - [ScriptSaber Studio の完成像](docs/studio-vision.md)
-- [ScriptSaber Studio CLI で本文を検査し、処理途中の形状と停止位置を扱う](docs/studio-cli.md)
+- [ScriptSaber Studio CLI の内蔵作例、シーン描画と AI 協調](docs/studio-cli.md)
 - [PC 版 Mod で角柱の色と発光を指定する](docs/pc-mod.md#角柱の色と発光)
 - [刃と柄に個別の形状・材質を指定する](docs/pc-mod.md#刃と柄を組み合わせる) · [2 部品の DSL サンプル](examples/blade-and-handle.scriptsaber)
 - [Etched Saber の先細りの刃を作る](docs/pc-mod.md#輪郭を押し出して先細りの刃を作る) · [動作する刃の作例](examples/etched-blade.scriptsaber)
@@ -44,7 +44,7 @@ blade {
 
 ## 今後の予定
 
-PC 版 Mod と公式の ScriptSaber Studio を実用水準に仕上げることが当面の目標です。現在は Studio の実用化を最優先に進めます。Studio の言語処理には Mod と同じ `scriptsaber-core` を使い、第三者向けの API は両製品の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
+PC 版 Mod と公式の ScriptSaber Studio を実用水準に仕上げることが当面の目標です。Studio は CLI で制作の論理機能を使えるようになり、次は共通 Web UI と Web・Windows の二つの配布形態を実装します。Studio の言語処理には Mod と同じ `scriptsaber-core` を使い、第三者向けの API は両製品の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
 
 ## ライセンス
 
