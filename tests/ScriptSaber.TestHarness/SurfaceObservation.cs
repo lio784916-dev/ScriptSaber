@@ -42,7 +42,7 @@ namespace ScriptSaber.TestHarness
                 : Near(StripeParams, 0f, 0f, 0f, 0f) && Near(ColorNoiseParams, 0.0015f, 0.82f, 1f, 0f)
                     && Near(ColorNoiseSeed, 7f, 0f, 0f, 0f)
                     && Near(NormalNoiseParams, 0.0015f, 0.00008f, 0f, 0f) && Near(NormalNoiseSeed, 7f, 0f, 0f, 0f)
-                    && MatCapEnabled == 1f && NearColor(MatCapColor, 0x25, 0x30, 0x43)
+                    && MatCapEnabled == 1f && NearColor(MatCapColor, 0xC6, 0xC6, 0xC6)
                     && Near(MatCapLight0, Light(135d, 35d, 12d)) && NearColor(MatCapLight0Color, 255, 255, 255)
                     && Near(MatCapLight1, Light(310d, 55d, 25d)) && NearColor(MatCapLight1Color, 0xA3, 0xCF, 0xFF)
                     && Near(MatCapIntensities, 1f, 0.4f, 0f, 0f);

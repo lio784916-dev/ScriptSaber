@@ -312,10 +312,8 @@ function Assert-HandleObservation($Saber, [string] $Name, $Expectation, $Expecte
     }
 }
 
-function Get-EtchedSaberRibColor([single] $Speed) {
+function Get-EtchedSaberMotionColor([single] $Speed, [int[]] $Rest, [int[]] $Fast) {
     $amount = [math]::Min([double] $Speed / 8.0, 1.0)
-    $rest = @(0x27, 0x5D, 0x88)
-    $fast = @(0x80, 0xE8, 0xF2)
     $channels = foreach ($index in 0..2) {
         [int] [math]::Floor($rest[$index] + ($fast[$index] - $rest[$index]) * $amount + 0.5)
     }
@@ -349,7 +347,7 @@ function Assert-EtchedSaberSurface($Part, [string] $Name, [bool] $Grip) {
             stripeParams = @(0, 0, 0, 0)
             colorNoiseParams = @(0.0015, 0.82, 1, 0); colorNoiseSeed = @(7, 0, 0, 0)
             normalNoiseParams = @(0.0015, 0.00008, 0, 0); normalNoiseSeed = @(7, 0, 0, 0)
-            matCapColor = @((0x25 / 255), (0x30 / 255), (0x43 / 255), 1)
+            matCapColor = @((0xC6 / 255), (0xC6 / 255), (0xC6 / 255), 1)
             matCapLight0 = Get-EtchedSaberLight 135 35 12
             matCapLight0Color = @(1, 1, 1, 1)
             matCapLight1 = Get-EtchedSaberLight 310 55 25
@@ -398,7 +396,10 @@ function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [
         if (-not (Test-FiniteNumber $speed) -or $speed -lt 0) {
             throw "The successful motion case does not identify the measured saber speed at $Name."
         }
-        $colors[1] = Get-EtchedSaberRibColor $speed
+        $colors[1] = Get-EtchedSaberMotionColor $speed @(0x27, 0x5D, 0x88) @(0x80, 0xE8, 0xF2)
+        if ($Full) {
+            $colors[0] = Get-EtchedSaberMotionColor $speed @(0x28, 0x63, 0xAD) @(0x52, 0xF4, 0xFF)
+        }
     }
     $cylinderBounds = @{
         rib = @{ size = @(3, 3, 680); min = @(-1.5, 5.5, 10); max = @(1.5, 8.5, 690) }
@@ -433,6 +434,14 @@ function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [
             if ($part.meshInstanceId -ne $Saber.meshInstanceId -or $part.rendererInstanceId -ne $Saber.rendererInstanceId -or
                 $part.materialInstanceId -ne $Saber.materialInstanceId) {
                 throw "The observed $partName differs from the primary blade."
+            }
+            if ($Full) {
+                $rgb = @(0..2 | ForEach-Object { [Convert]::ToInt32($colors[0].Substring(1 + 2 * $_, 2), 16) / 255.0 })
+                for ($channel = 0; $channel -lt $rgb.Count; $channel++) {
+                    if ([math]::Abs($Saber.materialRgba[$channel] - $rgb[$channel]) -gt 0.00001) {
+                        throw "The measured $partName RGB differs from the fixture color at $speed m/s."
+                    }
+                }
             }
             continue
         }
@@ -588,7 +597,8 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [double[]] $
         $gates += @('allFramesMotionRibPixels', 'motionRibVariesWithSpeed', 'motionRibDiffersBetweenHands')
     }
     if ($Material.expectEtchedSaberFull) {
-        $gates += @('allFramesEtchedSurfaceUniforms', 'allFramesGripStripeContrast')
+        $gates += @('motionBodyVariesWithSpeed', 'motionBodyDiffersBetweenHands',
+            'allFramesEtchedSurfaceUniforms', 'allFramesGripStripeContrast')
     }
     foreach ($gate in $gates) {
         $value = $Result.assertions.$gate
@@ -910,7 +920,8 @@ function New-HandleExpectation([double[]] $Bounds, [string] $Color, [double] $Em
 
 function New-EtchedSaberStaticExpectation([switch] $Motion, [switch] $Full) {
     $emission = if ($Full) { 1 } else { 1.15 }
-    $material = New-BladeMaterialExpectation '#A4ADB9' $emission $true
+    $color = if ($Full) { '#2863AD' } else { '#A4ADB9' }
+    $material = New-BladeMaterialExpectation $color $emission $true
     $material.expectedBladeProfile = New-BladeProfileExpectation @(-20, -5) 0.15
     $material.expectedHandle = New-HandleExpectation @(40, 40, 150) '#465369' 1 $true
     $material.expectEtchedSaberStatic = $true

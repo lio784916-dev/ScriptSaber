@@ -210,12 +210,12 @@ fn geometry_steps_show_each_call_and_the_geometry_at_that_point() {
     };
     assert_eq!(
         calls[0],
-        json!({"stop": 1, "line": 26, "column": 17, "target": "blade.guide", "operation": "box",
+        json!({"stop": 1, "line": 28, "column": 17, "target": "blade.guide", "operation": "box",
             "nameSpan": source_range("box"), "callSpan": source_range("box(40mm, 12mm, 700mm)")})
     );
     assert_eq!(
         calls[13],
-        json!({"stop": 14, "line": 42, "column": 5, "target": "blade.guide", "operation": "delete",
+        json!({"stop": 14, "line": 44, "column": 5, "target": "blade.guide", "operation": "delete",
             "nameSpan": source_range("delete"), "callSpan": source_range("delete guide")})
     );
 
@@ -268,7 +268,7 @@ fn geometry_step_and_cursor_restore_independently_from_unsaved_text() {
     studio.write(REPLACEMENT, ETCHED);
     let output = studio.success(
         &["open", SOURCE],
-        &format!("replace {REPLACEMENT}\nstep 13\ncursor 29 4\nsteps\ndump handoff.toml\nstep\n"),
+        &format!("replace {REPLACEMENT}\nstep 13\ncursor 31 4\nsteps\ndump handoff.toml\nstep\n"),
     );
     assert_eq!(studio.source(), ORIGINAL.as_bytes());
     let snapshot = fs::read_to_string(studio.path("handoff.toml")).unwrap();
@@ -280,7 +280,7 @@ fn geometry_step_and_cursor_restore_independently_from_unsaved_text() {
     let restore = ["restore", "handoff.toml"];
     assert_eq!(studio.success(&restore, "dump\n"), snapshot);
     let status: Value = serde_json::from_str(&studio.success(&restore, "status\n")).unwrap();
-    assert_eq!(status["cursor"], json!({"line": 29, "column": 4}));
+    assert_eq!(status["cursor"], json!({"line": 31, "column": 4}));
     assert_eq!(status["stop"], 13);
     assert_eq!(status["dirty"], true);
     assert_eq!(

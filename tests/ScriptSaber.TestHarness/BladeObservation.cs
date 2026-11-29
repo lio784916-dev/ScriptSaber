@@ -94,7 +94,10 @@ namespace ScriptSaber.TestHarness
                         observation.GameBladeTracksMovement, expectedEtched.Full);
                 }).ToArray();
             }
-            observation.InspectMesh(saber, visual.Renderer, camera, playerColor, expectedBoundsMm, expectedMaterial,
+            var bodyMaterial = expectedEtched?.Full == true
+                ? expectedEtched.MaterialAtSpeed(expectedEtched.Parts[0], observation.GameBladeSpeedMetresPerSecond)
+                : expectedMaterial;
+            observation.InspectMesh(saber, visual.Renderer, camera, playerColor, expectedBoundsMm, bodyMaterial,
                 extendsBackwards: false, poseIsCurrent: observation.GameBladeTracksMovement, expectedProfile: expectedProfile);
             return observation;
         }

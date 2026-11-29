@@ -156,8 +156,8 @@ Engine は `dump` の復元用 TOML と、`ai-context` の相談用テキスト�
 operation = { revision: r1, stop: 4, owner: blade.section, call: cubicTo }
 role = control1.x
 valueMm = -15
-literal = { revision: r1, start: 1013, end: 1018 }  // -15mm
-editable = { number: { revision: r1, start: 1013, end: 1016 }, unit: mm }  // -15
+literal = { revision: r1, start: 1060, end: 1065 }  // -15mm
+editable = { number: { revision: r1, start: 1060, end: 1063 }, unit: mm }  // -15
 ```
 
 Engine は操作と役割を使って `BeginDrag` の対象を解決する。`PreviewDrag` には断面のローカル座標 `(-12mm, 8mm)` を渡す。Engine は X の数値部だけを置換したドラフトを評価に渡し、その版の輪郭と制御点を表示する。コメントなどで本文が変わったら範囲は解析で求め直す。

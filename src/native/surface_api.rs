@@ -354,7 +354,7 @@ mod tests {
             );
         }
         for (mesh, rgb, emission) in [
-            (body, [0xA4, 0xAD, 0xB9], 1.0),
+            (body, [0x28, 0x63, 0xAD], 1.0),
             (rib, [0x27, 0x5D, 0x88], 1.5),
             (handle, [0x46, 0x53, 0x69], 1.0),
             (collar, [0xC7, 0xA6, 0x7A], 1.0),
@@ -377,7 +377,7 @@ mod tests {
             (0.0015, 0.0015, 0.00008)
         );
         assert_eq!((steel.noise_range_min, steel.noise_range_max), (0.82, 1.0));
-        assert_eq!((steel.matcap_srgb, steel.light_count), (0x253043, 2));
+        assert_eq!((steel.matcap_srgb, steel.light_count), (0xC6C6C6, 2));
         for (light, expected, intensity, rgb) in [
             (
                 steel.light0,
@@ -412,14 +412,20 @@ mod tests {
         );
 
         let frame = round_trip.frame_program().unwrap();
-        let mut updates = [FrameColor::default(); 1];
-        assert_eq!(frame.evaluate(4.0, &mut updates), Ok(1));
+        let mut updates = [FrameColor::default(); 2];
+        assert_eq!(frame.evaluate(4.0, &mut updates), Ok(2));
         assert_eq!(
-            updates[0],
-            FrameColor {
-                mesh_index: 1,
-                color_srgb: [0x54, 0xA3, 0xBD]
-            }
+            updates,
+            [
+                FrameColor {
+                    mesh_index: 0,
+                    color_srgb: [0x3D, 0xAC, 0xD6],
+                },
+                FrameColor {
+                    mesh_index: 1,
+                    color_srgb: [0x54, 0xA3, 0xBD],
+                },
+            ]
         );
         assert_eq!(surface(&encoded, 1, Status::Ok), steel);
     }

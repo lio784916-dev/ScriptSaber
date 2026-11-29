@@ -42,7 +42,7 @@ fn reads_the_evaluated_etched_saber_surfaces() {
     );
 
     let matcap = steel.matcap.as_ref().unwrap();
-    assert_eq!(matcap.color, [0x25, 0x30, 0x43]);
+    assert_eq!(matcap.color, [0xC6; 3]);
     let [first, second] = matcap.lights() else {
         panic!("expected two MatCap lights");
     };

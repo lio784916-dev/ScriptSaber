@@ -14,7 +14,7 @@ const materialDraft = "section.extrude(700mm, endScale = 0.15).material(";
 const rib = "let rib = cylinder(1.5mm, 680mm)";
 const invalidRib = "let rib = cylinder(1.5s, 680mm)";
 const fakeDeclaration = "// let example = box(0s, 0s, 0s) }";
-const oldColor = "#A4ADB9";
+const oldColor = "#2863AD";
 const newColor = "#36DF5F";
 
 export const editorScreenshots = {
@@ -233,7 +233,7 @@ async function completeAndRepair(page, etched, enter, gate, capture) {
 async function editAndUseHistory(page, etched, enter, gate, capture) {
   enter("editor-preview-update");
   const initial = await openOriginal(page);
-  const colorLine = /\.color\(#(?:A4ADB9|36DF5F)\)/;
+  const colorLine = /let bodyRest = /;
   const editedSource = etched.replace(oldColor, newColor);
   const edited = await replaceInLine(page, etched, oldColor, newColor);
   const editedLine = await visibleSourceLine(page, colorLine);

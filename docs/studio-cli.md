@@ -327,17 +327,17 @@ Push-Location $work
 
 ```text
 step 8
-replace-text 1 [{"start":1129,"end":1190,"text":"section."}]
-cursor 33 24
+replace-text 1 [{"start":1176,"end":1237,"text":"section."}]
+cursor 35 24
 complete
 status
 render section-draft.png
-replace-text 2 [{"start":1129,"end":1137,"text":"section.extrude(700mm, endScale = 0.15).material("},{"start":1226,"end":1258,"text":"// let example = box(0s, 0s, 0s) }\n    let rib = cylinder(1.5s, 680mm)"}]
-complete 1178
+replace-text 2 [{"start":1176,"end":1184,"text":"section.extrude(700mm, endScale = 0.15).material("},{"start":1273,"end":1305,"text":"// let example = box(0s, 0s, 0s) }\n    let rib = cylinder(1.5s, 680mm)"}]
+complete 1225
 diagnostics
 status
 render material-draft.png
-replace-text 3 [{"start":1129,"end":1178,"text":"section.extrude(700mm, endScale = 0.15).material(etchedSteel)"},{"start":1267,"end":1337,"text":"let rib = cylinder(1.5mm, 680mm)"}]
+replace-text 3 [{"start":1176,"end":1225,"text":"section.extrude(700mm, endScale = 0.15).material(etchedSteel)"},{"start":1314,"end":1384,"text":"let rib = cylinder(1.5mm, 680mm)"}]
 status
 check
 quit
@@ -390,9 +390,9 @@ Push-Location $work
 
 ```text
 step 4
-replace-text 1 [{"start":1013,"end":1016,"text":"-12"}]
+replace-text 1 [{"start":1060,"end":1063,"text":"-12"}]
 render before-error.png
-replace-text 2 [{"start":912,"end":916,"text":"0mm"}]
+replace-text 2 [{"start":959,"end":963,"text":"0mm"}]
 status
 controls
 render older.png
@@ -411,7 +411,7 @@ status
 render restored.png
 step
 render restored-next.png
-replace-text 1 [{"start":912,"end":915,"text":"40mm"}]
+replace-text 1 [{"start":959,"end":962,"text":"40mm"}]
 status
 check
 quit

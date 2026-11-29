@@ -794,16 +794,18 @@ mod tests {
     #[test]
     fn drag_history_tracks_the_live_cursor_and_noop_keeps_redo() {
         let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
-        let column = ETCHED.lines().nth(28).unwrap().find("control2").unwrap() + 1;
-        session.move_cursor(29, column as i64).unwrap();
+        let line = 31;
+        let cubic = ETCHED.lines().nth(line - 1).unwrap();
+        let column = cubic.find("control2").unwrap() + 1;
+        session.move_cursor(line as i64, column as i64).unwrap();
         session.step(Some(4), |_| Ok(())).unwrap();
         session.begin_drag(1, 1, 4, 4, "control1").unwrap();
         session.preview_drag(1, 1, [Some(-12.5), None]).unwrap();
         session.commit_edit(1, 1).unwrap();
-        assert_eq!((session.line, session.column), (29, column + 2));
+        assert_eq!((session.line, session.column), (line, column + 2));
         session.step(Some(5), |_| Ok(())).unwrap();
         assert_eq!(session.undo(3).unwrap(), json!({"revision": 4, "stop": 5}));
-        assert_eq!((session.line, session.column), (29, column));
+        assert_eq!((session.line, session.column), (line, column));
         assert_eq!(session.current(), ETCHED);
 
         session.begin_drag(4, 4, 5, 4, "control1").unwrap();
@@ -814,7 +816,7 @@ mod tests {
         );
         assert_eq!(session.redo(4).unwrap(), json!({"revision": 6, "stop": 5}));
         assert!(session.current().contains("control1 = (-12.5mm, 8mm)"));
-        assert_eq!((session.line, session.column), (29, column + 2));
+        assert_eq!((session.line, session.column), (line, column + 2));
     }
 
     #[test]
@@ -1061,7 +1063,7 @@ mod tests {
         );
         assert_eq!(
             (halt["line"].as_u64(), halt["column"].as_u64()),
-            (Some(33), Some(24))
+            (Some(35), Some(24))
         );
 
         let mut output = Vec::new();
@@ -1076,7 +1078,7 @@ mod tests {
                 .step(stop, record(&mut output))
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("after geometry stop 6 on line 33, column 24"));
+            assert!(error.contains("after geometry stop 6 on line 35, column 24"));
             assert!(error.contains(halt["message"].as_str().unwrap()));
         }
         assert_eq!(session.status(), status);

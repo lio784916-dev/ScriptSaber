@@ -4,12 +4,14 @@
 
 let grain = texture.noise(scale = 1.5mm, seed = 7)
 let steelCap = matcap()
-    .color(#253043)
+    .color(#C6C6C6)
     .light(angle = 135deg, tilt = 35deg, intensity = 1.0, color = #FFFFFF, width = 12deg)
     .light(angle = 310deg, tilt = 55deg, intensity = 0.4, color = #A3CFFF, width = 25deg)
 
+let bodyRest = #2863AD
+let bodyFast = #52F4FF
 let etchedSteel = material()
-    .color(#A4ADB9)
+    .color(bodyRest)
     .matcap(steelCap)
     .texture(grain.range(0.82, 1.0))
     .normalMap(grain.toNormal(height = 0.08mm))
@@ -57,5 +59,6 @@ trail {}
 
 on frame {
     let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+    blade.body.color(mix(bodyRest, bodyFast, t))
     blade.rib.color(mix(ribRest, ribFast, t))
 }

@@ -105,7 +105,9 @@ on frame {
 
 ### 模様と MatCap を組み合わせる
 
-Etched Saber の全体作例では、柄に `texture.stripes`、鋼材に `texture.noise` と二灯の `matcap` を使う。`stripes(along = v, repeat = 12, colors = (...))` は UV の V 方向に 2 色の組を 12 回繰り返す。`along = u` も指定でき、端面にもその面の UV に沿って縞が入る。
+Etched Saber の全体作例では、各手の速度に合わせて刃本体とリブの両方を着色する。刃全体は静止時の濃い青から、8 m/s 以上で明るい水色になる。振った跡には Beat Saber 標準のトレイルが出る。[Etched Saber の全体作例](../examples/design/etched-saber.scriptsaber)
+
+柄には `texture.stripes`、鋼材には `texture.noise` と二灯の `matcap` を使う。`stripes(along = v, repeat = 12, colors = (#FFFFFF, #808080))` は UV の V 方向に 2 色の組を 12 回繰り返す。`along = u` も指定でき、端面にもその面の UV に沿って縞が入る。
 
 `texture.noise(scale = 1.5mm, seed = 7)` はセイバーのローカル座標に固定した 3D ノイズを宣言する。`.range(0.82, 1.0)` はノイズを表面色へ掛ける範囲を決め、`.toNormal(height = 0.08mm)` は MatCap の照明に使う表面法線を変化させる。同じシードと座標から同じ模様を計算する。
 

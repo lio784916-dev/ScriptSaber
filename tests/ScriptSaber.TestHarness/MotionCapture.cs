@@ -254,16 +254,16 @@ namespace ScriptSaber.TestHarness
                 assertions.Add("allFramesMotionRibPixels", correctPresence && frames.All(frame =>
                     frame.Left.NamedMeshes![1].Pixels?.SampleCount > 0 && frame.Right.NamedMeshes![1].Pixels?.SampleCount > 0));
                 assertions.Add("motionRibVariesWithSpeed", correctPresence
-                    && HasVaryingRibColors(frames.Select(frame => frame.Left))
-                    && HasVaryingRibColors(frames.Select(frame => frame.Right)));
-                assertions.Add("motionRibDiffersBetweenHands", correctPresence && frames.Any(frame =>
-                    frame.Left.GameBladeSpeedMetresPerSecond is float leftSpeed
-                    && frame.Right.GameBladeSpeedMetresPerSecond is float rightSpeed
-                    && Math.Abs(leftSpeed - rightSpeed) > 0.1f
-                    && frame.Left.NamedMeshes![1].ExpectedColor != frame.Right.NamedMeshes![1].ExpectedColor));
+                    && HasVaryingColors(frames.Select(frame => frame.Left), 1)
+                    && HasVaryingColors(frames.Select(frame => frame.Right), 1));
+                assertions.Add("motionRibDiffersBetweenHands", correctPresence && HasDifferentHandColors(1));
             }
             if (expected.Full)
             {
+                assertions.Add("motionBodyVariesWithSpeed", correctPresence
+                    && HasVaryingColors(frames.Select(frame => frame.Left), 0)
+                    && HasVaryingColors(frames.Select(frame => frame.Right), 0));
+                assertions.Add("motionBodyDiffersBetweenHands", correctPresence && HasDifferentHandColors(0));
                 assertions.Add("allFramesEtchedSurfaceUniforms", correctPresence && frames.All(frame =>
                     frame.Left.NamedMeshes!.Concat(frame.Right.NamedMeshes!).All(part => part.Surface?.Matches == true)));
                 assertions.Add("allFramesGripStripeContrast", correctPresence && frames.All(frame =>
@@ -272,9 +272,15 @@ namespace ScriptSaber.TestHarness
             }
         }
 
-        private static bool HasVaryingRibColors(IEnumerable<BladeObservation> blades) =>
-            blades.Select(blade => blade.NamedMeshes![1].ExpectedColor)
+        private static bool HasVaryingColors(IEnumerable<BladeObservation> blades, int partIndex) =>
+            blades.Select(blade => blade.NamedMeshes![partIndex].ExpectedColor)
                 .OfType<string>().Distinct(StringComparer.Ordinal).Skip(1).Any();
+
+        private bool HasDifferentHandColors(int partIndex) => frames.Any(frame =>
+            frame.Left.GameBladeSpeedMetresPerSecond is float leftSpeed
+            && frame.Right.GameBladeSpeedMetresPerSecond is float rightSpeed
+            && Math.Abs(leftSpeed - rightSpeed) > 0.1f
+            && frame.Left.NamedMeshes![partIndex].ExpectedColor != frame.Right.NamedMeshes![partIndex].ExpectedColor);
 
         private static bool HasExpectedNamedMeshes(BladeObservation blade, EtchedSaberExpectation expected) =>
             blade.NamedMeshes is NamedMeshObservation[] parts && parts.Length == expected.Parts.Length

@@ -47,7 +47,7 @@ fn pixels(studio: &Studio, name: &str) -> Vec<Pixel> {
         .collect()
 }
 
-fn assert_rib_change(before: &[Pixel], after: &[Pixel], left: bool) {
+fn assert_blade_change(before: &[Pixel], after: &[Pixel], left: bool) {
     let mut visibly_brighter = 0;
     for (index, (&base, &frame)) in before.iter().zip(after).enumerate() {
         if base == frame {
@@ -68,7 +68,7 @@ fn assert_rib_change(before: &[Pixel], after: &[Pixel], left: bool) {
         );
     }
     assert!(
-        visibly_brighter > 30,
+        visibly_brighter > 1_000,
         "only {visibly_brighter} pixels visibly used the fast color"
     );
 }
@@ -84,8 +84,8 @@ fn etched_render_applies_frame_color_to_each_saber_independently() {
          frame off\nrender frame-off.png\n",
     );
     let base = pixels(&studio, "base.png");
-    assert_rib_change(&base, &pixels(&studio, "right-frame.png"), false);
-    assert_rib_change(&base, &pixels(&studio, "left-frame.png"), true);
+    assert_blade_change(&base, &pixels(&studio, "right-frame.png"), false);
+    assert_blade_change(&base, &pixels(&studio, "left-frame.png"), true);
     assert_eq!(base, pixels(&studio, "frame-off.png"));
 
     studio.success(&["restore", "frame.toml"], "render restored.png\n");

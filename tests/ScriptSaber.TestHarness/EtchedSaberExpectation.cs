@@ -30,15 +30,18 @@ namespace ScriptSaber.TestHarness
 
         internal BladeMaterialExpectation? MaterialAtSpeed(NamedMeshExpectation? part, float? speed)
         {
-            if (!Motion || part == null || part.Name != "rib")
+            bool isBody = part?.Name == "body";
+            if (part == null || !(isBody && Full || part.Name == "rib" && Motion))
                 return part?.Material;
             if (!speed.HasValue || !(speed.Value >= 0f) || float.IsInfinity(speed.Value))
                 return null;
 
             double factor = Math.Min(speed.Value / 8d, 1d);
-            int r = MixChannel(0x27, 0x80, factor);
-            int g = MixChannel(0x5D, 0xE8, factor);
-            int b = MixChannel(0x88, 0xF2, factor);
+            (int R, int G, int B) rest = isBody ? (0x28, 0x63, 0xAD) : (0x27, 0x5D, 0x88);
+            (int R, int G, int B) fast = isBody ? (0x52, 0xF4, 0xFF) : (0x80, 0xE8, 0xF2);
+            int r = MixChannel(rest.R, fast.R, factor);
+            int g = MixChannel(rest.G, fast.G, factor);
+            int b = MixChannel(rest.B, fast.B, factor);
             return new BladeMaterialExpectation(new JObject
             {
                 ["expectedColor"] = $"#{r:X2}{g:X2}{b:X2}",

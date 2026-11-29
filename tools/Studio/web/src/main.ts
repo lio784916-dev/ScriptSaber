@@ -337,6 +337,9 @@ void start().catch((error: unknown) => {
 
 async function start() {
   const host = await createWasmHost(initialExample);
+  await executeJson(host, formatSpeedCommand("left", 0));
+  await executeJson(host, formatSpeedCommand("right", 8));
+  await executeJson(host, formatFrameCommand(true));
   const preview = new WebGlPreview(ui.canvas);
   await new Studio(host, preview).start();
 }

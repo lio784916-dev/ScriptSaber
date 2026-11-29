@@ -23,22 +23,25 @@ fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
         mesh_index: usize::MAX,
         color_srgb: [255; 3],
     };
-    for source in [MOTION, FULL] {
+    for (source, update_count) in [(MOTION, 1), (FULL, 2)] {
         let definition = open(source).unwrap();
         let program = definition.frame_program().unwrap();
-        assert_eq!(program.update_count(), 1);
-        let mut updates = [sentinel; 2];
-        for (speed, color_srgb) in [
-            (0.0, [0x27, 0x5D, 0x88]),
-            (8.0, [0x80, 0xE8, 0xF2]),
-            (4.0, [0x54, 0xA3, 0xBD]),
-            (f32::MAX, [0x80, 0xE8, 0xF2]),
-            (0.0, [0x27, 0x5D, 0x88]),
+        assert_eq!(program.update_count(), update_count);
+        let mut updates = [sentinel; 3];
+        for (speed, body, rib) in [
+            (0.0, [0x28, 0x63, 0xAD], [0x27, 0x5D, 0x88]),
+            (8.0, [0x52, 0xF4, 0xFF], [0x80, 0xE8, 0xF2]),
+            (4.0, [0x3D, 0xAC, 0xD6], [0x54, 0xA3, 0xBD]),
+            (f32::MAX, [0x52, 0xF4, 0xFF], [0x80, 0xE8, 0xF2]),
+            (0.0, [0x28, 0x63, 0xAD], [0x27, 0x5D, 0x88]),
         ] {
-            assert_eq!(program.evaluate(speed, &mut updates), Ok(1));
-            assert_eq!(definition.meshes()[updates[0].mesh_index].name(), "rib");
-            assert_eq!(updates[0].color_srgb, color_srgb);
-            assert_eq!(updates[1], sentinel);
+            assert_eq!(program.evaluate(speed, &mut updates), Ok(update_count));
+            let expected = [("body", body), ("rib", rib)];
+            for (update, (name, color)) in updates.iter().zip(&expected[2 - update_count..]) {
+                assert_eq!(definition.meshes()[update.mesh_index].name(), *name);
+                assert_eq!(update.color_srgb, *color);
+            }
+            assert_eq!(updates[update_count..], [sentinel; 3][update_count..]);
         }
     }
 }

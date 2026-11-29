@@ -31,15 +31,23 @@ fn etched_scene_exposes_shared_geometry_and_independent_frame_colors() {
     settings.right.speed_mps = 8.0;
     settings.right.visible = false;
     session.set_view_settings(settings).unwrap();
-    assert_eq!(
-        mesh(&session.render_scene().hands[1], "blade.rib").frame_color_srgb,
-        None
-    );
+    let scene = session.render_scene();
+    let body = mesh(&scene.hands[1], "blade.body");
+    assert_eq!(body.color_srgb(), [0x28, 0x63, 0xad]);
+    assert_eq!(body.frame_color_srgb, None);
+    assert_eq!(mesh(&scene.hands[1], "blade.rib").frame_color_srgb, None);
 
     settings.frame_enabled = true;
     session.set_view_settings(settings).unwrap();
     let scene = session.render_scene();
     let [left, right] = &scene.hands;
+    let left_body = mesh(left, "blade.body");
+    let right_body = mesh(right, "blade.body");
+    assert!(std::ptr::eq(left_body.mesh, right_body.mesh));
+    assert_eq!(left_body.base_color_srgb, [0x28, 0x63, 0xad]);
+    assert_eq!(left_body.frame_color_srgb, Some([0x28, 0x63, 0xad]));
+    assert_eq!(right_body.frame_color_srgb, Some([0x52, 0xf4, 0xff]));
+    assert_eq!(right_body.color_srgb(), [0x52, 0xf4, 0xff]);
     let left_rib = mesh(left, "blade.rib");
     let right_rib = mesh(right, "blade.rib");
     assert!(std::ptr::eq(left_rib.mesh, right_rib.mesh));
@@ -54,18 +62,27 @@ fn etched_scene_exposes_shared_geometry_and_independent_frame_colors() {
 
     let json = scene.to_json();
     let right_meshes = json["hands"]["right"]["meshes"].as_array().unwrap();
+    let body = right_meshes
+        .iter()
+        .find(|mesh| mesh["name"] == "blade.body")
+        .unwrap();
+    assert_eq!(body["frameColorSrgb"], json!([0x52, 0xf4, 0xff]));
+    assert_eq!(body["surface"]["texture"]["kind"], "noise");
+    assert_eq!(body["surface"]["texture"]["seed"], 7);
+    assert_eq!(body["surface"]["normalMap"]["seed"], 7);
+    assert_eq!(
+        body["surface"]["matcap"]["lights"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     let rib = right_meshes
         .iter()
         .find(|mesh| mesh["name"] == "blade.rib")
         .unwrap();
     assert_eq!(rib["frameColorSrgb"], json!([0x80, 0xe8, 0xf2]));
-    assert_eq!(rib["surface"]["texture"]["kind"], "noise");
-    assert_eq!(rib["surface"]["texture"]["seed"], 7);
-    assert_eq!(rib["surface"]["normalMap"]["seed"], 7);
-    assert_eq!(
-        rib["surface"]["matcap"]["lights"].as_array().unwrap().len(),
-        2
-    );
+    assert_eq!(rib["surface"], body["surface"]);
     let handle = right_meshes
         .iter()
         .find(|mesh| mesh["name"] == "grip.handle")

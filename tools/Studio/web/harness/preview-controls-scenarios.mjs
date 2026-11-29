@@ -23,15 +23,15 @@ export const previewGates = {
   "preview-vertical-drag": "Vertical drag visibly pitches the pair around the screen's horizontal axis",
   "preview-wheel-zoom": "Wheel zoom enlarges the sabers and preserves document and editor scroll positions",
   "preview-camera-reset": "Camera Reset exactly restores the initial Etched Saber framebuffer",
-  "preview-independent-speed": "A rapid series of input events settles at 0/8, then 8/0 m/s, with brighter ribs only on the moving hand",
-  "preview-frame-toggle": "Enabling on frame at zero speed and disabling it at positive speed both match the starting static colors",
+  "preview-independent-speed": "Studio starts at 0/8 m/s with on frame enabled, and at least 80% of each blade band turns from dark blue to bright cyan with its own speed at the original framing",
+  "preview-frame-toggle": "At positive speeds, disabling on frame exactly restores the enabled zero-speed colors, and reenabling at 0/8 restores the startup pixels",
   "preview-pose-visibility": "Hiding only the left hand removes its silhouette and preserves the right hand's pixels",
   "preview-pose-position-rotation": "Changing the left position and rotation independently changes its pixels and matrix while preserving the right hand's pixels",
   "preview-pose-reset": "Left Reset restores its original pixels and pose while a nondefault right-hand pose persists",
   "preview-pose-input-range": "Out-of-range pose coordinates restore their previous values on commit, including while focused, and a valid draft survives a scene refresh",
   "preview-mobile-drawer": "At 390 × 844 the closed and open controls have no horizontal overflow and the open pose fields are reachable",
   "preview-dynamic-buffer-uploads": "No vertex or index buffer writes during camera, speed, frame and pose changes, including both Reset controls",
-  "preview-document-switch": "Opening an example and a differently sized dropped file preserves camera angle, center, zoom, projected metres, and hand/frame conditions",
+  "preview-document-switch": "Opening an example and a differently sized dropped file preserves camera angle, center, zoom, projected metres, hand settings, and either on frame state",
   "preview-explicit-refit": "Explicit camera Reset fits the dropped geometry and resets camera orientation and zoom while preserving hand/frame conditions",
   "preview-distant-refit": "A single saber still fits with the same silhouette and colors after a 1,000,000 m translation and explicit camera Reset",
 };
@@ -151,49 +151,110 @@ async function speeds(page) {
   })));
 }
 
-function ribChanges(comparison, side) {
-  const regions = comparison?.regions;
-  const stationary = side === "left" ? "right" : "left";
-  const rib = regions?.[side];
-  return Boolean(rib && rib.significantPixels >= 60 && rib.channelDelta[1] > 0 &&
-    rib.foreground === rib.foregroundOverlap && rib.referenceForeground === rib.foregroundOverlap &&
-    regions[stationary].changedPixels === 0 && regions.grips.changedPixels === 0 &&
-    comparison.changedPixels === rib.changedPixels);
+const bladeBands = [
+  ["tip", 0.025, 0.28],
+  ["middle", 0.28, 0.54],
+  ["base", 0.54, 0.8],
+];
+
+const hands = ["left", "right"];
+
+function speedRegions(initial) {
+  const middle = Math.floor(initial.width / 2);
+  const { scale, fit, zoom, models } = initial.projection;
+  // At the initial angle, the blade bases (Z = 0) project to horizontal lines.
+  // Start below the row that can contain coverage from both blade and grip.
+  const bladeBase = Math.ceil(Math.max(...models.map(model =>
+    (1 - model[13] / scale * fit[1] * zoom) * initial.height / 2)));
+  return {
+    left: [0, 0, middle, initial.height],
+    right: [middle, 0, initial.width, initial.height],
+    belowBlade: [0, bladeBase, initial.width, initial.height],
+    ...Object.fromEntries(hands.flatMap((hand, side) => bladeBands.map(([name, from, to]) =>
+      [`${hand}-${name}`, fractionRegion(initial, from, to, side)]))),
+  };
 }
 
-async function runLiveSpeeds(page, enter, gate, capture) {
+function bladeChanges(fast, midpoint, hand) {
+  return bladeBands.every(([name]) => {
+    const band = fast.comparison?.regions?.[`${hand}-${name}`];
+    const intermediate = midpoint.comparison?.regions?.[`${hand}-${name}`];
+    if (!band || !intermediate) return false;
+    const pixels = band.foregroundOverlap;
+    return pixels >= 60 && band.foreground === pixels && band.referenceForeground === pixels &&
+      intermediate.foreground === pixels && intermediate.foregroundOverlap === pixels &&
+      band.darkBlueToBrightCyan >= pixels * 0.8 &&
+      [1, 2].every(channel => intermediate.channelDelta[channel] >= pixels * 10 &&
+        band.channelDelta[channel] - intermediate.channelDelta[channel] >= pixels * 10);
+  });
+}
+
+export async function runInitialSpeedScenario(page, enter, gate, capture) {
   const frame = page.getByTestId("frame-enabled-toggle");
   enter("preview-independent-speed");
-  const initial = await previewFrame(page, { saveAs: "speed-static", measureSilhouettes: true });
-  const regions = {
-    left: fractionRegion(initial, 0, 0.82, 0),
-    right: fractionRegion(initial, 0, 0.82, 1),
-    grips: fractionRegion(initial, 0.84, 1),
-  };
+  const initial = await previewFrame(page, {
+    saveAs: "speed-initial", measureSilhouettes: true, measureProjection: true,
+  });
+  const regions = speedRegions(initial);
+  const staticComparison = { compareTo: "speed-static", regions, measureBladeColor: true };
   const available = await frame.isEnabled();
   const initialChecked = await frame.isChecked();
+  const initialSpeeds = await speeds(page);
   await frame.check();
-  const zero = await nextPreviewFrame(page, initial, { compareTo: "speed-static" });
+  await inputSpeedBurst(page, 0, 0);
+  const zero = await nextPreviewFrame(page, initial, { saveAs: "speed-static" });
+  const zeroSpeeds = await speeds(page);
+  await inputSpeedBurst(page, 4, 4);
+  const midpoint = await nextPreviewFrame(page, zero, staticComparison);
+  const midpointSpeeds = await speeds(page);
   await inputSpeedBurst(page, 0, 8);
-  const right = await nextPreviewFrame(page, zero, { compareTo: "speed-static", regions });
+  const right = await nextPreviewFrame(page, midpoint, { ...staticComparison, saveAs: "speed-right" });
   await capture("b1-right-speed.png");
   const rightSpeed = await speeds(page);
   await inputSpeedBurst(page, 8, 0);
-  const left = await nextPreviewFrame(page, right, { compareTo: "speed-static", regions });
+  const left = await nextPreviewFrame(page, right, { ...staticComparison, saveAs: "speed-left" });
   await capture("b1-left-speed.png");
   const leftSpeed = await speeds(page);
+  await inputSpeedBurst(page, 8, 8);
+  const both = await nextPreviewFrame(page, left, staticComparison);
+  const bothSpeeds = await speeds(page);
+  const halves = { left: regions.left, right: regions.right };
+  const bothVersusLeft = await previewFrame(page, { compareTo: "speed-left", regions: halves });
+  const bothVersusRight = await previewFrame(page, { compareTo: "speed-right", regions: halves });
   const at = value => ({ input: value, label: `${value.toFixed(1)} m/s` });
-  gate("preview-independent-speed", { right, rightSpeed, left, leftSpeed }, available &&
-    equal(rightSpeed, [at(0), at(8)]) && ribChanges(right.comparison, "right") &&
-    equal(leftSpeed, [at(8), at(0)]) && ribChanges(left.comparison, "left"));
+  gate("preview-independent-speed", {
+    initial, available, initialChecked, initialSpeeds, zero, zeroSpeeds, midpoint, midpointSpeeds,
+    right, rightSpeed, left, leftSpeed, both, bothSpeeds, bothVersusLeft, bothVersusRight,
+  }, available && initialChecked && equal(initialSpeeds, [at(0), at(8)]) &&
+    initial.projection?.zoom === 1 && initial.hash === right.hash &&
+    equal(zeroSpeeds, [at(0), at(0)]) && equal(midpointSpeeds, [at(4), at(4)]) &&
+    equal(rightSpeed, [at(0), at(8)]) && bladeChanges(right, midpoint, "right") &&
+    right.comparison?.regions?.left.changedPixels === 0 &&
+    equal(leftSpeed, [at(8), at(0)]) && bladeChanges(left, midpoint, "left") &&
+    left.comparison?.regions?.right.changedPixels === 0 &&
+    equal(bothSpeeds, [at(8), at(8)]) &&
+    bothVersusLeft.comparison?.regions?.left.changedPixels === 0 &&
+    bothVersusRight.comparison?.regions?.right.changedPixels === 0 &&
+    [midpoint, right, left, both].every(sample => sample.comparison?.regions?.belowBlade.changedPixels === 0));
 
   enter("preview-frame-toggle");
   await frame.uncheck();
-  const disabled = await nextPreviewFrame(page, left, { compareTo: "speed-static" });
-  gate("preview-frame-toggle", { initialChecked, zero, disabled, speeds: await speeds(page) },
-    !initialChecked && !(await frame.isChecked()) && restored(zero) && restored(disabled) &&
-    equal(await speeds(page), [at(8), at(0)]));
-  return Object.fromEntries(Object.entries({ initial, zero, right, left, disabled })
+  const disabled = await nextPreviewFrame(page, both, { compareTo: "speed-static" });
+  const disabledChecked = await frame.isChecked();
+  const disabledSpeeds = await speeds(page);
+  await inputSpeedBurst(page, 0, 8);
+  const disabledWithInitialSpeeds = await nextPreviewFrame(page, disabled, { compareTo: "speed-static" });
+  await frame.check();
+  const enabled = await nextPreviewFrame(page, disabledWithInitialSpeeds, { compareTo: "speed-initial" });
+  const enabledChecked = await frame.isChecked();
+  const enabledSpeeds = await speeds(page);
+  gate("preview-frame-toggle", {
+    disabled, disabledChecked, disabledSpeeds, disabledWithInitialSpeeds, enabled, enabledChecked, enabledSpeeds,
+  }, !disabledChecked && equal(disabledSpeeds, [at(8), at(8)]) &&
+    restored(disabled) && restored(disabledWithInitialSpeeds) &&
+    enabledChecked && equal(enabledSpeeds, [at(0), at(8)]) && restored(enabled));
+  return Object.fromEntries(Object.entries({ initial, zero, midpoint, right, left, both, disabled,
+    disabledWithInitialSpeeds, enabled })
     .map(([name, frame]) => [`speed-${name}`, frame.uploads]));
 }
 
@@ -341,7 +402,7 @@ async function runDocumentSwitches(page, enter, gate, capture) {
   await poseInput(page, "pose-right-rot-x", 12);
   await poseInput(page, "pose-right-pos-z", 0.04);
   await frame.check();
-  await inputSpeedBurst(page, 1, 8);
+  await inputSpeedBurst(page, 1, 7);
   await dragPreview(page, 35, 27);
   await wheelPreview(page, -70);
   const previous = await nextPreviewFrame(page, standard, projection);
@@ -360,27 +421,38 @@ async function runDocumentSwitches(page, enter, gate, capture) {
   const fileControls = await controlValues(page);
   await capture("b1-switch-file.png");
   await frame.uncheck();
-  const inactive = await nextPreviewFrame(page, imported, { compareTo: "short-active" });
+  const inactive = await nextPreviewFrame(page, imported, { compareTo: "short-active", saveAs: "short-inactive" });
+  await openExample(page, "compact-prism-core");
+  const inactiveExample = await nextPreviewFrame(page, inactive, projection);
+  const inactiveExampleControls = await controlValues(page);
+  await dropPreviewSource(page, "b1-short-etched.scriptsaber", shortEtched);
+  const inactiveFile = await nextPreviewFrame(page, inactiveExample, { ...projection, compareTo: "short-inactive" });
+  const inactiveFileControls = await controlValues(page);
   await frame.check();
-  const active = await nextPreviewFrame(page, inactive, { ...projection, compareTo: "short-active" });
+  const active = await nextPreviewFrame(page, inactiveFile, { ...projection, compareTo: "short-active" });
 
   const previousFraming = zoomedProjection(previous);
   const exampleFraming = zoomedProjection(example);
   const fileFraming = zoomedProjection(imported);
   gate("preview-document-switch", {
     previous, previousFraming, initialControls, example, exampleFraming, exampleControls,
-    imported, fileFraming, fileControls, inactive, active,
+    imported, fileFraming, fileControls, inactive, inactiveExample, inactiveExampleControls,
+    inactiveFile, inactiveFileControls, active,
   }, initialControls.frame && initialControls.frameAvailable && previousFraming?.models.length === 1 &&
     !initialControls.hands.left.visible && initialControls.hands.left.speed === 1 &&
     initialControls.hands.right.visible && initialControls.hands.right.rotation[0] === 12 &&
-    initialControls.hands.right.position[2] === 0.04 && initialControls.hands.right.speed === 8 &&
+    initialControls.hands.right.position[2] === 0.04 && initialControls.hands.right.speed === 7 &&
     equal(exampleControls, { ...initialControls, frameAvailable: false }) && equal(fileControls, initialControls) &&
+    equal(inactiveExampleControls, { ...initialControls, frame: false, frameAvailable: false }) &&
+    equal(inactiveFileControls, { ...initialControls, frame: false }) &&
     sameFraming(previousFraming, exampleFraming) && sameFraming(previousFraming, fileFraming) &&
+    sameFraming(exampleFraming, zoomedProjection(inactiveExample)) &&
+    sameFraming(fileFraming, zoomedProjection(inactiveFile)) &&
     previousFraming.zoom > 1 && !equal(standard.projection?.models.at(-1), previousFraming.models[0]) &&
     uploadedGeometry(previous, example) && uploadedGeometry(example, imported) &&
     previous.hash !== example.hash && example.hash !== imported.hash && imported.hash !== previous.hash &&
     previous.foregroundPixels >= 250 && example.foregroundPixels >= 250 && imported.foregroundPixels >= 250 &&
-    changed(inactive, 60) && restored(active));
+    changed(inactive, 60) && restored(inactiveFile) && restored(active));
 
   enter("preview-explicit-refit");
   await page.getByTestId("preview-reset-view").click();
@@ -394,7 +466,7 @@ async function runDocumentSwitches(page, enter, gate, capture) {
     refit.projection.scale < imported.projection.scale * 0.9 &&
     Math.abs(refitFraming.pixelsPerMetre[0] - fileFraming.pixelsPerMetre[0]) >= 1 &&
     !equal(refitFraming.models, fileFraming.models) && refitFraming.models.length === 1 &&
-    equal(refitControls, initialControls) && equal(refit.uploads, imported.uploads));
+    equal(refitControls, initialControls) && equal(refit.uploads, active.uploads));
 }
 
 async function runDistantRefit(page, enter, gate) {
@@ -421,14 +493,14 @@ async function runDistantRefit(page, enter, gate) {
     refit.comparison.changedPixels <= measured.referenceForeground * 0.01);
 }
 
-export async function runPreviewControlsScenarios(page, enter, gate, capture) {
+export async function runPreviewControlsScenarios(page, enter, gate, capture, speedUploads) {
   const cameraUploads = await runCamera(page, enter, gate, capture);
-  const speedUploads = await runLiveSpeeds(page, enter, gate, capture);
   const poseUploads = await runPoses(page, enter, gate, capture);
-  const uploads = { ...cameraUploads, ...speedUploads, ...poseUploads };
-  const initial = cameraUploads["camera-initial"];
-  gate("preview-dynamic-buffer-uploads", uploads, initial.vertex > 0 && initial.index > 0 &&
-    Object.values(uploads).every(counts => equal(counts, initial)));
+  const uploads = { startup: speedUploads, controls: { ...cameraUploads, ...poseUploads } };
+  gate("preview-dynamic-buffer-uploads", uploads, Object.values(uploads).every(group => {
+    const initial = Object.values(group)[0];
+    return initial.vertex > 0 && initial.index > 0 && Object.values(group).every(counts => equal(counts, initial));
+  }));
   await runDocumentSwitches(page, enter, gate, capture);
   await runDistantRefit(page, enter, gate);
 }

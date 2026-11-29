@@ -59,7 +59,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
     -InputPath .\examples\design\etched-saber.scriptsaber -ExpectEtchedSaberFull
 ```
 
-`-ExpectEtchedSaberFull` は速度連動の測定に加え、各部品の Unity 材質のシェーダー設定と、両手の柄に実際に描画された縞の明暗を照合する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
+`-ExpectEtchedSaberFull` は各手の実測速度から刃本体とリブの期待色を求め、各フレームの Unity 材質色と照合する。刃本体は 0 m/s で濃い青、8 m/s 以上で明るい水色になる。各部品のシェーダー設定と、両手の柄に実際に描画された縞の明暗も照合する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
 
 鋼材の画素を比較するには、同一セッションで全体作例を 2 回実行し、さらに濃淡ノイズ、法線ノイズ、1 灯目、2 灯目を 1 つずつ無効にした入力を実行する。ノイズは材質チェーンの対応する呼び出しを外し、灯は `intensity = 0.0` にする。各対照はシェーダー設定の項目で不合格になる。次のコマンドは各試行の JSON を照合し、撮り直しによる差と効果による鍔の明度差を比較する。
 

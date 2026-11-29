@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { baselineGates, measureBaseline, measurePreviewFraming, measureWebGlStatus } from "./baseline.mjs";
 import { installBrowserProbe, readBrowserProbe } from "./browser-probe.mjs";
 import { editorGates, editorScreenshots, runEditContextScenario, runEditorScenarios } from "./editor-scenarios.mjs";
-import { previewGates, previewScreenshots, runMobileDrawerScenario, runPreviewControlsScenarios } from "./preview-controls-scenarios.mjs";
+import {
+  previewGates, previewScreenshots, runInitialSpeedScenario, runMobileDrawerScenario, runPreviewControlsScenarios,
+} from "./preview-controls-scenarios.mjs";
 import { serveDist } from "./static-server.mjs";
 import { runSurfaceScenarios, surfaceGates, surfaceScreenshots } from "./surface-scenarios.mjs";
 
@@ -270,12 +272,13 @@ async function run() {
       enter("capture-baseline");
       await capture("full-page.png");
       await capture("preview-canvas.png");
+      const speedUploads = await runInitialSpeedScenario(page, enter, gate, capture);
 
       enter("preview-framing");
       await measurePreviewFraming(page, gate);
       await runEditorScenarios(page, enter, gate, capture);
       await runSurfaceScenarios(page, enter, gate, capture);
-      await runPreviewControlsScenarios(page, enter, gate, capture);
+      await runPreviewControlsScenarios(page, enter, gate, capture, speedUploads);
 
       enter("edit-context-surrogates");
       // CodeMirror activates the browser EditContext on the Android Chromium profile.

@@ -136,7 +136,7 @@ export function installBrowserProbe() {
     };
   }
 
-  function compareFrames(frame, reference, name, regions) {
+  function compareFrames(frame, reference, name, regions, measureBladeColor) {
     if (!frame || !reference) return null;
     const sameSize = frame.metrics.width === reference.metrics.width && frame.metrics.height === reference.metrics.height;
     if (!sameSize) return { reference: name, sameSize, changedPixels: null };
@@ -148,12 +148,12 @@ export function installBrowserProbe() {
     const result = { reference: name, sameSize, changedPixels };
     if (regions) {
       result.regions = Object.fromEntries(Object.entries(regions).map(([key, rect]) =>
-        [key, compareRegion(frame, reference, rect)]));
+        [key, compareRegion(frame, reference, rect, measureBladeColor)]));
     }
     return result;
   }
 
-  function compareRegion(frame, reference, [x0, y0, x1, y1]) {
+  function compareRegion(frame, reference, [x0, y0, x1, y1], measureBladeColor) {
     const { width, height } = frame.metrics;
     const current = new Uint8Array(frame.pixels.buffer);
     const saved = new Uint8Array(reference.pixels.buffer);
@@ -172,6 +172,7 @@ export function installBrowserProbe() {
     let darkerBands = 0;
     let wasDarker = false;
     const channelDelta = [0, 0, 0];
+    let darkBlueToBrightCyan = 0;
 
     for (let y = beginningY; y < endingY; y += 1) {
       let rowLumaDelta = 0;
@@ -195,10 +196,16 @@ export function installBrowserProbe() {
         channelDelta[0] += red;
         channelDelta[1] += green;
         channelDelta[2] += blue;
-        rowLumaDelta += 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        const lumaDelta = luma(red, green, blue);
+        rowLumaDelta += lumaDelta;
         const delta = Math.max(Math.abs(red), Math.abs(green), Math.abs(blue));
         maxChannelDelta = Math.max(maxChannelDelta, delta);
         significantPixels += Number(delta >= 3);
+        if (measureBladeColor && lumaDelta >= 40 &&
+            isDarkBlue(saved[index], saved[index + 1], saved[index + 2]) &&
+            isBrightCyan(current[index], current[index + 1], current[index + 2])) {
+          darkBlueToBrightCyan += 1;
+        }
       }
       const darker = rowOverlap > 0 && rowLumaDelta / rowOverlap <= -6;
       if (darker && !wasDarker) darkerBands += 1;
@@ -207,7 +214,21 @@ export function installBrowserProbe() {
     return {
       foreground, referenceForeground, foregroundOverlap, blackForeground, referenceBlackForeground,
       changedPixels, significantPixels, maxChannelDelta, channelDelta, darkerBands,
+      ...(measureBladeColor ? { darkBlueToBrightCyan } : {}),
     };
+  }
+
+  function luma(red, green, blue) {
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  }
+
+  function isDarkBlue(red, green, blue) {
+    return luma(red, green, blue) <= 100 && blue - red >= 20 && blue - green >= 12;
+  }
+
+  function isBrightCyan(red, green, blue) {
+    return green >= 125 && blue >= 140 && green - red >= 40 && blue - red >= 50 &&
+      green - blue <= 18 && blue - green <= 45;
   }
 
   for (const method of ["clear", "drawArrays", "drawElements"]) {
@@ -230,7 +251,7 @@ export function installBrowserProbe() {
 
   Object.defineProperty(globalThis, Symbol.for("ScriptSaber.WebHarness"), {
     value: {
-      read(canvas, { saveAs, compareTo, measureSilhouettes, measureProjection, regions } = {}) {
+      read(canvas, { saveAs, compareTo, measureSilhouettes, measureProjection, regions, measureBladeColor } = {}) {
         const gl = canvasContexts.get(canvas);
         if (!gl) return { wasmInstances, gl: null };
 
@@ -238,7 +259,8 @@ export function installBrowserProbe() {
         const version = gl.getParameter(gl.VERSION);
         const lost = gl.isContextLost();
         const error = gl.getError();
-        const comparison = compareTo ? compareFrames(frame, referenceFrames.get(compareTo), compareTo, regions) : null;
+        const comparison = compareTo ?
+          compareFrames(frame, referenceFrames.get(compareTo), compareTo, regions, measureBladeColor) : null;
         if (saveAs && frame) referenceFrames.set(saveAs, frame);
         const width = frame?.metrics.width ?? 0;
         const middle = Math.floor(width / 2);
