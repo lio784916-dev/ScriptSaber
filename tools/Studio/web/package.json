@@ -1,0 +1,25 @@
+{
+  "name": "scriptsaber-studio-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "predev": "npm run build:wasm",
+    "dev": "vite",
+    "prebuild": "npm run build:wasm",
+    "build": "npm run typecheck && vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "pretest": "npm run build:wasm",
+    "test": "node --test",
+    "harness": "node harness/run.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.0"
+  }
+}

@@ -1,6 +1,9 @@
 /.local-notes/
 /target/
 /tools/Studio/target/
+/tools/Studio/web/dist/
+/tools/Studio/web/generated/
+/tools/Studio/web/node_modules/
 /tests/InteropSmoke/bin/
 /tests/InteropSmoke/obj/
 /tests/ScriptSaber.TestHarness/bin/

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>ScriptSaber Studio</title>
+  </head>
+  <body>
+    <div class="studio" data-testid="studio-app" data-ready="loading">
+      <header class="toolbar" data-testid="studio-toolbar">
+        <h1 class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>ScriptSaber <span class="brand-studio">Studio</span></span>
+        </h1>
+        <div class="toolbar-actions">
+          <label class="example-picker" for="example-select">
+            <span>Built-in example</span>
+            <select id="example-select" data-testid="example-select" disabled></select>
+          </label>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <div class="authoring">
+          <section class="panel editor-panel" aria-labelledby="source-title" data-testid="editor-pane">
+            <div class="panel-heading">
+              <h2 id="source-title">Source</h2>
+              <span class="panel-meta" id="source-mode">Read only</span>
+            </div>
+            <div class="document-tab">
+              <span class="document-icon" aria-hidden="true">&lt;/&gt;</span>
+              <span id="document-name">Loading source…</span>
+            </div>
+            <div class="source-editor" data-testid="source-editor">
+              <div class="read-only-editor" tabindex="0" aria-label="Source code">
+                <pre id="line-numbers" aria-hidden="true"></pre>
+                <pre id="source-code"></pre>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel diagnostics-panel" aria-labelledby="diagnostics-title" data-testid="diagnostics-pane">
+            <div class="panel-heading">
+              <h2 id="diagnostics-title">Diagnostics</h2>
+              <span class="diagnostic-count" id="diagnostic-count" hidden></span>
+            </div>
+            <div class="diagnostics-content" id="diagnostic-reports" aria-live="polite" tabindex="0">
+              <p class="diagnostics-empty">Waiting for the Engine…</p>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel preview-panel" aria-labelledby="preview-title" data-testid="preview-pane">
+          <div class="panel-heading">
+            <h2 id="preview-title">3D Preview</h2>
+            <span class="panel-meta">Orthographic</span>
+          </div>
+          <div class="preview-stage">
+            <canvas id="preview-canvas" data-testid="preview-canvas" data-render-state="loading" role="img" aria-label="3D preview of the sabers"></canvas>
+            <p id="preview-message" class="preview-message" role="status">Loading preview…</p>
+          </div>
+          <div class="preview-footer">
+            <span id="geometry-stats"></span>
+            <span id="renderer-mode" hidden>WebGL2 · Basic lighting</span>
+          </div>
+        </section>
+      </main>
+
+      <footer class="status-bar" data-testid="studio-status">
+        <span class="engine-status" id="engine-status" data-state="loading" role="status">Starting Studio Engine…</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

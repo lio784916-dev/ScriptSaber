@@ -1,0 +1,109 @@
+// Installed by Playwright before the production scripts run. No UI or engine
+// calls originate here. A draw is sampled before Chromium discards its buffer.
+export function installBrowserProbe() {
+  const canvasContexts = new WeakMap();
+  const observations = new WeakMap();
+  const wasmInstances = [];
+  const glPrototype = WebGL2RenderingContext.prototype;
+
+  for (const method of ["instantiate", "instantiateStreaming"]) {
+    const original = WebAssembly[method];
+    WebAssembly[method] = async function (...args) {
+      const result = await original.apply(this, args);
+      const instance = result.instance ?? result;
+      if (instance instanceof WebAssembly.Instance) wasmInstances.push(method);
+      return result;
+    };
+  }
+
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (...args) {
+    const gl = getContext.apply(this, args);
+    if (gl instanceof WebGL2RenderingContext && !observations.has(gl)) {
+      canvasContexts.set(this, gl);
+      observations.set(gl, { links: [], errors: [], draws: 0, frame: null, scheduled: false });
+    }
+    return gl;
+  };
+
+  const linkProgram = glPrototype.linkProgram;
+  glPrototype.linkProgram = function (program) {
+    linkProgram.call(this, program);
+    const observation = observations.get(this);
+    if (!observation) return;
+    const linked = this.getProgramParameter(program, this.LINK_STATUS) === true;
+    observation.links.push({ linked, log: linked ? null : this.getProgramInfoLog(program) });
+  };
+
+  const getError = glPrototype.getError;
+  glPrototype.getError = function () {
+    const error = getError.call(this);
+    if (error !== this.NO_ERROR) observations.get(this)?.errors.push(error);
+    return error;
+  };
+
+  function sampleFrame(gl) {
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const clear = Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE), channel => Math.round(channel * 255));
+    if (gl.getContextAttributes()?.alpha === false) clear[3] = 255;
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+    let foregroundPixels = 0;
+    let hash = 2166136261;
+    for (let index = 0; index < pixels.length; index += 4) {
+      const red = pixels[index];
+      const green = pixels[index + 1];
+      const blue = pixels[index + 2];
+      const alpha = pixels[index + 3];
+      const differsFromClear = Math.max(
+        Math.abs(red - clear[0]), Math.abs(green - clear[1]),
+        Math.abs(blue - clear[2]), Math.abs(alpha - clear[3]),
+      ) > 2;
+      if (differsFromClear && alpha > 2 && Math.max(red, green, blue) > 2) foregroundPixels += 1;
+      hash = Math.imul(hash ^ (red | green << 8 | blue << 16 | alpha << 24), 16777619);
+    }
+    return { width, height, clear, foregroundPixels, hash: (hash >>> 0).toString(16).padStart(8, "0") };
+  }
+
+  for (const method of ["clear", "drawArrays", "drawElements"]) {
+    const original = glPrototype[method];
+    glPrototype[method] = function (...args) {
+      original.apply(this, args);
+      const observation = observations.get(this);
+      if (!observation) return;
+      if (method !== "clear") observation.draws += 1;
+      if (observation.scheduled) return;
+      observation.scheduled = true;
+      queueMicrotask(() => {
+        observation.scheduled = false;
+        observation.frame = sampleFrame(this);
+      });
+    };
+  }
+
+  Object.defineProperty(globalThis, Symbol.for("ScriptSaber.WebHarness"), {
+    value: {
+      read(canvas) {
+        const gl = canvasContexts.get(canvas);
+        if (!gl) return { wasmInstances, gl: null };
+
+        const { links, errors, draws, frame } = observations.get(gl);
+        const version = gl.getParameter(gl.VERSION);
+        const lost = gl.isContextLost();
+        const error = gl.getError();
+        return {
+          wasmInstances,
+          gl: { version, lost, error, errors, links, draws, frame },
+        };
+      },
+    },
+  });
+}
+
+export async function readBrowserProbe(page) {
+  return page.evaluate(() => globalThis[Symbol.for("ScriptSaber.WebHarness")]?.read(
+    document.querySelector('[data-testid="preview-canvas"]'),
+  ) ?? null);
+}
