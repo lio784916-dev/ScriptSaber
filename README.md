@@ -4,7 +4,7 @@
 
 ScriptSaber は、Beat Saber のカスタムセイバーを **自己完結した単一のプレーンテキストファイル（`.scriptsaber`）** として記述・配布・利用するための、オープンな記述言語と PC 版 Beat Saber 向け Mod を開発するプロジェクトです。
 
-PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 のソロプレイで利用できます。言語の正式仕様は今後確定します。ScriptSaber Studio の CLI では、内蔵作例や自分の本文を開き、補完・診断、形状をたどる操作、左右のセイバーの PNG 描画を使えます。制作状態を TOML で共有し、AI 相談用の出力や回答の貼り付けも使えます。
+PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 のソロプレイで利用できます。言語の正式仕様は今後確定します。ScriptSaber Studio の Web 版は、ローカルの静的ビルドから起動し、内蔵作例や自分の本文を補完・診断付きで編集しながら左右の形状を確認できます。CLI では操作ごとの形状の PNG 出力、TOML での制作状態の共有、AI 相談用の出力と回答の適用を使えます。
 
 ## 特徴
 
@@ -33,6 +33,7 @@ blade {
 
 - [PC 版 Mod のビルド・インストール手順](docs/pc-mod.md)
 - [ScriptSaber Studio の完成像](docs/studio-vision.md)
+- [ScriptSaber Studio Web のビルド・使い方・実ブラウザー検証](docs/studio-web.md)
 - [ScriptSaber Studio CLI の内蔵作例、シーン描画と AI 協調](docs/studio-cli.md)
 - [PC 版 Mod で角柱の色と発光を指定する](docs/pc-mod.md#角柱の色と発光)
 - [刃と柄に個別の形状・材質を指定する](docs/pc-mod.md#刃と柄を組み合わせる) · [2 部品の DSL サンプル](examples/blade-and-handle.scriptsaber)
@@ -44,7 +45,7 @@ blade {
 
 ## 今後の予定
 
-PC 版 Mod と公式の ScriptSaber Studio を実用水準に仕上げることが当面の目標です。Studio は CLI で制作の論理機能を使えるようになり、次は共通 Web UI と Web・Windows の二つの配布形態を実装します。Studio の言語処理には Mod と同じ `scriptsaber-core` を使い、第三者向けの API は両製品の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
+PC 版 Mod と公式の ScriptSaber Studio を実用水準に仕上げることが当面の目標です。Studio は Web 版の表面描画、ステップ実行、断面編集などを仕上げて GitHub Pages で公開し、その後に共通 UI を Windows 専用ウィンドウへ組み込みます。Studio の言語処理には Mod と同じ `scriptsaber-core` を使い、第三者向けの API は両製品の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
 
 ## ライセンス
 

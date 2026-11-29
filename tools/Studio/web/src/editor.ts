@@ -170,7 +170,7 @@ export class StudioEditor {
     if (!this.diagnostics.includes(diagnostic) || this.phase !== "idle") return;
     const anchor = this.source.editorAt(diagnostic.start, -1);
     if (anchor === undefined) return;
-    this.view.dispatch({ selection: { anchor }, scrollIntoView: true });
+    this.view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
     this.focus();
   }
 

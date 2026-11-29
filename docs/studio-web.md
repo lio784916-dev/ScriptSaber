@@ -1,0 +1,98 @@
+# ScriptSaber Studio Web
+
+Studio Web はブラウザーで `.scriptsaber` を編集し、左右の形状を WebGL2 で確認する制作ツールです。初回は内蔵の Etched Saber が開きます。GitHub Pages に向けた静的ビルドと、実ブラウザーで検証する WebHarness をリポジトリで利用できます。[配布と今後の実装順序](development-roadmap.md#公式-studio-の配布と実装順序)
+
+## 準備とビルド
+
+ビルドには Node.js 22.18.0 以上、npm、Rust 1.88 以上と `wasm32-unknown-unknown` ターゲットを使います。ブラウザーには WebAssembly と WebGL2 が必要です。自動検証には npm のロックファイルに対応する Playwright の Chromium を使います。
+
+リポジトリのルートから以下を実行します。最初の取得には npm と Cargo の依存パッケージおよび Rust ターゲットを取得できる環境が必要です。
+
+```sh
+rustup target add wasm32-unknown-unknown
+cd tools/Studio/web
+npm ci
+npm run typecheck
+npm test
+npm run build
+```
+
+以降の npm コマンドも `tools/Studio/web/` で実行します。`npm test` は WASM を生成し、Node.js で WASM ホストの契約と UTF-8／UTF-16 の位置変換・置換をテストします。`npm run build` は Cargo のロックファイルを使い、`-Dwarnings` で `studio-wasm` の WASM Release をビルドしてから TypeScript の型チェックと Vite の本番ビルドを実行します。WASM の生成だけを行うコマンドは `npm run build:wasm` です。Rust 側の ABI 単体テストはリポジトリのルートから次のように実行できます。[Studio の WebAssembly ABI](studio-architecture.md#webassembly-abi-v1)
+
+```sh
+cargo test --locked --manifest-path tools/Studio/Cargo.toml -p studio-wasm
+```
+
+| 場所 | 用途 |
+| --- | --- |
+| `tools/Studio/target/wasm32-unknown-unknown/release/studio_wasm.wasm` | npm のビルド手順で Cargo が出力する WASM。 |
+| `tools/Studio/web/generated/studio_wasm.wasm` | Vite が取り込む WASM。Cargo の出力をビルド時にコピーする。 |
+| `tools/Studio/web/dist/` | 本番用の静的成果物。`index.html` と `assets/` の JavaScript、CSS、WASM を配信する。 |
+| `tools/Studio/web/node_modules/` | npm 依存のローカル配置。 |
+| `target/web-harness/runs/<runId>/` | WebHarness の結果・ログ・PNG。 |
+
+### 静的成果物をローカルで開く
+
+本番ビルドの後、`tools/Studio/web/` から `/ScriptSaber/` にマウントして確認します。
+
+```sh
+npm exec -- vite preview --base /ScriptSaber/ --host 127.0.0.1 --port 4173 --strictPort
+```
+
+[ローカルプレビューを開く](http://127.0.0.1:4173/ScriptSaber/)から、末尾の `/` を含む URL でアクセスします。終了は起動したターミナルで `Ctrl+C` です。成果物中の参照は相対パスなので、静的ホストでは `dist/` の中身を配信先のサブパス直下に置けば同じビルドを使えます。WASM の MIME タイプは `application/wasm` です。開発時にソースの変更を反映しながら作業する場合は `npm run dev -- --host 127.0.0.1` を使い、Vite が出力した URL を開きます。
+
+## 作例を編集する
+
+1. **Built-in example** から公式作例を開きます。Etched Saber、Green Prism など八つの作例を選べます。
+2. **Source** で本文を編集します。Etched Saber の `let body =` の右辺を `section.` まで書くと `extrude` が候補に出ます。`section.extrude(700mm, endScale = 0.15).material(` まで書くと、`etchedSteel` など現在のスコープから参照できる材質を選べます。エディター下端に示す引数ヒントは、入力中の引数を強調します。
+3. **Diagnostics** で診断の行・列と理由を確認します。行を選ぶとソースの該当箇所に移動します。評価が途中で止まった場合、3D プレビューはその版で評価できた形と停止位置を示します。現在の本文から描けるメッシュがなければ、プレビュー内の案内を確認してください。
+4. **Undo**／**Redo** またはエディター内の `Ctrl+Z`／`Ctrl+Shift+Z`（macOS は `⌘+Z`／`⌘+Shift+Z`）で、本文とプレビューを戻したり進めたりできます。IME の変換候補はエディター内に留まり、入力を確定した時点で Engine の履歴に入ります。
+5. **Download source** で、現在の UTF-8 本文を `.scriptsaber` としてブラウザー経由でダウンロードします。手元のファイルを開くには、作業領域へ UTF-8 の `.scriptsaber` を一つドロップします。拡張子が違う場合や UTF-8 として読めない場合はステータス欄に理由が出て、開いていた本文が残ります。診断のある `.scriptsaber` も開いて修正できます。
+
+作例の切り替えやファイルの読み込みで、その文書の履歴が始まります。別の文書を開く前に残したい変更はダウンロードしてください。ドロップした本文の BOM、改行、編集範囲外の文字はダウンロードにも引き継がれます。開いた時点から本文が変わると **Modified** が表示されます。
+
+## WebHarness で検証する
+
+`tools/Studio/web/` で、先に `npm ci` と `npm run build` を実行します。Playwright のパッケージ更新後は、そのバージョンに対応する Chromium を取得します。
+
+```sh
+npx playwright install chromium
+npm run harness
+```
+
+Linux や WSL で Chromium に必要な OS ライブラリが不足する場合は、Playwright が対応するディストリビューションで `npx playwright install --with-deps chromium` を使います。Linux 側の Chromium で日本語が四角に見える場合は、`fc-list :lang=ja` で日本語対応のローカルフォントを確認します。Debian や Ubuntu では `fonts-noto-cjk` を導入できます。WSL でホスト側の既設フォントを使う場合は、対象ディレクトリを指定するローカルの Fontconfig 設定を `FONTCONFIG_FILE` で Chromium に渡せます。Web 版の実行中にフォントを取得する外部通信はありません。
+
+WebHarness は `dist/` を `127.0.0.1` の一時ポートの `/ScriptSaber/` 以下で配信し、Playwright からヘッドレス Chromium を起動します。ビューポートは 1440×900、デバイスピクセル比は 1。WebGL2 は ANGLE／SwiftShader で実行します。ローカル配信元以外への通信を遮断し、外部への接続試行も不合格にします。通常のマウス・キーボード入力、ブラウザーのダウンロード、`DataTransfer` でのファイルドロップを通して操作します。
+
+| 確認対象 | 主な判定 |
+| --- | --- |
+| 起動と配信 | WASM 応答と実際のインスタンス化、Etched Saber が初期選択された公式作例八つ、主要パネルの表示・重なり・横方向のはみ出し、ページ例外・`console.error`・失敗した通信・外部通信が各 0 件。 |
+| WebGL2 | コンテキスト取得、シェーダーリンク成功、GL エラー 0、背景と異なる非黒色の画素が 250 以上。作例切り替えと色編集後の画素差、Undo／Redo での画素の一致。 |
+| 編集 | `section.` と `.material(` の候補表示・選択、引数ヒント、コメント後の独立診断と波線、診断から移動した箇所が引数ヒントの表示後も見えること、修正後の診断 0 件、ツールバーとキーボードでの履歴移動。本文が変わらない操作で履歴を増やさず、既存の Redo を保持すること。 |
+| 文字入力 | 日本語の変換文字列を二段階で更新しても Engine の版と描画が維持され、確定の一回だけが履歴に積まれること。Android プロファイルで `EditContext` を有効にし、UTF-16 のいずれか一方のサロゲートを共有する絵文字間の置換も確認する。 |
+| ファイル | ドロップ中の案内、正しい UTF-8 の読み込み、拡張子と不正 UTF-8 の拒否、拒否時の本文・画素の維持、ダウンロードのファイル名と本文バイトの一致。BOM・CRLF・複数バイト文字を含む入力を編集して未変更部分の保存も確認する。 |
+
+IME の自動シナリオは Chromium DevTools Protocol から合成を指示し、Chromium 自身が発生させる composition イベントと編集結果を観測します。Android プロファイルもヘッドレス Chromium 内の設定です。OS の日本語入力ソフトや実機の入力操作は別の確認範囲です。
+
+### 結果と画面の照合
+
+CLI の終了コードは合格が `0`、不合格が `1` です。標準出力の最後の JSON に `runId`、`directory`、`gateCount`、`failedGates`、`durationMs` が出ます。`durationMs` は一時サーバーの開始、計測、終了処理を含む試行の所要時間です。既定の期限は、配信・ブラウザー起動・初回遷移に 30 秒、画面の準備完了待ちから全シナリオの計測に 60 秒です。通常の Playwright 操作の既定タイムアウトと各終了処理の期限は 5 秒です。
+
+1. 出力された `directory` を開き、`result.json` で `passed` と各 `gates[].passed` が `true`、`failures` が空であることを確認します。失敗したゲートでは `name`、`expected`、`actual` を確認します。`actual` が `null` の項目は未取得で、不合格です。
+2. `done.json` が存在し、両 JSON の `runId`、`passed`、`artifacts` が一致することを確認します。`runId` は試行フォルダー名とも照合します。CLI は `result.json`、`harness.log`、取得できた PNG を書き終えてから `done.json` をアトミックに公開し、記録された一覧と実ファイルを照合します。
+3. 全項目の合格を確認した同じ試行の PNG を開きます。`full-page.png` でパネル配置、文字、コントラストを、`preview-canvas.png` で Etched Saber の左右を確認します。補完、診断、履歴、合成入力、ドロップ、ファイル拒否の PNG も対象の場面と照合します。
+
+タイムアウト、測定値や必要な PNG の欠落、実行時エラーは不合格です。起動できない場合は `harness.log` の `phase` と `harness.error` で止まった箇所を確認します。再試行は新しい `runId` で行います。同じ検証項目、同じゲート、または同じ起動段階が 3 回連続で失敗したら再試行を止め、期待値と実測値、試した修正、直近の JSON・ログ・取得済み PNG の場所を記録します。結果や測定値を取得できなかった場合は欠落を明示します。
+
+## ソース構成と次の段階
+
+| ソース | 役割 |
+| --- | --- |
+| [`tools/Studio/web/`](../tools/Studio/web) | Vite でビルドする Vanilla TypeScript の共通 UI。エディターは CodeMirror 6。 |
+| [`src/host.ts`](../tools/Studio/web/src/host.ts) | `StudioHost` の論理コマンド・ファイル入出力の契約と、ブラウザー用 `WasmHost`。 |
+| [`src/editor.ts`](../tools/Studio/web/src/editor.ts) と [`src/editor-text.ts`](../tools/Studio/web/src/editor-text.ts) | エディターと Engine の同期、IME と履歴、UTF-8 バイト範囲と UTF-16 位置の相互変換。 |
+| [`src/preview.ts`](../tools/Studio/web/src/preview.ts) | Engine のシーンを基本色・照明・深度テストで描く WebGL2 レンダラー。 |
+| [`tools/Studio/wasm/`](../tools/Studio/wasm) と [`tools/Studio/engine/`](../tools/Studio/engine) | 生の WASM ABI と、CLI と共有する Engine。 |
+| [`tools/Studio/web/harness/`](../tools/Studio/web/harness) | 本番静的成果物を使う開発用の自動検証 CLI。 |
+
+上記はマイルストーン A の範囲です。次のマイルストーン B で PC Mod に沿った `Surface.shader` の表面描画、カメラ・左右姿勢・速度・`on frame`、ステップ実行、2D 断面と制御点操作、由来ハイライト、旧版表示、AI 相談と TOML 共有、GitHub Pages の公開を進めます。Bloom は表面描画の後続課題です。Web 版を公開して実用水準に仕上げてから、同じ UI を用いた Windows ローカル版に進みます。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)

@@ -33,7 +33,7 @@ try {
 }
 ```
 
-WASM ビルドは GUI の接続に使うライブラリです。ブラウザーで使う画面と配布は次の開発段階で実装します。[公式 Studio の配布と実装順序](development-roadmap.md#公式-studio-の配布と実装順序)
+ブラウザー用には `studio-wasm` がこの Engine を組み込みます。Web 版全体を作る場合は、エディターと静的成果物を含むビルド手順を使います。[Studio Web のビルドと検証](studio-web.md)
 
 ## 内蔵作例から始める
 

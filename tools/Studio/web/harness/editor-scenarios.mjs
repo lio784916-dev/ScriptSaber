@@ -36,7 +36,7 @@ export const editorGates = {
   "material-completion": "Typing .material( in Etched Saber opens the etchedSteel and wrappedGrip options; choosing etchedSteel inserts it at the cursor",
   "material-argument-hint": "The material signature highlights its active Material parameter",
   "independent-diagnostics": "The incomplete call and the invalid radius after the comment have separate positioned diagnostics and editor underlines",
-  "diagnostic-navigation": "Clicking the radius diagnostic focuses its range in the editor",
+  "diagnostic-navigation": "Clicking the radius diagnostic focuses its range and keeps the underline visible when the cylinder hint appears",
   "diagnostic-repair": "Fixing both errors clears rows and underlines, preserves the comment, and restores the valid Etched Saber pixels",
   "editor-preview-update": "One source color edit updates the saved text and changes at least 250 WebGL2 pixels",
   "toolbar-history": "One Undo and one Redo through the toolbar restore exact source and pixels",
@@ -189,10 +189,25 @@ async function completeAndRepair(page, etched, enter, gate, capture) {
 
   enter("diagnostic-navigation");
   await diagnosticRows(page).filter({ hasText: /radius.*expects length/ }).click();
+  const cylinderHint = hint.filter({ hasText: /\bcylinder\s*\(/ });
+  await cylinderHint.waitFor({ state: "visible" });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const caret = await selectionState(page);
+  const argumentHint = await cylinderHint.innerText();
+  const underline = await sourceEditor(page).locator(".cm-lintRange-error").filter({ hasText: "1.5s" }).evaluate(element => {
+    const mark = element.getBoundingClientRect().toJSON();
+    const scroller = element.closest(".cm-scroller");
+    if (!scroller) return { mark, viewport: null, visible: false };
+    const bounds = scroller.getBoundingClientRect();
+    const viewport = new DOMRect(bounds.left + scroller.clientLeft, bounds.top + scroller.clientTop,
+      scroller.clientWidth, scroller.clientHeight).toJSON();
+    const visible = mark.width > 0 && mark.height > 0 && mark.top >= viewport.top - 1 &&
+      mark.bottom <= viewport.bottom + 1 && mark.left >= viewport.left - 1 && mark.right <= viewport.right + 1;
+    return { mark, viewport, visible };
+  });
   await capture("diagnostics-draft.png");
-  check(gate, "diagnostic-navigation", { expected: radiusPosition, caret },
-    caret?.focused && caret.line?.includes(invalidRib) &&
+  check(gate, "diagnostic-navigation", { expected: radiusPosition, caret, argumentHint, underline },
+    underline.visible && caret?.focused && caret.line?.includes(invalidRib) &&
     (caret.text === "1.5s" || (caret.column >= radiusPosition.column && caret.column <= radiusPosition.column + 4)));
 
   enter("diagnostic-repair");

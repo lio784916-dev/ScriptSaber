@@ -4,7 +4,7 @@ ScriptSaber Studio が目指すのは、1 個の `.scriptsaber` を開き、ソ�
 
 ## 起動とファイルの扱い
 
-GUI の完成時には、公式 Studio は Web 版と Windows ローカル版で同じ画面を提供します。どちらでも、埋め込まれた複数の公式作例をすぐに開き、ソース編集、3D プレビュー、2D 断面の表示と制御点の操作を使えます。
+GUI の完成時には、公式 Studio は Web 版と Windows ローカル版で同じ画面を提供します。どちらでも、埋め込まれた複数の公式作例をすぐに開き、ソース編集、3D プレビュー、2D 断面の表示と制御点の操作を使えます。Web 版を先に公開して実用水準に仕上げ、それから Windows ローカル版に進みます。
 
 - **Web 版。** GitHub Pages のリンクを開くだけで、インストールなしで使い始められます。Engine はブラウザー内で WASM として動きます。持ち込みは `.scriptsaber` のドラッグ＆ドロップ、持ち出しはブラウザーのダウンロードを使います。ローカルファイルシステム API に依存せず、主要ブラウザーで同じ手順を使えます。初回はその場で作例を開き、少し変更した `.scriptsaber` をダウンロードできます。
 - **Windows ローカル版。** 単体 exe で専用ウィンドウを起動し、ローカルの `.scriptsaber` を直接開いて上書き保存できます。ウィンドウはインプロセス IPC でネイティブの Engine に接続し、ローカル HTTP / WebSocket サーバーやブラウザータブを使いません。作業を開始するだけなら、同梱の作例も使えます。
@@ -25,7 +25,7 @@ GUI の完成時には、公式 Studio は Web 版と Windows ローカル版で
 
 両版の画面では、ソースとプレビューを見ながら編集やステップ移動を行えます。制御点をドラッグすると、カメラを固定したまま結果がリアルタイムに反映されます。3D プレビューは WebGL2 で PC 版 Mod の表面表現に沿って描画します。CLI では、同じ Engine のシーンから現在の停止位置、左右の形状と配置、カメラの構図、`on frame` 適用後の基本色を軽量な CPU 描画で PNG に保存できます。[描画シーンとレンダラー](studio-architecture.md#描画シーンとレンダラー)
 
-開発者が PC 版 Mod のゲーム内描画を検証する際は、TestHarness CLI で Beat Saber を FPFC 起動し、通常のソロプレイで得た画面と計測結果を確認します。[PC 版 TestHarness の手順](test-harness.md)
+Web 版の開発では WebHarness を使い、本番用の静的成果物を実ブラウザーで開いて、計測結果と画面を照合します。PC 版 Mod のゲーム内描画は TestHarness CLI で Beat Saber を FPFC 起動し、通常のソロプレイで得た画面と計測結果で確認します。[Studio Web の検証手順](studio-web.md#webharness-で検証する) · [PC 版 TestHarness の手順](test-harness.md)
 
 ## 作者と AI が同じ作業を続ける
 
@@ -46,9 +46,11 @@ GUI の完成時には、公式 Studio は Web 版と Windows ローカル版で
 5. 未保存の本文で `body` の式を `section.`、次に `section.extrude(700mm, endScale = 0.15).material(` まで入力し、それぞれ `extrude` と参照できる材質（`etchedSteel` など）が候補に出ることを確かめる。
 6. `let rib =` の直前に `// let example = ...` を置く。書きかけの式の診断が連鎖せず、実際の `let rib =` から解析が続くことを確かめる。評価が止まった位置と、表示されている版・停止位置を確認する。最初の操作が失敗する場合は旧版を読み取り専用で表示し、その状態を別のセッションに渡せることを確かめる。式を元に戻し、現在版の表示へ復帰することと、完成時の評価結果が PC 版 Mod と一致することを確認する。
 
-項目 5〜6 は、Etched Saber を使った CLI の手順で試せます。[書きかけの式を試す](studio-cli.md#etched-saber-で書きかけの式を試す)
+項目 5〜6 の補完、独立した診断、現在の版の部分プレビューは Studio Web で試せます。旧版の表示を保持・共有する手順は CLI で試せます。[Web 版で作例を編集する](studio-web.md#作例を編集する) · [CLI で書きかけの式を試す](studio-cli.md#etched-saber-で書きかけの式を試す)
 
 ## 現在できることと残っていること
+
+Studio Web は本番用の静的ビルドから起動できます。CodeMirror 6 で八つの内蔵作例や持ち込んだ `.scriptsaber` を編集し、複数の診断、波線、補完、引数ヒントを使えます。Undo／Redo と編集中の形状は Engine に同期し、左右を基本色の WebGL2 プレビューで確認できます。プレビューは現在の版で評価できた範囲を表示します。本文はブラウザーのダウンロードから持ち出せます。[Studio Web の起動と編集](studio-web.md)
 
 現在の Windows x64 向け CLI では、`replace-text` で本文を編集し、`diagnostics` と `complete` で書きかけの本文の診断・補完・引数ヒントを取得できます。`check` は確定本文全体を PC 版 Mod と同じ厳格な処理で検査します。`steps` と `step` ではその時点で評価できた呼び出しを確認し、`scene` と `render` でカメラ、左右の姿勢、`on frame` 適用後の色を含む結果を JSON と PNG にできます。[現行 CLI の使い方](studio-cli.md)
 
@@ -56,4 +58,4 @@ GUI の完成時には、公式 Studio は Web 版と Windows ローカル版で
 
 `example` で内蔵作例を開き、`ai-context` で制作状態を共有し、`paste-source` や `paste-commands` で回答を適用できます。セッション TOML にはカメラ、左右の姿勢・速度、フレームの設定も含められます。[AI に状態を渡し、回答を貼り付ける](studio-cli.md#ai-に状態を渡し回答を貼り付ける)
 
-`studio-engine` の WASM ビルドを確認済みです。次は、共通の Web UI、WebGL2 の表面描画、GitHub Pages での公開、ローカル版の専用ウィンドウと CLI ライブ連携を実装します。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
+次のマイルストーンでは、Web 版に PC Mod に沿った表面描画、カメラと外部入力、ステップ実行と断面編集、旧版表示、AI 相談・TOML 共有を加え、GitHub Pages で公開します。Bloom は表面描画の後に扱います。Windows の専用ウィンドウと CLI ライブ連携は、Web 版を実用化した後に進めます。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
