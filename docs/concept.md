@@ -4,6 +4,8 @@
 
 現在の記法と動作は PC Mod の手順と Etched Saber の作例を参照してください。開発の優先順位とコアの再利用方針は開発ロードマップにまとめています。[PC Mod の手順](pc-mod.md) · [Etched Saber の全体作例](../examples/design/etched-saber.scriptsaber) · [開発ロードマップ](development-roadmap.md)
 
+現在の計画では、初回リリースは `.scriptsaber` 単体で完結し、資材対応はその後に着手します。[初回リリース後の将来構想](development-roadmap.md#初回リリース後の将来構想)
+
 ---
 
 ## 1. 目的と基本理念
