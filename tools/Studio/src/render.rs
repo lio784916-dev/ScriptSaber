@@ -1,4 +1,5 @@
-use scriptsaber_core::{GeometryScene, SceneSection};
+use scriptsaber_core::SceneSection;
+use studio_engine::{Camera, RenderScene};
 
 const WIDTH: usize = 1040;
 const HEIGHT: usize = 384;
@@ -7,12 +8,17 @@ const SECTION: Rect = Rect::new(696, 50, 1024, 368);
 const XY_ORIGIN: Point = [860.0, 207.0];
 const XY_PIXELS_PER_M: f64 = 5000.0;
 const MESH_PIXELS_PER_M: f64 = 660.0;
+const MESH_CENTER: Point = [
+    (MESH.min[0] + MESH.max[0]) as f64 / 2.0,
+    (MESH.min[1] + MESH.max[1]) as f64 / 2.0,
+];
 const MESH_SAMPLES: i32 = 2;
-const MESH_SAMPLE_BUDGET: usize = 48_000_000;
+const MESH_WORK_BUDGET: usize = 48_000_000;
 const MAX_COORDINATE_M: f32 = 1_000_000.0;
 
 type Color = [u8; 3];
 type Point = [f64; 2];
+type Vector = [f64; 3];
 
 const PANEL: Color = [16, 24, 34];
 const BORDER: Color = [43, 56, 72];
@@ -22,30 +28,33 @@ const LABEL: Color = [149, 171, 191];
 const CURVE: Color = [100, 230, 224];
 const CONTROL: Color = [255, 192, 111];
 
-pub(super) fn png(scene: &GeometryScene) -> Result<Vec<u8>, String> {
+pub(super) fn png(scene: &RenderScene<'_>) -> Result<Vec<u8>, String> {
     let image = draw(scene)?;
     Ok(encode_png(&image.pixels))
 }
 
-fn draw(scene: &GeometryScene) -> Result<Image, String> {
+fn draw(scene: &RenderScene<'_>) -> Result<Image, String> {
     validate_projection(scene)?;
     let mut image = Image::new();
     image.panel(MESH, "MESH");
     image.panel(SECTION, "SECTION XY");
-    draw_mesh_grid(&mut image);
-    image.draw_meshes(scene)?;
+    let camera = Projection::new(scene.camera);
+    draw_mesh_grid(&mut image, &camera);
+    image.draw_meshes(scene, &camera)?;
     draw_section_grid(&mut image);
-    if let Some(section) = &scene.section {
+    if let Some(section) = scene.section {
         draw_section(&mut image, section);
     }
     Ok(image)
 }
 
-fn validate_projection(scene: &GeometryScene) -> Result<(), String> {
+fn validate_projection(scene: &RenderScene<'_>) -> Result<(), String> {
     let mesh = scene
-        .meshes
+        .hands
         .iter()
-        .flat_map(|mesh| mesh.positions_m.iter().flatten());
+        .filter(|hand| hand.pose.visible)
+        .flat_map(|hand| &hand.meshes)
+        .flat_map(|mesh| mesh.mesh.positions_m.iter().flatten());
     let section = scene.section.iter().flat_map(|section| {
         section
             .points_m
@@ -258,66 +267,127 @@ impl Image {
         }
     }
 
-    fn draw_meshes(&mut self, scene: &GeometryScene) -> Result<(), String> {
-        if scene.meshes.is_empty() {
-            return Ok(());
-        }
-        let mut raster = MeshRaster::new();
-        for mesh in &scene.meshes {
-            let color = part_color(&mesh.name);
-            let vertices: Vec<_> = mesh
-                .positions_m
-                .iter()
-                .map(|&position| mesh_project(position.map(f64::from)))
-                .collect();
-            let (triangles, remainder) = mesh.indices.as_chunks::<3>();
-            if !remainder.is_empty() {
-                return Err("Studio mesh indices must describe triangles".into());
+    fn draw_meshes(&mut self, scene: &RenderScene<'_>, camera: &Projection) -> Result<(), String> {
+        let visible = scene
+            .hands
+            .iter()
+            .filter(|hand| hand.pose.visible && !hand.meshes.is_empty());
+        let mut raster = None;
+        for hand in visible {
+            let raster = raster.get_or_insert_with(MeshRaster::new);
+            let rotation = Rotation::new(hand.pose.rotation_deg);
+            for part in &hand.meshes {
+                let mesh = part.mesh;
+                let color = part.color_srgb();
+                raster.spend(mesh.positions_m.len())?;
+                let vertices: Vec<_> = mesh
+                    .positions_m
+                    .iter()
+                    .map(|&position| {
+                        let local = rotation.apply(position.map(f64::from));
+                        let world = std::array::from_fn(|i| local[i] + hand.pose.position_m[i]);
+                        camera.project(world)
+                    })
+                    .collect();
+                let (triangles, remainder) = mesh.indices.as_chunks::<3>();
+                if !remainder.is_empty() {
+                    return Err("Studio mesh indices must describe triangles".into());
+                }
+                raster.spend(triangles.len())?;
+                for &[a, b, c] in triangles {
+                    let vertex = |index: u32| {
+                        vertices
+                            .get(index as usize)
+                            .copied()
+                            .ok_or_else(|| "Studio mesh refers to an invalid vertex".to_owned())
+                    };
+                    raster.triangle([vertex(a)?, vertex(b)?, vertex(c)?], color)?;
+                }
             }
-            for &[a, b, c] in triangles {
-                let vertex = |index: u32| {
-                    vertices
-                        .get(index as usize)
-                        .copied()
-                        .ok_or_else(|| "Studio mesh refers to an invalid vertex".to_owned())
-                };
-                raster.triangle([vertex(a)?, vertex(b)?, vertex(c)?], color)?;
-            }
         }
-        raster.composite(self);
+        if let Some(raster) = raster {
+            raster.composite(self);
+        }
         Ok(())
     }
 }
 
-fn mesh_project([x, y, z]: [f64; 3]) -> [f64; 3] {
-    // Orthographic camera with +Z pointing right and the positive Y face visible.
-    // Right and up are perpendicular unit axes. Their cross product faces the camera.
-    let [sin_yaw, cos_yaw] = [0.316_227_766_016_838, 0.948_683_298_050_514];
-    let [sin_pitch, cos_pitch] = [0.447_213_595_499_958, 0.894_427_190_999_916];
-    let right = -sin_yaw * x + cos_yaw * z;
-    let across = cos_yaw * x + sin_yaw * z;
-    let up = sin_pitch * across + cos_pitch * y;
-    let depth = -cos_pitch * across + sin_pitch * y;
-    [
-        165.0 + right * MESH_PIXELS_PER_M,
-        209.0 - up * MESH_PIXELS_PER_M,
-        depth * MESH_PIXELS_PER_M,
-    ]
+struct Rotation {
+    axes: [Vector; 3],
 }
 
-fn mesh_xy(position: [f64; 3]) -> Point {
-    let [x, y, _] = mesh_project(position);
-    [x, y]
+impl Rotation {
+    fn new(degrees: Vector) -> Self {
+        let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|angle| angle.to_radians().sin_cos());
+        // Rows of Rz * Ry * Rx, so the local point rotates around X, then Y,
+        // then Z before the saber is translated in world space.
+        Self {
+            axes: [
+                [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+                [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+                [-sy, cy * sx, cy * cx],
+            ],
+        }
+    }
+
+    fn apply(&self, point: Vector) -> Vector {
+        self.axes.map(|axis| dot(axis, point))
+    }
 }
 
-fn draw_mesh_grid(image: &mut Image) {
+struct Projection {
+    right: Vector,
+    up: Vector,
+    toward_viewer: Vector,
+    target: Vector,
+    scale: f64,
+}
+
+impl Projection {
+    fn new(camera: Camera) -> Self {
+        // Orthographic orbit: the target projects to the panel center and
+        // distance controls scale. Larger depth is closer to the viewer.
+        let (sy, cy) = camera.yaw_deg.to_radians().sin_cos();
+        let (sp, cp) = camera.pitch_deg.to_radians().sin_cos();
+        let (sr, cr) = camera.roll_deg.to_radians().sin_cos();
+        let right = [-sy, 0.0, cy];
+        let up = [sp * cy, cp, sp * sy];
+        Self {
+            right: std::array::from_fn(|i| cr * right[i] + sr * up[i]),
+            up: std::array::from_fn(|i| cr * up[i] - sr * right[i]),
+            toward_viewer: [-cp * cy, sp, -cp * sy],
+            target: camera.target_m,
+            scale: MESH_PIXELS_PER_M / camera.distance_m,
+        }
+    }
+
+    fn project(&self, world: Vector) -> Vector {
+        let relative = std::array::from_fn(|i| world[i] - self.target[i]);
+        [
+            MESH_CENTER[0] + self.scale * dot(self.right, relative),
+            MESH_CENTER[1] - self.scale * dot(self.up, relative),
+            self.scale * dot(self.toward_viewer, relative),
+        ]
+    }
+
+    fn xy(&self, world: Vector) -> Point {
+        let [x, y, _] = self.project(world);
+        [x, y]
+    }
+}
+
+fn dot(a: Vector, b: Vector) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn draw_mesh_grid(image: &mut Image, camera: &Projection) {
     for index in -4..=4 {
         let x = f64::from(index) * 0.05;
         let color = if index == 0 { AXIS } else { GRID };
         image.stroke(
             MESH,
-            mesh_xy([x, 0.0, -0.2]),
-            mesh_xy([x, 0.0, 0.8]),
+            camera.xy([x, 0.0, -0.2]),
+            camera.xy([x, 0.0, 0.8]),
             1.0,
             color,
             false,
@@ -328,23 +398,22 @@ fn draw_mesh_grid(image: &mut Image) {
         let color = if index == 0 { AXIS } else { GRID };
         image.stroke(
             MESH,
-            mesh_xy([-0.2, 0.0, z]),
-            mesh_xy([0.2, 0.0, z]),
+            camera.xy([-0.2, 0.0, z]),
+            camera.xy([0.2, 0.0, z]),
             1.0,
             color,
             false,
         );
     }
 
-    let origin = [59.0, 340.0];
-    let grid_origin = mesh_xy([0.0; 3]);
+    let origin = [59.0, 333.0];
     for (position, label) in [
         ([0.043, 0.0, 0.0], "X"),
         ([0.0, 0.043, 0.0], "Y"),
         ([0.0, 0.0, 0.043], "Z"),
     ] {
-        let destination = mesh_xy(position);
-        let [x, y] = std::array::from_fn(|i| origin[i] + destination[i] - grid_origin[i]);
+        let x = origin[0] + dot(camera.right, position) * MESH_PIXELS_PER_M;
+        let y = origin[1] - dot(camera.up, position) * MESH_PIXELS_PER_M;
         image.stroke(MESH, origin, [x, y], 1.3, LABEL, false);
         let label_x = if label == "X" {
             x as i32 - 8
@@ -472,24 +541,6 @@ fn edge_x(a: Point, b: Point, y: f64) -> Option<f64> {
     Some((end[0] - start[0]).mul_add(fraction, start[0]))
 }
 
-fn part_color(name: &str) -> Color {
-    const COLORS: [Color; 8] = [
-        [150, 140, 221],
-        [207, 125, 155],
-        [109, 159, 246],
-        [224, 157, 86],
-        [206, 190, 133],
-        [100, 216, 217],
-        [124, 195, 156],
-        [170, 185, 204],
-    ];
-    // Stable by part name, so removing a mesh never recolors the others.
-    let hash = name.bytes().fold(2_166_136_261_u32, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
-    });
-    COLORS[(hash % COLORS.len() as u32) as usize]
-}
-
 #[derive(Clone, Copy)]
 struct Sample {
     depth: f64,
@@ -514,12 +565,34 @@ impl MeshRaster {
                 };
                 rect.width() * rect.height()
             ],
-            remaining: MESH_SAMPLE_BUDGET,
+            remaining: MESH_WORK_BUDGET,
         }
+    }
+
+    fn spend(&mut self, work: usize) -> Result<(), String> {
+        self.remaining = self
+            .remaining
+            .checked_sub(work)
+            .ok_or("Studio preview exceeds the mesh rendering budget")?;
+        Ok(())
     }
 
     fn triangle(&mut self, vertices: [[f64; 3]; 3], color: Color) -> Result<(), String> {
         let [a, b, c] = vertices.map(|v| v.map(|coordinate| coordinate * f64::from(MESH_SAMPLES)));
+        if self
+            .rect
+            .span(0, a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]))
+            .is_empty()
+        {
+            return Ok(());
+        }
+        let rows = self
+            .rect
+            .span(1, a[1].min(b[1]).min(c[1]), a[1].max(b[1]).max(c[1]));
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.spend(rows.len())?;
         let u: [f64; 3] = std::array::from_fn(|i| b[i] - a[i]);
         let v: [f64; 3] = std::array::from_fn(|i| c[i] - a[i]);
         let normal = [
@@ -538,23 +611,17 @@ impl MeshRaster {
         let edges = [(a, b), (b, c), (c, a)].map(|(a, b)| (as_point(a), as_point(b)));
         let dx = -normal[0] / normal[2];
         let dy = -normal[1] / normal[2];
-        let rows = self
-            .rect
-            .span(1, a[1].min(b[1]).min(c[1]), a[1].max(b[1]).max(c[1]));
         for y in rows {
             let center = f64::from(y) + 0.5;
             let mut crossings = edges.iter().filter_map(|&(a, b)| edge_x(a, b, center));
             if let (Some(left), Some(right)) = (crossings.next(), crossings.next()) {
                 let pixels = self.rect.span(0, left.min(right), left.max(right));
-                self.remaining = self
-                    .remaining
-                    .checked_sub(pixels.len())
-                    .ok_or_else(|| "Studio preview exceeds the mesh rendering budget".to_owned())?;
+                self.spend(pixels.len())?;
                 for x in pixels {
                     let depth =
                         dx.mul_add(f64::from(x) + 0.5 - a[0], dy.mul_add(center - a[1], a[2]));
                     let sample = &mut self.samples[self.rect.index(x, y)];
-                    if depth > sample.depth {
+                    if depth.is_finite() && depth > sample.depth {
                         *sample = Sample { depth, color };
                     }
                 }
@@ -669,9 +736,15 @@ const fn crc_table() -> [u32; 256] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scriptsaber_core::geometry_scene;
+    use studio_engine::Session;
 
     const ETCHED: &str = include_str!("../../../examples/design/etched-saber.scriptsaber");
+
+    fn session(source: &str, stop: usize) -> Session {
+        let mut session = Session::new("test.scriptsaber", source).unwrap();
+        session.step(Some(stop), |_| Ok(())).unwrap();
+        session
+    }
 
     fn pixel_at(image: &Image, [x, y]: Point) -> Color {
         image.pixels[y as usize * WIDTH + x as usize]
@@ -679,11 +752,12 @@ mod tests {
 
     #[test]
     fn etched_open_section_draws_the_sampled_curve_and_moves_the_real_control() {
-        let scene = geometry_scene(ETCHED.as_bytes(), 4).unwrap();
+        let document = session(ETCHED, 4);
+        let scene = document.render_scene();
         let before = draw(&scene).unwrap();
         let changed = ETCHED.replacen("control1 = (-15mm", "control1 = (-12mm", 1);
-        let after = draw(&geometry_scene(changed.as_bytes(), 4).unwrap()).unwrap();
-        let empty = draw(&geometry_scene(ETCHED.as_bytes(), 0).unwrap()).unwrap();
+        let after = draw(&session(&changed, 4).render_scene()).unwrap();
+        let empty = draw(&session(ETCHED, 0).render_scene()).unwrap();
 
         let section = scene.section.unwrap();
         let middle = section_project(section.points_m[section.points_m.len() / 2]);
@@ -703,32 +777,36 @@ mod tests {
 
     #[test]
     fn etched_guide_removal_reveals_the_tapered_blade_in_the_same_projection() {
-        let before = draw(&geometry_scene(ETCHED.as_bytes(), 13).unwrap()).unwrap();
-        let after = draw(&geometry_scene(ETCHED.as_bytes(), 14).unwrap()).unwrap();
-        let origin = mesh_xy([0.0, 0.0, 0.05]);
-        let tip = mesh_xy([0.0, 0.0, 0.66]);
+        let document = session(ETCHED, 13);
+        let before_scene = document.render_scene();
+        let before = draw(&before_scene).unwrap();
+        let after = draw(&session(ETCHED, 14).render_scene()).unwrap();
+        let projection = Projection::new(before_scene.camera);
+        let y = before_scene.hands[0].pose.position_m[1];
+        let origin = projection.xy([0.0, y, 0.05]);
+        let tip = projection.xy([0.0, y, 0.66]);
         for point in [origin, tip] {
             let [r, g, b] = pixel_at(&before, point);
-            assert!(r > g && r > b, "guide pixel was {r}, {g}, {b}");
+            assert!(r > g && r > b, "left-hand guide pixel was {r}, {g}, {b}");
         }
         let [r, g, b] = pixel_at(&after, origin);
-        assert!(g > r && b > r, "blade pixel was {r}, {g}, {b}");
+        assert!(r < g && g < b, "steel blade pixel was {r}, {g}, {b}");
         assert_ne!(pixel_at(&before, tip), pixel_at(&after, tip));
     }
 
     #[test]
     fn oversized_geometry_reports_projection_error_instead_of_writing_a_blank_png() {
-        let path = b"blade {
+        let path = "blade {
             let section = path2(-100000000000000000m, -100000000000000000m)
                 .lineTo(100000000000000000m, 100000000000000000m)
                 .lineTo(-100000000000000000m, 100000000000000000m).close()
             let body = box(10mm, 10mm, 10mm)
         }";
-        let mesh = b"blade { let body = box(10m, 10m, 10m).move(z = 2000000m) }";
-        for source in [path.as_slice(), mesh.as_slice()] {
-            let scene = geometry_scene(source, 2).unwrap();
+        let mesh = "blade { let body = box(10m, 10m, 10m).move(z = 2000000m) }";
+        for source in [path, mesh] {
+            let document = session(source, 2);
             assert_eq!(
-                png(&scene).unwrap_err(),
+                png(&document.render_scene()).unwrap_err(),
                 "Studio preview requires geometry coordinates within ±1,000,000 m"
             );
         }
@@ -736,16 +814,61 @@ mod tests {
 
     #[test]
     fn offscreen_section_endpoints_preserve_the_clipped_crossing_inside_the_view() {
-        let source = b"blade {
+        let source = "blade {
             let section = path2(-1000000m, -1000000m)
                 .lineTo(1000000m, 1000000m).lineTo(-1000000m, 1000000m).close()
             let body = box(10mm, 10mm, 10mm)
         }";
-        let scene = geometry_scene(source, 2).unwrap();
-        let image = draw(&scene).unwrap();
+        let image = draw(&session(source, 2).render_scene()).unwrap();
         let [x, y] = XY_ORIGIN;
         assert_eq!(pixel_at(&image, [x + 20.0, y - 21.0]), CURVE);
         assert_eq!(pixel_at(&image, [x - 21.0, y + 20.0]), CURVE);
+    }
+
+    #[test]
+    fn camera_target_stays_centered_when_orbiting_in_yaw_and_pitch() {
+        let target = [3.0, -2.0, 1.0];
+        let camera = Projection::new(Camera {
+            target_m: target,
+            yaw_deg: 90.0,
+            pitch_deg: 30.0,
+            roll_deg: 0.0,
+            distance_m: 2.0,
+        });
+        assert_eq!(
+            camera.project(target),
+            [MESH_CENTER[0], MESH_CENTER[1], 0.0]
+        );
+        let [x, y, depth] = camera.project([4.0, -1.0, 0.0]);
+        assert!((x - (MESH_CENTER[0] - 330.0)).abs() < 1e-9);
+        assert!((y - (MESH_CENTER[1] - 330.0 * (3.0_f64.sqrt() - 1.0) / 2.0)).abs() < 1e-9);
+        assert!((depth - 330.0 * (3.0_f64.sqrt() + 1.0) / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn saber_euler_rotation_applies_local_x_then_y_then_z() {
+        let rotated = Rotation::new([90.0, 90.0, 90.0]).apply([1.0, 2.0, 3.0]);
+        assert!(
+            rotated
+                .into_iter()
+                .zip([3.0, 2.0, -1.0])
+                .all(|(actual, expected)| (actual - expected).abs() < 1e-9),
+            "rotated point was {rotated:?}"
+        );
+    }
+
+    #[test]
+    fn the_mesh_budget_counts_scanline_work_before_pixel_coverage() {
+        let mut raster = MeshRaster::new();
+        raster.remaining = 10;
+        let offscreen = [[-10.0, 50.0, 0.0], [-4.0, 50.0, 0.0], [-7.0, 350.0, 0.0]];
+        raster.triangle(offscreen, CURVE).unwrap();
+        assert_eq!(raster.remaining, 10);
+        let crossing = offscreen.map(|[x, y, z]| [x + 50.0, y, z]);
+        assert_eq!(
+            raster.triangle(crossing, CURVE).unwrap_err(),
+            "Studio preview exceeds the mesh rendering budget"
+        );
     }
 
     #[test]

@@ -7,10 +7,14 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use toml::Table;
 
+#[path = "cli/engine_actions.rs"]
+mod engine_actions;
 #[path = "cli/handoff.rs"]
 mod handoff;
 #[path = "cli/incomplete_source.rs"]
 mod incomplete_source;
+#[path = "cli/render.rs"]
+mod render;
 
 const SOURCE: &str = "my saber.scriptsaber";
 const REPLACEMENT: &str = "new buffer.scriptsaber";
@@ -607,7 +611,7 @@ fn rejects_malformed_state_before_running_commands() {
         ),
         (format!("{dump}\n[execution]\ntime = 0\n"), "execution"),
         (
-            dump.replace("version = 1", "version = 4"),
+            dump.replace("version = 1", "version = 5"),
             "unsupported state version",
         ),
         (dump.replace("column = 1", "column = true"), "cursor column"),

@@ -172,6 +172,7 @@ impl<'a> Parser<'a> {
                         });
                     }
                     self.record_geometry(start, "delete", (kind, name), GeometryChange::Delete);
+                    self.record_scene_mesh_deleted(kind, name);
                     self.record_scene_meshes(meshes, None);
                 }
                 _ => return Err(self.error(start, "expected `let`, `delete`, or `}`")),

@@ -1,4 +1,6 @@
-use scriptsaber_core::{MeshKind, build_mesh, geometry_scene, geometry_steps, open};
+use scriptsaber_core::{
+    FrameColor, MeshKind, build_mesh, evaluate_geometry, geometry_scene, geometry_steps, open,
+};
 
 const ETCHED: &str = include_str!("../examples/design/etched-saber.scriptsaber");
 
@@ -109,9 +111,39 @@ fn final_meshes_match_the_production_mesh_builder() {
             assert_eq!(captured.name, format!("{kind}.{}", definition.name()));
             let production = build_mesh(definition);
             assert_eq!(captured.positions_m, production.positions);
+            assert_eq!(captured.normals, production.normals);
+            assert_eq!(captured.uvs, production.uvs);
             assert_eq!(captured.indices, production.indices);
+            assert_eq!(captured.material, definition.material());
+            assert_eq!(captured.surface.as_ref(), definition.surface());
         }
     }
+}
+
+#[test]
+fn frame_bindings_identify_the_surviving_mesh_lifetime_and_survive_later_parse_errors() {
+    let source = b"blade {
+        let rib = box(2mm, 2mm, 30mm)
+        delete rib
+        let rib = cylinder(2mm, 30mm)
+    }
+    on frame { blade.rib.color(#FF0000) }
+    grip { let rib = box(4mm, 4mm, 20mm) }
+    trail {";
+    let before_delete = evaluate_geometry(source, 1).unwrap();
+    let latest = evaluate_geometry(source, usize::MAX).unwrap();
+    let frame = latest.frame.as_ref().unwrap();
+    let mut updates = [FrameColor::default()];
+    assert_eq!(frame.program.evaluate(0.0, &mut updates), Ok(1));
+    assert_eq!(updates[0].color_srgb, [255, 0, 0]);
+    assert_eq!(frame.target_creation_stops[updates[0].mesh_index], 3);
+    assert_eq!(before_delete.scene.meshes[0].creation_stop, 1);
+    assert_eq!(latest.scene.meshes[0].creation_stop, 3);
+    assert_eq!(latest.scene.meshes[1].creation_stop, 4);
+    assert_eq!(latest.scene.meshes[1].name, "grip.rib");
+    assert_eq!(before_delete.frame, latest.frame);
+    assert!(latest.halt.is_some());
+    assert!(open(source).is_err());
 }
 
 #[test]

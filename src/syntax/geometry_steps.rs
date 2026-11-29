@@ -224,6 +224,7 @@ impl<'a> Parser<'a> {
         name: &'a str,
         mesh: &MeshDefinition,
     ) -> Option<MeshBounds> {
+        self.record_scene_mesh_created(mesh.kind(), name);
         let trace = self.geometry_trace.as_mut()?;
         // Only construction needs the evaluated vertices. Later operations can
         // translate these extrema directly or reuse them for a material update.

@@ -26,8 +26,9 @@ pub use surface::{
 };
 pub use syntax::{
     CoordinateProvenance, CoordinateReference, Diagnostic, EditableCoordinate, GeometryChange,
-    GeometryHalt, GeometryOperation, GeometryScene, GeometryStep, PartialGeometry, SceneHandle,
-    SceneMesh, SceneSection, evaluate_geometry, geometry_scene, geometry_steps, open,
+    GeometryHalt, GeometryOperation, GeometryScene, GeometryStep, PartialGeometry,
+    SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, evaluate_geometry, geometry_scene,
+    geometry_steps, open,
 };
 
 const MAX_EMISSION: u32 = 8;

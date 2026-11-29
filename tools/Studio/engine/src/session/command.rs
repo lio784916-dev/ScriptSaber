@@ -19,10 +19,33 @@ impl Session {
         arg: &str,
         publish: impl FnOnce(CommandOutput<'_>) -> Result<()>,
     ) -> Result<bool> {
+        if command == "paste-commands" {
+            let commands = json_string(arg, "paste-commands requires JSON_STRING")?;
+            publish(CommandOutput::Json(self.paste_commands(&commands)?))?;
+            return Ok(true);
+        }
+        self.execute_single(command, arg, publish)
+    }
+
+    pub(super) fn execute_single(
+        &mut self,
+        command: &str,
+        arg: &str,
+        publish: impl FnOnce(CommandOutput<'_>) -> Result<()>,
+    ) -> Result<bool> {
         if !arg.is_empty()
             && matches!(
                 command,
-                "show" | "status" | "check" | "diagnostics" | "steps" | "controls" | "dump"
+                "show"
+                    | "status"
+                    | "check"
+                    | "diagnostics"
+                    | "steps"
+                    | "controls"
+                    | "dump"
+                    | "examples"
+                    | "scene"
+                    | "ai-context"
             )
         {
             return Err(format!("unexpected argument for {command}").into());
@@ -109,6 +132,39 @@ impl Session {
             "cancel-edit" => self.cancel_edit(integer(arg.trim_end(), "edit ID")?)?,
             "undo" => self.undo(integer(arg.trim_end(), "base revision")?)?,
             "redo" => self.redo(integer(arg.trim_end(), "base revision")?)?,
+            "camera" => self.camera_command(arg)?,
+            "pose" => self.pose_command(arg)?,
+            "speed" => self.speed_command(arg)?,
+            "frame" => self.frame_command(arg)?,
+            "scene" => self.render_scene().to_json(),
+            "examples" => Self::examples_json(),
+            "example" => {
+                let name = arg.trim();
+                if name.is_empty() {
+                    return Err("example requires a name".into());
+                }
+                self.open_example(name)?;
+                self.status()
+            }
+            "ai-context" => {
+                publish(CommandOutput::Text(&self.ai_context()?))?;
+                return Ok(true);
+            }
+            "paste-source" => {
+                let mut input = arg.trim_start();
+                let mut base = self.revision;
+                if !input.is_empty() && !input.starts_with('"') {
+                    let (revision, payload) = input
+                        .split_once(char::is_whitespace)
+                        .ok_or("paste-source requires [BASE_REVISION] JSON_STRING")?;
+                    base = integer(revision, "base revision")?;
+                    input = payload.trim_start();
+                }
+                self.paste_source(
+                    base,
+                    &json_string(input, "paste-source requires [BASE_REVISION] JSON_STRING")?,
+                )?
+            }
             "dump" => {
                 publish(CommandOutput::Text(&self.snapshot()?))?;
                 return Ok(true);
@@ -118,6 +174,13 @@ impl Session {
         publish(CommandOutput::Json(response))?;
         Ok(true)
     }
+}
+
+fn json_string(input: &str, usage: &str) -> Result<String> {
+    if input.is_empty() {
+        return Err(usage.into());
+    }
+    serde_json::from_str(input).map_err(|error| format!("{usage}: {error}").into())
 }
 
 fn arguments<'a, const N: usize>(arg: &'a str, usage: &str) -> Result<[&'a str; N]> {

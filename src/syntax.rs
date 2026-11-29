@@ -16,7 +16,8 @@ mod static_scene;
 mod surface;
 pub use geometry_scene::{
     CoordinateProvenance, CoordinateReference, EditableCoordinate, GeometryHalt, GeometryScene,
-    PartialGeometry, SceneHandle, SceneMesh, SceneSection, evaluate_geometry, geometry_scene,
+    PartialGeometry, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, evaluate_geometry,
+    geometry_scene,
 };
 use geometry_scene::{SceneCapture, ScenePoint};
 use geometry_steps::{Bounds, GeometryTrace};
@@ -121,7 +122,7 @@ struct Parser<'a> {
     source: &'a str,
     offset: usize,
     geometry_trace: Option<GeometryTrace<'a>>,
-    scene: Option<SceneCapture>,
+    scene: Option<SceneCapture<'a>>,
 }
 
 impl<'a> Parser<'a> {
@@ -221,7 +222,9 @@ impl<'a> Parser<'a> {
                     if frame.is_some() {
                         return Err(self.error(start, "duplicate `on frame` block"));
                     }
-                    frame = Some(self.frame_block(&meshes, &globals)?);
+                    let instructions = self.frame_block(&meshes, &globals)?;
+                    self.record_scene_frame(&meshes, &instructions);
+                    frame = Some(instructions);
                 }
                 name @ ("blade" | "handle" | "grip" | "trail") => {
                     return Err(self.error(start, format!("duplicate `{name}` block")));

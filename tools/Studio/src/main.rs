@@ -8,12 +8,14 @@ use std::process::ExitCode;
 
 use cli_session::CliSession;
 use serde_json::json;
-use studio_engine::{CommandOutput, Result};
+use studio_engine::{CommandOutput, Result, Session};
 
 const USAGE: &str = "\
 Usage:
   scriptsaber-studio open FILE
   scriptsaber-studio restore STATE [--source FILE]
+  scriptsaber-studio examples
+  scriptsaber-studio example NAME
 ";
 
 const COMMANDS: &str = "\
@@ -36,6 +38,21 @@ commit-edit ID SEQUENCE            Commit the latest preview as one edit
 cancel-edit ID                     Discard the active edit
 undo BASE                          Undo one edit at the current revision
 redo BASE                          Redo one edit at the current revision
+camera [get|reset]                 Read or reset the orthographic camera
+camera set YAW PITCH ROLL DISTANCE_M [TARGET_X_M TARGET_Y_M TARGET_Z_M]
+                                   Set camera angles in degrees and distance in meters
+pose SIDE [get|reset]              Read or reset one pose (SIDE is left or right)
+pose SIDE set VISIBLE X_M Y_M Z_M RX_DEG RY_DEG RZ_DEG
+                                   Set visibility (true/false), position, and rotation
+speed SIDE [get|reset|MPS]         Read or set one hand's saber.speed in meters per second
+frame [get|on|off|reset]           Read or set on frame evaluation
+scene                              Write the structured scene as JSON
+examples                           List built-in example names as JSON
+example NAME                       Open a built-in example as a new document
+ai-context                         Write the current source, diagnostics, and restore state for AI
+paste-source [BASE_REVISION] JSON_STRING
+                                   Paste plain or Markdown-fenced source as one undoable edit
+paste-commands JSON_STRING         Apply a multiline logical command batch until the first error
 render FILE                        Write the displayed geometry to a new PNG file
 save                               Overwrite the source file with the current buffer
 dump [FILE]                        Write the session as TOML to FILE or stdout
@@ -46,6 +63,8 @@ quit                               End the session
 enum Invocation {
     Help,
     Open(PathBuf),
+    Examples,
+    Example(String),
     Restore {
         state: PathBuf,
         source: Option<PathBuf>,
@@ -58,7 +77,27 @@ fn parse_args() -> std::result::Result<Invocation, String> {
         Some("-h" | "--help") => return Ok(Invocation::Help),
         Some("open") => false,
         Some("restore") => true,
-        _ => return Err("expected open or restore".into()),
+        Some("examples") => {
+            return match args.next() {
+                None => Ok(Invocation::Examples),
+                Some(arg) if arg == "-h" || arg == "--help" => Ok(Invocation::Help),
+                _ => Err("examples does not accept arguments".into()),
+            };
+        }
+        Some("example") => {
+            let name = args.next().ok_or("an example name is required")?;
+            if name == "-h" || name == "--help" {
+                return Ok(Invocation::Help);
+            }
+            if args.next().is_some() {
+                return Err("expected a single example name".into());
+            }
+            return Ok(Invocation::Example(
+                name.into_string()
+                    .map_err(|_| "expected a Unicode example name")?,
+            ));
+        }
+        _ => return Err("expected open, restore, examples, or example".into()),
     };
     let mut file = None;
     let mut source = None;
@@ -134,6 +173,7 @@ fn run_command(
         "help" => out.write_all(COMMANDS.as_bytes())?,
         "quit" => return Ok(false),
         _ => {
+            let document = session.engine.document_id();
             let handled = session.engine.execute(command, arg, |response| {
                 match response {
                     CommandOutput::Text(text) => out.write_all(text.as_bytes())?,
@@ -150,8 +190,11 @@ fn run_command(
                     out.flush()?;
                 }
                 Ok(())
-            })?;
-            if !handled {
+            });
+            if session.engine.document_id() != document {
+                session.detach_files();
+            }
+            if !handled? {
                 let message = if arg.is_empty() {
                     format!("unknown command: {command}")
                 } else {
@@ -179,6 +222,13 @@ fn run(invocation: Invocation) -> Result<()> {
             out.flush()?;
             return Ok(());
         }
+        Invocation::Examples => {
+            let mut out = io::stdout().lock();
+            writeln!(out, "{}", Session::examples_json())?;
+            out.flush()?;
+            return Ok(());
+        }
+        Invocation::Example(name) => CliSession::example(&name)?,
         Invocation::Open(path) => CliSession::open(&path)?,
         Invocation::Restore { state, source } => CliSession::restore(&state, source.as_deref())?,
     };

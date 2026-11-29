@@ -3,7 +3,7 @@ use std::{collections::HashSet, fmt::Write, ops::Range, sync::Arc};
 use scriptsaber_core::Diagnostic;
 use toml::{Table, Value};
 
-use crate::Result;
+use crate::{Camera, Result, SaberView, ViewSettings};
 
 use super::{
     Session,
@@ -14,6 +14,7 @@ const FORMAT: &str = "scriptsaber-studio-state";
 const EDIT_STATE_VERSION: i64 = 1;
 const EXECUTION_STATE_VERSION: i64 = 2;
 const SHARED_STATE_VERSION: i64 = 3;
+const VIEW_STATE_VERSION: i64 = 4;
 
 impl Session {
     pub fn restore(text: &str) -> Result<Self> {
@@ -33,6 +34,15 @@ impl Session {
                 "cursor",
                 "execution",
             ],
+            VIEW_STATE_VERSION => &[
+                "format",
+                "version",
+                "document",
+                "sources",
+                "cursor",
+                "execution",
+                "view",
+            ],
             _ => return Err(format!("unsupported state version: {version}").into()),
         };
         require_known_fields(&state, fields, "state")?;
@@ -49,24 +59,31 @@ impl Session {
             .ok_or("state requires a document name")?;
         let saved_ref = referenced_source(document, sources, "document", "saved")?;
         let current_ref = referenced_source(document, sources, "document", "current")?;
+        let view = if version == VIEW_STATE_VERSION {
+            restore_view(table(&state, "view")?)?
+        } else {
+            ViewSettings::default()
+        };
 
         let current: Arc<str> = current_ref.text.into();
         let revision = 1;
         let preview = Preview::new(current.clone(), revision);
-        let (preview, last_revision) = if version == SHARED_STATE_VERSION {
-            let execution = table(&state, "execution")?;
-            restore_shared_preview(execution, sources, saved_ref, current_ref, preview.current)?
-        } else {
-            require_known_fields(sources, &[saved_ref.key, current_ref.key], "[sources]")?;
-            let preview = if version == EXECUTION_STATE_VERSION {
-                restore_execution_preview(table(&state, "execution")?, preview)?
+        let (preview, last_revision) =
+            if matches!(version, SHARED_STATE_VERSION | VIEW_STATE_VERSION) {
+                let execution = table(&state, "execution")?;
+                restore_shared_preview(execution, sources, saved_ref, current_ref, preview.current)?
             } else {
-                preview
+                require_known_fields(sources, &[saved_ref.key, current_ref.key], "[sources]")?;
+                let preview = if version == EXECUTION_STATE_VERSION {
+                    restore_execution_preview(table(&state, "execution")?, preview)?
+                } else {
+                    preview
+                };
+                (preview, revision)
             };
-            (preview, revision)
-        };
         let mut session = Self {
             name: name.to_owned(),
+            document_id: revision,
             saved: saved_ref.text.into(),
             current,
             line: 1,
@@ -78,6 +95,7 @@ impl Session {
             drag: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            view,
         };
         let line = cursor.get("line").and_then(Value::as_integer).unwrap_or(0);
         let column = cursor
@@ -94,15 +112,19 @@ impl Session {
         }
         let preview = &self.preview;
         let displayed_stop = preview.displayed.stop();
-        let version = match &preview.request {
-            StopRequest::Zero(None) => EDIT_STATE_VERSION,
-            StopRequest::Operation(anchor)
-                if preview.current.geometry.halt.is_none()
-                    && anchor.origin.revision == preview.current.revision =>
-            {
-                EXECUTION_STATE_VERSION
+        let version = if self.view == ViewSettings::default() {
+            match &preview.request {
+                StopRequest::Zero(None) => EDIT_STATE_VERSION,
+                StopRequest::Operation(anchor)
+                    if preview.current.geometry.halt.is_none()
+                        && anchor.origin.revision == preview.current.revision =>
+                {
+                    EXECUTION_STATE_VERSION
+                }
+                _ => SHARED_STATE_VERSION,
             }
-            _ => SHARED_STATE_VERSION,
+        } else {
+            VIEW_STATE_VERSION
         };
         let mut sources = Vec::new();
         let saved_ref = remember_source(&mut sources, &self.saved);
@@ -118,7 +140,7 @@ impl Session {
         if version == EXECUTION_STATE_VERSION {
             writeln!(out, "[execution]\nstop = {displayed_stop}\n").expect("write to String");
         }
-        if version == SHARED_STATE_VERSION {
+        if matches!(version, SHARED_STATE_VERSION | VIEW_STATE_VERSION) {
             let displayed_ref = remember_source(&mut sources, &preview.displayed.text);
             writeln!(
                 out,
@@ -151,6 +173,9 @@ impl Session {
             }
             out.push('\n');
         }
+        if version == VIEW_STATE_VERSION {
+            write_view(&mut out, self.view);
+        }
         out.push_str("[sources]\n");
         for (index, text) in sources.into_iter().enumerate() {
             write!(out, "source_{} = ", index + 1).expect("write to String");
@@ -158,6 +183,100 @@ impl Session {
         }
         Ok(out)
     }
+}
+
+fn write_view(out: &mut String, view: ViewSettings) {
+    writeln!(out, "[view]\nframe_enabled = {}\n", view.frame_enabled).expect("write to String");
+    let camera = view.camera;
+    writeln!(
+        out,
+        "[view.camera]\ntarget_m = {:?}\nyaw_deg = {:?}\npitch_deg = {:?}\nroll_deg = {:?}\ndistance_m = {:?}\n",
+        camera.target_m, camera.yaw_deg, camera.pitch_deg, camera.roll_deg, camera.distance_m,
+    )
+    .expect("write to String");
+    for (side, saber) in [("left", view.left), ("right", view.right)] {
+        writeln!(
+            out,
+            "[view.{side}]\nvisible = {}\nposition_m = {:?}\nrotation_deg = {:?}\nspeed_mps = {:?}\n",
+            saber.visible, saber.position_m, saber.rotation_deg, saber.speed_mps,
+        )
+        .expect("write to String");
+    }
+}
+
+fn restore_view(view: &Table) -> Result<ViewSettings> {
+    require_known_fields(
+        view,
+        &["frame_enabled", "camera", "left", "right"],
+        "[view]",
+    )?;
+    let camera = table(view, "camera")?;
+    require_known_fields(
+        camera,
+        &["target_m", "yaw_deg", "pitch_deg", "roll_deg", "distance_m"],
+        "[view.camera]",
+    )?;
+    let settings = ViewSettings {
+        camera: Camera {
+            target_m: numeric_vector(camera, "target_m", "view.camera")?,
+            yaw_deg: numeric_field(camera, "yaw_deg", "view.camera")?,
+            pitch_deg: numeric_field(camera, "pitch_deg", "view.camera")?,
+            roll_deg: numeric_field(camera, "roll_deg", "view.camera")?,
+            distance_m: numeric_field(camera, "distance_m", "view.camera")?,
+        },
+        left: restore_saber(table(view, "left")?, "view.left")?,
+        right: restore_saber(table(view, "right")?, "view.right")?,
+        frame_enabled: bool_field(view, "frame_enabled", "view")?,
+    };
+    settings.validate()?;
+    Ok(settings)
+}
+
+fn restore_saber(saber: &Table, section: &str) -> Result<SaberView> {
+    require_known_fields(
+        saber,
+        &["visible", "position_m", "rotation_deg", "speed_mps"],
+        section,
+    )?;
+    Ok(SaberView {
+        visible: bool_field(saber, "visible", section)?,
+        position_m: numeric_vector(saber, "position_m", section)?,
+        rotation_deg: numeric_vector(saber, "rotation_deg", section)?,
+        speed_mps: numeric_field(saber, "speed_mps", section)? as f32,
+    })
+}
+
+fn bool_field(table: &Table, field: &str, section: &str) -> Result<bool> {
+    table
+        .get(field)
+        .and_then(Value::as_bool)
+        .ok_or_else(|| format!("state requires a boolean {section}.{field}").into())
+}
+
+fn numeric_field(table: &Table, field: &str, section: &str) -> Result<f64> {
+    table
+        .get(field)
+        .and_then(numeric_value)
+        .ok_or_else(|| format!("state requires a number for {section}.{field}").into())
+}
+
+fn numeric_vector(table: &Table, field: &str, section: &str) -> Result<[f64; 3]> {
+    let vector = table
+        .get(field)
+        .and_then(Value::as_array)
+        .and_then(|value| {
+            let [x, y, z] = value.as_slice() else {
+                return None;
+            };
+            Some([numeric_value(x)?, numeric_value(y)?, numeric_value(z)?])
+        });
+    vector.ok_or_else(|| format!("state requires three numbers for {section}.{field}").into())
+}
+
+fn numeric_value(value: &Value) -> Option<f64> {
+    value
+        .as_float()
+        .or_else(|| value.as_integer().map(|integer| integer as f64))
 }
 
 fn restore_execution_preview(execution: &Table, preview: Preview) -> Result<Preview> {

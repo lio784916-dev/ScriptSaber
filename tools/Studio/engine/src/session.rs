@@ -4,21 +4,28 @@ use scriptsaber_core::{GeometryScene, SceneHandle};
 use serde_json::{Value as Json, json};
 
 use crate::{
-    Result,
+    Result, ViewSettings,
     editing::{self, Replacement},
     geometry::{self, Steps},
 };
 
 mod authoring;
 mod command;
+mod examples;
 mod preview;
+mod scene;
+mod sharing;
 mod snapshot;
+mod view_commands;
 
 pub use command::CommandOutput;
+pub use examples::{Example, builtin_examples};
 use preview::{Changes, Preview};
+pub use scene::{RenderHand, RenderMesh, RenderScene, SceneHalt, SceneOperation, SceneSource};
 
 pub struct Session {
     name: String,
+    document_id: u64,
     saved: Arc<str>,
     current: Arc<str>,
     line: usize,
@@ -30,6 +37,7 @@ pub struct Session {
     drag: Option<Drag>,
     undo: Vec<HistoryEdit>,
     redo: Vec<HistoryEdit>,
+    view: ViewSettings,
 }
 
 enum HistoryEdit {
@@ -39,6 +47,16 @@ enum HistoryEdit {
         column: usize,
     },
     Ranges(Vec<Replacement>),
+    Group(Vec<HistoryEdit>),
+}
+
+impl HistoryEdit {
+    fn revisions(&self) -> u64 {
+        match self {
+            Self::Group(edits) => edits.iter().map(Self::revisions).sum(),
+            _ => 1,
+        }
+    }
 }
 
 struct Drag {
@@ -61,25 +79,45 @@ impl Session {
         if name.is_empty() {
             return Err("a document name is required".into());
         }
-        let text = text.into();
-        Ok(Self {
+        Ok(Self::from_source(name, text.into(), 1))
+    }
+
+    fn from_source(name: String, text: Arc<str>, revision: u64) -> Self {
+        Self {
             name,
+            document_id: revision,
             saved: text.clone(),
             current: text.clone(),
             line: 1,
             column: 1,
-            preview: Preview::new(text, 1),
-            revision: 1,
-            last_revision: 1,
+            preview: Preview::new(text, revision),
+            revision,
+            last_revision: revision,
             last_edit_id: 0,
             drag: None,
             undo: Vec::new(),
             redo: Vec::new(),
-        })
+            view: ViewSettings::default(),
+        }
     }
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Identifies the current document within this session across edits and undo.
+    pub fn document_id(&self) -> u64 {
+        self.document_id
+    }
+
+    pub fn view_settings(&self) -> &ViewSettings {
+        &self.view
+    }
+
+    pub fn set_view_settings(&mut self, view: ViewSettings) -> Result<()> {
+        view.validate()?;
+        self.view = view;
+        Ok(())
     }
 
     pub fn current(&self) -> &str {
@@ -378,10 +416,8 @@ impl Session {
 
     pub fn undo(&mut self, base_revision: u64) -> Result<Json> {
         self.require_revision(base_revision)?;
-        if self.undo.is_empty() {
-            return Err("no edit to undo".into());
-        }
-        let revision = self.allocate_revision()?;
+        let revisions = self.undo.last().ok_or("no edit to undo")?.revisions();
+        let revision = self.allocate_revisions(revisions)?;
         let edit = self.undo.pop().expect("undo history was checked");
         let reverse = self.apply_edit(edit, revision);
         self.redo.push(reverse);
@@ -390,10 +426,8 @@ impl Session {
 
     pub fn redo(&mut self, base_revision: u64) -> Result<Json> {
         self.require_revision(base_revision)?;
-        if self.redo.is_empty() {
-            return Err("no edit to redo".into());
-        }
-        let revision = self.allocate_revision()?;
+        let revisions = self.redo.last().ok_or("no edit to redo")?.revisions();
+        let revision = self.allocate_revisions(revisions)?;
         let edit = self.redo.pop().expect("redo history was checked");
         let reverse = self.apply_edit(edit, revision);
         self.undo.push(reverse);
@@ -410,6 +444,13 @@ impl Session {
         let reverse = self.apply_edit(edit, revision);
         self.undo.push(reverse);
         self.redo.clear();
+    }
+
+    fn group_history_since(&mut self, start: usize) {
+        if self.undo.len().saturating_sub(start) > 1 {
+            let edits = self.undo.split_off(start);
+            self.undo.push(HistoryEdit::Group(edits));
+        }
     }
 
     fn apply_edit(&mut self, edit: HistoryEdit, revision: u64) -> HistoryEdit {
@@ -433,6 +474,18 @@ impl Session {
                 (self.line, self.column) = cursor_position(&text, cursor);
                 self.replace_current(text.into(), revision, &edits, &reverse);
                 HistoryEdit::Ranges(reverse)
+            }
+            HistoryEdit::Group(edits) => {
+                let mut offset = 0;
+                let mut reverse = Vec::with_capacity(edits.len());
+                for edit in edits.into_iter().rev() {
+                    // Every intermediate source has a distinct revision so that
+                    // a retained preview can still identify the text it came from.
+                    let count = edit.revisions();
+                    reverse.push(self.apply_edit(edit, revision + offset));
+                    offset += count;
+                }
+                HistoryEdit::Group(reverse)
             }
         }
     }
@@ -490,8 +543,16 @@ impl Session {
     }
 
     fn allocate_revision(&mut self) -> Result<u64> {
-        self.last_revision = self.next_revision()?;
-        Ok(self.last_revision)
+        self.allocate_revisions(1)
+    }
+
+    fn allocate_revisions(&mut self, count: u64) -> Result<u64> {
+        let first = self.next_revision()?;
+        self.last_revision = self
+            .last_revision
+            .checked_add(count)
+            .ok_or("source revisions exhausted")?;
+        Ok(first)
     }
 
     fn draft(&self) -> Option<&Draft> {

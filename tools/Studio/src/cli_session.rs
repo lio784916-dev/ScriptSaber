@@ -12,6 +12,19 @@ pub struct CliSession {
 }
 
 impl CliSession {
+    pub fn example(name: &str) -> Result<Self> {
+        Ok(Self {
+            engine: Session::from_example(name)?,
+            source: None,
+            restored_state: None,
+        })
+    }
+
+    pub fn detach_files(&mut self) {
+        self.source = None;
+        self.restored_state = None;
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let name = path
             .file_name()
@@ -77,7 +90,7 @@ impl CliSession {
                 );
             }
         }
-        let png = render::png(self.engine.scene())?;
+        let png = render::png(&self.engine.render_scene())?;
         files::write_new(&path, &png)?;
         Ok(self.engine.displayed_stop())
     }

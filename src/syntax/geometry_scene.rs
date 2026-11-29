@@ -1,10 +1,11 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use crate::{
-    MeshDefinition,
+    BladeMaterial, FrameProgram, MeshDefinition, MeshKind, Surface,
     analysis::{missing_before_statement, token_span},
     build_mesh,
     extrusion::SectionPoint,
+    frame::Instruction,
 };
 
 use super::{
@@ -36,8 +37,24 @@ pub struct SceneSection {
 pub struct SceneMesh {
     /// The qualified name, such as `blade.guide`.
     pub name: String,
+    /// One-based creation step, unique even if this name was previously deleted.
+    pub creation_stop: usize,
+    /// Positions after static movement. These are the object-space noise inputs.
     pub positions_m: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
+    pub material: BladeMaterial,
+    pub surface: Option<Surface>,
+}
+
+/// A completed frame block and its mesh bindings in the evaluated source.
+#[derive(Debug, PartialEq)]
+pub struct SceneFrameProgram {
+    pub program: FrameProgram,
+    /// Maps each mesh index from `program.evaluate` to its unique creation step.
+    /// A target is visible only when it occurs among the selected scene's meshes.
+    pub target_creation_stops: Vec<usize>,
 }
 
 /// An explicitly supplied point in a section operation.
@@ -99,6 +116,8 @@ pub struct PartialGeometry {
     pub displayed_stop: usize,
     /// The scene at `displayed_stop`. Stop 0 is an empty scene.
     pub scene: GeometryScene,
+    /// A successfully parsed frame block with color updates, when present.
+    pub frame: Option<SceneFrameProgram>,
 }
 
 /// The first failure that prevented further evaluation.
@@ -212,16 +231,19 @@ pub fn evaluate_geometry(
         halt,
         displayed_stop,
         scene,
+        frame: capture.frame,
     })
 }
 
-pub(super) struct SceneCapture {
+pub(super) struct SceneCapture<'a> {
     stop: usize,
     step: usize,
     result: GeometryScene,
+    live_mesh_stops: HashMap<(MeshKind, &'a str), usize>,
+    frame: Option<SceneFrameProgram>,
 }
 
-impl SceneCapture {
+impl SceneCapture<'_> {
     fn new(stop: usize) -> Self {
         Self {
             stop,
@@ -230,6 +252,8 @@ impl SceneCapture {
                 section: None,
                 meshes: Vec::new(),
             },
+            live_mesh_stops: HashMap::new(),
+            frame: None,
         }
     }
 
@@ -240,8 +264,13 @@ impl SceneCapture {
                 let mesh = build_mesh(definition);
                 SceneMesh {
                     name: qualified_name(definition.kind(), definition.name()),
+                    creation_stop: self.live_mesh_stops[&(definition.kind(), definition.name())],
                     positions_m: mesh.positions,
+                    normals: mesh.normals,
+                    uvs: mesh.uvs,
                     indices: mesh.indices,
+                    material: definition.material(),
+                    surface: definition.surface().copied(),
                 }
             })
             .collect();
@@ -255,7 +284,40 @@ pub(super) struct ScenePoint {
     pub(super) provenance: [CoordinateProvenance; 2],
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    pub(super) fn record_scene_mesh_created(&mut self, kind: MeshKind, name: &'a str) {
+        if let Some(capture) = &mut self.scene {
+            capture
+                .live_mesh_stops
+                .insert((kind, name), capture.step + 1);
+        }
+    }
+
+    pub(super) fn record_scene_mesh_deleted(&mut self, kind: MeshKind, name: &'a str) {
+        if let Some(capture) = &mut self.scene {
+            capture.live_mesh_stops.remove(&(kind, name));
+        }
+    }
+
+    pub(super) fn record_scene_frame(
+        &mut self,
+        meshes: &[MeshDefinition],
+        instructions: &[Instruction],
+    ) {
+        if let Some(capture) = &mut self.scene {
+            let program = FrameProgram::compile(meshes.len(), instructions);
+            if program.update_count() != 0 {
+                capture.frame = Some(SceneFrameProgram {
+                    program,
+                    target_creation_stops: meshes
+                        .iter()
+                        .map(|mesh| capture.live_mesh_stops[&(mesh.kind(), mesh.name())])
+                        .collect(),
+                });
+            }
+        }
+    }
+
     pub(super) fn record_scene_meshes(
         &mut self,
         meshes: &[MeshDefinition],
