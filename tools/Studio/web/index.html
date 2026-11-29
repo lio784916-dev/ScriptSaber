@@ -56,16 +56,40 @@
 
         <section class="panel preview-panel" aria-labelledby="preview-title" data-testid="preview-pane">
           <div class="panel-heading">
-            <h2 id="preview-title">3D Preview</h2>
-            <span class="panel-meta">Orthographic</span>
+            <h2 id="preview-title">Preview</h2>
+            <div class="preview-mode-group" role="group" aria-label="Preview mode" data-testid="preview-mode-group">
+              <button type="button" id="preview-mode-3d" data-testid="preview-mode-3d" aria-pressed="true" disabled>3D</button>
+              <button type="button" id="preview-mode-2d" data-testid="preview-mode-2d" aria-pressed="false" disabled>2D</button>
+              <button type="button" id="preview-mode-split" data-testid="preview-mode-split" aria-pressed="false" disabled>Split</button>
+            </div>
             <div class="preview-heading-actions">
               <button type="button" id="preview-reset-view" data-testid="preview-reset-view" title="Reset preview camera" disabled>Reset</button>
               <button type="button" id="preview-controls-toggle" data-testid="preview-controls-toggle" aria-expanded="false" aria-controls="preview-controls-drawer" disabled>Controls</button>
             </div>
           </div>
-          <div class="preview-stage">
-            <canvas id="preview-canvas" data-testid="preview-canvas" data-render-state="loading" role="img" aria-label="3D preview of the sabers"></canvas>
-            <p id="preview-message" class="preview-message" role="status">Loading preview…</p>
+          <div class="preview-stage" id="preview-stage" data-view-mode="3d">
+            <div class="stale-banner" id="stale-banner" data-testid="stale-banner" role="status" hidden></div>
+            <div class="preview-viewports" id="preview-viewports">
+              <div class="preview-viewport-3d" id="preview-viewport-3d">
+                <canvas id="preview-canvas" data-testid="preview-canvas" data-render-state="loading" role="img" aria-label="3D preview of the sabers"></canvas>
+                <p id="preview-message" class="preview-message" role="status">Loading preview…</p>
+              </div>
+              <div class="preview-viewport-2d" id="section-2d-pane" data-testid="section-2d-pane" hidden>
+                <div class="section-2d-header">
+                  <span id="section-2d-meta" data-testid="section-2d-meta">No 2D section at this stop</span>
+                  <span id="section-2d-coords" data-testid="section-2d-coords"></span>
+                </div>
+                <svg id="section-2d-svg" data-testid="section-2d-svg" role="img" aria-label="2D cross-section editor"></svg>
+                <div class="section-2d-notice" id="section-2d-notice" data-testid="section-2d-notice" role="status" hidden></div>
+              </div>
+            </div>
+          </div>
+          <div class="preview-stepbar" data-testid="step-controls">
+            <button type="button" id="step-first" data-testid="step-first" title="First stop (0)" disabled>|&lt;</button>
+            <button type="button" id="step-prev" data-testid="step-prev" title="Previous step" disabled>&lt;</button>
+            <select id="step-select" data-testid="step-select" aria-label="Evaluation stop" disabled></select>
+            <button type="button" id="step-next" data-testid="step-next" title="Next step" disabled>&gt;</button>
+            <button type="button" id="step-last" data-testid="step-last" title="Last step" disabled>&gt;|</button>
           </div>
           <!-- Future extension slot inside simulation-controls: playback loop & discrete event triggers -->
           <div class="preview-quickbar" data-testid="simulation-controls">

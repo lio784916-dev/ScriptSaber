@@ -1,11 +1,12 @@
 import { autocompletion, closeCompletion, pickedCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
-import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, Prec, Transaction, type Text } from "@codemirror/state";
-import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type ViewUpdate } from "@codemirror/view";
+import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, Transaction, type Text } from "@codemirror/state";
+import { Decoration, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 
 import { EditorText, normalizeEditorText, scalarEditorChanges, type EditorChangeRange } from "./editor-text";
 import { executeJson, executeText, type StudioHost } from "./host";
+import type { SourceRange } from "./protocol";
 
 export interface StudioDiagnostic {
   start: number;
@@ -72,6 +73,43 @@ interface PendingEdit {
 }
 
 const appliedByHost = Annotation.define<boolean>();
+const setStepHighlightEffect = StateEffect.define<{ from: number; to: number } | null>();
+const setProvenanceHighlightEffect = StateEffect.define<readonly { from: number; to: number }[]>();
+
+const stepHighlightDeco = Decoration.mark({ class: "cm-step-highlight" });
+const provenanceHighlightDeco = Decoration.mark({ class: "cm-provenance-highlight" });
+
+const stepHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    if (transaction.docChanged) decorations = Decoration.none;
+    for (const effect of transaction.effects) {
+      if (effect.is(setStepHighlightEffect)) {
+        if (!effect.value || effect.value.from >= effect.value.to) return Decoration.none;
+        return Decoration.set([stepHighlightDeco.range(effect.value.from, effect.value.to)]);
+      }
+    }
+    return decorations;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
+
+const provenanceHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    if (transaction.docChanged) decorations = Decoration.none;
+    for (const effect of transaction.effects) {
+      if (effect.is(setProvenanceHighlightEffect)) {
+        const ranges = effect.value
+          .filter(range => range.from < range.to)
+          .map(range => provenanceHighlightDeco.range(range.from, range.to));
+        return ranges.length > 0 ? Decoration.set(ranges, true) : Decoration.none;
+      }
+    }
+    return decorations;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
 
 /** CodeMirror displays and collects edits. Studio Engine owns the document and history. */
 export class StudioEditor {
@@ -110,6 +148,8 @@ export class StudioEditor {
           lineNumbers(),
           highlightActiveLine(),
           highlightActiveLineGutter(),
+          stepHighlightField,
+          provenanceHighlightField,
           EditorView.theme({}, { dark: true }),
           keymap.of([...defaultKeymap, indentWithTab]),
           Prec.highest(keymap.of([
@@ -177,6 +217,62 @@ export class StudioEditor {
     if (anchor === undefined) return;
     this.view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
     this.focus();
+  }
+
+  getRevision(): number { return this.revision; }
+
+  setStepHighlight(range: SourceRange | null): void {
+    const mapped = range ? this.mapSourceRange(range) : null;
+    this.view.dispatch({
+      effects: setStepHighlightEffect.of(mapped),
+      annotations: appliedByHost.of(true),
+    });
+  }
+
+  setProvenanceHighlight(ranges: readonly SourceRange[], scrollToFirst = false): void {
+    const mapped = ranges.flatMap(range => {
+      const editorRange = this.mapSourceRange(range);
+      return editorRange ? [editorRange] : [];
+    });
+    const effects: StateEffect<unknown>[] = [setProvenanceHighlightEffect.of(mapped)];
+    if (scrollToFirst && mapped.length > 0) {
+      effects.push(EditorView.scrollIntoView(mapped[0].from, { y: "center" }));
+    }
+    this.view.dispatch({
+      effects,
+      annotations: appliedByHost.of(true),
+    });
+  }
+
+  jumpToRange(range: SourceRange): void {
+    const mapped = this.mapSourceRange(range);
+    if (!mapped) return;
+    this.view.dispatch({
+      selection: { anchor: mapped.from },
+      effects: [
+        setProvenanceHighlightEffect.of([mapped]),
+        EditorView.scrollIntoView(mapped.from, { y: "center" }),
+      ],
+      annotations: appliedByHost.of(true),
+    });
+    this.focus();
+  }
+
+  applyExternalEdit(operation: () => Promise<{ committed: boolean }>): Promise<void> {
+    return this.exclusive(async () => {
+      this.requireDocument();
+      const previousRevision = this.revision;
+      const selectionHead = this.view.state.selection.main.head;
+      const { committed } = await operation();
+      if (!committed) return;
+      const [source, status] = await Promise.all([executeText(this.options.host, "show"), this.status()]);
+      if (status.revision > previousRevision) {
+        this.undoCount++;
+        this.redoCount = 0;
+      }
+      this.loadSource(source, status, true, selectionHead);
+      await this.publish(status);
+    });
   }
 
   focus(): void { this.view.focus(); }
@@ -393,7 +489,7 @@ export class StudioEditor {
     });
   }
 
-  private loadSource(source: string, status: EngineStatus): void {
+  private loadSource(source: string, status: EngineStatus, preserveSelection = false, previousHead?: number): void {
     if (this.disposed) return;
     this.source = new EditorText(source);
     this.revision = status.revision;
@@ -403,15 +499,29 @@ export class StudioEditor {
     this.query = null;
     this.diagnostics = [];
     const doc = this.view.state.toText(this.source.editor);
-    const line = doc.line(status.cursor.line);
-    const bom = line.number === 1 && line.text.startsWith("\ufeff") ? 1 : 0;
-    const column = Array.from(line.text.slice(bom)).slice(0, status.cursor.column - 1).join("").length + bom;
+    let anchor: number;
+    if (preserveSelection && previousHead !== undefined) {
+      anchor = Math.min(previousHead, doc.length);
+    } else {
+      const line = doc.line(status.cursor.line);
+      const bom = line.number === 1 && line.text.startsWith("\ufeff") ? 1 : 0;
+      const column = Array.from(line.text.slice(bom)).slice(0, status.cursor.column - 1).join("").length + bom;
+      anchor = line.from + column;
+    }
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: doc },
-      selection: { anchor: line.from + column },
+      selection: { anchor },
       annotations: appliedByHost.of(true),
-      scrollIntoView: true,
+      scrollIntoView: !preserveSelection,
     });
+  }
+
+  private mapSourceRange(range: SourceRange): { from: number; to: number } | null {
+    if (this.disposed || range.revision !== this.revision || this.hasPendingEdits()) return null;
+    const from = this.source.editorAt(range.start, -1);
+    const to = this.source.editorAt(range.end, 1);
+    if (from === undefined || to === undefined || from >= to) return null;
+    return { from, to };
   }
 
   private status(): Promise<EngineStatus> {

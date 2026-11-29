@@ -4,11 +4,22 @@ import { WebGlPreview } from "./preview";
 import { PreviewCommands, type PreviewControl } from "./preview-commands";
 import { PreviewControls } from "./preview-controls";
 import {
+  formatBeginDragCommand,
+  formatCancelEditCommand,
+  formatCommitEditCommand,
   formatFrameCommand,
   formatPoseSetCommand,
+  formatPreviewDragCommand,
   formatSpeedCommand,
+  formatStepCommand,
+  type BeginDragResponse,
+  type CommitEditResponse,
+  type PreviewDragResponse,
   type RenderScene,
+  type StepsResponse,
 } from "./protocol";
+import { Section2dView } from "./section2d";
+import { StepControls } from "./step-controls";
 import "./style.css";
 
 const initialExample = "etched-saber";
@@ -42,8 +53,13 @@ type Status = { state: "loading" | "ready" | "issue" | "error"; message: string 
 class Studio {
   private readonly editor: StudioEditor;
   private readonly controls: PreviewControls;
+  private readonly stepControls: StepControls;
+  private readonly section2d: Section2dView;
   private readonly simulation: PreviewCommands;
   private snapshot: EditorSnapshot | null = null;
+  private latestScene: RenderScene | null = null;
+  private latestSteps: StepsResponse | null = null;
+  private initializeStopOnNextSnapshot = true;
   private phase: Phase = "idle";
   private action: string | null = null;
   private activeExample: string | null = initialExample;
@@ -62,6 +78,86 @@ class Studio {
       onPoseChange: (side, pose) => this.queueSimulationCommand(`pose ${side}`, () => formatPoseSetCommand(side, pose)),
       onPoseReset: (side) => this.queueSimulationCommand(`pose ${side}`, () => `pose ${side} reset`),
     });
+    this.stepControls = new StepControls({
+      onSelectStop: (stop) => this.selectStop(stop),
+      onChangeViewMode: () => {
+        if (this.latestScene && this.latestSteps) {
+          this.renderScene(this.latestScene, this.latestSteps);
+        }
+      },
+    });
+    this.section2d = new Section2dView({
+      onSelectControl: (_control, ranges) => {
+        this.editor.setProvenanceHighlight(ranges, false);
+      },
+      onJumpToRanges: (ranges) => {
+        if (ranges.length > 0) this.editor.jumpToRange(ranges[0]);
+      },
+      onBeginDrag: async (control) => {
+        if (!this.snapshot || this.action !== null) return null;
+        let editId: number | null = null;
+        try {
+          await this.editor.updatePreview(async () => {
+            const scene = this.latestScene;
+            if (!scene || !this.snapshot) return;
+            const response = await executeJson<BeginDragResponse>(
+              this.host,
+              formatBeginDragCommand(
+                this.snapshot.revision,
+                scene.source.displayedRevision,
+                scene.source.stop,
+                control.step,
+                control.role,
+              ),
+            );
+            editId = response.editId;
+          });
+        } catch (error) {
+          showNotice("error", errorMessage("Control drag could not start", error));
+          return null;
+        }
+        return editId;
+      },
+      onPreviewDrag: async (editId, sequence, xMm, yMm) => {
+        if (!this.snapshot) return null;
+        try {
+          const response = await executeJson<PreviewDragResponse>(
+            this.host,
+            formatPreviewDragCommand(editId, sequence, xMm, yMm),
+          );
+          const scene = await this.readScene(this.snapshot.revision);
+          if (!this.contextLost) this.renderScene(scene);
+          return { committable: response.committable !== false };
+        } catch (error) {
+          showNotice("error", errorMessage("Control preview failed", error));
+          return null;
+        }
+      },
+      onCommitDrag: async (editId, sequence) => {
+        try {
+          await this.editor.applyExternalEdit(async () => {
+            await executeJson<CommitEditResponse>(
+              this.host,
+              formatCommitEditCommand(editId, sequence),
+            );
+            return { committed: true };
+          });
+        } catch (error) {
+          showNotice("error", errorMessage("Control edit could not be committed", error));
+          await this.refreshCurrentPreview();
+        }
+      },
+      onCancelDrag: async (editId) => {
+        try {
+          await this.editor.updatePreview(async () => {
+            await executeJson<unknown>(this.host, formatCancelEditCommand(editId));
+          });
+          await this.refreshCurrentPreview();
+        } catch {
+          // Ignore cancel errors if document already changed.
+        }
+      },
+    });
     this.editor = new StudioEditor({
       parent: ui.source,
       host,
@@ -78,9 +174,12 @@ class Studio {
       execute: (command) => executeJson<unknown>(this.host, command),
       refresh: async () => {
         if (!this.snapshot || this.contextLost) return;
-        const scene = await this.readScene(this.snapshot.revision);
+        const [scene, steps] = await Promise.all([
+          this.readScene(this.snapshot.revision),
+          executeJson<StepsResponse>(this.host, "steps"),
+        ]);
         if (this.contextLost) return;
-        this.renderScene(scene);
+        this.renderScene(scene, steps);
         this.updateStatus();
       },
       onError: (error) => showNotice("error", errorMessage("Preview control could not be applied", error)),
@@ -101,6 +200,10 @@ class Studio {
       if (!example) return;
       const title = exampleTitle(example);
       void this.runAction(`Opening ${title}…`, "The example could not be opened", async () => {
+        this.initializeStopOnNextSnapshot = true;
+        this.stepControls.setUserViewMode("auto");
+        this.section2d.clearSelection();
+        this.editor.setProvenanceHighlight([]);
         await this.editor.useDocument(() => this.host.execute(`example ${example}`));
         this.activeExample = example;
       });
@@ -148,6 +251,10 @@ class Studio {
         return;
       }
       void this.runAction(`Opening ${file.name}…`, "The file could not be opened", async () => {
+        this.initializeStopOnNextSnapshot = true;
+        this.stepControls.setUserViewMode("auto");
+        this.section2d.clearSelection();
+        this.editor.setProvenanceHighlight([]);
         await this.editor.useDocument(() => this.host.openFile(file));
         this.activeExample = null;
         showNotice("success", `Opened ${file.name}.`);
@@ -162,6 +269,7 @@ class Studio {
     showNotice("success", "");
     this.updateStatus();
     try {
+      await this.section2d.cancelActiveDrag();
       await this.simulation.whenIdle();
       await action();
     } catch (error) {
@@ -198,6 +306,8 @@ class Studio {
   private async applySnapshot(snapshot: EditorSnapshot) {
     if (this.snapshot?.revision !== snapshot.revision || this.snapshot.name !== snapshot.name) {
       showNotice("success", "");
+      this.section2d.clearSelection();
+      this.editor.setProvenanceHighlight([]);
     }
     this.snapshot = snapshot;
     this.sourceIssue = null;
@@ -219,33 +329,85 @@ class Studio {
     if (this.snapshot && this.action === null) this.simulation.set(control, command);
   }
 
-  private async updatePreview(revision: number) {
-    let scene = await this.readScene(revision);
-    if (!scene.source.stale && scene.source.stop !== scene.source.totalSteps) {
-      await this.host.execute(`step ${scene.source.totalSteps}`);
-      scene = await this.readScene(revision);
+  private async selectStop(stop: number) {
+    const revision = this.snapshot?.revision;
+    if (revision === undefined || this.action !== null) return;
+    try {
+      await this.section2d.cancelActiveDrag();
+      await this.editor.updatePreview(async () => {
+        await executeJson<unknown>(this.host, formatStepCommand(stop));
+        const currentRevision = this.snapshot?.revision;
+        if (currentRevision === undefined || this.contextLost) return;
+        const [scene, steps] = await Promise.all([
+          this.readScene(currentRevision),
+          executeJson<StepsResponse>(this.host, "steps"),
+        ]);
+        if (this.contextLost) return;
+        this.renderScene(scene, steps);
+        this.updateStatus();
+      });
+    } catch (error) {
+      showNotice("error", errorMessage("Step could not be selected", error));
     }
-    if (this.contextLost) return;
-    this.renderScene(scene);
   }
 
-  private renderScene(scene: RenderScene) {
+  private async refreshCurrentPreview() {
+    const revision = this.snapshot?.revision;
+    if (revision === undefined || this.contextLost) return;
+    const [scene, steps] = await Promise.all([
+      this.readScene(revision),
+      executeJson<StepsResponse>(this.host, "steps"),
+    ]);
+    if (this.contextLost) return;
+    this.renderScene(scene, steps);
+  }
+
+  private async updatePreview(revision: number) {
+    let [scene, steps] = await Promise.all([
+      this.readScene(revision),
+      executeJson<StepsResponse>(this.host, "steps"),
+    ]);
+    if (this.initializeStopOnNextSnapshot) {
+      this.initializeStopOnNextSnapshot = false;
+      if (!scene.source.stale && scene.source.stop !== scene.source.totalSteps) {
+        await this.host.execute(formatStepCommand(scene.source.totalSteps));
+        [scene, steps] = await Promise.all([
+          this.readScene(revision),
+          executeJson<StepsResponse>(this.host, "steps"),
+        ]);
+      }
+    }
+    if (this.contextLost) return;
+    this.renderScene(scene, steps);
+  }
+
+  private renderScene(scene: RenderScene, steps?: StepsResponse) {
     this.previewError = null;
+    this.latestScene = scene;
+    if (steps) this.latestSteps = steps;
     ui.rendererMode.hidden = false;
+    ui.app.dataset.stop = String(scene.source.stop);
+    ui.app.dataset.displayedRevision = String(scene.source.displayedRevision);
+    ui.app.dataset.stale = String(scene.source.stale);
+
     this.controls.sync(scene, (control) => this.simulation.hasPending(control));
+    if (this.latestSteps) this.stepControls.sync(scene, this.latestSteps);
+    this.section2d.render(scene);
+    this.editor.setStepHighlight(scene.highlight ? scene.highlight.callSpan : null);
+
     const stopped = scene.evaluationStopped;
     this.sourceIssue = stopped?.message ?? null;
-    if (scene.source.stale) {
-      this.preview.clear();
-      ui.geometryStats.textContent = "";
-      showPreviewMessage("The current source cannot produce saber geometry yet.");
-      return;
-    }
     const { sabers, meshes, triangles } = this.preview.setScene(scene);
     ui.geometryStats.textContent = [quantity(sabers, "saber"), quantity(meshes, "mesh", "meshes"), quantity(triangles, "triangle")].join(" · ");
     if (triangles === 0) {
-      showPreviewMessage(stopped ? "The current source cannot produce saber geometry yet." : "No saber geometry to display.");
-    } else if (stopped) {
+      showPreviewMessage(
+        scene.section !== null
+          ? "No 3D meshes at this stop."
+          : stopped
+            ? "The current source cannot produce saber geometry yet."
+            : "No saber geometry to display.",
+      );
+    } else if (stopped && !scene.source.stale) {
       showPreviewMessage(`Partial preview · stopped at ${stopped.line}:${stopped.column}`, "partial");
     } else {
       showPreviewMessage("");
@@ -254,7 +416,10 @@ class Studio {
 
   private async readScene(revision: number): Promise<RenderScene> {
     const scene = await executeJson<RenderScene>(this.host, "scene");
-    if (scene.source.currentRevision !== revision || (!scene.source.stale && scene.source.displayedRevision !== revision)) {
+    const validDisplayed = scene.source.stale ||
+      scene.source.displayedRevision === revision ||
+      (scene.source.draftRevision !== null && scene.source.displayedRevision === scene.source.draftRevision);
+    if (scene.source.currentRevision !== revision || !validDisplayed) {
       throw new Error("The Engine returned a scene for another source revision.");
     }
     return scene;
@@ -304,6 +469,8 @@ class Studio {
     ui.undo.disabled = locked || !(this.snapshot?.canUndo || this.phase === "pending");
     ui.redo.disabled = locked || !this.snapshot?.canRedo || this.phase !== "idle";
     this.controls.setDisabled(locked);
+    this.stepControls.setDisabled(locked);
+    this.section2d.setDisabled(locked);
     for (const row of this.diagnosticRows) row.disabled = locked || this.phase !== "idle";
 
     const status = this.currentStatus();

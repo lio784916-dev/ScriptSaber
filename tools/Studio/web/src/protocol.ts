@@ -68,6 +68,69 @@ export interface SourceRange {
   end: number;
 }
 
+export interface ByteSpan {
+  start: number;
+  end: number;
+}
+
+export interface EditableCoordinate {
+  start: number;
+  end: number;
+  unit: "mm" | "cm" | "m";
+}
+
+export interface CoordinateReference {
+  reference: ByteSpan;
+  binding: ByteSpan;
+}
+
+export interface CoordinateProvenance {
+  expression: ByteSpan;
+  editable: EditableCoordinate | null;
+  references: readonly CoordinateReference[];
+}
+
+export interface StepEntry {
+  stop: number;
+  line: number;
+  column: number;
+  target: string;
+  operation: string;
+  nameSpan: ByteSpan;
+  callSpan: ByteSpan;
+}
+
+export interface StepsResponse {
+  steps: readonly StepEntry[];
+  displayedRevision: number;
+  currentRevision: number;
+  stop: number;
+  totalSteps: number;
+  stale: boolean;
+  readOnly: boolean;
+  stopResetReason: string | null;
+}
+
+export interface BeginDragResponse {
+  editId: number;
+}
+
+export interface PreviewDragResponse {
+  revision: number;
+  currentRevision?: number;
+  displayedRevision?: number;
+  stop: number;
+  editId: number;
+  sequence: number;
+  committable?: boolean;
+}
+
+export interface CommitEditResponse {
+  revision: number;
+  currentRevision?: number;
+  stop: number;
+}
+
 export interface SceneOperation {
   revision: number;
   stop: number;
@@ -133,6 +196,11 @@ export interface SectionControl {
   role: string;
   revision: number;
   positionM: Vector2;
+  positionMm: Vector2;
+  coordinates: readonly [EditableCoordinate | null, EditableCoordinate | null];
+  argument: ByteSpan;
+  roleSpan: ByteSpan | null;
+  provenance: readonly [CoordinateProvenance, CoordinateProvenance];
   readOnly: boolean;
 }
 
@@ -246,4 +314,63 @@ export function formatSpeedCommand(side: SaberSide, speedMps: number): string {
 
 export function formatFrameCommand(enabled: boolean): string {
   return enabled ? "frame on" : "frame off";
+}
+
+function assertNonnegativeInt(value: number, label: string): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError(`${label} must be a nonnegative integer.`);
+  }
+  return value;
+}
+
+export function formatStepCommand(stop: number): string {
+  return `step ${assertNonnegativeInt(stop, "stop")}`;
+}
+
+export function formatBeginDragCommand(
+  baseRevision: number,
+  displayedRevision: number,
+  stop: number,
+  step: number,
+  role: string,
+): string {
+  if (!role || /\s/.test(role)) {
+    throw new RangeError("control role must be a non-empty token.");
+  }
+  return [
+    "begin-drag",
+    assertNonnegativeInt(baseRevision, "base revision"),
+    assertNonnegativeInt(displayedRevision, "displayed revision"),
+    assertNonnegativeInt(stop, "stop"),
+    assertNonnegativeInt(step, "control step"),
+    role,
+  ].join(" ");
+}
+
+export function formatPreviewDragCommand(
+  editId: number,
+  sequence: number,
+  xMm: number | null,
+  yMm: number | null,
+): string {
+  if (xMm === null && yMm === null) {
+    throw new RangeError("preview-drag requires at least one coordinate in millimeters.");
+  }
+  const formatAxis = (value: number | null, label: string): string =>
+    value === null ? "-" : formatNumber(value, label);
+  return [
+    "preview-drag",
+    assertNonnegativeInt(editId, "edit ID"),
+    assertNonnegativeInt(sequence, "sequence"),
+    formatAxis(xMm, "preview X (mm)"),
+    formatAxis(yMm, "preview Y (mm)"),
+  ].join(" ");
+}
+
+export function formatCommitEditCommand(editId: number, sequence: number): string {
+  return `commit-edit ${assertNonnegativeInt(editId, "edit ID")} ${assertNonnegativeInt(sequence, "sequence")}`;
+}
+
+export function formatCancelEditCommand(editId: number): string {
+  return `cancel-edit ${assertNonnegativeInt(editId, "edit ID")}`;
 }
