@@ -137,7 +137,7 @@ mod tests {
     fn extracts_the_program_and_replays_independent_speed_inputs() {
         let definition = open(ETCHED).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x06");
+        assert_eq!(&encoded[..4], b"SSB\x07");
         assert_eq!(decode_definition(&encoded), Some(definition));
         let program = read_program(&encoded, 1);
         let mut left = [FrameColor::default()];

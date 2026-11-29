@@ -17,9 +17,9 @@ fn snapshot(studio: &Studio) -> String {
     fs::read_to_string(studio.path(HANDOFF)).unwrap()
 }
 
-fn assert_v3_sources(snapshot: &str, sources: &[&str]) -> Table {
+fn assert_sources(snapshot: &str, sources: &[&str]) -> Table {
     let state = table(snapshot);
-    assert_eq!(state["version"].as_integer(), Some(3));
+    assert_eq!(state["version"].as_integer(), Some(4));
     assert_eq!(state["sources"].as_table().unwrap().len(), sources.len());
     for (index, source) in sources.iter().enumerate() {
         let id = format!("source_{}", index + 1);
@@ -64,7 +64,7 @@ fn restores_three_distinct_sources_and_resumes_the_current_source_after_repair()
     assert_eq!(studio.source(), ETCHED.as_bytes());
 
     let dump = snapshot(&studio);
-    let state = assert_v3_sources(&dump, &[ETCHED, &current, &displayed]);
+    let state = assert_sources(&dump, &[ETCHED, &current, &displayed]);
     assert_eq!(state["document"]["saved"].as_str(), Some("source_1"));
     assert_eq!(state["document"]["current"].as_str(), Some("source_2"));
     assert_eq!(
@@ -192,7 +192,7 @@ fn restores_a_different_pending_anchor_source_and_a_partial_display_source() {
     assert_eq!(original[6]["call"]["operation"], "extrude");
 
     let dump = snapshot(&studio);
-    let state = assert_v3_sources(&dump, &[ETCHED, &current, &displayed, &origin]);
+    let state = assert_sources(&dump, &[ETCHED, &current, &displayed, &origin]);
     assert_eq!(
         state["execution"]["displayed_source"].as_str(),
         Some("source_3")
@@ -287,7 +287,7 @@ fn restores_a_valid_empty_scene_and_current_partial_stops() {
         &format!("step 3\n{break_last}render empty.png\ndump {HANDOFF}\n"),
     );
     let dump = snapshot(&studio);
-    let state = assert_v3_sources(&dump, &[source, &broken]);
+    let state = assert_sources(&dump, &[source, &broken]);
     assert_eq!(
         state["execution"]["displayed_source"].as_str(),
         Some("source_2")
@@ -317,7 +317,7 @@ fn restores_a_valid_empty_scene_and_current_partial_stops() {
         png(&studio, "empty.png")
     );
     let explicit = fs::read_to_string(studio.path("selected.toml")).unwrap();
-    let explicit_state = assert_v3_sources(&explicit, &[source, &broken]);
+    let explicit_state = assert_sources(&explicit, &[source, &broken]);
     assert_eq!(
         explicit_state["execution"]["requested"]["source"].as_str(),
         Some("source_2")
@@ -363,7 +363,8 @@ fn dumping_during_a_drag_refuses_both_output_destinations() {
     }
     let canceled = studio.success(&["open", SOURCE], &format!("{active}cancel-edit 1\ndump\n"));
     let canceled_snapshot = canceled.lines().skip(4).collect::<Vec<_>>().join("\n");
-    assert_eq!(table(&canceled_snapshot)["version"].as_integer(), Some(2));
+    let state = assert_sources(&canceled_snapshot, &[ETCHED]);
+    assert_eq!(state["execution"]["displayed_stop"].as_integer(), Some(4));
 }
 
 #[test]
@@ -407,7 +408,7 @@ fn restores_a_pending_call_after_its_name_was_deleted_and_retyped() {
         &format!("step 4\n{break_first}{delete_name}{retype_name}dump {HANDOFF}\n"),
     );
     let dump = snapshot(&studio);
-    let state = assert_v3_sources(&dump, &[ETCHED, &broken]);
+    let state = assert_sources(&dump, &[ETCHED, &broken]);
     let request = &state["execution"]["requested"];
     for (field, expected) in [("name_range", name), ("call_range", call)] {
         let range = request[field].as_array().unwrap();
@@ -449,7 +450,7 @@ fn replace_field(snapshot: &str, key: &str, value: &str) -> String {
 }
 
 #[test]
-fn rejects_malformed_v3_states_before_creating_or_overwriting_files() {
+fn rejects_malformed_execution_states_before_creating_or_overwriting_files() {
     let studio = Studio::new();
     studio.write(SOURCE, ETCHED);
     let displayed = ETCHED.replacen("-15mm", "-12mm", 1);
@@ -461,7 +462,7 @@ fn rejects_malformed_v3_states_before_creating_or_overwriting_files() {
         &format!("{edit}step 4\n{break_first}dump {HANDOFF}\n"),
     );
     let dump = snapshot(&studio);
-    assert_v3_sources(&dump, &[ETCHED, &current, &displayed]);
+    assert_sources(&dump, &[ETCHED, &current, &displayed]);
     let bad_boundary = span(&current, "全").start + 1;
     let boundary = format!("[{bad_boundary}, {bad_boundary}]");
     let outside = format!("[0, {}]", current.len() + 1);

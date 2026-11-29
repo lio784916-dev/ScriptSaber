@@ -9,20 +9,13 @@ use crate::{
 };
 
 use super::{
-    MaterialResult, PLAYER_COLOR,
+    PLAYER_COLOR, color_code,
     surface_api::{SURFACE_BYTES, decode_surface, encode_surface},
 };
 
-pub(super) const DEFINITION_V1_HEADER: [u8; 4] = *b"SSB\x01";
-pub(super) const DEFINITION_V2_HEADER: [u8; 4] = *b"SSB\x02";
-pub(super) const DEFINITION_V3_HEADER: [u8; 4] = *b"SSB\x03";
-pub(super) const DEFINITION_V4_HEADER: [u8; 4] = *b"SSB\x04";
-pub(super) const DEFINITION_V5_HEADER: [u8; 4] = *b"SSB\x05";
-const DEFINITION_V6_HEADER: [u8; 4] = *b"SSB\x06";
-const DEFINITION_V7_HEADER: [u8; 4] = *b"SSB\x07";
+pub(super) const DEFINITION_V7_HEADER: [u8; 4] = *b"SSB\x07";
 const DIMENSION_BYTES: usize = 3 * size_of::<f32>();
 const MATERIAL_BYTES: usize = 2 * size_of::<u32>();
-const PART_BYTES: usize = DIMENSION_BYTES + MATERIAL_BYTES;
 const POINT_BYTES: usize = 2 * size_of::<f32>() + size_of::<u32>();
 
 const LEGACY_BOX: u32 = 0;
@@ -37,75 +30,24 @@ const MIN_MESH_BYTES: usize = 2 * size_of::<u32>()
     + MATERIAL_BYTES;
 
 pub(super) fn encode_definition(definition: &SaberDefinition) -> Vec<u8> {
-    let static_definition = encode_static(definition);
-    if definition
-        .meshes()
-        .iter()
-        .any(|mesh| mesh.surface().is_some())
-    {
-        let frame = definition
-            .frame
-            .as_ref()
-            .map(FrameProgram::bytes)
-            .unwrap_or_default();
-        let mut bytes = DEFINITION_V7_HEADER.to_vec();
-        bytes.extend((static_definition.len() as u64).to_le_bytes());
-        bytes.extend((frame.len() as u64).to_le_bytes());
-        bytes.extend(static_definition);
-        for mesh in definition.meshes() {
-            encode_surface(&mut bytes, &mesh.material.surface);
-        }
-        bytes.extend(frame);
-        return bytes;
+    let meshes = encode_meshes(definition);
+    let frame = definition
+        .frame_program()
+        .map(FrameProgram::bytes)
+        .unwrap_or_default();
+    let mut bytes = DEFINITION_V7_HEADER.to_vec();
+    bytes.extend((meshes.len() as u64).to_le_bytes());
+    bytes.extend((frame.len() as u64).to_le_bytes());
+    bytes.extend(meshes);
+    for mesh in definition.meshes() {
+        encode_surface(&mut bytes, &mesh.material.surface);
     }
-    let Some(frame) = &definition.frame else {
-        return static_definition;
-    };
-    let mut bytes = DEFINITION_V6_HEADER.to_vec();
-    bytes.extend((static_definition.len() as u64).to_le_bytes());
-    bytes.extend(static_definition);
-    bytes.extend(frame.bytes());
+    bytes.extend(frame);
     bytes
 }
 
-fn encode_static(definition: &SaberDefinition) -> Vec<u8> {
-    let (blade, handle) = match definition.meshes() {
-        [blade] => (blade, None),
-        [blade, handle] if is_legacy_box(handle, MeshKind::Grip, "handle") => (blade, Some(handle)),
-        _ => return encode_named(definition),
-    };
+fn encode_meshes(definition: &SaberDefinition) -> Vec<u8> {
     let mut bytes = Vec::new();
-    match &blade.geometry {
-        Geometry::LegacyBox(dimensions) if is_legacy_box(blade, MeshKind::Blade, "blade") => {
-            bytes.extend(if handle.is_some() {
-                DEFINITION_V3_HEADER
-            } else {
-                DEFINITION_V2_HEADER
-            });
-            encode_box(&mut bytes, *dimensions, blade.material());
-        }
-        Geometry::Extrusion(extrusion)
-            if blade.name() == "body"
-                && blade.kind() == MeshKind::Blade
-                && blade.translation == [0.0; 3] =>
-        {
-            bytes.extend(DEFINITION_V4_HEADER);
-            encode_extrusion(&mut bytes, extrusion, blade.material());
-        }
-        _ => return encode_named(definition),
-    }
-    if let Some(handle) = handle {
-        encode_geometry(&mut bytes, handle);
-    }
-    bytes
-}
-
-fn is_legacy_box(mesh: &MeshDefinition, kind: MeshKind, name: &str) -> bool {
-    mesh.kind() == kind && mesh.name() == name && matches!(mesh.geometry, Geometry::LegacyBox(_))
-}
-
-fn encode_named(definition: &SaberDefinition) -> Vec<u8> {
-    let mut bytes = DEFINITION_V5_HEADER.to_vec();
     let count = u32::try_from(definition.meshes().len()).expect("native mesh count fits in u32");
     bytes.extend(count.to_le_bytes());
     for mesh in definition.meshes() {
@@ -154,9 +96,8 @@ fn encode_extrusion(bytes: &mut Vec<u8>, extrusion: &Extrusion, material: BladeM
 }
 
 fn encode_material(bytes: &mut Vec<u8>, material: BladeMaterial) {
-    let result = MaterialResult::from(material);
-    bytes.extend(result.color_srgb.to_le_bytes());
-    bytes.extend(result.emission.to_le_bytes());
+    bytes.extend(color_code(material.color).to_le_bytes());
+    bytes.extend(material.emission.to_le_bytes());
 }
 
 fn encode_floats<const N: usize>(bytes: &mut Vec<u8>, values: [f32; N]) {
@@ -166,97 +107,30 @@ fn encode_floats<const N: usize>(bytes: &mut Vec<u8>, values: [f32; N]) {
 }
 
 pub(super) fn decode_definition(bytes: &[u8]) -> Option<SaberDefinition> {
-    if let Some(payload) = bytes.strip_prefix(&DEFINITION_V7_HEADER) {
-        decode_surfaced(payload)
-    } else if let Some(payload) = bytes.strip_prefix(&DEFINITION_V6_HEADER) {
-        let (length, payload) = payload.split_first_chunk()?;
-        let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
-        let (static_definition, frame) = payload.split_at_checked(length)?;
-        let mut definition = decode_static(static_definition)?;
-        definition.frame = Some(FrameProgram::decode(frame, definition.meshes().len())?);
-        Some(definition)
-    } else {
-        decode_static(bytes)
+    let mut reader = Reader {
+        bytes: bytes.strip_prefix(&DEFINITION_V7_HEADER)?,
+    };
+    let mesh_length = reader.length()?;
+    let frame_length = reader.length()?;
+    let (mesh_records, payload) = reader.bytes.split_at_checked(mesh_length)?;
+    let mut meshes = Reader {
+        bytes: mesh_records,
     }
-}
-
-fn decode_surfaced(payload: &[u8]) -> Option<SaberDefinition> {
-    let mut reader = Reader { bytes: payload };
-    let static_length = usize::try_from(u64::from_le_bytes(reader.array()?)).ok()?;
-    let frame_length = usize::try_from(u64::from_le_bytes(reader.array()?)).ok()?;
-    let (static_blob, surfaced) = reader.bytes.split_at_checked(static_length)?;
-    let mut definition = decode_static(static_blob)?;
-    let surface_length = definition.meshes().len() * SURFACE_BYTES;
-    let (surface_records, frame) = surfaced.split_at_checked(surface_length)?;
+    .meshes()?;
+    let (surface_records, frame) = payload.split_at_checked(meshes.len() * SURFACE_BYTES)?;
     if frame.len() != frame_length {
         return None;
     }
 
-    let mut has_surface = false;
-    for (mesh, record) in definition
-        .meshes
-        .iter_mut()
-        .zip(surface_records.as_chunks().0)
-    {
+    for (mesh, record) in meshes.iter_mut().zip(surface_records.as_chunks().0) {
         mesh.material.surface = decode_surface(record)?;
-        has_surface |= !mesh.material.surface.is_empty();
     }
-    if !has_surface {
-        return None;
-    }
-    if !frame.is_empty() {
-        definition.frame = Some(FrameProgram::decode(frame, definition.meshes().len())?);
-    }
-    Some(definition)
-}
-
-fn decode_static(bytes: &[u8]) -> Option<SaberDefinition> {
-    let (header, payload) = bytes.split_first_chunk()?;
-    let mut input = Reader { bytes: payload };
-    let (name, geometry, material, has_handle) = match (*header, payload.len()) {
-        (DEFINITION_V1_HEADER, DIMENSION_BYTES) => (
-            "blade",
-            input.box_geometry(LEGACY_BOX)?,
-            BladeMaterial::default(),
-            false,
-        ),
-        (DEFINITION_V2_HEADER, PART_BYTES) => (
-            "blade",
-            input.box_geometry(LEGACY_BOX)?,
-            input.material()?,
-            false,
-        ),
-        (DEFINITION_V3_HEADER, n) if n == 2 * PART_BYTES => (
-            "blade",
-            input.box_geometry(LEGACY_BOX)?,
-            input.material()?,
-            true,
-        ),
-        (DEFINITION_V4_HEADER, _) => {
-            let (extrusion, material) = input.extrusion(MAX_VERTICES)?;
-            ("body", extrusion, material, !input.bytes.is_empty())
-        }
-        (DEFINITION_V5_HEADER, _) => return input.named_meshes(),
-        _ => return None,
+    let frame = if frame.is_empty() {
+        None
+    } else {
+        Some(FrameProgram::decode(frame, meshes.len())?)
     };
-    let mut meshes = vec![MeshDefinition::new(
-        name,
-        MeshKind::Blade,
-        geometry,
-        material,
-    )];
-    if has_handle {
-        meshes.push(MeshDefinition::new(
-            "handle",
-            MeshKind::Grip,
-            input.box_geometry(LEGACY_BOX)?,
-            input.material()?,
-        ));
-    }
-    input.bytes.is_empty().then_some(SaberDefinition {
-        meshes,
-        frame: None,
-    })
+    Some(SaberDefinition { meshes, frame })
 }
 
 struct Reader<'a> {
@@ -264,7 +138,7 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn named_meshes(&mut self) -> Option<SaberDefinition> {
+    fn meshes(&mut self) -> Option<Vec<MeshDefinition>> {
         let count = self.u32()? as usize;
         if count > MAX_MESHES || count > self.bytes.len() / MIN_MESH_BYTES {
             return None;
@@ -281,7 +155,7 @@ impl<'a> Reader<'a> {
             };
             let geometry_code = self.u32()?;
             let translation = self.floats()?;
-            let name_len = usize::try_from(u64::from_le_bytes(self.array()?)).ok()?;
+            let name_len = self.length()?;
             let (name, remainder) = self.bytes.split_at_checked(name_len)?;
             self.bytes = remainder;
             let name = str::from_utf8(name).ok()?;
@@ -310,10 +184,7 @@ impl<'a> Reader<'a> {
             meshes.push(mesh);
             has_blade |= kind == MeshKind::Blade;
         }
-        (has_blade && self.bytes.is_empty()).then_some(SaberDefinition {
-            meshes,
-            frame: None,
-        })
+        (has_blade && self.bytes.is_empty()).then_some(meshes)
     }
 
     fn box_geometry(&mut self, geometry_code: u32) -> Option<Geometry> {
@@ -386,6 +257,10 @@ impl<'a> Reader<'a> {
 
     fn u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.array()?))
+    }
+
+    fn length(&mut self) -> Option<usize> {
+        usize::try_from(u64::from_le_bytes(self.array()?)).ok()
     }
 
     fn array<const N: usize>(&mut self) -> Option<[u8; N]> {

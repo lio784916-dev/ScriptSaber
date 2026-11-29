@@ -45,7 +45,7 @@ $studio = '.\target\studio-windows-x64\scriptsaber-studio.exe'
 & $studio example green-prism
 ```
 
-`examples` は `green-prism`、`blade-and-handle`、`etched-saber` などの名前を JSON で返します。セッション内の `example NAME` は新しい文書を開き、表示設定を引き継ぎます。前の文書の保存先と編集履歴はそこで終了します。
+`examples` は `green-prism`、`blade-and-handle`、`etched-saber` など七つの作例の名前を JSON で返します。セッション内の `example NAME` は新しい文書を開き、表示設定を引き継ぎます。前の文書の保存先と編集履歴はそこで終了します。
 
 内蔵作例から作ったセイバーを保存するときは、まずセッションで `dump target\my-saber.toml` を実行して終了します。次のように新しい `.scriptsaber` を保存先に指定して復元します。編集済みの本文が `save` でそのファイルに書き出されます。
 
@@ -362,20 +362,11 @@ quit
 
 `--source` を省略したセッションでも本文の確認や書き出しができます。`help` は利用できるコマンドを表示します。コマンドをパイプで実行した場合は、エラーが起きた時点で終了コード `1` を返します。
 
-状態ファイルの `[document]` にはファイル名と `saved`、`current` の参照、`[cursor]` には行と列、`[sources]` には参照された本文が入ります。本文が同じなら 1 件を共有します。本文は複数行の文字列で出力します。CRLF は CR を `\r` として表し、LF は実際の改行として残します。
+`dump` と `restore` は `format = "scriptsaber-studio-state"`、`version = 4` の形式を使います。`[document]` にはファイル名と `saved`、`current` の参照、`[cursor]` には行と列、`[sources]` には参照された本文が入ります。本文が同じなら 1 件を共有します。本文は複数行の文字列で出力します。CRLF は CR を `\r` として表し、LF は実際の改行として残します。
 
-状態の内容に応じて `dump` が形式を選びます。`restore` は v1、v2、v3、v4 に対応しています。カメラ・姿勢・速度・フレームがすべて既定値なら v1〜v3 のいずれかになります。
+`[execution]` には表示中の本文の参照 `displayed_source` と停止位置 `displayed_stop` が入ります。操作への停止要求があれば、`[execution.requested]` の `source`、`stop`、`operation`、`target` が要求の由来を記録します。`name_range` と `call_range` は、その操作の名前と呼び出しを `current` 上に対応付けた半開バイト範囲を TOML の 2 要素配列 `[start, end]` として保持します。名前の範囲は呼び出しの範囲に含まれます。`[execution.requested]` を省略すると停止要求は 0 になります。停止 0 に戻った理由を保持する場合は `reset_reason` に `missing-operation` または `ambiguous-operation` が入ります。復元時は本文ごとに対応する停止を評価し直します。
 
-| 版 | 書き出す状態 |
-| --- | --- |
-| v1 | 現在の本文を表示し、停止要求が通常の 0 |
-| v2 | 現在の本文全体を評価でき、停止位置が 1 以上。`[execution].stop` を記録 |
-| v3 | 旧版を表示中、現在版を部分評価して正の停止位置を表示中、または停止 0 に戻った理由を保持している |
-| v4 | カメラ、左右の姿勢・速度、フレームのいずれかが既定値と異なる。v3 と同じ `[execution]` に加え、`[view]`、`[view.camera]`、`[view.left]` と `[view.right]` を記録 |
-
-v3 と v4 の `[execution]` には表示中の本文の参照 `displayed_source` と `displayed_stop` が入ります。操作への停止要求があれば、`[execution.requested]` の `source`、`stop`、`operation`、`target` が要求の由来を記録します。`name_range` と `call_range` は、その操作の名前と呼び出しを `current` 上に対応付けた半開バイト範囲を TOML の 2 要素配列 `[start, end]` として保持します。名前の範囲は呼び出しの範囲に含まれます。停止 0 に戻った理由を保持する場合は `reset_reason` に `missing-operation` または `ambiguous-operation` が入ります。復元時は本文ごとに対応する停止を評価し直します。
-
-v4 の `[view]` は `frame_enabled`、`[view.camera]` は `target_m`、`yaw_deg`、`pitch_deg`、`roll_deg`、`distance_m` を記録します。`[view.left]` と `[view.right]` の項目は `visible`、`position_m`、`rotation_deg`、`speed_mps` です。復元時もコマンドと同じ単位・値域が適用されます。
+カメラ・姿勢・速度・フレームがすべて既定値の場合、`[view]` は省略されます。`[view]` は `frame_enabled`、`[view.camera]` は `target_m`、`yaw_deg`、`pitch_deg`、`roll_deg`、`distance_m` を記録します。`[view.left]` と `[view.right]` の項目は `visible`、`position_m`、`rotation_deg`、`speed_mps` です。復元時は `[view]` がなければ既定値を使用し、値の単位・値域はコマンドと共通です。
 
 ### 旧版の表示を別のセッションへ渡す
 

@@ -58,7 +58,7 @@ fn execute(session: u32, line: &str, kind: Kind) -> String {
 fn opens_and_switches_built_in_examples() {
     let session = example("etched-saber");
     let mut expected = Session::from_example("etched-saber").unwrap();
-    assert_eq!(builtin_examples().len(), 8);
+    assert_eq!(builtin_examples().len(), 7);
     assert_eq!(
         execute(session, "examples", Kind::Json),
         Session::examples_json().to_string()
@@ -168,7 +168,7 @@ fn reads_files_as_strict_utf8_and_preserves_source_bytes() {
 #[test]
 fn errors_do_not_break_live_sessions_or_reuse_closed_handles() {
     let open = example("green-prism");
-    let other = example("compact-prism");
+    let other = example("compact-prism-core");
     let initial = execute(open, "show", Kind::Text);
     let command = allocate(b"show");
     assert!(!receive(studio_execute_v1(command, command), Kind::InvalidSession).is_empty());

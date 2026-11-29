@@ -57,7 +57,7 @@ fn view_controls_survive_text_history_and_geometry_steps_and_reset_independently
 }
 
 #[test]
-fn v4_restores_view_and_an_older_display_without_the_original_file() {
+fn restores_view_and_an_older_display_without_the_original_file() {
     let studio = Studio::new();
     studio.write(SOURCE, ETCHED);
     let offset = ETCHED.find("40mm").unwrap();
@@ -100,13 +100,17 @@ fn v4_restores_view_and_an_older_display_without_the_original_file() {
 fn built_in_examples_work_without_files_and_switching_detaches_the_previous_source() {
     let studio = Studio::new();
     let listed = replies(&studio.success(&["examples"], ""));
-    for example in ["green-prism", "blade-and-handle", "etched-saber"] {
-        assert!(
-            listed[0]["examples"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(example))
-        );
+    let examples = [
+        "green-prism",
+        "blade-and-handle",
+        "etched-saber",
+        "compact-prism-core",
+        "etched-blade",
+        "etched-saber-motion",
+        "etched-saber-static",
+    ];
+    assert_eq!(listed[0]["examples"], json!(examples));
+    for example in examples {
         let output = replies(&studio.success(&["example", example], "examples\ncheck\nstatus\n"));
         assert_eq!(output[0], listed[0]);
         assert!(!output[1]["meshes"].as_array().unwrap().is_empty());

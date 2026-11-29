@@ -97,7 +97,7 @@ fn build_box(width: f32, depth: f32, min_z: f32, max_z: f32) -> Mesh {
     let g = [x, y, max_z];
     let h = [-x, y, max_z];
 
-    // Keep the PoC's face order, duplicating corner vertices for flat shading.
+    // Duplicate corner vertices per face to keep normals flat.
     let faces = [
         ([a, d, c, b], [0.0, 0.0, -1.0]),
         ([e, f, g, h], [0.0, 0.0, 1.0]),

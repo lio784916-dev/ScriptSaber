@@ -112,7 +112,7 @@ fn unsaved_state_round_trips_in_a_new_process() {
     let state = table(&dump);
     assert!(dump.contains("source_1 = \"\"\"\n\u{feff}saber 0.0\\r\n// "));
     assert_eq!(state["format"].as_str(), Some("scriptsaber-studio-state"));
-    assert_eq!(state["version"].as_integer(), Some(1));
+    assert_eq!(state["version"].as_integer(), Some(4));
     assert_eq!(state["document"]["name"].as_str(), Some(SOURCE));
     assert_eq!(state["document"]["saved"].as_str(), Some("source_1"));
     assert_eq!(state["document"]["current"].as_str(), Some("source_2"));
@@ -120,6 +120,13 @@ fn unsaved_state_round_trips_in_a_new_process() {
     assert_eq!(state["sources"]["source_2"].as_str(), Some(EDITED));
     assert_eq!(state["cursor"]["line"].as_integer(), Some(1));
     assert_eq!(state["cursor"]["column"].as_integer(), Some(3));
+    assert_eq!(
+        state["execution"]["displayed_source"].as_str(),
+        Some("source_2")
+    );
+    assert_eq!(state["execution"]["displayed_stop"].as_integer(), Some(0));
+    assert!(state["execution"].get("requested").is_none());
+    assert!(!state.contains_key("view"));
     assert_eq!(studio.source(), ORIGINAL.as_bytes());
 
     studio.write("handoff.toml", &dump);
@@ -272,8 +279,13 @@ fn geometry_step_and_cursor_restore_independently_from_unsaved_text() {
     );
     assert_eq!(studio.source(), ORIGINAL.as_bytes());
     let snapshot = fs::read_to_string(studio.path("handoff.toml")).unwrap();
-    assert_eq!(table(&snapshot)["version"].as_integer(), Some(2));
-    assert_eq!(table(&snapshot)["execution"]["stop"].as_integer(), Some(13));
+    let state = table(&snapshot);
+    assert_eq!(state["version"].as_integer(), Some(4));
+    let execution = &state["execution"];
+    assert_eq!(execution["displayed_source"].as_str(), Some("source_2"));
+    assert_eq!(execution["displayed_stop"].as_integer(), Some(13));
+    assert_eq!(execution["requested"]["source"].as_str(), Some("source_2"));
+    assert_eq!(execution["requested"]["stop"].as_integer(), Some(13));
 
     fs::remove_file(studio.path(SOURCE)).unwrap();
     fs::remove_file(studio.path(REPLACEMENT)).unwrap();
@@ -287,13 +299,11 @@ fn geometry_step_and_cursor_restore_independently_from_unsaved_text() {
         studio.success(&restore, "step\n").trim_end(),
         output.lines().last().unwrap()
     );
-    assert_eq!(
-        studio
-            .success(&restore, "step 0\ndump\n")
-            .split_once('\n')
-            .map(|(_, dump)| table(dump)["version"].as_integer().unwrap()),
-        Some(1)
-    );
+    let output = studio.success(&restore, "step 0\ndump\n");
+    let reset = table(output.split_once('\n').unwrap().1);
+    assert_eq!(reset["version"], state["version"]);
+    assert_eq!(reset["execution"]["displayed_stop"].as_integer(), Some(0));
+    assert!(reset["execution"].get("requested").is_none());
 }
 
 #[test]
@@ -385,7 +395,7 @@ fn drag_renders_drafts_and_undoes_one_exact_source_edit() {
         let state = table(&fs::read_to_string(studio.path(path)).unwrap());
         assert_eq!(state["sources"]["source_1"].as_str(), Some(source.as_str()));
         assert_eq!(state["sources"]["source_2"].as_str(), Some(edited.as_str()));
-        assert_eq!(state["execution"]["stop"].as_integer(), Some(4));
+        assert_eq!(state["execution"]["displayed_stop"].as_integer(), Some(4));
     }
     assert_clean_dump(
         &fs::read_to_string(studio.path("undone.toml")).unwrap(),
@@ -536,11 +546,11 @@ fn restoring_to_a_destination_requires_explicit_save() {
 }
 
 #[test]
-fn restores_a_bom_prefixed_v1_file_to_a_new_source() {
+fn restores_a_bom_prefixed_state_file_to_a_new_source() {
     let studio = Studio::new();
-    let v1 = "\u{feff}\
+    let state = "\u{feff}\
         format = \"scriptsaber-studio-state\"\r\n\
-        version = 1\r\n\
+        version = 4\r\n\
         [document]\r\n\
         name = \"元の名前.scriptsaber\"\r\n\
         saved = \"old\"\r\n\
@@ -548,13 +558,16 @@ fn restores_a_bom_prefixed_v1_file_to_a_new_source() {
         [cursor]\r\n\
         line = 2\r\n\
         column = 2\r\n\
+        [execution]\r\n\
+        displayed_source = \"new\"\r\n\
+        displayed_stop = 0\r\n\
         [sources]\r\n\
         old = 'first'\r\n\
         new = \"\"\"\r\n\
         first\\r\r\n\
         😀\"\"\"\r\n";
-    studio.write("v1.toml", v1);
-    let args = ["restore", "v1.toml", "--source", "復元先.scriptsaber"];
+    studio.write("state.toml", state);
+    let args = ["restore", "state.toml", "--source", "復元先.scriptsaber"];
     assert_eq!(studio.success(&args, "show\n"), "first\r\n😀");
     assert!(!studio.path("復元先.scriptsaber").exists());
     assert_clean_dump(&studio.success(&args, "save\ndump\n"), "first\r\n😀");
@@ -562,7 +575,10 @@ fn restores_a_bom_prefixed_v1_file_to_a_new_source() {
         fs::read(studio.path("復元先.scriptsaber")).unwrap(),
         "first\r\n😀".as_bytes()
     );
-    assert_eq!(fs::read(studio.path("v1.toml")).unwrap(), v1.as_bytes());
+    assert_eq!(
+        fs::read(studio.path("state.toml")).unwrap(),
+        state.as_bytes()
+    );
 }
 
 #[test]
@@ -604,19 +620,35 @@ fn rejects_source_aliases_as_state_destinations_and_stops_the_batch() {
 fn rejects_malformed_state_before_running_commands() {
     let studio = Studio::new();
     let dump = studio.success(&["open", SOURCE], "dump\n");
+    let with_unknown_execution_field = dump.replacen("[execution]\n", "[execution]\ntime = 0\n", 1);
+    let mut without_execution = dump.clone();
+    without_execution.replace_range(
+        dump.find("[execution]\n").unwrap()..dump.find("[sources]\n").unwrap(),
+        "",
+    );
     let states = [
         (
             dump.replace("current = \"source_1\"", "current = \"missing\""),
             "document.current",
         ),
-        (format!("{dump}\n[execution]\ntime = 0\n"), "execution"),
         (
-            dump.replace("version = 1", "version = 5"),
-            "unsupported state version",
+            with_unknown_execution_field,
+            "unsupported fields in [execution]: time",
+        ),
+        (without_execution, "state requires a [execution] table"),
+        (
+            dump.replacen("version = 4\n", "version = 4\nview = true\n", 1),
+            "state requires a [view] table",
         ),
         (dump.replace("column = 1", "column = true"), "cursor column"),
     ];
-    for (invalid, diagnostic) in states {
+    let unsupported_versions = [1, 2, 3, 5].map(|version| {
+        (
+            dump.replacen("version = 4", &format!("version = {version}"), 1),
+            "unsupported state version",
+        )
+    });
+    for (invalid, diagnostic) in states.into_iter().chain(unsupported_versions) {
         studio.write("invalid.toml", invalid);
         studio.failure(
             &["restore", "invalid.toml", "--source", SOURCE],
@@ -624,32 +656,6 @@ fn rejects_malformed_state_before_running_commands() {
             diagnostic,
         );
         assert_eq!(studio.source(), ORIGINAL.as_bytes());
-    }
-}
-
-#[test]
-fn rejects_invalid_execution_state_before_running_commands() {
-    let studio = Studio::new();
-    studio.write(SOURCE, ETCHED);
-    let v1 = studio.success(&["open", SOURCE], "dump\n");
-    let v2 = v1.replace("version = 1", "version = 2");
-    for (snapshot, diagnostic) in [
-        (
-            format!("{v1}\n[execution]\nstop = 1\n"),
-            "unsupported fields in state: execution",
-        ),
-        (v2.clone(), "state requires a [execution] table"),
-        (
-            format!("{v2}\n[execution]\nstop = 0\n"),
-            "state requires a positive integer execution.stop",
-        ),
-        (
-            format!("{v2}\n[execution]\nstop = 22\n"),
-            "state execution.stop 22 exceeds 21 geometry stops",
-        ),
-    ] {
-        studio.write("invalid.toml", snapshot);
-        studio.failure(&["restore", "invalid.toml"], "status\n", diagnostic);
     }
 }
 

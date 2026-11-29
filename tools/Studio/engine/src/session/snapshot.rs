@@ -1,6 +1,5 @@
 use std::{collections::HashSet, fmt::Write, ops::Range, sync::Arc};
 
-use scriptsaber_core::Diagnostic;
 use toml::{Table, Value};
 
 use crate::{Camera, Result, SaberView, ViewSettings};
@@ -11,10 +10,7 @@ use super::{
 };
 
 const FORMAT: &str = "scriptsaber-studio-state";
-const EDIT_STATE_VERSION: i64 = 1;
-const EXECUTION_STATE_VERSION: i64 = 2;
-const SHARED_STATE_VERSION: i64 = 3;
-const VIEW_STATE_VERSION: i64 = 4;
+const VERSION: i64 = 4;
 
 impl Session {
     pub fn restore(text: &str) -> Result<Self> {
@@ -24,17 +20,12 @@ impl Session {
         let version = version
             .filter(|_| format == Some(FORMAT))
             .ok_or("state requires the ScriptSaber Studio format and an integer version")?;
-        let fields: &[_] = match version {
-            EDIT_STATE_VERSION => &["format", "version", "document", "sources", "cursor"],
-            EXECUTION_STATE_VERSION | SHARED_STATE_VERSION => &[
-                "format",
-                "version",
-                "document",
-                "sources",
-                "cursor",
-                "execution",
-            ],
-            VIEW_STATE_VERSION => &[
+        if version != VERSION {
+            return Err(format!("unsupported state version: {version}").into());
+        }
+        require_known_fields(
+            &state,
+            &[
                 "format",
                 "version",
                 "document",
@@ -43,9 +34,8 @@ impl Session {
                 "execution",
                 "view",
             ],
-            _ => return Err(format!("unsupported state version: {version}").into()),
-        };
-        require_known_fields(&state, fields, "state")?;
+            "state",
+        )?;
 
         let document = table(&state, "document")?;
         let sources = table(&state, "sources")?;
@@ -59,7 +49,7 @@ impl Session {
             .ok_or("state requires a document name")?;
         let saved_ref = referenced_source(document, sources, "document", "saved")?;
         let current_ref = referenced_source(document, sources, "document", "current")?;
-        let view = if version == VIEW_STATE_VERSION {
+        let view = if state.contains_key("view") {
             restore_view(table(&state, "view")?)?
         } else {
             ViewSettings::default()
@@ -67,20 +57,10 @@ impl Session {
 
         let current: Arc<str> = current_ref.text.into();
         let revision = 1;
-        let preview = Preview::new(current.clone(), revision);
+        let execution = table(&state, "execution")?;
+        let evaluation = Evaluation::new(current.clone(), revision, 0);
         let (preview, last_revision) =
-            if matches!(version, SHARED_STATE_VERSION | VIEW_STATE_VERSION) {
-                let execution = table(&state, "execution")?;
-                restore_shared_preview(execution, sources, saved_ref, current_ref, preview.current)?
-            } else {
-                require_known_fields(sources, &[saved_ref.key, current_ref.key], "[sources]")?;
-                let preview = if version == EXECUTION_STATE_VERSION {
-                    restore_execution_preview(table(&state, "execution")?, preview)?
-                } else {
-                    preview
-                };
-                (preview, revision)
-            };
+            restore_preview(execution, sources, saved_ref, current_ref, evaluation)?;
         let mut session = Self {
             name: name.to_owned(),
             document_id: revision,
@@ -112,68 +92,48 @@ impl Session {
         }
         let preview = &self.preview;
         let displayed_stop = preview.displayed.stop();
-        let version = if self.view == ViewSettings::default() {
-            match &preview.request {
-                StopRequest::Zero(None) => EDIT_STATE_VERSION,
-                StopRequest::Operation(anchor)
-                    if preview.current.geometry.halt.is_none()
-                        && anchor.origin.revision == preview.current.revision =>
-                {
-                    EXECUTION_STATE_VERSION
-                }
-                _ => SHARED_STATE_VERSION,
-            }
-        } else {
-            VIEW_STATE_VERSION
-        };
         let mut sources = Vec::new();
         let saved_ref = remember_source(&mut sources, &self.saved);
         let current_ref = remember_source(&mut sources, &self.current);
         let mut out = format!(
-            "format = \"{FORMAT}\"\nversion = {version}\n\n\
+            "format = \"{FORMAT}\"\nversion = {VERSION}\n\n\
              [document]\nname = {}\nsaved = \"source_{saved_ref}\"\ncurrent = \"source_{current_ref}\"\n\n\
              [cursor]\nline = {}\ncolumn = {}\n\n",
             toml_string(&self.name),
             self.line,
             self.column,
         );
-        if version == EXECUTION_STATE_VERSION {
-            writeln!(out, "[execution]\nstop = {displayed_stop}\n").expect("write to String");
-        }
-        if matches!(version, SHARED_STATE_VERSION | VIEW_STATE_VERSION) {
-            let displayed_ref = remember_source(&mut sources, &preview.displayed.text);
-            writeln!(
-                out,
-                "[execution]\ndisplayed_source = \"source_{displayed_ref}\"\ndisplayed_stop = {displayed_stop}",
-            )
-            .expect("write to String");
-            match &preview.request {
-                StopRequest::Zero(Some(reset)) => {
-                    writeln!(out, "reset_reason = \"{}\"", reset.reason())
-                        .expect("write to String");
-                }
-                StopRequest::Operation(anchor) => {
-                    let origin = &anchor.origin;
-                    let origin_ref = remember_source(&mut sources, &origin.text);
-                    writeln!(
-                        out,
-                        "\n[execution.requested]\nsource = \"source_{origin_ref}\"\nstop = {}\noperation = {}\ntarget = {}\n\
-                         name_range = [{}, {}]\ncall_range = [{}, {}]",
-                        origin.stop,
-                        toml_string(&origin.operation),
-                        toml_string(&origin.target),
-                        anchor.name_span.start,
-                        anchor.name_span.end,
-                        anchor.call_span.start,
-                        anchor.call_span.end,
-                    )
-                    .expect("write to String");
-                }
-                StopRequest::Zero(None) => {}
+        let displayed_ref = remember_source(&mut sources, &preview.displayed.text);
+        writeln!(
+            out,
+            "[execution]\ndisplayed_source = \"source_{displayed_ref}\"\ndisplayed_stop = {displayed_stop}",
+        )
+        .expect("write to String");
+        match &preview.request {
+            StopRequest::Zero(Some(reset)) => {
+                writeln!(out, "reset_reason = \"{}\"", reset.reason()).expect("write to String");
             }
-            out.push('\n');
+            StopRequest::Operation(anchor) => {
+                let origin = &anchor.origin;
+                let origin_ref = remember_source(&mut sources, &origin.text);
+                writeln!(
+                    out,
+                    "\n[execution.requested]\nsource = \"source_{origin_ref}\"\nstop = {}\noperation = {}\ntarget = {}\n\
+                     name_range = [{}, {}]\ncall_range = [{}, {}]",
+                    origin.stop,
+                    toml_string(&origin.operation),
+                    toml_string(&origin.target),
+                    anchor.name_span.start,
+                    anchor.name_span.end,
+                    anchor.call_span.start,
+                    anchor.call_span.end,
+                )
+                .expect("write to String");
+            }
+            StopRequest::Zero(None) => {}
         }
-        if version == VIEW_STATE_VERSION {
+        out.push('\n');
+        if self.view != ViewSettings::default() {
             write_view(&mut out, self.view);
         }
         out.push_str("[sources]\n");
@@ -279,32 +239,7 @@ fn numeric_value(value: &Value) -> Option<f64> {
         .or_else(|| value.as_integer().map(|integer| integer as f64))
 }
 
-fn restore_execution_preview(execution: &Table, preview: Preview) -> Result<Preview> {
-    require_known_fields(execution, &["stop"], "[execution]")?;
-    let stop = execution
-        .get("stop")
-        .and_then(Value::as_integer)
-        .and_then(|stop| usize::try_from(stop).ok())
-        .filter(|&stop| stop > 0)
-        .ok_or("state requires a positive integer execution.stop")?;
-    if let Some(halt) = &preview.current.geometry.halt {
-        let diagnostic = &halt.diagnostic;
-        return Err(Diagnostic {
-            message: diagnostic.message.clone(),
-            byte_offset: diagnostic.byte_offset,
-            line: diagnostic.line,
-            column: diagnostic.column,
-        }
-        .into());
-    }
-    let total = preview.current.geometry.steps.len();
-    if stop > total {
-        return Err(format!("state execution.stop {stop} exceeds {total} geometry stops").into());
-    }
-    Ok(preview.select_current(stop))
-}
-
-fn restore_shared_preview(
+fn restore_preview(
     execution: &Table,
     sources: &Table,
     saved_ref: Source<'_>,

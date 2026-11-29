@@ -23,7 +23,7 @@ Studio の完成条件に、書きかけでも補完・診断・プレビュー�
 
 両版に、復元用セッション TOML と本文・診断・カーソル・停止位置・表示設定をまとめた AI 相談用テキストを、ボタン一つでコピーまたはダウンロードする機能を載せる。AI が返した論理コマンド列と Markdown コードブロック付きの `.scriptsaber` 全文を貼り付けて適用できるようにし、貼り付けによる本文編集は通常の履歴に積んで一回の Undo で戻せるようにする。
 
-OS とファイルシステムに依存しない `studio-engine` を CLI とブラウザー内の `studio-wasm` で共有する。CLI では、カメラ、左右の姿勢、外部入力と `on frame`、内蔵作例、AI 相談と貼り付け、描画シーン、設定を含む TOML 共有まで、Engine の共通コマンドを使える。ファイルパスと CLI 固有の処理は CLI アダプターが担う。[Studio CLI](studio-cli.md)
+OS とファイルシステムに依存しない `studio-engine` を CLI とブラウザー内の `studio-wasm` で共有する。CLI では、カメラ、左右の姿勢、外部入力と `on frame`、七つの内蔵作例、AI 相談と貼り付け、描画シーン、設定を含む TOML 共有まで、Engine の共通コマンドを使える。ファイルパスと CLI 固有の処理は CLI アダプターが担う。[Studio CLI](studio-cli.md)
 
 - **マイルストーン A。** WASM に接続した CodeMirror 6 のエディター、内蔵作例、診断と補完、Engine の Undo／Redo、ファイルのドロップとダウンロード、最小 WebGL2 プレビューを実装した。WebHarness は本番 `dist/` をサブパスで配信し、ヘッドレス Chromium で起動・編集・描画・通信を検証する。[Studio Web のビルドと検証](studio-web.md)
 - **B1。** PC Mod に沿った表面描画、ドラッグ回転・ズーム、左右の姿勢・速度と `on frame` を Web UI で操作できる。作例やファイルを切り替えても画面の中心と実寸の縮尺を保ち、同じ姿勢と速度で別のセイバーを比較できる。[比較の操作](studio-web.md#同じ条件でセイバーを見比べる)
@@ -35,7 +35,7 @@ OS とファイルシステムに依存しない `studio-engine` を CLI とブ�
 ## 現在の実装と残っている整理
 
 - **PC Mod と Studio。** PC Mod は外部クレート依存のない Rust コアを Windows DLL として呼び、C# がゲームとの接続と Unity への反映を担う。Etched Saber の全体作例は、先細りの刃、名前付き部品、速度に応じた色の更新、標準のトレイル、UV 縞、3D ノイズと二灯 MatCap を組み合わせている。Studio の CLI は同じコアで停止位置をたどり、左右の部品を任意の構図・速度で PNG にできる。範囲置換、制御点の編集、AI 回答の貼り付けは同じ Undo・Redo 履歴を使う。`dump` / `restore` で保存済み・編集中・表示中の本文、停止状態とカメラ・左右姿勢・速度・フレーム設定を共有する。 [PC Mod](pc-mod.md) · [Etched Saber の作例](../examples/design/etched-saber.scriptsaber) · [Studio CLI](studio-cli.md)
-- **構文。** Etched Saber では `let`、`blade` / `grip`、`on frame` と `saber.speed` を使い、冒頭の暫定宣言 `saber 0.0` は省略できる。箱だけを指定する簡易な `blade` 記法では暫定宣言が必要で、簡易記法の柄には `handle` を使える。初期構想にある必須の `saber 1.0` や `context.swingSpeed` は当時の仮文法で、正式文法は今後確定する。旧 C# PoC の `src/Geometry/` と `src/Language/` は現行 Mod のビルド対象から外れている。 [現行パーサー](../src/syntax.rs) · [PC Mod のプロジェクト](../src/BeatSaberMod/ScriptSaber.csproj) · [初期構想](concept.md)
+- **構文。** Etched Saber では `let`、`blade` / `grip`、`on frame` と `saber.speed` を使い、冒頭の暫定宣言 `saber 0.0` は省略できる。箱だけを指定する簡易な `blade` 記法では暫定宣言が必要で、簡易記法の柄には `handle` を使える。初期構想にある必須の `saber 1.0` や `context.swingSpeed` は当時の仮文法で、正式文法は今後確定する。 [現行パーサー](../src/syntax.rs) · [初期構想](concept.md)
 - **公開インターフェース。** Rust の公開 API からは `open()`、メッシュ生成、基本材質と表面設定の取得、フレーム評価を利用できる。`MeshDefinition::surface()` で部品ごとの UV 縞、3D ノイズの色と法線への適用設定、MatCap と各灯の評価済み設定を読み取れる。`SaberDefinition::frame_program()` で色更新を持つプログラムを取得し、片手の速度からメッシュごとの色更新を記述順に求める。Windows の接続文書には名前付きメッシュ、表面設定、フレーム処理の契約を記載している。 [Rust API](../src/lib.rs) · [メッシュ ABI](../src/native.rs) · [Windows DLL と C# の接続](windows-interop.md#名前付きメッシュ)
 - **解析と診断。** Mod の読み込みと Studio の `check` は `open()` で UTF-8 ソース全体を検証し、失敗時は最初の診断を返す。Studio の `diagnostics` と `complete` は `analysis::analyze` を使い、複数診断、型・次元、宣言と参照範囲、位置に応じた補完や引数ヒントを返す。`evaluate_geometry` は評価済みの操作と停止理由を返し、`steps`、`step`、`render` はその結果を表示する。 [共通コアの解析](../src/analysis.rs) · [形状の部分評価](../src/syntax/geometry_scene.rs)
 - **描画規則。** UV 縞の積分、3D 格子ノイズのハッシュと補間、法線摂動、二灯 MatCap の角度減衰の計算は Unity シェーダーにある。発光の色空間変換と、固定色では 0 を渡す Bloom 用アルファの決定は C# の描画側にある。 [表面シェーダー](../src/Shaders/Surface.shader) · [SaberVisual.cs](../src/BeatSaberMod/SaberVisual.cs)
@@ -55,11 +55,11 @@ OS とファイルシステムに依存しない `studio-engine` を CLI とブ�
 | --- | --- | --- |
 | 公開製品・公式部品 | `scriptsaber-core`、PC 版 Mod、公式 Studio（`tools/Studio/`）、公開仕様・文書、公式サンプル | ソースを公開する。製品を公式配布し、明示した公開インターフェースを互換性保証の対象とする。 |
 | 開発・検証・ビルド補助 | TestHarness、WebHarness、InteropSmoke、Rust テスト、シェーダービルド用ツール | 第三者がビルドや実機検証を再現できるようソースを公開する。配布、公開 API、互換性保証の対象外とする。 |
-| ローカル作業・旧 PoC | `.local-notes/`、`.design-work/`、未使用の旧 C# PoC、不要になった旧文書・サンプル | 公開・配布の対象外とする。 |
+| ローカル作業 | `.local-notes/`、`.design-work/` の一時ファイル | 公開・配布の対象外とする。 |
 
 公開製品・公式部品と開発・検証・ビルド補助の間では、開発用コードから製品コードへの依存だけを認める。新たな一時検証スクリプト、ログ、ビルド済みバイナリは製品のソースディレクトリと Git の追跡対象の外に置く。
 
-公開・リリースの節目で、旧 C# PoC（`src/Geometry/`、`src/Language/`）、`.design-work/` の旧 DLL や一時調査スクリプト、不要になった旧 PoC 文書・サンプルを削除するか Git の追跡対象から外す。README に公開製品・再利用部品と開発・検証用ツールを区別する構成表を載せる。Studio の移設は実装が落ち着いた時点で必要性とコストを見て判断する。`tools/Studio/` を使い続ける場合は、README とビルド手順で公式製品として案内する。
+README に公開製品・再利用部品と開発・検証用ツールを区別する構成表を載せる。Studio の移設は実装が落ち着いた時点で必要性とコストを見て判断する。`tools/Studio/` を使い続ける場合は、README とビルド手順で公式製品として案内する。
 
 ## 開発の節目で確認すること
 

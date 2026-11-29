@@ -280,7 +280,7 @@ fn maps_the_selected_operation_and_explains_a_removed_or_ambiguous_operation() {
     let remove_delete = replace_text(2, &[(span(&inserted, "    delete guide\n"), "")]);
     let output = replies(&studio.success(
         &["open", SOURCE],
-        &format!("step 14\n{add_move}status\n{remove_delete}status\ncheck\n"),
+        &format!("step 14\n{add_move}status\n{remove_delete}status\ncheck\ndump reset.toml\n"),
     ));
     assert_display(&output[2]["displayedStop"], 2, 15, false);
     assert!(output[2]["displayedStop"]["stopResetReason"].is_null());
@@ -290,6 +290,12 @@ fn maps_the_selected_operation_and_explains_a_removed_or_ambiguous_operation() {
         "missing-operation"
     );
     assert_eq!(output[5]["meshes"][0], "blade.guide");
+    let restored = replies(&studio.success(&["restore", "reset.toml"], "status\n"));
+    assert_display(&restored[0]["displayedStop"], 1, 0, false);
+    assert_eq!(
+        restored[0]["displayedStop"]["stopResetReason"],
+        "missing-operation"
+    );
 
     let split_move = replace_text(
         1,

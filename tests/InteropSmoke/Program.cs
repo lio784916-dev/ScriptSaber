@@ -20,16 +20,14 @@ internal static class Program
         CheckMeshSurfaces(sample);
         CheckNativeBufferContract(sample);
         CheckConcurrentCalls(sample);
-        CheckConcurrentPartBuilds();
-        Console.WriteLine("PASS: Windows DLL returned named meshes, surface and per-frame materials, legacy part results, and position-aware diagnostics.");
+        Console.WriteLine("PASS: Windows DLL returned named meshes, surface and per-frame materials, and position-aware diagnostics.");
     }
 
     private static void CheckPrismAndDiagnostics(byte[] sample)
     {
         var definition = new SaberDefinitionBuffer();
         Require(definition.Open((byte[])sample.Clone()) is null, "Open rejected the sample.");
-        var mesh = new MeshBuffer();
-        definition.Build(mesh);
+        var mesh = definition.BuildMeshes().Single().Mesh;
 
         Require(Marshal.SizeOf<MeshVertex>() == 32, "Unexpected vertex stride.");
         Require(mesh.Vertices.Count == 24 && mesh.Indices.Count == 36, "Unexpected mesh size.");
@@ -52,12 +50,9 @@ internal static class Program
         byte[] otherSource = Encoding.UTF8.GetBytes("saber 0.0\nblade { box { size = (40mm, 30mm, 500mm) } }");
         Require(other.Open(otherSource) is null, "Open rejected the second definition.");
         Array.Clear(otherSource, 0, otherSource.Length);
-        MeshVertex[]? vertices = mesh.Vertices.Array;
-        uint[]? indices = mesh.Indices.Array;
-        other.Build(mesh);
-        Near(mesh.Vertices.Max(vertex => vertex.Z), 0.5f, "second tip Z");
-        Require(ReferenceEquals(vertices, mesh.Vertices.Array), "Vertex array was replaced despite sufficient capacity.");
-        Require(ReferenceEquals(indices, mesh.Indices.Array), "Index array was replaced despite sufficient capacity.");
+        var otherMesh = other.BuildMeshes().Single().Mesh;
+        Near(otherMesh.Vertices.Max(vertex => vertex.Z), 0.5f, "second tip Z");
+        Near(mesh.Vertices.Max(vertex => vertex.Z), 0.7f, "first mesh after building a second definition");
 
         const string invalidPrefix = "saber 0.0\r\n// 刃\r\nblade { box { size = (52";
         byte[] invalid = Encoding.UTF8.GetBytes(invalidPrefix + "px, 32mm, 700mm) } }");
@@ -68,16 +63,15 @@ internal static class Program
         Require(error.ByteOffset == (ulong)Encoding.UTF8.GetByteCount(invalidPrefix), "Unexpected diagnostic byte offset.");
         Require(error.Message.Contains("length unit"), "Unexpected diagnostic message.");
 
-        definition.Build(mesh);
-        Near(mesh.Vertices.Max(vertex => vertex.Z), 0.7f, "tip Z after a failed Open and an interleaved Build");
+        Near(definition.BuildMeshes().Single().Mesh.Vertices.Max(vertex => vertex.Z), 0.7f,
+            "tip Z after a failed Open");
     }
 
     private static void CheckBladeMaterials(byte[] sample)
     {
         var definition = new SaberDefinitionBuffer();
-        var mesh = new MeshBuffer();
         Require(definition.Open(sample) is null, "Open rejected the default material.");
-        definition.Build(mesh, out var material);
+        BladeMaterial material = definition.BuildMeshes().Single().Material;
         Require(material.ColorSource == BladeColorSource.PlayerColor, "Unexpected default color source.");
         Near(material.Emission, 1f, "default emission");
 
@@ -85,15 +79,14 @@ internal static class Program
         byte[] source = Encoding.UTF8.GetBytes(prefix + "color = #1256FF emission = 1.5 } }");
         Require(definition.Open(source) is null, "Open rejected the fixed material.");
         Array.Clear(source, 0, source.Length);
-        definition.Build(mesh, out material);
-        CheckFixedMaterial(material);
-        Near(mesh.Vertices.Max(vertex => vertex.Z), 0.7f, "fixed material tip Z");
+        NamedMesh named = definition.BuildMeshes().Single();
+        CheckFixedMaterial(named.Material);
+        Near(named.Mesh.Vertices.Max(vertex => vertex.Z), 0.7f, "fixed material tip Z");
 
         SourceDiagnostic? diagnostic = definition.Open(Encoding.UTF8.GetBytes(prefix + "emission = 9 } }"));
         Require(diagnostic.HasValue && diagnostic.Value.Message.Contains("emission must be between 0 and 8"),
             "Open accepted out-of-range emission or returned the wrong diagnostic.");
-        definition.Build(mesh, out material);
-        CheckFixedMaterial(material);
+        CheckFixedMaterial(definition.BuildMeshes().Single().Material);
     }
 
     private static void CheckFixedMaterial(BladeMaterial material)
@@ -106,13 +99,17 @@ internal static class Program
     private static void CheckBladeAndHandle(byte[] sample)
     {
         var definition = new SaberDefinitionBuffer();
-        var blade = new MeshBuffer();
-        var handle = new MeshBuffer();
         Require(definition.Open(WithHandle(700, 180)) is null, "Open rejected the handle definition.");
-        definition.Build(blade, handle, out var bladeMaterial, out var handleMaterial);
-        CheckFixedMaterial(bladeMaterial);
-        Require(handleMaterial is BladeMaterial appearance && appearance.ColorSource == BladeColorSource.FixedSrgb
-            && appearance.Red == 0xA1 && appearance.Green == 0x53 && appearance.Blue == 0x0B && appearance.Emission == 0.5f,
+        var meshes = definition.BuildMeshes();
+        Require(meshes.Select(mesh => mesh.Name).SequenceEqual(new[] { "handle", "blade" })
+            && meshes.Select(mesh => mesh.Kind).SequenceEqual(new[] { MeshKind.Grip, MeshKind.Blade }),
+            "MeshInfo did not preserve the order or kind of the box meshes.");
+        MeshBuffer handle = meshes[0].Mesh;
+        MeshBuffer blade = meshes[1].Mesh;
+        CheckFixedMaterial(meshes[1].Material);
+        BladeMaterial appearance = meshes[0].Material;
+        Require(appearance.ColorSource == BladeColorSource.FixedSrgb && appearance.Red == 0xA1
+            && appearance.Green == 0x53 && appearance.Blue == 0x0B && appearance.Emission == 0.5f,
             "The handle material did not round-trip.");
         Require(blade.Vertices.Count == 24 && blade.Indices.Count == 36, "Unexpected blade mesh size.");
         Require(handle.Vertices.Count == 24 && handle.Indices.Count == 36, "Unexpected handle mesh size.");
@@ -123,29 +120,14 @@ internal static class Program
         Near(handle.Vertices.Min(vertex => vertex.X), -0.014f, "handle minimum X");
         Near(handle.Vertices.Max(vertex => vertex.Y), 0.012f, "handle maximum Y");
 
-        definition.Build(blade, out var legacyBladeMaterial);
-        CheckFixedMaterial(legacyBladeMaterial);
-        Near(blade.Vertices.Max(vertex => vertex.Z), 0.7f, "legacy API still builds the blade");
-
         SourceDiagnostic? diagnostic = definition.Open(WithHandle(700, 0));
         Require(diagnostic.HasValue && diagnostic.Value.Message.Contains("Z dimension must be positive"),
             "Open accepted a zero-length handle.");
-        definition.Build(blade, handle, out _, out handleMaterial);
-        Require(handleMaterial.HasValue, "The prior handle was lost after a failed Open.");
+        Require(definition.BuildMeshes().Count == 2, "The prior handle was lost after a failed Open.");
 
         Require(definition.Open(sample) is null, "Could not reopen the blade-only definition.");
-        definition.Build(blade, handle, out _, out handleMaterial);
-        Require(handleMaterial is null && handle.Vertices.Count == 0 && handle.Indices.Count == 0,
-            "The handle output retained a prior result after reopening a blade-only definition.");
-
-        try
-        {
-            definition.Build(blade, blade, out _, out _);
-            throw new InvalidOperationException("Build allowed the same mesh buffer for both parts.");
-        }
-        catch (ArgumentException error) when (error.ParamName == "handle")
-        {
-        }
+        Require(definition.BuildMeshes().Single().Kind == MeshKind.Blade,
+            "The definition retained a handle after reopening a blade-only source.");
     }
 
     private static void CheckNamedMeshes()
@@ -183,8 +165,8 @@ internal static class Program
         {
             try
             {
-                new MeshBuffer().BuildNamed(source, length, 0);
-                throw new InvalidOperationException("BuildNamed accepted a definition length outside of its array.");
+                _ = new MeshBuffer(source, length, 0);
+                throw new InvalidOperationException("MeshBuffer accepted a definition length outside of its array.");
             }
             catch (ArgumentOutOfRangeException error) when (error.ParamName == "definitionLength")
             {
@@ -254,7 +236,7 @@ internal static class Program
         Require(Marshal.SizeOf<MeshSurface>() == 104 && Marshal.SizeOf<SurfaceLight>() == 24,
             "The surface ABI has the wrong managed layout.");
         Require(definition.Open(staticSample) is null && definition.BuildMeshes().Single().Surface == null,
-            "A legacy box unexpectedly has surface effects.");
+            "A plain box unexpectedly has surface effects.");
 
         byte[] script = Encoding.UTF8.GetBytes(
             "let grain = texture.noise(scale = 1.5mm, seed = 4294967295)\n"
@@ -305,13 +287,15 @@ internal static class Program
         int definitionSize = NativeMethods.Length(open.DefinitionBytes);
         byte[] definition = new byte[definitionSize + 1];
         definition[definitionSize] = sentinel;
+        byte[] meshName = { sentinel, sentinel, sentinel, sentinel, sentinel, sentinel };
         var vertices = new MeshVertex[24];
         var indices = new uint[1];
-        Require(Marshal.SizeOf<NativeMethods.MaterialResult>() == 8, "Unexpected material result size.");
+        Require(Marshal.SizeOf<NativeMethods.MeshInfoResult>() == 24, "Unexpected mesh info result size.");
         vertices[0].X = 123;
         indices[0] = 123;
         fixed (byte* source = sample)
         fixed (byte* bytes = definition)
+        fixed (byte* nameBuffer = meshName)
         fixed (MeshVertex* vertexBuffer = vertices)
         fixed (uint* indexBuffer = indices)
         {
@@ -319,100 +303,34 @@ internal static class Program
             Require(status == NativeMethods.Status.Ok && open.DefinitionBytes == Size(definitionSize), "Open failed with a large enough buffer.");
             Require(definition[definitionSize] == sentinel, "Open wrote past the definition length.");
 
-            status = NativeMethods.Build(bytes, Size(definitionSize), vertexBuffer, Size(vertices.Length), indexBuffer, Size(indices.Length), out var build);
-            Require(status == NativeMethods.Status.BufferTooSmall && build.VertexCount == Size(24) && build.IndexCount == Size(36), "Build did not report both required counts.");
-            Require(vertices[0].X == 123 && indices[0] == 123, "Build partially wrote an undersized mesh.");
-
-            status = NativeMethods.Build(bytes, Size(definitionSize - 1), vertexBuffer, Size(vertices.Length), indexBuffer, Size(indices.Length), out _);
-            Require(status == NativeMethods.Status.InvalidDefinition, "Build accepted a truncated definition.");
-
-            status = NativeMethods.Material(bytes, Size(definitionSize), out var material);
-            Require(status == NativeMethods.Status.Ok && material.ColorSrgb == 0x01000000 && material.Emission == 1f,
-                "The material ABI returned the wrong default color or emission.");
-            status = NativeMethods.Material(bytes, Size(definitionSize + 1), out _);
-            Require(status == NativeMethods.Status.InvalidDefinition, "Material accepted bytes beyond the definition.");
-            status = NativeMethods.BuildPart(bytes, Size(definitionSize), NativeMethods.Part.Handle,
-                vertexBuffer, Size(vertices.Length), indexBuffer, Size(indices.Length), out var handle);
-            Require(status == NativeMethods.Status.PartMissing && handle.VertexCount == UIntPtr.Zero && handle.IndexCount == UIntPtr.Zero,
-                "BuildPart did not report the missing handle.");
-            Require(vertices[0].X == 123 && indices[0] == 123, "A missing handle changed the output mesh.");
-            status = NativeMethods.PartMaterial(bytes, Size(definitionSize), (NativeMethods.Part)42, out _);
-            Require(status == NativeMethods.Status.InvalidArgument, "PartMaterial accepted an invalid part code.");
-
-            int materialOffset = definitionSize - Marshal.SizeOf<NativeMethods.MaterialResult>();
-            definition[materialOffset + 3] = 0x02;
-            status = NativeMethods.Material(bytes, Size(definitionSize), out _);
-            Require(status == NativeMethods.Status.InvalidDefinition, "Material accepted an unknown color code.");
-
-            definition[materialOffset + 3] = 0x01;
-            BitConverter.GetBytes(float.NaN).CopyTo(definition, materialOffset + 4);
-            status = NativeMethods.Build(bytes, Size(definitionSize), vertexBuffer, Size(vertices.Length), indexBuffer, Size(indices.Length), out _);
-            Require(status == NativeMethods.Status.InvalidDefinition, "Build accepted a nonfinite emission multiplier.");
-        }
-
-        // A revision-1 definition from before the material fields were added.
-        byte[] legacy = { (byte)'S', (byte)'S', (byte)'B', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-        byte[] meshName = { sentinel, sentinel, sentinel, sentinel, sentinel, sentinel };
-        BitConverter.GetBytes(0.052f).CopyTo(legacy, 4);
-        BitConverter.GetBytes(0.032f).CopyTo(legacy, 8);
-        BitConverter.GetBytes(0.7f).CopyTo(legacy, 12);
-        fixed (byte* bytes = legacy)
-        fixed (byte* nameBuffer = meshName)
-        {
-            var status = NativeMethods.Build(bytes, Size(legacy.Length), null, UIntPtr.Zero, null, UIntPtr.Zero, out var build);
+            status = NativeMethods.BuildMesh(bytes, Size(definitionSize), 0, vertexBuffer, Size(vertices.Length), indexBuffer, Size(indices.Length), out var build);
             Require(status == NativeMethods.Status.BufferTooSmall && build.VertexCount == Size(24) && build.IndexCount == Size(36),
-                "Build rejected the legacy definition.");
-            status = NativeMethods.Material(bytes, Size(legacy.Length), out var material);
-            Require(status == NativeMethods.Status.Ok && material.ColorSrgb == 0x01000000 && material.Emission == 1f,
-                "The legacy definition did not receive the default material.");
-            status = NativeMethods.MeshInfo(bytes, Size(legacy.Length), 0, nameBuffer, Size(1), out var info);
+                "BuildMesh did not report both required counts.");
+            Require(vertices[0].X == 123 && indices[0] == 123, "BuildMesh partially wrote an undersized mesh.");
+
+            status = NativeMethods.BuildMesh(bytes, Size(definitionSize - 1), 0, vertexBuffer, Size(vertices.Length), indexBuffer, Size(indices.Length), out build);
+            Require(status == NativeMethods.Status.InvalidDefinition && build.VertexCount == UIntPtr.Zero && build.IndexCount == UIntPtr.Zero,
+                "BuildMesh accepted a truncated definition or returned nonzero counts.");
+            status = NativeMethods.BuildMesh(bytes, Size(definitionSize), 1, vertexBuffer, Size(vertices.Length), indexBuffer, Size(indices.Length), out build);
+            Require(status == NativeMethods.Status.PartMissing && build.VertexCount == UIntPtr.Zero && build.IndexCount == UIntPtr.Zero,
+                "BuildMesh did not report an index past the named meshes.");
+            Require(vertices[0].X == 123 && indices[0] == 123, "A rejected mesh build changed the outputs.");
+
+            status = NativeMethods.MeshInfo(bytes, Size(definitionSize), 0, nameBuffer, Size(1), out var info);
             Require(status == NativeMethods.Status.BufferTooSmall && info.NameBytes == Size(5),
                 "MeshInfo did not report the required UTF-8 length.");
             Require(meshName.All(value => value == sentinel), "MeshInfo partially wrote an undersized name buffer.");
-            status = NativeMethods.MeshInfo(bytes, Size(legacy.Length), 0, nameBuffer, Size(meshName.Length), out info);
+            status = NativeMethods.MeshInfo(bytes, Size(definitionSize), 0, nameBuffer, Size(meshName.Length), out info);
             Require(status == NativeMethods.Status.Ok && info.NameBytes == Size(5) && info.Kind == MeshKind.Blade
-                && info.ColorSrgb == 0x01000000 && info.Emission == 1f, "MeshInfo returned the wrong legacy blade metadata.");
+                && info.ColorSrgb == 0x01000000 && info.Emission == 1f, "MeshInfo returned the wrong blade metadata.");
             Require(Encoding.UTF8.GetString(meshName, 0, 5) == "blade" && meshName[5] == sentinel,
                 "MeshInfo did not return exactly the name bytes.");
-            status = NativeMethods.MeshInfo(bytes, Size(legacy.Length), 1, nameBuffer, Size(meshName.Length), out _);
-            Require(status == NativeMethods.Status.PartMissing, "MeshInfo did not report the end of the named meshes.");
-            status = NativeMethods.BuildMesh(bytes, Size(legacy.Length), 1, null, UIntPtr.Zero, null, UIntPtr.Zero, out _);
-            Require(status == NativeMethods.Status.PartMissing, "BuildMesh accepted an index past the named meshes.");
-        }
-    }
-
-    private static void CheckConcurrentPartBuilds()
-    {
-        var first = new SaberDefinitionBuffer();
-        var second = new SaberDefinitionBuffer();
-        Require(first.Open(WithHandle(700, 180)) is null && second.Open(WithHandle(500, 130)) is null,
-            "Open rejected a concurrently built definition.");
-        var firstOutput = new MeshBuffer();
-        var secondOutput = new MeshBuffer();
-        for (int iteration = 0; iteration < 32; iteration++)
-        {
-            bool reverse = iteration % 2 == 0;
-            Task buildFirst = Task.Run(() => first.Build(firstOutput, secondOutput, out _, out _));
-            Task buildSecond = Task.Run(() => second.Build(reverse ? secondOutput : firstOutput,
-                reverse ? firstOutput : secondOutput, out _, out _));
-            Require(Task.WaitAll(new[] { buildFirst, buildSecond }, TimeSpan.FromSeconds(5)),
-                "Concurrent part builds did not finish.");
-
-            float firstTip = firstOutput.Vertices.Max(vertex => vertex.Z);
-            if (firstTip == 0.7f)
-            {
-                Near(secondOutput.Vertices.Min(vertex => vertex.Z), -0.18f, "handle paired with the first blade");
-            }
-            else if (reverse)
-            {
-                Near(firstOutput.Vertices.Min(vertex => vertex.Z), -0.13f, "handle paired with the second blade in reverse order");
-                Near(secondOutput.Vertices.Max(vertex => vertex.Z), 0.5f, "second blade in reverse order");
-            }
-            else
-            {
-                Near(firstTip, 0.5f, "second blade");
-                Near(secondOutput.Vertices.Min(vertex => vertex.Z), -0.13f, "handle paired with the second blade");
-            }
+            status = NativeMethods.MeshInfo(bytes, Size(definitionSize), 1, nameBuffer, Size(meshName.Length), out info);
+            Require(status == NativeMethods.Status.PartMissing && info.NameBytes == UIntPtr.Zero,
+                "MeshInfo did not report the end of the named meshes.");
+            status = NativeMethods.MeshInfo(bytes, Size(definitionSize + 1), 0, nameBuffer, Size(meshName.Length), out info);
+            Require(status == NativeMethods.Status.InvalidDefinition && info.NameBytes == UIntPtr.Zero,
+                "MeshInfo accepted bytes beyond the definition.");
         }
     }
 
@@ -422,48 +340,43 @@ internal static class Program
 
     private static void CheckConcurrentCalls(byte[] sample)
     {
-        var first = new SaberDefinitionBuffer();
-        var second = new SaberDefinitionBuffer();
-        Require(first.Open(sample) is null && second.Open(sample) is null, "Open rejected the concurrent test sample.");
-        var mesh = new MeshBuffer();
+        var definition = new SaberDefinitionBuffer();
+        Require(definition.Open(sample) is null, "Open rejected the concurrent test sample.");
         byte[] badVersion = Encoding.UTF8.GetBytes("saber 1.0");
         byte[] badWidth = Encoding.UTF8.GetBytes("saber 0.0\nblade { box { size = (-52mm, 32mm, 700mm) } }");
+        byte[] fixedColor = Encoding.UTF8.GetBytes(
+            "saber 0.0\nblade { box { size = (52mm, 32mm, 500mm) } material { color = #1256FF emission = 1.5 } }");
 
         Parallel.For(0, 64, iteration =>
         {
-            if (iteration % 2 == 0)
+            int choice = iteration % 4;
+            if (choice == 0)
             {
-                var error = first.Open(badVersion);
+                var error = definition.Open(badVersion);
                 Require(error.HasValue && error.Value.Message.Contains("language version"), "Incorrect version diagnostic.");
-                first.Build(mesh);
+            }
+            else if (choice == 1)
+            {
+                var error = definition.Open(badWidth);
+                Require(error.HasValue && error.Value.Message.Contains("X dimension"), "Incorrect dimension diagnostic.");
             }
             else
             {
-                var error = first.Open(badWidth);
-                Require(error.HasValue && error.Value.Message.Contains("X dimension"), "Incorrect dimension diagnostic.");
-                second.Build(mesh);
+                Require(definition.Open(choice == 2 ? sample : fixedColor) is null, "The concurrent Open failed.");
             }
-        });
 
-        Require(mesh.Vertices.Count == 24 && mesh.Indices.Count == 36, "Unexpected mesh size after concurrent calls.");
-        Near(mesh.Vertices.Max(vertex => vertex.Z), 0.7f, "tip Z after concurrent calls");
-
-        byte[] fixedColor = Encoding.UTF8.GetBytes(
-            "saber 0.0\nblade { box { size = (52mm, 32mm, 500mm) } material { color = #1256FF emission = 1.5 } }");
-        Parallel.For(0, 64, iteration =>
-        {
-            var output = new MeshBuffer();
-            Require(first.Open(iteration % 2 == 0 ? sample : fixedColor) is null, "The concurrent material Open failed.");
-            first.Build(output, out var material);
-            float tip = output.Vertices.Max(vertex => vertex.Z);
-            if (material.ColorSource == BladeColorSource.PlayerColor)
+            NamedMesh output = definition.BuildMeshes().Single();
+            Require(output.Mesh.Vertices.Count == 24 && output.Mesh.Indices.Count == 36,
+                "Unexpected mesh size during concurrent calls.");
+            float tip = output.Mesh.Vertices.Max(vertex => vertex.Z);
+            if (output.Material.ColorSource == BladeColorSource.PlayerColor)
             {
-                Near(material.Emission, 1f, "concurrent default emission");
+                Near(output.Material.Emission, 1f, "concurrent default emission");
                 Near(tip, 0.7f, "concurrent default material tip Z");
             }
             else
             {
-                CheckFixedMaterial(material);
+                CheckFixedMaterial(output.Material);
                 Near(tip, 0.5f, "concurrent fixed material tip Z");
             }
         });

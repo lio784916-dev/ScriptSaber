@@ -488,19 +488,18 @@ mod tests {
             surface(&encoded, 3, Status::PartMissing),
             SurfaceResult::default()
         );
-        let legacy = encode_definition(&open(MOTION).unwrap());
-        assert_eq!(&legacy[..4], b"SSB\x06");
+        let motion = encode_definition(&open(MOTION).unwrap());
         assert_eq!(
-            surface(&legacy, 1, Status::PartMissing),
+            surface(&motion, 1, Status::PartMissing),
             SurfaceResult::default()
         );
     }
 
     #[test]
-    fn rejects_malformed_surface_records_and_incomplete_v7_sections() {
+    fn rejects_malformed_surface_records_and_incomplete_sections() {
         let encoded = encode_definition(&open(FULL).unwrap());
-        let static_length = u64::from_le_bytes(encoded[4..12].try_into().unwrap()) as usize;
-        let first = 20 + static_length;
+        let mesh_length = u64::from_le_bytes(encoded[4..12].try_into().unwrap()) as usize;
+        let first = 20 + mesh_length;
         let handle = first + 2 * SURFACE_BYTES;
         let frame = first + 4 * SURFACE_BYTES;
         for damaged_len in [

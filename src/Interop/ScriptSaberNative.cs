@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 
 namespace ScriptSaber.Interop
 {
@@ -74,11 +73,6 @@ namespace ScriptSaber.Interop
             }
         }
 
-        internal void Build(MeshBuffer output) => Build(output, readMaterial: false);
-
-        internal void Build(MeshBuffer output, out BladeMaterial material) =>
-            material = Build(output, readMaterial: true);
-
         internal IReadOnlyList<NamedMesh> BuildMeshes()
         {
             lock (gate)
@@ -88,8 +82,7 @@ namespace ScriptSaber.Interop
                 byte[] name = Array.Empty<byte>();
                 for (uint index = 0; ReadMeshInfoLocked(index, ref name, out var info); index++)
                 {
-                    var mesh = new MeshBuffer();
-                    mesh.BuildNamed(definition, definitionLength, index);
+                    var mesh = new MeshBuffer(definition, definitionLength, index);
                     meshes.Add(new NamedMesh(
                         MeshNameEncoding.GetString(name, 0, NativeMethods.Length(info.NameBytes)),
                         info.Kind,
@@ -176,66 +169,10 @@ namespace ScriptSaber.Interop
             }
         }
 
-        internal void Build(MeshBuffer blade, MeshBuffer handle, out BladeMaterial bladeMaterial, out BladeMaterial? handleMaterial)
-        {
-            if (blade is null)
-                throw new ArgumentNullException(nameof(blade));
-            if (handle is null)
-                throw new ArgumentNullException(nameof(handle));
-            if (ReferenceEquals(blade, handle))
-                throw new ArgumentException("Use separate buffers for the blade and handle.", nameof(handle));
-
-            lock (gate)
-            {
-                EnsureDefinitionLocked();
-                BladeMaterial bladeAppearance = ReadBladeMaterialLocked();
-                BladeMaterial? handleAppearance = ReadMaterialLocked(NativeMethods.Part.Handle);
-                MeshBuffer.BuildPair(blade, handle, definition, definitionLength, handleAppearance.HasValue);
-                bladeMaterial = bladeAppearance;
-                handleMaterial = handleAppearance;
-            }
-        }
-
-        private BladeMaterial Build(MeshBuffer output, bool readMaterial)
-        {
-            if (output is null)
-                throw new ArgumentNullException(nameof(output));
-            lock (gate)
-            {
-                EnsureDefinitionLocked();
-                BladeMaterial material = readMaterial ? ReadBladeMaterialLocked() : default;
-                output.Build(definition, definitionLength);
-                return material;
-            }
-        }
-
         private void EnsureDefinitionLocked()
         {
             if (definitionLength == 0)
                 throw new InvalidOperationException("Open a definition before building a mesh.");
-        }
-
-        private BladeMaterial ReadBladeMaterialLocked() => ReadMaterialLocked(NativeMethods.Part.Blade)
-            ?? throw new InvalidOperationException("Native Material returned no blade.");
-
-        private unsafe BladeMaterial? ReadMaterialLocked(NativeMethods.Part part)
-        {
-            NativeMethods.Status status;
-            NativeMethods.MaterialResult result;
-            fixed (byte* bytes = definition)
-            {
-                var length = new UIntPtr((uint)definitionLength);
-                status = part == NativeMethods.Part.Blade
-                    ? NativeMethods.Material(bytes, length, out result)
-                    : NativeMethods.PartMaterial(bytes, length, part, out result);
-            }
-
-            if (status == NativeMethods.Status.PartMissing && part == NativeMethods.Part.Handle)
-                return null;
-            if (status != NativeMethods.Status.Ok)
-                throw new InvalidOperationException($"Native Material failed: {status}.");
-
-            return DecodeMaterial(result.ColorSrgb, result.Emission);
         }
 
         private static BladeMaterial DecodeMaterial(uint colorSrgb, float emission) => new BladeMaterial(
@@ -423,111 +360,48 @@ namespace ScriptSaber.Interop
 
     internal sealed class MeshBuffer
     {
-        private static long lastLockOrder;
-        private readonly object gate = new object();
-        private readonly long lockOrder = Interlocked.Increment(ref lastLockOrder);
-        private MeshVertex[] vertices = Array.Empty<MeshVertex>();
-        private uint[] indices = Array.Empty<uint>();
-        private int vertexCount;
-        private int indexCount;
+        internal ArraySegment<MeshVertex> Vertices { get; }
+        internal ArraySegment<uint> Indices { get; }
 
-        internal ArraySegment<MeshVertex> Vertices
-        {
-            get
-            {
-                lock (gate)
-                    return new ArraySegment<MeshVertex>(vertices, 0, vertexCount);
-            }
-        }
-
-        internal ArraySegment<uint> Indices
-        {
-            get
-            {
-                lock (gate)
-                    return new ArraySegment<uint>(indices, 0, indexCount);
-            }
-        }
-
-        internal static void BuildPair(MeshBuffer blade, MeshBuffer handle, byte[] definition, int definitionLength, bool hasHandle)
-        {
-            MeshBuffer first = blade.lockOrder < handle.lockOrder ? blade : handle;
-            MeshBuffer second = ReferenceEquals(first, blade) ? handle : blade;
-            // Preserve the mesh pair even when other definitions use these same outputs.
-            lock (first.gate)
-            lock (second.gate)
-            {
-                blade.BuildLocked(definition, definitionLength, NativeMethods.Part.Blade);
-                if (hasHandle)
-                    handle.BuildLocked(definition, definitionLength, NativeMethods.Part.Handle);
-                else
-                {
-                    handle.vertexCount = 0;
-                    handle.indexCount = 0;
-                }
-            }
-        }
-
-        internal void Build(byte[] definition, int definitionLength)
-        {
-            lock (gate)
-                BuildLocked(definition, definitionLength, NativeMethods.Part.Blade);
-        }
-
-        internal void BuildNamed(byte[] definition, int definitionLength, uint index)
-        {
-            lock (gate)
-                BuildLocked(definition, definitionLength, NativeMethods.Part.Blade, index);
-        }
-
-        private unsafe void BuildLocked(byte[] definition, int definitionLength, NativeMethods.Part part, uint? index = null)
+        internal unsafe MeshBuffer(byte[] definition, int definitionLength, uint index)
         {
             if (definitionLength < 0 || definitionLength > definition.Length)
                 throw new ArgumentOutOfRangeException(nameof(definitionLength));
 
-            MeshVertex[] candidateVertices = vertices;
-            uint[] candidateIndices = indices;
+            MeshVertex[] vertices = Array.Empty<MeshVertex>();
+            uint[] indices = Array.Empty<uint>();
             while (true)
             {
                 NativeMethods.BuildResult result;
                 NativeMethods.Status status;
                 fixed (byte* definitionPtr = definition)
-                fixed (MeshVertex* verticesPtr = candidateVertices)
-                fixed (uint* indicesPtr = candidateIndices)
+                fixed (MeshVertex* verticesPtr = vertices)
+                fixed (uint* indicesPtr = indices)
                 {
                     var length = new UIntPtr((uint)definitionLength);
-                    var vertexCapacity = new UIntPtr((uint)candidateVertices.Length);
-                    var indexCapacity = new UIntPtr((uint)candidateIndices.Length);
-                    if (index.HasValue)
-                        status = NativeMethods.BuildMesh(definitionPtr, length, index.Value, verticesPtr, vertexCapacity,
-                            indicesPtr, indexCapacity, out result);
-                    else if (part == NativeMethods.Part.Blade)
-                        status = NativeMethods.Build(definitionPtr, length, verticesPtr, vertexCapacity, indicesPtr,
-                            indexCapacity, out result);
-                    else
-                        status = NativeMethods.BuildPart(definitionPtr, length, part, verticesPtr, vertexCapacity,
-                            indicesPtr, indexCapacity, out result);
+                    var vertexCapacity = new UIntPtr((uint)vertices.Length);
+                    var indexCapacity = new UIntPtr((uint)indices.Length);
+                    status = NativeMethods.BuildMesh(definitionPtr, length, index, verticesPtr, vertexCapacity,
+                        indicesPtr, indexCapacity, out result);
                 }
 
                 int requiredVertices = NativeMethods.Length(result.VertexCount);
                 int requiredIndices = NativeMethods.Length(result.IndexCount);
                 if (status == NativeMethods.Status.Ok)
                 {
-                    vertices = candidateVertices;
-                    indices = candidateIndices;
-                    vertexCount = requiredVertices;
-                    indexCount = requiredIndices;
+                    Vertices = new ArraySegment<MeshVertex>(vertices, 0, requiredVertices);
+                    Indices = new ArraySegment<uint>(indices, 0, requiredIndices);
                     return;
                 }
                 if (status != NativeMethods.Status.BufferTooSmall)
-                    throw new InvalidOperationException($"Native Build failed: {status}.");
+                    throw new InvalidOperationException($"Native BuildMesh failed: {status}.");
 
-                if (requiredVertices <= candidateVertices.Length && requiredIndices <= candidateIndices.Length)
-                    throw new InvalidOperationException("Build reported insufficient buffer capacity without larger counts.");
-                if (requiredVertices > candidateVertices.Length)
-                    candidateVertices = new MeshVertex[requiredVertices];
-                if (requiredIndices > candidateIndices.Length)
-                    candidateIndices = new uint[requiredIndices];
+                if (requiredVertices <= vertices.Length && requiredIndices <= indices.Length)
+                    throw new InvalidOperationException("BuildMesh reported insufficient buffer capacity without larger counts.");
+                if (requiredVertices > vertices.Length)
+                    vertices = new MeshVertex[requiredVertices];
+                if (requiredIndices > indices.Length)
+                    indices = new uint[requiredIndices];
             }
         }
     }
@@ -547,12 +421,6 @@ namespace ScriptSaber.Interop
             PartMissing = 6,
         }
 
-        internal enum Part : uint
-        {
-            Blade = 0,
-            Handle = 1,
-        }
-
         [StructLayout(LayoutKind.Sequential)]
         internal struct OpenResult
         {
@@ -568,13 +436,6 @@ namespace ScriptSaber.Interop
         {
             internal UIntPtr VertexCount;
             internal UIntPtr IndexCount;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct MaterialResult
-        {
-            internal uint ColorSrgb;
-            internal float Emission;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -601,28 +462,6 @@ namespace ScriptSaber.Interop
             byte* definition, UIntPtr definitionCapacity,
             byte* diagnostic, UIntPtr diagnosticCapacity,
             out OpenResult result);
-
-        [DllImport(Library, EntryPoint = "scriptsaber_build_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status Build(
-            byte* definition, UIntPtr definitionLength,
-            MeshVertex* vertices, UIntPtr vertexCapacity,
-            uint* indices, UIntPtr indexCapacity,
-            out BuildResult result);
-
-        [DllImport(Library, EntryPoint = "scriptsaber_material_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status Material(
-            byte* definition, UIntPtr definitionLength, out MaterialResult result);
-
-        [DllImport(Library, EntryPoint = "scriptsaber_build_part_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status BuildPart(
-            byte* definition, UIntPtr definitionLength, Part part,
-            MeshVertex* vertices, UIntPtr vertexCapacity,
-            uint* indices, UIntPtr indexCapacity,
-            out BuildResult result);
-
-        [DllImport(Library, EntryPoint = "scriptsaber_part_material_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status PartMaterial(
-            byte* definition, UIntPtr definitionLength, Part part, out MaterialResult result);
 
         [DllImport(Library, EntryPoint = "scriptsaber_mesh_info_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status MeshInfo(

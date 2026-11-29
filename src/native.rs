@@ -1,8 +1,6 @@
 use std::{mem::size_of, panic::catch_unwind, ptr, slice};
 
-use crate::{
-    BladeColor, BladeMaterial, Mesh, SaberDefinition, build, build_handle, build_mesh, open,
-};
+use crate::{BladeColor, build_mesh, open};
 
 mod definition;
 mod frame_api;
@@ -21,22 +19,6 @@ enum Status {
     InvalidArgument = 4,
     InternalError = 5,
     PartMissing = 6,
-}
-
-#[repr(u32)]
-enum Part {
-    Blade = 0,
-    Handle = 1,
-}
-
-impl Part {
-    fn from_code(code: u32) -> Option<Self> {
-        match code {
-            0 => Some(Self::Blade),
-            1 => Some(Self::Handle),
-            _ => None,
-        }
-    }
 }
 
 #[repr(C)]
@@ -58,13 +40,6 @@ struct BuildResult {
 
 #[repr(C)]
 #[derive(Default)]
-struct MaterialResult {
-    color_srgb: u32,
-    emission: f32,
-}
-
-#[repr(C)]
-#[derive(Default)]
 struct MeshInfoResult {
     name_bytes: usize,
     kind: u32,
@@ -72,16 +47,10 @@ struct MeshInfoResult {
     emission: f32,
 }
 
-impl From<BladeMaterial> for MaterialResult {
-    fn from(material: BladeMaterial) -> Self {
-        let color_srgb = match material.color {
-            BladeColor::PlayerColor => PLAYER_COLOR,
-            BladeColor::FixedSrgb([red, green, blue]) => u32::from_be_bytes([0, red, green, blue]),
-        };
-        Self {
-            color_srgb,
-            emission: material.emission,
-        }
+fn color_code(color: BladeColor) -> u32 {
+    match color {
+        BladeColor::PlayerColor => PLAYER_COLOR,
+        BladeColor::FixedSrgb([red, green, blue]) => u32::from_be_bytes([0, red, green, blue]),
     }
 }
 
@@ -160,75 +129,13 @@ unsafe extern "C" fn scriptsaber_open_v1(
     }
 }
 
-/// Builds the blade mesh into caller-owned vertex and index buffers.
-///
-/// # Safety
-///
-/// Every nonempty range must be live for the duration of the call and inside a
-/// single allocation. Definition bytes must be initialized. The input, outputs
-/// and result must be disjoint, and outputs and result must be exclusively writable.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_build_v1(
-    definition: *const u8,
-    definition_len: usize,
-    vertices: *mut Vertex,
-    vertex_capacity: usize,
-    indices: *mut u32,
-    index_capacity: usize,
-    result: *mut BuildResult,
-) -> Status {
-    // SAFETY: The caller supplies the same valid ranges required by the part API.
-    unsafe {
-        scriptsaber_build_part_v1(
-            definition,
-            definition_len,
-            Part::Blade as u32,
-            vertices,
-            vertex_capacity,
-            indices,
-            index_capacity,
-            result,
-        )
-    }
-}
-
-/// Builds the selected part into caller-owned vertex and index buffers.
-/// The part codes are 0 for blade and 1 for handle.
-///
-/// # Safety
-///
-/// Every nonempty range must be live for the duration of the call and inside a
-/// single allocation. Definition bytes must be initialized. The input, outputs
-/// and result must be disjoint, and outputs and result must be exclusively writable.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_build_part_v1(
-    definition: *const u8,
-    definition_len: usize,
-    part: u32,
-    vertices: *mut Vertex,
-    vertex_capacity: usize,
-    indices: *mut u32,
-    index_capacity: usize,
-    result: *mut BuildResult,
-) -> Status {
-    // SAFETY: The caller supplies the same valid ranges required by the shared builder.
-    unsafe {
-        build_selected_mesh(
-            definition,
-            definition_len,
-            MeshSelection::Part(part),
-            (vertices, vertex_capacity),
-            (indices, index_capacity),
-            result,
-        )
-    }
-}
-
 /// Builds the mesh at the selected index in source order.
 ///
 /// # Safety
 ///
-/// The same range and lifetime requirements as `scriptsaber_build_part_v1` apply.
+/// Every nonempty range must be live for the duration of the call and inside a
+/// single allocation. Definition bytes must be initialized. The input, outputs
+/// and result must be disjoint, and outputs and result must be exclusively writable.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_build_mesh_v1(
     definition: *const u8,
@@ -238,44 +145,6 @@ unsafe extern "C" fn scriptsaber_build_mesh_v1(
     vertex_capacity: usize,
     indices: *mut u32,
     index_capacity: usize,
-    result: *mut BuildResult,
-) -> Status {
-    // SAFETY: The caller supplies the same valid ranges required by the shared builder.
-    unsafe {
-        build_selected_mesh(
-            definition,
-            definition_len,
-            MeshSelection::Index(index),
-            (vertices, vertex_capacity),
-            (indices, index_capacity),
-            result,
-        )
-    }
-}
-
-enum MeshSelection {
-    Part(u32),
-    Index(u32),
-}
-
-impl MeshSelection {
-    fn build(self, value: &SaberDefinition) -> Option<Mesh> {
-        match self {
-            Self::Part(code) => match Part::from_code(code)? {
-                Part::Blade => Some(build(value)),
-                Part::Handle => build_handle(value),
-            },
-            Self::Index(index) => value.meshes().get(index as usize).map(build_mesh),
-        }
-    }
-}
-
-unsafe fn build_selected_mesh(
-    definition: *const u8,
-    definition_len: usize,
-    selection: MeshSelection,
-    (vertices, vertex_capacity): (*mut Vertex, usize),
-    (indices, index_capacity): (*mut u32, usize),
     result: *mut BuildResult,
 ) -> Status {
     if !valid_buffer(result, 1) {
@@ -289,15 +158,15 @@ unsafe fn build_selected_mesh(
     {
         return Status::InvalidArgument;
     }
-    if matches!(selection, MeshSelection::Part(code) if Part::from_code(code).is_none()) {
-        return Status::InvalidArgument;
-    }
-
     // SAFETY: The definition range has been checked and the caller guarantees its contents.
     let bytes = unsafe { input_bytes(definition, definition_len) };
     let mesh = match catch_unwind(|| {
         let value = decode_definition(bytes).ok_or(Status::InvalidDefinition)?;
-        selection.build(&value).ok_or(Status::PartMissing)
+        value
+            .meshes()
+            .get(index as usize)
+            .map(build_mesh)
+            .ok_or(Status::PartMissing)
     }) {
         Ok(Ok(mesh)) => mesh,
         Ok(Err(status)) => return status,
@@ -379,13 +248,13 @@ unsafe extern "C" fn scriptsaber_mesh_info_v1(
         return Status::PartMissing;
     };
     let mesh_name = mesh.name().as_bytes();
-    let material = MaterialResult::from(mesh.material());
+    let material = mesh.material();
     // SAFETY: The caller provides a writable result record.
     unsafe {
         result.write(MeshInfoResult {
             name_bytes: mesh_name.len(),
             kind: mesh.kind() as u32,
-            color_srgb: material.color_srgb,
+            color_srgb: color_code(material.color),
             emission: material.emission,
         });
     }
@@ -395,67 +264,6 @@ unsafe extern "C" fn scriptsaber_mesh_info_v1(
     // SAFETY: Validated mesh names are nonempty and the caller provides disjoint space.
     unsafe { ptr::copy_nonoverlapping(mesh_name.as_ptr(), name, mesh_name.len()) };
     Status::Ok
-}
-
-/// Reads the blade material from a caller-owned definition.
-///
-/// # Safety
-///
-/// The input must be initialized, live for the duration of the call and inside
-/// a single allocation. The result must be disjoint and exclusively writable.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_material_v1(
-    definition: *const u8,
-    definition_len: usize,
-    result: *mut MaterialResult,
-) -> Status {
-    // SAFETY: The caller supplies the same valid ranges required by the part API.
-    unsafe { scriptsaber_part_material_v1(definition, definition_len, Part::Blade as u32, result) }
-}
-
-/// Reads the selected part's material from a caller-owned definition.
-/// The part codes are 0 for blade and 1 for handle.
-///
-/// # Safety
-///
-/// The input must be initialized, live for the duration of the call and inside
-/// a single allocation. The result must be disjoint and exclusively writable.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_part_material_v1(
-    definition: *const u8,
-    definition_len: usize,
-    part: u32,
-    result: *mut MaterialResult,
-) -> Status {
-    if !valid_buffer(result, 1) {
-        return Status::InvalidArgument;
-    }
-    // SAFETY: The caller provides a writable result record.
-    unsafe { result.write(MaterialResult::default()) };
-    if !valid_buffer(definition, definition_len) {
-        return Status::InvalidArgument;
-    }
-    let Some(part) = Part::from_code(part) else {
-        return Status::InvalidArgument;
-    };
-
-    // SAFETY: The range has been checked and the caller guarantees its contents.
-    let bytes = unsafe { input_bytes(definition, definition_len) };
-    match catch_unwind(|| {
-        let value = decode_definition(bytes).ok_or(Status::InvalidDefinition)?;
-        match part {
-            Part::Blade => Ok(value.material()),
-            Part::Handle => value.handle_material().ok_or(Status::PartMissing),
-        }
-    }) {
-        Ok(Ok(material)) => {
-            // SAFETY: The caller provides a writable result record.
-            unsafe { result.write(material.into()) };
-            Status::Ok
-        }
-        Ok(Err(status)) => status,
-        Err(_) => Status::InternalError,
-    }
 }
 
 fn valid_buffer<T>(pointer: *const T, count: usize) -> bool {
@@ -478,35 +286,24 @@ mod tests {
     use std::fmt::Write;
 
     use super::*;
-    use crate::Geometry;
-    use definition::{
-        DEFINITION_V1_HEADER, DEFINITION_V2_HEADER, DEFINITION_V3_HEADER, DEFINITION_V4_HEADER,
-        DEFINITION_V5_HEADER,
-    };
+    use definition::DEFINITION_V7_HEADER;
 
-    const HEADER_BYTES: usize = 4;
-    const PART_BYTES: usize = 20;
-    const BLADE_ONLY_BYTES: usize = HEADER_BYTES + PART_BYTES;
-    const BLADE_AND_HANDLE_BYTES: usize = HEADER_BYTES + 2 * PART_BYTES;
+    const HEADER_BYTES: usize = DEFINITION_V7_HEADER.len();
+    const MESH_COUNT: usize = HEADER_BYTES + 2 * size_of::<u64>();
+    const FIRST_MESH: usize = MESH_COUNT + size_of::<u32>();
+    const NAME_IN_RECORD: usize = 2 * size_of::<u32>() + 3 * size_of::<f32>() + size_of::<u64>();
 
     #[test]
-    fn material_round_trips_and_legacy_definitions_receive_defaults() {
-        let definition = open(b"saber 0.0\nblade { box { size = (52mm, 32mm, 700mm) } material { color = #1256FF emission = 1.5 } }").unwrap();
-        let mut bytes = encode_definition(&definition);
-        let len = bytes.len();
-        assert_eq!(len, BLADE_ONLY_BYTES);
-        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V2_HEADER);
-        assert_eq!(decode_definition(&bytes[..len]), Some(definition));
-
-        bytes[..4].copy_from_slice(&DEFINITION_V1_HEADER);
-        let legacy = decode_definition(&bytes[..16]).unwrap();
-        assert_eq!(
-            legacy.primary_blade().geometry,
-            Geometry::LegacyBox([0.052, 0.032, 0.7])
-        );
-        assert_eq!(legacy.material(), BladeMaterial::default());
-        assert_eq!(legacy.handle_material(), None);
-        assert!(decode_definition(&bytes[..len]).is_none());
+    fn static_boxes_round_trip_with_and_without_a_grip() {
+        for source in [
+            include_bytes!("../examples/compact-prism-core.scriptsaber").as_slice(),
+            include_bytes!("../examples/blade-and-handle.scriptsaber").as_slice(),
+        ] {
+            let definition = open(source).unwrap();
+            let bytes = encode_definition(&definition);
+            assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V7_HEADER);
+            assert_eq!(decode_definition(&bytes), Some(definition));
+        }
     }
 
     #[test]
@@ -514,51 +311,25 @@ mod tests {
         let definition =
             open(include_bytes!("../examples/compact-prism-core.scriptsaber")).unwrap();
         let mut bytes = encode_definition(&definition);
-        let len = bytes.len();
+        let color_offset = FIRST_MESH + NAME_IN_RECORD + b"blade".len() + 3 * size_of::<f32>();
+        let emission_offset = color_offset + size_of::<u32>();
         for color in [0x0100_FF00u32, 0x0200_0000, u32::MAX] {
-            bytes[16..20].copy_from_slice(&color.to_le_bytes());
-            assert!(
-                decode_definition(&bytes[..len]).is_none(),
-                "color {color:#010x}"
-            );
+            bytes[color_offset..emission_offset].copy_from_slice(&color.to_le_bytes());
+            assert!(decode_definition(&bytes).is_none(), "color {color:#010x}");
         }
-        bytes[16..20].copy_from_slice(&PLAYER_COLOR.to_le_bytes());
+        bytes[color_offset..emission_offset].copy_from_slice(&PLAYER_COLOR.to_le_bytes());
 
         for emission in [-0.01f32, 8.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            bytes[20..24].copy_from_slice(&emission.to_le_bytes());
-            assert!(
-                decode_definition(&bytes[..len]).is_none(),
-                "emission {emission}"
-            );
+            bytes[emission_offset..emission_offset + size_of::<f32>()]
+                .copy_from_slice(&emission.to_le_bytes());
+            assert!(decode_definition(&bytes).is_none(), "emission {emission}");
         }
     }
 
     #[test]
-    fn definition_with_handle_round_trips_and_checks_the_entire_payload() {
-        let definition = open(b"saber 0.0\nblade { box { size = (52mm, 32mm, 700mm) } }\nhandle { box { size = (28mm, 24mm, 180mm) } material { color = #A1530B emission = 0.5 } }").unwrap();
-        let mut bytes = encode_definition(&definition);
-        let len = bytes.len();
-        assert_eq!(len, BLADE_AND_HANDLE_BYTES);
-        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V3_HEADER);
-        assert_eq!(decode_definition(&bytes[..len]), Some(definition));
-        assert!(decode_definition(&bytes[..len - PART_BYTES]).is_none());
-
-        let handle_width = BLADE_ONLY_BYTES;
-        let width = bytes[handle_width..handle_width + 4].to_vec();
-        bytes[handle_width..handle_width + 4].copy_from_slice(&0f32.to_le_bytes());
-        assert!(decode_definition(&bytes[..len]).is_none());
-        bytes[handle_width..handle_width + 4].copy_from_slice(&width);
-        bytes[len - 4..len].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(decode_definition(&bytes[..len]).is_none());
-    }
-
-    #[test]
-    fn extruded_blade_round_trips_through_caller_owned_buffers() {
-        let source = concat!(
-            include_str!("../examples/etched-blade.scriptsaber"),
-            "\nhandle { box { size = (28mm, 24mm, 180mm) } }",
-        );
-        let definition = open(source.as_bytes()).unwrap();
+    fn indexed_abi_exposes_order_names_materials_and_meshes() {
+        let source = include_bytes!("../examples/etched-saber-static.scriptsaber");
+        let definition = open(source).unwrap();
         let mut open_result = OpenResult::default();
         // SAFETY: Source and result are disjoint live buffers. Empty outputs use null.
         let status = unsafe {
@@ -573,7 +344,7 @@ mod tests {
             )
         };
         assert!(matches!(status, Status::BufferTooSmall));
-        assert!(open_result.definition_bytes > BLADE_AND_HANDLE_BYTES);
+        assert!(open_result.definition_bytes > FIRST_MESH);
         let mut bytes = vec![0; open_result.definition_bytes];
         // SAFETY: Source, output and result are separate live allocations.
         let status = unsafe {
@@ -588,68 +359,7 @@ mod tests {
             )
         };
         assert!(matches!(status, Status::Ok));
-        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V4_HEADER);
-        assert_eq!(decode_definition(&bytes), Some(definition));
-
-        let mut build_result = BuildResult::default();
-        // SAFETY: Definition and result are disjoint live buffers. Empty outputs use null.
-        let status = unsafe {
-            scriptsaber_build_v1(
-                bytes.as_ptr(),
-                bytes.len(),
-                ptr::null_mut(),
-                0,
-                ptr::null_mut(),
-                0,
-                &mut build_result,
-            )
-        };
-        assert!(matches!(status, Status::BufferTooSmall));
-        assert_eq!(
-            (build_result.vertex_count, build_result.index_count),
-            (156, 300)
-        );
-        let mut vertices: Vec<Vertex> = Vec::with_capacity(build_result.vertex_count);
-        let mut indices: Vec<u32> = Vec::with_capacity(build_result.index_count);
-        // SAFETY: The disjoint allocations are live and the caller owns their writable capacities.
-        let status = unsafe {
-            scriptsaber_build_v1(
-                bytes.as_ptr(),
-                bytes.len(),
-                vertices.as_mut_ptr(),
-                vertices.capacity(),
-                indices.as_mut_ptr(),
-                indices.capacity(),
-                &mut build_result,
-            )
-        };
-        assert!(matches!(status, Status::Ok));
-        // SAFETY: A successful build initialized both buffers through their reported lengths.
-        unsafe {
-            vertices.set_len(build_result.vertex_count);
-            indices.set_len(build_result.index_count);
-        }
-        assert_eq!(indices.len(), 300);
-        assert_eq!(vertices[0].position, [-0.02, 0.0, 0.0]);
-
-        let mut material = MaterialResult::default();
-        // SAFETY: The initialized input and writable result are disjoint live allocations.
-        let status = unsafe { scriptsaber_material_v1(bytes.as_ptr(), bytes.len(), &mut material) };
-        assert!(matches!(status, Status::Ok));
-        assert_eq!(material.color_srgb, 0x00A4_ADB9);
-        assert_eq!(material.emission, 1.15);
-
-        assert!(decode_definition(&bytes[..bytes.len() - 1]).is_none());
-        bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(decode_definition(&bytes).is_none());
-    }
-
-    #[test]
-    fn indexed_abi_exposes_order_names_materials_and_meshes() {
-        let source = include_bytes!("../examples/etched-saber-static.scriptsaber");
-        let definition = open(source).unwrap();
-        let bytes = encode_definition(&definition);
-        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V5_HEADER);
+        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V7_HEADER);
         assert_eq!(decode_definition(&bytes).as_ref(), Some(&definition));
 
         let mut info = MeshInfoResult::default();
@@ -685,10 +395,10 @@ mod tests {
             assert_eq!(&name[..info.name_bytes], expected.name().as_bytes());
             assert_eq!(name[info.name_bytes], 0xAA);
             assert_eq!(info.kind, expected.kind() as u32);
-            let material = MaterialResult::from(expected.material());
+            let material = expected.material();
             assert_eq!(
                 (info.color_srgb, info.emission),
-                (material.color_srgb, material.emission)
+                (color_code(material.color), material.emission)
             );
 
             let mut counts = BuildResult::default();
@@ -785,14 +495,16 @@ mod tests {
         extended.push(0);
         assert!(decode_definition(&extended).is_none());
 
-        const KIND: usize = 8;
-        const TAG: usize = 12;
-        const X_COORD: usize = 16;
-        const NAME_SIZE: usize = 28;
-        const NAME: usize = 36;
-        const SECOND_NAME: usize = NAME + 4 + 4 + 12 + 8 + 1 + PART_BYTES;
+        const KIND: usize = FIRST_MESH;
+        const TAG: usize = KIND + size_of::<u32>();
+        const X_COORD: usize = TAG + size_of::<u32>();
+        const NAME: usize = FIRST_MESH + NAME_IN_RECORD;
+        const NAME_SIZE: usize = NAME - size_of::<u64>();
+        const SECOND_NAME: usize =
+            NAME + NAME_IN_RECORD + 1 + 3 * size_of::<f32>() + size_of::<u32>() + size_of::<f32>();
         for (offset, value) in [
-            (4, 33u32.to_le_bytes().as_slice()),
+            (0, b"BAD".as_slice()),
+            (MESH_COUNT, 33u32.to_le_bytes().as_slice()),
             (KIND, 2u32.to_le_bytes().as_slice()),
             (TAG, 9u32.to_le_bytes().as_slice()),
             (X_COORD, f32::INFINITY.to_le_bytes().as_slice()),
@@ -816,23 +528,18 @@ mod tests {
         }
         source.push_str(".close()");
 
-        let first = format!("{source} let mesh0 = path.extrude(1mm) }}");
-        let first = open(first.as_bytes()).unwrap();
-        assert_eq!(first.meshes()[0].geometry.vertex_count(), 3000);
-        let mut encoded = encode_definition(&first);
-        assert_eq!(encoded[..HEADER_BYTES], DEFINITION_V5_HEADER);
-        const RECORD_OFFSET: usize = HEADER_BYTES + size_of::<u32>();
-        const NAME_IN_RECORD: usize =
-            2 * size_of::<u32>() + 3 * size_of::<f32>() + size_of::<u64>();
-        let mut record = encoded[RECORD_OFFSET..].to_vec();
-        source.push_str(" let mesh0 = path.extrude(1mm)");
-        for i in 1..=5 {
+        let path = source.clone();
+        for i in 0..6 {
             write!(source, " let mesh{i} = path.extrude(1mm)").unwrap();
-            record[NAME_IN_RECORD + b"mesh".len()] = b'0' + i;
-            encoded.extend_from_slice(&record);
         }
-        encoded[HEADER_BYTES..RECORD_OFFSET].copy_from_slice(&6u32.to_le_bytes());
-        assert_eq!(decode_definition(&encoded).unwrap().meshes().len(), 6);
+        let valid_source = format!("{source} }}");
+        let mut valid = open(valid_source.as_bytes()).unwrap();
+        assert_eq!(valid.meshes().len(), 6);
+        assert_eq!(valid.meshes()[0].geometry.vertex_count(), 3000);
+        assert_eq!(
+            decode_definition(&encode_definition(&valid)).as_ref(),
+            Some(&valid)
+        );
         let replace = format!("{source} delete mesh0 let mesh6 = path.extrude(1mm) }}");
         assert_eq!(open(replace.as_bytes()).unwrap().meshes().len(), 6);
 
@@ -841,9 +548,9 @@ mod tests {
         assert!(error.message.contains("20000 live vertices"), "{error}");
         assert_eq!(error.byte_offset, overflow.rfind("path.extrude").unwrap());
 
-        record[NAME_IN_RECORD + b"mesh".len()] = b'6';
-        encoded.extend_from_slice(&record);
-        encoded[HEADER_BYTES..RECORD_OFFSET].copy_from_slice(&7u32.to_le_bytes());
-        assert!(decode_definition(&encoded).is_none());
+        let single = format!("{path} let mesh6 = path.extrude(1mm) }}");
+        let mut single = open(single.as_bytes()).unwrap();
+        valid.meshes.push(single.meshes.pop().unwrap());
+        assert!(decode_definition(&encode_definition(&valid)).is_none());
     }
 }
