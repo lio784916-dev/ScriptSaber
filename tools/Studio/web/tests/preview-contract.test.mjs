@@ -20,9 +20,12 @@ import {
   buildViewBasis,
   composeHandRotation,
   createDefaultPreviewView,
+  depthToClip,
   geometryCacheKey,
   handRotationBasis,
+  projectDepthBounds,
   transformByBasis,
+  transformFromBasis,
 } from "../src/preview-state.ts";
 import {
   applyEmissionLinear,
@@ -124,6 +127,63 @@ test("composes local Z spin before pose rotation and exposes Unity view normals"
   assertClose(nz, 1);
 });
 
+test("vertical drag keeps the fitted world center on the screen axis", () => {
+  const upright = buildViewBasis(DEFAULT_BASE_AZIMUTH_DEG, 0);
+  const pitched = buildViewBasis(DEFAULT_BASE_AZIMUTH_DEG, -65);
+  const worldCenter = transformFromBasis(upright, [0.4, 0.7, -0.3]);
+  const viewCenter = transformByBasis(pitched, worldCenter);
+  assert.deepEqual(pitched[0], upright[0]);
+  assertClose(viewCenter[0], 0.4);
+  assertClose(viewCenter[1], 0.7 * Math.cos(65 * Math.PI / 180) - 0.3 * Math.sin(65 * Math.PI / 180));
+  const restored = transformByBasis(upright, worldCenter);
+  assertClose(restored[0], 0.4);
+  assertClose(restored[1], 0.7);
+  assertClose(restored[2], -0.3);
+});
+
+test("preserves a submillimetre fitted center when a hand moves to the pose limits", () => {
+  const view = buildViewBasis(DEFAULT_BASE_AZIMUTH_DEG, -58);
+  const hand = composeHandRotation([15, 0, -34], 45);
+  const offsetM = [-0.00003, 0.000045, 0.000305];
+  const modelAt = (anchorWorldM) => buildModelMatrices(view, hand, anchorWorldM, { anchorWorldM, offsetM });
+  const atOrigin = modelAt([0, 0, 0]);
+  assert.ok(atOrigin.modelToView.slice(12, 15).every(value => value !== 0));
+  for (const anchor of [
+    [1_000_000, 0, 0], [0, -1_000_000, 0], [0, 0, 1_000_000],
+    [-1_000_000, 1_000_000, -1_000_000],
+  ]) {
+    assert.deepEqual(modelAt(anchor), atOrigin);
+  }
+});
+
+test("fits depth independently for visible geometry across large opposing poses", () => {
+  const view = buildViewBasis(DEFAULT_BASE_AZIMUTH_DEG, 70);
+  const localBounds = { min: [-3, -2, -11], max: [5, 11, 9] };
+  const posedModels = [
+    buildModelMatrices(view, composeHandRotation([45, 30, -25], 55), [-1000, 1110, -500]),
+    buildModelMatrices(view, composeHandRotation([-15, 65, 90], 55), [1450, -1200, 450]),
+  ].map(({ modelToView }) => modelToView);
+  const projectedBounds = posedModels.map((model) => projectDepthBounds(localBounds, model));
+  const near = Math.min(...projectedBounds.map(([distance]) => distance));
+  const far = Math.max(...projectedBounds.map(([, distance]) => distance));
+  assert.ok(far - near > 1000);
+  const depthsByHand = posedModels.map((model) => {
+    const [dx, dy, dz, offset] = depthToClip(model, near, far);
+    const depths = [];
+    for (const x of [localBounds.min[0], localBounds.max[0]]) {
+      for (const y of [localBounds.min[1], localBounds.max[1]]) {
+        for (const z of [localBounds.min[2], localBounds.max[2]]) {
+          depths.push(dx * x + dy * y + dz * z + offset);
+        }
+      }
+    }
+    return depths;
+  });
+  assert.ok(Math.max(...depthsByHand[0]) < Math.min(...depthsByHand[1]));
+  assertClose(Math.min(...depthsByHand.flat()), -0.9);
+  assertClose(Math.max(...depthsByHand.flat()), 0.9);
+});
+
 test("computes geometry cache key from revision, stop, and stale state only", () => {
   const scene = {
     source: {
@@ -175,6 +235,9 @@ test("packs Surface.shader linear colors, seeds, and MatCap lights", () => {
   const plain = packSurfaceUniforms([64, 192, 128], 1, null);
   assert.equal(plain.hasSurface, false);
   assert.equal(plain.matcapEnabled, false);
+  assert.deepEqual(packSurfaceUniforms([64, 192, 128], 0, null).baseColorLinear, [0, 0, 0]);
+  assert.deepEqual(packSurfaceUniforms([64, 192, 128], 2, null).baseColorLinear,
+    plain.baseColorLinear.map((channel) => channel * 2));
 
   const packed = packSurfaceUniforms([164, 173, 185], 1.15, {
     texture: { kind: "noise", scaleM: 0.0015, seed: 7, range: [0.82, 1] },
@@ -193,4 +256,26 @@ test("packs Surface.shader linear colors, seeds, and MatCap lights", () => {
   assert.equal(packed.noiseColorSeed, 7);
   assert.deepEqual(packed.noiseNormalParams, [0.0015, 0.00008, 0, 0]);
   assert.deepEqual(packed.matcapLightIntensities, [1.0, 0.4, 0, 0]);
+});
+
+test("packs both stripe coordinates and preserves all 32 noise seed bits", () => {
+  for (const axis of ["u", "v"]) {
+    const stripe = packSurfaceUniforms([188, 255, 1], 1, {
+      texture: { kind: "stripes", axis, repeat: 12, colorsSrgb: [[0, 128, 255], [255, 0, 64]] },
+      normalMap: { scaleM: 0.004, seed: 0xdead_beef, heightM: 0.0001 },
+      matcap: null,
+    });
+    assert.equal(stripe.hasSurface, true);
+    assert.deepEqual(stripe.stripeParams, [12, axis === "u" ? 0 : 1, 0, 0]);
+    assert.deepEqual(stripe.stripeColorALinear, [0, srgbByteToLinear(128), 1]);
+    assert.deepEqual(stripe.stripeColorBLinear, [1, 0, srgbByteToLinear(64)]);
+    assert.equal(stripe.noiseColorSeed, 0);
+    assert.equal(stripe.noiseNormalSeed, 0xdead_beef);
+  }
+  const noise = packSurfaceUniforms([188, 255, 1], 1, {
+    texture: { kind: "noise", scaleM: 0.02, seed: 0xffff_ffff, range: [0.5, 1] },
+    normalMap: null,
+    matcap: null,
+  });
+  assert.equal(noise.noiseColorSeed, 0xffff_ffff);
 });

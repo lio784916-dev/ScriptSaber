@@ -38,10 +38,8 @@ impl Session {
 
     /// Open a new document while keeping the session's view and issuing fresh IDs.
     pub fn open_example(&mut self, name: &str) -> Result<()> {
-        let mut example = example_session(name, self.next_revision()?)?;
-        example.last_edit_id = self.last_edit_id;
-        example.view = self.view;
-        *self = example;
+        let example = example_session(name, self.next_revision()?)?;
+        self.replace_document(example);
         Ok(())
     }
 

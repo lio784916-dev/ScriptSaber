@@ -22,7 +22,7 @@ Web 版を先に公開して実用水準に仕上げ、同じ Web UI を Windows
 
 ## 共通 Web UI と WebHarness
 
-`StudioHost` は論理コマンドの実行、ファイルの読み込みと書き出し、セッション破棄を非同期のインターフェースとして提供する。現在の `WasmHost` はブラウザーの WebAssembly API で `studio-wasm` の素の `extern "C"` ABI を呼び、操作を順に処理する。ドロップした `File` の元のバイト列でセッションを作り、書き出しには `show` が返す UTF-8 をブラウザーのダウンロードに渡す。Vite はこれらを相対アセット参照の静的 `dist/` にまとめる。[StudioHost の実装](../tools/Studio/web/src/host.ts)
+`StudioHost` は論理コマンドの実行、ファイルの読み込みと書き出し、セッション破棄を非同期のインターフェースとして提供する。`WasmHost` はブラウザーの WebAssembly API で `studio-wasm` の素の `extern "C"` ABI を呼び、操作を順に処理する。ドロップした `File` の元のバイト列を現在のセッションで開き、書き出しには `show` が返す UTF-8 をブラウザーのダウンロードに渡す。Vite はこれらを相対アセット参照の静的 `dist/` にまとめる。[StudioHost の実装](../tools/Studio/web/src/host.ts)
 
 WebHarness は `dist/` を `/ScriptSaber/` で一時配信する開発用 CLI。Playwright のブラウザーコンテキストに計測を取り付け、入力、リクエスト、描画、PNG を外側から観測する。製品 UI の接続点は安定した `data-testid` と版や描画の状態を表す最小限の DOM 属性とする。WebHarness の計測・シナリオは開発用ディレクトリに置く。結果と成果物は `runId` の単位で照合し、定量合格後に同じ試行の PNG を確認する。[WebHarness の運用](studio-web.md#webharness-で検証する)
 
@@ -45,6 +45,7 @@ WASM インスタンスはセッションと入出力バッファを所有し、
 | `studio_free_v1(buffer)` | 入力または応答バッファを解放する。成功は `1`、無効なハンドルは `0`。 |
 | `studio_session_example_v1(name)` | 内蔵作例名を入力バッファで渡し、新しいセッションを作る。 |
 | `studio_session_new_v1(name, source)` | ファイル名と本文をそれぞれ入力バッファで渡し、新しいセッションを作る。本文は BOM や CRLF を含め、そのまま保持する。構文が書きかけの本文も開き、`diagnostics` で診断できる。 |
+| `studio_session_open_v1(session, name, source)` | 既存セッションでファイルを開く。作例の切り替えと同様に表示設定を引き継ぎ、新しい文書には新しい版番号を割り当てる。 |
 | `studio_execute_v1(session, command)` | セッションに `replace-text 1 [{"start":0,"end":0,"text":"// コメント\n"}]` のような論理コマンドを UTF-8 で 1 件渡す。`examples` で一覧を取得し、`example NAME` で同じセッション内の文書を切り替える。`show` は現在の本文をバイト単位で返す。`scene`、`diagnostics`、`complete` などの JSON は Engine の出力を渡す。 |
 | `studio_session_drop_v1(session)` | セッションを破棄する。 |
 
@@ -65,7 +66,7 @@ WASM インスタンスはセッションと入出力バッファを所有し、
 | `10` | Engine が返したエラー | UTF-8 のエラーメッセージ |
 | `11` | セッションハンドルを使い切った | UTF-8 のエラーメッセージ |
 
-ブラウザーでドロップしたファイルに切り替えるときは、ファイル名と元のバイト列で新しいセッションを作る。種別 `5` の応答を受け取った時点で新しいセッションに切り替え、以前のセッションを破棄できる。本文の版番号と編集履歴は新しいセッションから始まる。
+ファイルを受理すると、新しい本文の編集履歴が始まる。入力が不正な UTF-8 の場合は直前の文書と表示条件を保つ。
 
 ## Studio Engine の状態と操作
 
@@ -135,7 +136,8 @@ Web UI は受理された本文の版に診断と描画シーンを対応させ�
 
 `studio-engine` の `Session::render_scene` が型付きの描画シーンを返す。シーンは左右それぞれのメッシュの頂点・法線・UV・インデックス、基本色・発光と `on frame` 適用後の色、表面材質設定、カメラ、左右の姿勢を持つ。2D 断面と制御点、描画要素の由来と強調表示、編集可能なソース範囲も含める。左右の `saber.speed`（m/s）とフレームイベントの適用状態を Engine に渡し、表示中の版・停止位置に対応する色更新を共通コアで左右独立に評価する。CLI の `scene` と CPU 描画は同じシーンを使う。[シーン JSON と PNG の座標・色](studio-cli.md#シーン-json-と-png-の座標色)
 
-- **Web UI。** 現在は同じシーンから左右の位置・回転とメッシュの基本色を取り出し、正投影と基本照明、深度テストで描く。次のマイルストーンで PC Mod に沿った UV 縞、3D ノイズ、法線摂動、二灯 MatCap を描画し、2D 断面を加える。Bloom は表面描画の後に扱う。[WebGL2 レンダラー](../tools/Studio/web/src/preview.ts) · [PC Mod の `Surface.shader`](../src/Shaders/Surface.shader)
+- **Web UI。** 部品ごとに VAO、頂点・インデックスバッファを持ち、形状のキャッシュキーが変わったときに GPU バッファを更新する。視点、左右の姿勢・速度、`on frame` による色の変更は同じバッファで再描画する。Web のドラッグ角とズームはプレビューが保持し、左右の姿勢と速度には Engine の値を使う。正投影の中心と縮尺は初回の形状表示と明示的な視点リセットで決める。作例・ファイルを切り替えたときはこの構図を引き継ぎ、GPU には中心からの相対位置を渡す。[WebGL2 レンダラー](../tools/Studio/web/src/preview.ts)
+- **Web の表面描画。** sRGB の基本色を Linear に戻して発光倍率を掛ける。UV 縞は画素幅にわたって積分し、シード付きの 3D ノイズは部品のローカル座標で評価する。摂動した法線を Unity の視点空間（+Z が手前）へ移して二灯 MatCap を適用し、出力時に sRGB に戻す。表面効果を持たない部品は基本照明と発光倍率で描く。[WebGL2 の表面シェーダー](../tools/Studio/web/src/surface-shader.ts) · [PC Mod の `Surface.shader`](../src/Shaders/Surface.shader)
 - **CLI。** CPU ラスタライザーがカメラの正投影、左右のメッシュと配置、`on frame` 適用後を含む基本色、XY 断面を PNG に反映する。
 
 セイバー座標では XY が断面、+Z が刃先方向になる。メッシュはセイバー座標の m で渡し、姿勢の回転と移動は描画時に適用する。MatCap の灯方向は視点座標で扱うので、レンダラーは法線を視点座標にそろえる。[公式 Studio の配布と実装順序](development-roadmap.md#公式-studio-の配布と実装順序)

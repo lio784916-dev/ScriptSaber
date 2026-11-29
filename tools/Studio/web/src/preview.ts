@@ -1,28 +1,37 @@
-import type { MeshSurface, RenderHand, RenderScene, RgbSrgb, SceneMesh, Vector3 } from "./protocol";
+import type { RenderHand, RenderScene, RgbSrgb, SceneMesh, Vector3 } from "./protocol";
 import {
+  applyDragDelta,
+  applyZoomWheel,
   buildModelMatrices,
   buildViewBasis,
   composeHandRotation,
   createDefaultPreviewView,
+  depthToClip,
   extractDynamicFrame,
   geometryCacheKey,
   handRotationBasis,
+  projectDepthBounds,
+  relativePosition,
   transformByBasis,
-  type HandDynamicState,
+  transformFromBasis,
+  type LocalBounds,
   type PreviewDynamicFrame,
   type PreviewStats,
   type PreviewViewState,
   type StaticBounds,
 } from "./preview-state";
 import {
-  SURFACE_FRAGMENT_SHADER_SKELETON,
+  SURFACE_FRAGMENT_SHADER,
   SURFACE_VERTEX_SHADER,
+  applyEmissionLinear,
   packSurfaceUniforms,
+  type SurfaceUniformPack,
 } from "./surface-shader";
 
 export type { RenderScene } from "./protocol";
 
 const floatsPerVertex = 8;
+const hands = ["left", "right"] as const;
 
 interface StaticGpuMesh {
   vao: WebGLVertexArrayObject;
@@ -30,22 +39,36 @@ interface StaticGpuMesh {
   ibo: WebGLBuffer;
   indexCount: number;
   creationStop: number;
-  name: string;
   positionsM: readonly Vector3[];
-  baseColorSrgb: RgbSrgb;
-  emission: number;
-  surface: MeshSurface | null;
+  localBounds: LocalBounds;
+  material: SurfaceUniformPack;
 }
 
 interface UniformLocations {
   modelToView: WebGLUniformLocation;
   normalToUnityView: WebGLUniformLocation;
-  frameCenter: WebGLUniformLocation;
+  depthToClip: WebGLUniformLocation;
   frameScale: WebGLUniformLocation;
-  frameDepth: WebGLUniformLocation;
   fit: WebGLUniformLocation;
   zoom: WebGLUniformLocation;
+  baseColorLinear: WebGLUniformLocation;
   baseColorSrgb: WebGLUniformLocation;
+  emission: WebGLUniformLocation;
+  hasSurface: WebGLUniformLocation;
+  stripeParams: WebGLUniformLocation;
+  stripeColorALinear: WebGLUniformLocation;
+  stripeColorBLinear: WebGLUniformLocation;
+  noiseColorParams: WebGLUniformLocation;
+  noiseColorSeed: WebGLUniformLocation;
+  noiseNormalParams: WebGLUniformLocation;
+  noiseNormalSeed: WebGLUniformLocation;
+  matcapEnabled: WebGLUniformLocation;
+  matcapColorLinear: WebGLUniformLocation;
+  matcapLight0: WebGLUniformLocation;
+  matcapLight0ColorLinear: WebGLUniformLocation;
+  matcapLight1: WebGLUniformLocation;
+  matcapLight1ColorLinear: WebGLUniformLocation;
+  matcapLightIntensities: WebGLUniformLocation;
 }
 
 export class WebGlPreview {
@@ -53,6 +76,7 @@ export class WebGlPreview {
   private readonly program: WebGLProgram;
   private readonly uniforms: UniformLocations;
   private readonly resizeObserver: ResizeObserver;
+  private readonly inputListeners = new AbortController();
 
   private cachedKey: string | null = null;
   private staticHands: { left: StaticGpuMesh[]; right: StaticGpuMesh[] } = {
@@ -62,12 +86,14 @@ export class WebGlPreview {
   private referenceBounds: StaticBounds | null = null;
   private dynamicFrame: PreviewDynamicFrame | null = null;
   private view: PreviewViewState = createDefaultPreviewView();
+  private drag: { pointerId: number; x: number; y: number } | null = null;
+  private drawRequest: number | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2");
     if (!gl) throw new Error("This browser could not start WebGL2.");
 
-    const program = createProgram(gl, SURFACE_VERTEX_SHADER, SURFACE_FRAGMENT_SHADER_SKELETON);
+    const program = createProgram(gl, SURFACE_VERTEX_SHADER, SURFACE_FRAGMENT_SHADER);
     try {
       this.uniforms = resolveUniforms(gl, program);
     } catch (error) {
@@ -80,39 +106,33 @@ export class WebGlPreview {
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(0, 0, 0, 0);
 
-    this.resizeObserver = new ResizeObserver(() => this.draw());
+    this.resizeObserver = new ResizeObserver(() => this.requestDraw());
     this.resizeObserver.observe(canvas);
+    this.bindCanvasInput();
   }
 
   setScene(scene: RenderScene): PreviewStats {
     const key = geometryCacheKey(scene);
-    const geometryChanged = key !== this.cachedKey;
-    if (geometryChanged) {
-      this.releaseStaticMeshes();
-      this.staticHands = {
-        left: this.uploadHandMeshes(scene.hands.left),
-        right: this.uploadHandMeshes(scene.hands.right),
-      };
+    if (key !== this.cachedKey) {
+      const next: typeof this.staticHands = { left: [], right: [] };
+      try {
+        this.uploadHandMeshes(scene.hands.left, next.left);
+        this.uploadHandMeshes(scene.hands.right, next.right);
+      } catch (error) {
+        this.releaseStaticMeshes(next);
+        throw error;
+      }
+      this.releaseStaticMeshes(this.staticHands);
+      this.staticHands = next;
       this.cachedKey = key;
     }
 
-    const frame = extractDynamicFrame(scene, this.view);
-    this.dynamicFrame = frame;
-
-    if (geometryChanged || this.referenceBounds === null) {
-      this.referenceBounds = this.computeReferenceBounds(frame);
-    }
-
-    this.draw();
-    return this.computeStats(frame);
+    return this.setDynamicFrame(extractDynamicFrame(scene, this.view));
   }
 
   setDynamicFrame(frame: PreviewDynamicFrame): PreviewStats {
     this.view = frame.view;
     this.dynamicFrame = frame;
-    if (this.referenceBounds === null) {
-      this.referenceBounds = this.computeReferenceBounds(frame);
-    }
     this.draw();
     return this.computeStats(frame);
   }
@@ -122,7 +142,7 @@ export class WebGlPreview {
     if (this.dynamicFrame) {
       this.dynamicFrame = { ...this.dynamicFrame, view };
     }
-    this.draw();
+    this.requestDraw();
   }
 
   getViewState(): PreviewViewState {
@@ -130,35 +150,87 @@ export class WebGlPreview {
   }
 
   resetView(): PreviewViewState {
-    this.view = createDefaultPreviewView();
-    if (this.dynamicFrame) {
-      this.dynamicFrame = { ...this.dynamicFrame, view: this.view };
-      this.referenceBounds = this.computeReferenceBounds(this.dynamicFrame);
-    } else {
-      this.referenceBounds = null;
-    }
+    this.referenceBounds = null;
+    this.setViewState(createDefaultPreviewView());
     this.draw();
     return this.view;
   }
 
   clear() {
     this.cachedKey = null;
-    this.releaseStaticMeshes();
-    this.referenceBounds = null;
+    this.releaseStaticMeshes(this.staticHands);
+    this.staticHands = { left: [], right: [] };
     this.dynamicFrame = null;
     this.draw();
   }
 
   dispose() {
     this.resizeObserver.disconnect();
-    this.releaseStaticMeshes();
+    this.inputListeners.abort();
+    this.endDrag();
+    this.cancelDrawRequest();
+    this.releaseStaticMeshes(this.staticHands);
     this.gl.deleteProgram(this.program);
   }
 
-  private uploadHandMeshes(hand: RenderHand): StaticGpuMesh[] {
-    return hand.meshes
-      .filter((mesh) => mesh.indices.length > 0 && mesh.positionsM.length > 0)
-      .map((mesh) => this.uploadMesh(mesh));
+  private bindCanvasInput() {
+    const { canvas } = this;
+    const { signal } = this.inputListeners;
+    canvas.addEventListener("pointerdown", (event) => {
+      if (this.drag || !event.isPrimary || event.button !== 0) return;
+      canvas.setPointerCapture(event.pointerId);
+      this.drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      canvas.dataset.dragging = "true";
+    }, { signal });
+    canvas.addEventListener("pointermove", (event) => {
+      const drag = this.drag;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      this.setViewState(applyDragDelta(this.view, event.clientX - drag.x, event.clientY - drag.y));
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+    }, { signal });
+    const endDrag = (event: PointerEvent) => {
+      if (this.drag?.pointerId === event.pointerId) this.endDrag();
+    };
+    canvas.addEventListener("pointerup", endDrag, { signal });
+    canvas.addEventListener("pointercancel", endDrag, { signal });
+    canvas.addEventListener("lostpointercapture", endDrag, { signal });
+    canvas.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      const deltaMode = event.deltaMode;
+      const units = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
+        deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientHeight : 1;
+      this.setViewState(applyZoomWheel(this.view, event.deltaY * units));
+    }, { passive: false, signal });
+  }
+
+  private endDrag() {
+    const drag = this.drag;
+    if (!drag) return;
+    this.drag = null;
+    delete this.canvas.dataset.dragging;
+    if (this.canvas.hasPointerCapture(drag.pointerId)) this.canvas.releasePointerCapture(drag.pointerId);
+  }
+
+  private requestDraw() {
+    this.drawRequest ??= requestAnimationFrame(() => {
+      this.drawRequest = null;
+      this.draw();
+    });
+  }
+
+  private cancelDrawRequest() {
+    if (this.drawRequest === null) return;
+    cancelAnimationFrame(this.drawRequest);
+    this.drawRequest = null;
+  }
+
+  private uploadHandMeshes(hand: RenderHand, destination: StaticGpuMesh[]) {
+    for (const mesh of hand.meshes) {
+      if (mesh.indices.length > 0 && mesh.positionsM.length > 0) {
+        destination.push(this.uploadMesh(mesh));
+      }
+    }
   }
 
   private uploadMesh(mesh: SceneMesh): StaticGpuMesh {
@@ -175,6 +247,8 @@ export class WebGlPreview {
 
     const vertexCount = mesh.positionsM.length;
     const vertices = new Float32Array(vertexCount * floatsPerVertex);
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < vertexCount; i++) {
       const offset = i * floatsPerVertex;
       const pos = mesh.positionsM[i];
@@ -188,6 +262,10 @@ export class WebGlPreview {
       vertices[offset + 5] = norm[2];
       vertices[offset + 6] = uv[0];
       vertices[offset + 7] = uv[1];
+      for (let axis = 0; axis < 3; axis++) {
+        min[axis] = Math.min(min[axis], vertices[offset + axis]);
+        max[axis] = Math.max(max[axis], vertices[offset + axis]);
+      }
     }
     const indices = new Uint32Array(mesh.indices);
 
@@ -212,34 +290,30 @@ export class WebGlPreview {
       ibo,
       indexCount: indices.length,
       creationStop: mesh.creationStop,
-      name: mesh.name,
       positionsM: mesh.positionsM,
-      baseColorSrgb: mesh.baseColorSrgb,
-      emission: mesh.emission,
-      surface: mesh.surface,
+      localBounds: { min, max },
+      material: packSurfaceUniforms(mesh.baseColorSrgb, mesh.emission, mesh.surface),
     };
   }
 
-  private releaseStaticMeshes() {
+  private releaseStaticMeshes(meshes: typeof this.staticHands) {
     const { gl } = this;
-    for (const mesh of [...this.staticHands.left, ...this.staticHands.right]) {
-      gl.deleteVertexArray(mesh.vao);
-      gl.deleteBuffer(mesh.vbo);
-      gl.deleteBuffer(mesh.ibo);
+    for (const side of hands) {
+      for (const mesh of meshes[side]) {
+        gl.deleteVertexArray(mesh.vao);
+        gl.deleteBuffer(mesh.vbo);
+        gl.deleteBuffer(mesh.ibo);
+      }
     }
-    this.staticHands = { left: [], right: [] };
   }
 
   private computeStats(frame: PreviewDynamicFrame): PreviewStats {
-    const pairs: readonly [readonly StaticGpuMesh[], HandDynamicState][] = [
-      [this.staticHands.left, frame.hands.left],
-      [this.staticHands.right, frame.hands.right],
-    ];
     let sabers = 0;
     let meshes = 0;
     let triangles = 0;
-    for (const [staticMeshes, handState] of pairs) {
-      if (!handState.pose.visible || staticMeshes.length === 0) continue;
+    for (const side of hands) {
+      const staticMeshes = this.staticHands[side];
+      if (!frame.hands[side].pose.visible || staticMeshes.length === 0) continue;
       sabers += 1;
       meshes += staticMeshes.length;
       for (const mesh of staticMeshes) {
@@ -249,21 +323,18 @@ export class WebGlPreview {
     return { sabers, meshes, triangles };
   }
 
-  private computeReferenceBounds(frame: PreviewDynamicFrame): StaticBounds | null {
-    const basis = buildViewBasis(this.view.baseAzimuthDeg, 0);
-    const pairs: readonly [readonly StaticGpuMesh[], HandDynamicState][] = [
-      [this.staticHands.left, frame.hands.left],
-      [this.staticHands.right, frame.hands.right],
-    ];
+  private computeReferenceBounds(frame: PreviewDynamicFrame, anchorWorldM: Vector3): StaticBounds | null {
+    const basis = buildViewBasis(frame.view.baseAzimuthDeg, 0);
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
     let hasVertices = false;
 
-    for (const [meshes, handState] of pairs) {
-      if (!handState.pose.visible || meshes.length === 0) continue;
-      const handBasis = handRotationBasis(handState.pose.rotationDeg);
-      const pos = handState.pose.positionM;
-      for (const mesh of meshes) {
+    for (const side of hands) {
+      const { pose } = frame.hands[side];
+      if (!pose.visible) continue;
+      const handBasis = handRotationBasis(pose.rotationDeg);
+      const pos = relativePosition(pose.positionM, anchorWorldM);
+      for (const mesh of this.staticHands[side]) {
         for (const local of mesh.positionsM) {
           const rotated = transformByBasis(handBasis, local);
           const view = transformByBasis(basis, [
@@ -283,81 +354,83 @@ export class WebGlPreview {
     if (!hasVertices) return null;
     const width = max[0] - min[0];
     const height = max[1] - min[1];
-    const depth = max[2] - min[2];
-    const center: Vector3 = [
+    const offsetM = transformFromBasis(basis, [
       (min[0] + max[0]) / 2,
       (min[1] + max[1]) / 2,
       (min[2] + max[2]) / 2,
-    ];
+    ]);
     const scale = Math.max(width, height) || 1;
-    return { center, width, height, depth, scale };
+    return { pivot: { anchorWorldM, offsetM }, width, height, scale };
   }
 
   private draw() {
+    this.cancelDrawRequest();
     const { gl, canvas } = this;
     if (gl.isContextLost()) return;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
-    const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    const cssWidth = canvas.clientWidth;
+    const cssHeight = canvas.clientHeight;
+    const width = Math.max(1, Math.round(cssWidth * ratio));
+    const height = Math.max(1, Math.round(cssHeight * ratio));
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     const frame = this.dynamicFrame;
-    const bounds = this.referenceBounds;
-    if (!frame || !bounds) {
+    if (!frame || cssWidth === 0 || cssHeight === 0) {
       canvas.dataset.renderState = "empty";
       return;
     }
 
-    const pairs: readonly [readonly StaticGpuMesh[], HandDynamicState][] = [
-      [this.staticHands.left, frame.hands.left],
-      [this.staticHands.right, frame.hands.right],
-    ];
-    const visiblePairs = pairs.filter(
-      ([meshes, handState]) => handState.pose.visible && meshes.length > 0,
-    );
-    if (visiblePairs.length === 0) {
+    const visibleHands = hands.flatMap((side) => {
+      const hand = frame.hands[side];
+      const meshes = this.staticHands[side];
+      if (!hand.pose.visible || meshes.length === 0) return [];
+      return [{ meshes, hand }];
+    });
+    if (visibleHands.length === 0) {
       canvas.dataset.renderState = "empty";
       return;
     }
 
+    // Fit only the first visible model or the one present when Reset is pressed.
+    const anchorWorldM = visibleHands[0].hand.pose.positionM;
+    const bounds = this.referenceBounds ??= this.computeReferenceBounds(frame, anchorWorldM);
+    if (!bounds) return;
     const fitWidth = Math.max(bounds.width / bounds.scale, Number.EPSILON);
     const fitHeight = Math.max(bounds.height / bounds.scale, Number.EPSILON);
     const pixelsPerUnit = Math.min((width * 0.82) / fitWidth, (height * 0.76) / fitHeight);
+
     const viewBasis = buildViewBasis(this.view.baseAzimuthDeg, this.view.pitchDeg);
-    const isAtRest = this.view.pitchDeg === 0 && this.view.localSpinDeg === 0;
-    const frameDepth = isAtRest
-      ? bounds.depth || 1
-      : Math.max(bounds.depth, bounds.scale * 2.2, 1e-3);
+    const projectedHands = visibleHands.map(({ meshes, hand }) => {
+      const handBasis = composeHandRotation(hand.pose.rotationDeg, this.view.localSpinDeg);
+      const matrices = buildModelMatrices(viewBasis, handBasis, hand.pose.positionM, bounds.pivot);
+      return { meshes, hand, ...matrices };
+    });
+    let near = Infinity;
+    let far = -Infinity;
+    for (const { meshes, modelToView } of projectedHands) {
+      for (const mesh of meshes) {
+        const [meshNear, meshFar] = projectDepthBounds(mesh.localBounds, modelToView);
+        near = Math.min(near, meshNear);
+        far = Math.max(far, meshFar);
+      }
+    }
 
     gl.useProgram(this.program);
-    gl.uniform3f(this.uniforms.frameCenter, bounds.center[0], bounds.center[1], bounds.center[2]);
     gl.uniform1f(this.uniforms.frameScale, bounds.scale);
-    gl.uniform1f(this.uniforms.frameDepth, frameDepth);
     gl.uniform2f(this.uniforms.fit, (2 * pixelsPerUnit) / width, (2 * pixelsPerUnit) / height);
     gl.uniform1f(this.uniforms.zoom, this.view.zoom);
 
-    for (const [meshes, handState] of visiblePairs) {
-      const handBasis = composeHandRotation(handState.pose.rotationDeg, this.view.localSpinDeg);
-      const { modelToView, normalToUnityView } = buildModelMatrices(
-        viewBasis,
-        handBasis,
-        handState.pose.positionM,
-      );
+    for (const { meshes, hand, modelToView, normalToUnityView } of projectedHands) {
       gl.uniformMatrix4fv(this.uniforms.modelToView, false, modelToView);
       gl.uniformMatrix3fv(this.uniforms.normalToUnityView, false, normalToUnityView);
+      gl.uniform4fv(this.uniforms.depthToClip, depthToClip(modelToView, near, far));
 
       for (const mesh of meshes) {
-        const effectiveColor = handState.partColorsSrgb.get(mesh.creationStop) ?? mesh.baseColorSrgb;
-        const surfacePack = packSurfaceUniforms(effectiveColor, mesh.emission, mesh.surface);
-        gl.uniform3f(
-          this.uniforms.baseColorSrgb,
-          surfacePack.baseColorSrgb[0],
-          surfacePack.baseColorSrgb[1],
-          surfacePack.baseColorSrgb[2],
-        );
+        const color = hand.partColorsSrgb.get(mesh.creationStop);
+        this.setMaterialUniforms(mesh.material, color);
         gl.bindVertexArray(mesh.vao);
         gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
       }
@@ -365,6 +438,36 @@ export class WebGlPreview {
 
     gl.bindVertexArray(null);
     canvas.dataset.renderState = "drawn";
+  }
+
+  private setMaterialUniforms(material: SurfaceUniformPack, color: RgbSrgb | undefined) {
+    const { gl, uniforms } = this;
+    gl.uniform1i(uniforms.hasSurface, Number(material.hasSurface));
+    if (!material.hasSurface) {
+      const [red, green, blue] = color
+        ? [color[0] / 255, color[1] / 255, color[2] / 255]
+        : material.baseColorSrgb;
+      gl.uniform3f(uniforms.baseColorSrgb, red, green, blue);
+      gl.uniform1f(uniforms.emission, material.emission);
+      return;
+    }
+
+    const baseColorLinear = color ? applyEmissionLinear(color, material.emission) : material.baseColorLinear;
+    gl.uniform3f(uniforms.baseColorLinear, ...baseColorLinear);
+    gl.uniform4f(uniforms.stripeParams, ...material.stripeParams);
+    gl.uniform3f(uniforms.stripeColorALinear, ...material.stripeColorALinear);
+    gl.uniform3f(uniforms.stripeColorBLinear, ...material.stripeColorBLinear);
+    gl.uniform4f(uniforms.noiseColorParams, ...material.noiseColorParams);
+    gl.uniform1ui(uniforms.noiseColorSeed, material.noiseColorSeed);
+    gl.uniform4f(uniforms.noiseNormalParams, ...material.noiseNormalParams);
+    gl.uniform1ui(uniforms.noiseNormalSeed, material.noiseNormalSeed);
+    gl.uniform1i(uniforms.matcapEnabled, Number(material.matcapEnabled));
+    gl.uniform3f(uniforms.matcapColorLinear, ...material.matcapColorLinear);
+    gl.uniform4f(uniforms.matcapLight0, ...material.matcapLight0);
+    gl.uniform3f(uniforms.matcapLight0ColorLinear, ...material.matcapLight0ColorLinear);
+    gl.uniform4f(uniforms.matcapLight1, ...material.matcapLight1);
+    gl.uniform3f(uniforms.matcapLight1ColorLinear, ...material.matcapLight1ColorLinear);
+    gl.uniform4f(uniforms.matcapLightIntensities, ...material.matcapLightIntensities);
   }
 }
 
@@ -379,12 +482,28 @@ function resolveUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Uni
   return {
     modelToView: get("uModelToView"),
     normalToUnityView: get("uNormalToUnityView"),
-    frameCenter: get("uFrameCenter"),
+    depthToClip: get("uDepthToClip"),
     frameScale: get("uFrameScale"),
-    frameDepth: get("uFrameDepth"),
     fit: get("uFit"),
     zoom: get("uZoom"),
+    baseColorLinear: get("uBaseColorLinear"),
     baseColorSrgb: get("uBaseColorSrgb"),
+    emission: get("uEmission"),
+    hasSurface: get("uHasSurface"),
+    stripeParams: get("uStripeParams"),
+    stripeColorALinear: get("uStripeColorA"),
+    stripeColorBLinear: get("uStripeColorB"),
+    noiseColorParams: get("uNoiseColorParams"),
+    noiseColorSeed: get("uNoiseColorSeed"),
+    noiseNormalParams: get("uNoiseNormalParams"),
+    noiseNormalSeed: get("uNoiseNormalSeed"),
+    matcapEnabled: get("uMatCapEnabled"),
+    matcapColorLinear: get("uMatCapColor"),
+    matcapLight0: get("uMatCapLight0"),
+    matcapLight0ColorLinear: get("uMatCapLight0Color"),
+    matcapLight1: get("uMatCapLight1"),
+    matcapLight1ColorLinear: get("uMatCapLight1Color"),
+    matcapLightIntensities: get("uMatCapLightIntensities"),
   };
 }
 

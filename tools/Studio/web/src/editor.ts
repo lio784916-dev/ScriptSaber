@@ -147,6 +147,11 @@ export class StudioEditor {
     });
   }
 
+  updatePreview(update: () => Promise<void>): Promise<void> {
+    // A scene read and its view commands must observe one source revision.
+    return this.enqueue(update);
+  }
+
   undo(): Promise<void> { return this.history("undo"); }
   redo(): Promise<void> { return this.history("redo"); }
 

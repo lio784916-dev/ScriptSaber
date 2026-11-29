@@ -50,7 +50,9 @@ Web 版の開発では WebHarness を使い、本番用の静的成果物を実�
 
 ## 現在できることと残っていること
 
-Studio Web は本番用の静的ビルドから起動できます。CodeMirror 6 で八つの内蔵作例や持ち込んだ `.scriptsaber` を編集し、複数の診断、波線、補完、引数ヒントを使えます。Undo／Redo と編集中の形状は Engine に同期し、左右を基本色の WebGL2 プレビューで確認できます。プレビューは現在の版で評価できた範囲を表示します。本文はブラウザーのダウンロードから持ち出せます。[Studio Web の起動と編集](studio-web.md)
+Studio Web は本番用の静的ビルドから起動できます。CodeMirror 6 で八つの内蔵作例や持ち込んだ `.scriptsaber` を編集し、複数の診断、波線、補完、引数ヒントを使えます。Undo／Redo と編集中の形状は Engine に同期し、現在の版で評価できた範囲を表示します。本文はブラウザーのダウンロードから持ち出せます。[Studio Web の起動と編集](studio-web.md)
+
+3D プレビューでは、柄を拡大して縞を見たり、刃を回して MatCap の反射やノイズの凹凸を確かめたりできます。左右の速度を変えると、`on frame` による色の違いを一画面で確認できます。作例やドロップしたファイルの間で視点、実寸の縮尺、左右の表示・姿勢と入力条件を引き継ぐので、同じ構図のままセイバーを見比べられます。[プレビューの比較操作](studio-web.md#同じ条件でセイバーを見比べる)
 
 現在の Windows x64 向け CLI では、`replace-text` で本文を編集し、`diagnostics` と `complete` で書きかけの本文の診断・補完・引数ヒントを取得できます。`check` は確定本文全体を PC 版 Mod と同じ厳格な処理で検査します。`steps` と `step` ではその時点で評価できた呼び出しを確認し、`scene` と `render` でカメラ、左右の姿勢、`on frame` 適用後の色を含む結果を JSON と PNG にできます。[現行 CLI の使い方](studio-cli.md)
 
@@ -58,4 +60,4 @@ Studio Web は本番用の静的ビルドから起動できます。CodeMirror 6
 
 `example` で内蔵作例を開き、`ai-context` で制作状態を共有し、`paste-source` や `paste-commands` で回答を適用できます。セッション TOML にはカメラ、左右の姿勢・速度、フレームの設定も含められます。[AI に状態を渡し、回答を貼り付ける](studio-cli.md#ai-に状態を渡し回答を貼り付ける)
 
-次のマイルストーンでは、Web 版に PC Mod に沿った表面描画、カメラと外部入力、ステップ実行と断面編集、旧版表示、AI 相談・TOML 共有を加え、GitHub Pages で公開します。Bloom は表面描画の後に扱います。Windows の専用ウィンドウと CLI ライブ連携は、Web 版を実用化した後に進めます。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
+B2 では Web 版にステップ実行と断面編集、由来の強調表示と旧版表示を加えます。B3 では AI 相談・貼り付けと TOML 共有を接続し、GitHub Pages で公開します。Windows の専用ウィンドウと CLI ライブ連携は、Web 版を実用化した後に進めます。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)

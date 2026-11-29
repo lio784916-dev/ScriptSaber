@@ -1,4 +1,5 @@
-import type { RenderScene, SaberPose, SaberSide } from "./protocol";
+import type { PreviewControl } from "./preview-commands";
+import { POSITION_LIMIT_M, ROTATION_LIMIT_DEG, type RenderScene, type SaberPose, type SaberSide } from "./protocol";
 
 export interface PreviewControlsCallbacks {
   onResetView(): void;
@@ -11,12 +12,7 @@ export interface PreviewControlsCallbacks {
 interface PoseInputs {
   visible: HTMLInputElement;
   reset: HTMLButtonElement;
-  posX: HTMLInputElement;
-  posY: HTMLInputElement;
-  posZ: HTMLInputElement;
-  rotX: HTMLInputElement;
-  rotY: HTMLInputElement;
-  rotZ: HTMLInputElement;
+  coordinates: { input: HTMLInputElement; value: number; limit: number }[];
 }
 
 export class PreviewControls {
@@ -42,7 +38,7 @@ export class PreviewControls {
   private locked = true;
   private frameProgramAvailable = false;
 
-  constructor(private readonly callbacks: PreviewControlsCallbacks) {
+  constructor(callbacks: PreviewControlsCallbacks) {
     this.resetViewButton.addEventListener("click", () => callbacks.onResetView());
     this.drawerToggle.addEventListener("click", () => this.setDrawerOpen(!this.isDrawerOpen()));
     this.frameToggle.addEventListener("change", () => {
@@ -59,14 +55,33 @@ export class PreviewControls {
 
       const pose = this.poseInputs[side];
       const emitPose = () => {
-        const next = this.readPoseValues(side);
-        if (next) void callbacks.onPoseChange(side, next);
+        const [x, y, z, rx, ry, rz] = pose.coordinates.map(({ value }) => value);
+        void callbacks.onPoseChange(side, {
+          visible: pose.visible.checked,
+          positionM: [x, y, z],
+          rotationDeg: [rx, ry, rz],
+        });
       };
       pose.visible.addEventListener("change", emitPose);
-      for (const input of [pose.posX, pose.posY, pose.posZ, pose.rotX, pose.rotY, pose.rotZ]) {
-        input.addEventListener("change", emitPose);
+      for (const coordinate of pose.coordinates) {
+        const { input } = coordinate;
+        input.addEventListener("change", () => {
+          const value = input.valueAsNumber;
+          if (!Number.isFinite(value) || Math.abs(value) > coordinate.limit) {
+            input.value = String(coordinate.value);
+            return;
+          }
+          coordinate.value = value;
+          emitPose();
+        });
       }
       pose.reset.addEventListener("click", () => {
+        // Subsequent edits should start from the reset pose even if the Engine is busy.
+        pose.visible.checked = pose.visible.defaultChecked;
+        for (const coordinate of pose.coordinates) {
+          coordinate.input.value = coordinate.input.defaultValue;
+          coordinate.value = coordinate.input.valueAsNumber;
+        }
         void callbacks.onPoseReset(side);
       });
     }
@@ -88,24 +103,28 @@ export class PreviewControls {
     this.applyDisabledState();
   }
 
-  sync(scene: RenderScene) {
+  sync(scene: RenderScene, hasPending: (control: PreviewControl) => boolean) {
     this.frameProgramAvailable = scene.frameProgramAvailable;
-    this.frameToggle.checked = scene.frameEnabled;
+    if (!hasPending("frame")) this.frameToggle.checked = scene.frameEnabled;
 
     for (const side of ["left", "right"] as const) {
       const pose = scene.hands[side].pose;
-      const speedControl = this.speedInputs[side];
-      speedControl.range.value = String(pose.speedMps);
-      speedControl.output.textContent = formatSpeedLabel(pose.speedMps);
+      if (!hasPending(`speed ${side}`)) {
+        const speedControl = this.speedInputs[side];
+        speedControl.range.value = String(pose.speedMps);
+        speedControl.output.textContent = formatSpeedLabel(pose.speedMps);
+      }
 
-      const inputs = this.poseInputs[side];
-      inputs.visible.checked = pose.visible;
-      setInputValueIfIdle(inputs.posX, pose.positionM[0]);
-      setInputValueIfIdle(inputs.posY, pose.positionM[1]);
-      setInputValueIfIdle(inputs.posZ, pose.positionM[2]);
-      setInputValueIfIdle(inputs.rotX, pose.rotationDeg[0]);
-      setInputValueIfIdle(inputs.rotY, pose.rotationDeg[1]);
-      setInputValueIfIdle(inputs.rotZ, pose.rotationDeg[2]);
+      if (!hasPending(`pose ${side}`)) {
+        const inputs = this.poseInputs[side];
+        inputs.visible.checked = pose.visible;
+        const values = [...pose.positionM, ...pose.rotationDeg];
+        inputs.coordinates.forEach((coordinate, index) => {
+          coordinate.value = values[index];
+          const { input } = coordinate;
+          if (document.activeElement !== input) input.value = String(coordinate.value);
+        });
+      }
     }
 
     this.applyDisabledState();
@@ -120,31 +139,8 @@ export class PreviewControls {
       const pose = this.poseInputs[side];
       pose.visible.disabled = this.locked;
       pose.reset.disabled = this.locked;
-      pose.posX.disabled = this.locked;
-      pose.posY.disabled = this.locked;
-      pose.posZ.disabled = this.locked;
-      pose.rotX.disabled = this.locked;
-      pose.rotY.disabled = this.locked;
-      pose.rotZ.disabled = this.locked;
+      for (const { input } of pose.coordinates) input.disabled = this.locked;
     }
-  }
-
-  private readPoseValues(side: SaberSide): Omit<SaberPose, "speedMps"> | null {
-    const inputs = this.poseInputs[side];
-    const values = [
-      Number(inputs.posX.value),
-      Number(inputs.posY.value),
-      Number(inputs.posZ.value),
-      Number(inputs.rotX.value),
-      Number(inputs.rotY.value),
-      Number(inputs.rotZ.value),
-    ];
-    if (values.some((value) => !Number.isFinite(value))) return null;
-    return {
-      visible: inputs.visible.checked,
-      positionM: [values[0], values[1], values[2]],
-      rotationDeg: [values[3], values[4], values[5]],
-    };
   }
 }
 
@@ -152,18 +148,12 @@ function readPoseInputs(side: SaberSide): PoseInputs {
   return {
     visible: el<HTMLInputElement>(`pose-${side}-visible`),
     reset: el<HTMLButtonElement>(`pose-${side}-reset`),
-    posX: el<HTMLInputElement>(`pose-${side}-pos-x`),
-    posY: el<HTMLInputElement>(`pose-${side}-pos-y`),
-    posZ: el<HTMLInputElement>(`pose-${side}-pos-z`),
-    rotX: el<HTMLInputElement>(`pose-${side}-rot-x`),
-    rotY: el<HTMLInputElement>(`pose-${side}-rot-y`),
-    rotZ: el<HTMLInputElement>(`pose-${side}-rot-z`),
+    coordinates: ["pos-x", "pos-y", "pos-z", "rot-x", "rot-y", "rot-z"].map((field) => {
+      const input = el<HTMLInputElement>(`pose-${side}-${field}`);
+      const limit = field.startsWith("pos-") ? POSITION_LIMIT_M : ROTATION_LIMIT_DEG;
+      return { input, value: input.valueAsNumber, limit };
+    }),
   };
-}
-
-function setInputValueIfIdle(input: HTMLInputElement, value: number) {
-  if (document.activeElement === input) return;
-  input.value = String(Number(value.toFixed(4)));
 }
 
 function formatSpeedLabel(speedMps: number): string {

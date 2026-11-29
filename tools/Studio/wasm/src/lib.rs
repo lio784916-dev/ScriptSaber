@@ -184,6 +184,25 @@ pub extern "C" fn studio_session_new_v1(name: u32, source: u32) -> u32 {
     })
 }
 
+/// Open a different document in a live session, keeping its view and advancing the revision.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn studio_session_open_v1(session: u32, name: u32, source: u32) -> u32 {
+    STATE.with_borrow_mut(|state| {
+        state.respond(|state| {
+            let session = state
+                .sessions
+                .get_mut(&session)
+                .ok_or_else(invalid_session)?;
+            let name = input(&state.buffers, name, "document name")?;
+            let source = input(&state.buffers, source, "source")?;
+            session
+                .open_source(name, source)
+                .map_err(|error| Buffer::text(Kind::CommandError, error.to_string()))?;
+            Ok(Buffer::text(Kind::Empty, ""))
+        })
+    })
+}
+
 /// Open a new session from a built-in example name supplied in a buffer.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub extern "C" fn studio_session_example_v1(name: u32) -> u32 {

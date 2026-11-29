@@ -131,56 +131,203 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 
 uniform mat4 uModelToView;
-uniform mat3 uNormalToUnityView;
-uniform vec3 uFrameCenter;
 uniform float uFrameScale;
-uniform float uFrameDepth;
 uniform vec2 uFit;
 uniform float uZoom;
+uniform vec4 uDepthToClip;
 
 out vec3 vObjectPosition;
 out vec3 vObjectNormal;
-out vec3 vViewNormal;
 out vec2 vUv;
 
 void main() {
-  vec3 viewPos = (uModelToView * vec4(aPosition, 1.0)).xyz;
-  vec2 ndcXy = ((viewPos.xy - uFrameCenter.xy) / uFrameScale) * uFit * uZoom;
-  float ndcZ = (1.8 * (viewPos.z - uFrameCenter.z)) / uFrameDepth;
+  vec4 objectPosition = vec4(aPosition, 1.0);
+  vec2 viewPos = (uModelToView * objectPosition).xy;
+  vec2 ndcXy = (viewPos / uFrameScale) * uFit * uZoom;
+  float ndcZ = dot(uDepthToClip, objectPosition);
   gl_Position = vec4(ndcXy, ndcZ, 1.0);
   vObjectPosition = aPosition;
   vObjectNormal = aNormal;
-  vViewNormal = uNormalToUnityView * aNormal;
   vUv = aUv;
 }`;
 
-/**
- * Baseline fragment shader matching Milestone A's basic lighting while exposing
- * the Surface.shader varyings (`vObjectPosition`, `vObjectNormal`, `vViewNormal`, `vUv`).
- *
- * Milestone B1 implementation replaces this body with the full GLSL ES 3.00 port of
- * `src/Shaders/Surface.shader` (StripeColor, SampleNoise, PerturbNormal, AngularLight,
- * linear emission + sRGB output) driven by `SurfaceUniformPack`.
- */
-export const SURFACE_FRAGMENT_SHADER_SKELETON = `#version 300 es
+// Keep the surface branch in sync with src/Shaders/Surface.shader.
+export const SURFACE_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
+precision highp int;
 
 in vec3 vObjectPosition;
 in vec3 vObjectNormal;
-in vec3 vViewNormal;
 in vec2 vUv;
 
+uniform mat3 uNormalToUnityView;
+uniform vec3 uBaseColorLinear;
 uniform vec3 uBaseColorSrgb;
+uniform float uEmission;
+uniform bool uHasSurface;
+uniform vec4 uStripeParams;
+uniform vec3 uStripeColorA;
+uniform vec3 uStripeColorB;
+uniform vec4 uNoiseColorParams;
+uniform uint uNoiseColorSeed;
+uniform vec4 uNoiseNormalParams;
+uniform uint uNoiseNormalSeed;
+uniform bool uMatCapEnabled;
+uniform vec3 uMatCapColor;
+uniform vec4 uMatCapLight0;
+uniform vec3 uMatCapLight0Color;
+uniform vec4 uMatCapLight1;
+uniform vec3 uMatCapLight1Color;
+uniform vec4 uMatCapLightIntensities;
 
 out vec4 fragment;
 
-void main() {
-  vec3 viewNormal = normalize(vViewNormal);
-  // vViewNormal uses Unity view space (+X right, +Y up, +Z toward camera).
+vec3 linearToSrgb(vec3 linearRgb) {
+  vec3 rgb = max(linearRgb, vec3(0.0));
+  return mix(
+    1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055,
+    12.92 * rgb,
+    lessThanEqual(rgb, vec3(0.0031308))
+  );
+}
+
+vec3 srgbToLinear(vec3 rgb) {
+  return mix(
+    pow((rgb + 0.055) / 1.055, vec3(2.4)),
+    rgb / 12.92,
+    lessThanEqual(rgb, vec3(0.04045))
+  );
+}
+
+// Integral of the second stripe's coverage over a unit-period square wave.
+float stripeIntegral(float phase) {
+  return 0.5 * floor(phase) + max(fract(phase) - 0.5, 0.0);
+}
+
+vec3 stripeColor(vec2 uv) {
+  float repeat = uStripeParams.x;
+  float coordinate = uStripeParams.y < 0.5 ? uv.x : uv.y;
+  float phase = coordinate * repeat;
+  float footprint = fwidth(coordinate) * repeat;
+  float coverage = 0.5;
+  if (footprint < 1024.0 && abs(phase) < 4194304.0) {
+    // Work near zero to retain an accurate pixel width at large repeats.
+    phase = fract(phase);
+    float width = max(footprint, 0.001);
+    float halfWidth = 0.5 * width;
+    coverage = clamp((stripeIntegral(phase + halfWidth) - stripeIntegral(phase - halfWidth)) / width, 0.0, 1.0);
+  }
+  return mix(uStripeColorA, uStripeColorB, coverage);
+}
+
+float latticeValue(ivec3 cell, uint seed) {
+  uint hash = seed
+    ^ (uint(cell.x) * 0x8da6b343u)
+    ^ (uint(cell.y) * 0xd8163841u)
+    ^ (uint(cell.z) * 0xcb1ab31fu);
+  hash ^= hash >> 16u;
+  hash *= 0x85ebca6bu;
+  hash ^= hash >> 13u;
+  hash *= 0xc2b2ae35u;
+  hash ^= hash >> 16u;
+  return float(hash >> 8u) * (1.0 / 16777215.0);
+}
+
+// The first component is the value. The remaining components are its lattice gradient.
+vec4 sampleNoise(vec3 position, float scaleM, uint seed) {
+  vec3 latticePosition = position / scaleM;
+  if (!all(lessThan(abs(latticePosition), vec3(4194304.0)))) {
+    return vec4(0.5, 0.0, 0.0, 0.0);
+  }
+
+  ivec3 cell = ivec3(floor(latticePosition));
+  vec3 fraction = fract(latticePosition);
+  vec3 blend = fraction * fraction * (3.0 - 2.0 * fraction);
+  vec3 slope = 6.0 * fraction * (1.0 - fraction);
+  float a = latticeValue(cell, seed);
+  float b = latticeValue(cell + ivec3(1, 0, 0), seed);
+  float c = latticeValue(cell + ivec3(0, 1, 0), seed);
+  float d = latticeValue(cell + ivec3(1, 1, 0), seed);
+  float e = latticeValue(cell + ivec3(0, 0, 1), seed);
+  float f = latticeValue(cell + ivec3(1, 0, 1), seed);
+  float g = latticeValue(cell + ivec3(0, 1, 1), seed);
+  float h = latticeValue(cell + ivec3(1, 1, 1), seed);
+
+  float ab = mix(a, b, blend.x);
+  float cd = mix(c, d, blend.x);
+  float ef = mix(e, f, blend.x);
+  float gh = mix(g, h, blend.x);
+  float bottom = mix(ab, cd, blend.y);
+  float top = mix(ef, gh, blend.y);
+  float value = mix(bottom, top, blend.z);
+  vec3 gradient = vec3(
+    mix(mix(b - a, d - c, blend.y), mix(f - e, h - g, blend.y), blend.z),
+    mix(cd - ab, gh - ef, blend.z),
+    top - bottom
+  );
+  return vec4(value, gradient * slope);
+}
+
+vec3 perturbNormal(vec3 normal, vec3 gradient, float scaleM, float heightM) {
+  vec3 tangentGradient = gradient - normal * dot(normal, gradient);
+  // Bound both coefficients when the height is much larger than the scale.
+  float divisor = max(scaleM, heightM);
+  vec3 shifted = normal * (scaleM / divisor) - tangentGradient * (heightM / divisor);
+  return dot(shifted, shifted) > 1e-30 ? normalize(shifted) : normal;
+}
+
+float angularLight(vec3 normal, vec4 light) {
+  vec3 offset = normal - light.xyz;
+  float radiusSquared = max(2.0 * (1.0 - light.w), 1e-7);
+  float weight = clamp(1.0 - dot(offset, offset) / radiusSquared, 0.0, 1.0);
+  return weight * weight * (3.0 - 2.0 * weight);
+}
+
+vec3 shadeSurface() {
+  vec3 rgb = uBaseColorLinear;
+  if (uStripeParams.x > 0.0) {
+    rgb *= stripeColor(vUv);
+  }
+
+  float noiseScale = uNoiseColorParams.x;
+  vec4 noise = vec4(0.0);
+  if (noiseScale > 0.0) {
+    noise = sampleNoise(vObjectPosition, noiseScale, uNoiseColorSeed);
+    rgb *= mix(uNoiseColorParams.y, uNoiseColorParams.z, noise.x);
+  }
+
+  if (uMatCapEnabled) {
+    vec3 normal = normalize(vObjectNormal);
+    float normalScale = uNoiseNormalParams.x;
+    float normalHeight = uNoiseNormalParams.y;
+    if (normalScale > 0.0 && normalHeight > 0.0) {
+      if (normalScale != noiseScale || uNoiseNormalSeed != uNoiseColorSeed) {
+        noise = sampleNoise(vObjectPosition, normalScale, uNoiseNormalSeed);
+      }
+      normal = perturbNormal(normal, noise.yzw, normalScale, normalHeight);
+    }
+
+    vec3 viewNormal = normalize(uNormalToUnityView * normal);
+    vec3 lighting = uMatCapColor;
+    lighting += uMatCapLight0Color * (uMatCapLightIntensities.x * angularLight(viewNormal, uMatCapLight0));
+    lighting += uMatCapLight1Color * (uMatCapLightIntensities.y * angularLight(viewNormal, uMatCapLight1));
+    rgb *= lighting;
+  }
+  return linearToSrgb(rgb);
+}
+
+vec3 shadePlain() {
+  vec3 viewNormal = normalize(uNormalToUnityView * vObjectNormal);
   vec3 keyDirection = normalize(vec3(-0.35, 0.65, 0.75));
   vec3 fillDirection = normalize(vec3(0.65, -0.4, 0.15));
   float key = max(dot(viewNormal, keyDirection), 0.0);
   float fill = max(dot(viewNormal, fillDirection), 0.0);
   float light = 0.40 + 0.61 * key + 0.22 * fill;
-  fragment = vec4(clamp(uBaseColorSrgb * light + vec3(0.05 * pow(key, 6.0)), 0.0, 1.0), 1.0);
+  vec3 litSrgb = clamp(uBaseColorSrgb * light + vec3(0.05 * pow(key, 6.0)), 0.0, 1.0);
+  return uEmission == 1.0 ? litSrgb : linearToSrgb(srgbToLinear(litSrgb) * uEmission);
+}
+
+void main() {
+  vec3 rgb = uHasSurface ? shadeSurface() : shadePlain();
+  fragment = vec4(clamp(rgb, 0.0, 1.0), 1.0);
 }`;

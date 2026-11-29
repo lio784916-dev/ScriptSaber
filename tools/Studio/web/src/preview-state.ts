@@ -39,11 +39,20 @@ export interface PreviewDynamicFrame {
 }
 
 export interface StaticBounds {
-  center: Vector3;
+  pivot: PreviewPivot;
   width: number;
   height: number;
-  depth: number;
   scale: number;
+}
+
+interface PreviewPivot {
+  anchorWorldM: Vector3;
+  offsetM: Vector3;
+}
+
+export interface LocalBounds {
+  min: Vector3;
+  max: Vector3;
 }
 
 export interface PreviewStats {
@@ -196,6 +205,19 @@ export function transformByBasis(basis: Basis3, [x, y, z]: Vector3): Vector3 {
   ];
 }
 
+/** Inverse of transformByBasis for the orthonormal view basis. */
+export function transformFromBasis(basis: Basis3, [x, y, z]: Vector3): Vector3 {
+  return [
+    basis[0][0] * x + basis[1][0] * y + basis[2][0] * z,
+    basis[0][1] * x + basis[1][1] * y + basis[2][1] * z,
+    basis[0][2] * x + basis[1][2] * y + basis[2][2] * z,
+  ];
+}
+
+export function relativePosition(positionM: Vector3, originM: Vector3): Vector3 {
+  return [positionM[0] - originM[0], positionM[1] - originM[1], positionM[2] - originM[2]];
+}
+
 /**
  * Builds GPU column-major matrices from saber-local coordinates to view coordinates:
  * - modelToView: +X right, +Y up, +Z into screen (matching WebGL NDC depth)
@@ -205,9 +227,14 @@ export function buildModelMatrices(
   viewBasis: Basis3,
   handBasis: Basis3,
   handPositionM: Vector3,
+  pivot?: PreviewPivot,
 ): { modelToView: Mat4; normalToUnityView: Mat3 } {
   const m = multiplyBases(viewBasis, handBasis);
-  const t = transformByBasis(viewBasis, handPositionM);
+  // Rebase in double precision before writing the GPU matrices.
+  const positionM = pivot
+    ? relativePosition(relativePosition(handPositionM, pivot.anchorWorldM), pivot.offsetM)
+    : handPositionM;
+  const t = transformByBasis(viewBasis, positionM);
 
   const modelToView = new Float32Array([
     m[0][0], m[1][0], m[2][0], 0,
@@ -223,4 +250,32 @@ export function buildModelMatrices(
   ]);
 
   return { modelToView, normalToUnityView };
+}
+
+/** Bounds of a local box on the current view depth axis. */
+export function projectDepthBounds({ min, max }: LocalBounds, modelToView: Mat4): [number, number] {
+  let near = modelToView[14];
+  let far = near;
+  for (let axis = 0; axis < 3; axis++) {
+    const weight = modelToView[axis * 4 + 2];
+    const first = weight * min[axis];
+    const second = weight * max[axis];
+    near += Math.min(first, second);
+    far += Math.max(first, second);
+  }
+  return [near, far];
+}
+
+/** The depth range follows visible geometry independently of the XY camera fit. */
+export function depthToClip(modelToView: Mat4, near: number, far: number): Float32Array {
+  const center = (near + far) / 2;
+  // Leave space at the clip planes for floating-point roundoff.
+  const span = Math.max(far - near, Math.abs(center) * 2 ** -18, 1e-30);
+  const scale = 1.8 / span;
+  return new Float32Array([
+    modelToView[2] * scale,
+    modelToView[6] * scale,
+    modelToView[10] * scale,
+    (modelToView[14] - center) * scale,
+  ]);
 }

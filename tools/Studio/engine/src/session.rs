@@ -76,10 +76,21 @@ struct Draft {
 impl Session {
     pub fn new(name: impl Into<String>, text: impl Into<Arc<str>>) -> Result<Self> {
         let name = name.into();
-        if name.is_empty() {
-            return Err("a document name is required".into());
-        }
+        validate_document_name(&name)?;
         Ok(Self::from_source(name, text.into(), 1))
+    }
+
+    /// Open a different document with fresh source and document IDs, preserving the view.
+    pub fn open_source(
+        &mut self,
+        name: impl Into<String>,
+        text: impl Into<Arc<str>>,
+    ) -> Result<()> {
+        let name = name.into();
+        validate_document_name(&name)?;
+        let document = Self::from_source(name, text.into(), self.next_revision()?);
+        self.replace_document(document);
+        Ok(())
     }
 
     fn from_source(name: String, text: Arc<str>, revision: u64) -> Self {
@@ -99,6 +110,12 @@ impl Session {
             redo: Vec::new(),
             view: ViewSettings::default(),
         }
+    }
+
+    fn replace_document(&mut self, mut document: Self) {
+        document.last_edit_id = self.last_edit_id;
+        document.view = self.view;
+        *self = document;
     }
 
     pub fn name(&self) -> &str {
@@ -605,6 +622,13 @@ impl Session {
         append_fields(&mut status, preview.metadata(self.revision));
         status
     }
+}
+
+fn validate_document_name(name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err("a document name is required".into());
+    }
+    Ok(())
 }
 
 fn append_fields(target: &mut Json, fields: Json) {

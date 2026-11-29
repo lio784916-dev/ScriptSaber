@@ -22,7 +22,10 @@ export function installBrowserProbe() {
     const gl = getContext.apply(this, args);
     if (gl instanceof WebGL2RenderingContext && !observations.has(gl)) {
       canvasContexts.set(this, gl);
-      observations.set(gl, { links: [], errors: [], draws: 0, frame: null, scheduled: false });
+      observations.set(gl, {
+        links: [], errors: [], draws: 0, frames: 0, frame: null, scheduled: false,
+        uploads: { vertex: 0, index: 0 }, models: [], modelLocation: null,
+      });
     }
     return gl;
   };
@@ -41,6 +44,33 @@ export function installBrowserProbe() {
     const error = getError.call(this);
     if (error !== this.NO_ERROR) observations.get(this)?.errors.push(error);
     return error;
+  };
+
+  for (const method of ["bufferData", "bufferSubData"]) {
+    const original = glPrototype[method];
+    glPrototype[method] = function (target, ...args) {
+      original.call(this, target, ...args);
+      const uploads = observations.get(this)?.uploads;
+      if (uploads && target === this.ARRAY_BUFFER) uploads.vertex += 1;
+      if (uploads && target === this.ELEMENT_ARRAY_BUFFER) uploads.index += 1;
+    };
+  }
+
+  const getUniformLocation = glPrototype.getUniformLocation;
+  glPrototype.getUniformLocation = function (program, name) {
+    const location = getUniformLocation.call(this, program, name);
+    const observation = observations.get(this);
+    if (observation && name === "uModelToView") observation.modelLocation = location;
+    return location;
+  };
+
+  const uniformMatrix4fv = glPrototype.uniformMatrix4fv;
+  glPrototype.uniformMatrix4fv = function (location, transpose, values, ...args) {
+    uniformMatrix4fv.call(this, location, transpose, values, ...args);
+    const observation = observations.get(this);
+    if (observation && location !== null && location === observation.modelLocation) {
+      observation.models.push(Array.from(values));
+    }
   };
 
   function sampleFrame(gl) {
@@ -106,7 +136,7 @@ export function installBrowserProbe() {
     };
   }
 
-  function compareFrames(frame, reference, name) {
+  function compareFrames(frame, reference, name, regions) {
     if (!frame || !reference) return null;
     const sameSize = frame.metrics.width === reference.metrics.width && frame.metrics.height === reference.metrics.height;
     if (!sameSize) return { reference: name, sameSize, changedPixels: null };
@@ -115,7 +145,69 @@ export function installBrowserProbe() {
     for (let index = 0; index < frame.pixels.length; index += 1) {
       if (frame.pixels[index] !== reference.pixels[index]) changedPixels += 1;
     }
-    return { reference: name, sameSize, changedPixels };
+    const result = { reference: name, sameSize, changedPixels };
+    if (regions) {
+      result.regions = Object.fromEntries(Object.entries(regions).map(([key, rect]) =>
+        [key, compareRegion(frame, reference, rect)]));
+    }
+    return result;
+  }
+
+  function compareRegion(frame, reference, [x0, y0, x1, y1]) {
+    const { width, height } = frame.metrics;
+    const current = new Uint8Array(frame.pixels.buffer);
+    const saved = new Uint8Array(reference.pixels.buffer);
+    const beginningX = Math.max(0, Math.floor(x0));
+    const endingX = Math.min(width, Math.ceil(x1));
+    const beginningY = Math.max(0, Math.floor(y0));
+    const endingY = Math.min(height, Math.ceil(y1));
+    let foreground = 0;
+    let referenceForeground = 0;
+    let foregroundOverlap = 0;
+    let blackForeground = 0;
+    let referenceBlackForeground = 0;
+    let changedPixels = 0;
+    let significantPixels = 0;
+    let maxChannelDelta = 0;
+    let darkerBands = 0;
+    let wasDarker = false;
+    const channelDelta = [0, 0, 0];
+
+    for (let y = beginningY; y < endingY; y += 1) {
+      let rowLumaDelta = 0;
+      let rowOverlap = 0;
+      for (let x = beginningX; x < endingX; x += 1) {
+        const pixel = (height - 1 - y) * width + x;
+        const index = pixel * 4;
+        if (frame.pixels[pixel] !== reference.pixels[pixel]) changedPixels += 1;
+        const isForeground = current[index + 3] > 127;
+        const wasForeground = saved[index + 3] > 127;
+        foreground += Number(isForeground);
+        referenceForeground += Number(wasForeground);
+        if (isForeground && (current[index] | current[index + 1] | current[index + 2]) === 0) blackForeground += 1;
+        if (wasForeground && (saved[index] | saved[index + 1] | saved[index + 2]) === 0) referenceBlackForeground += 1;
+        if (!isForeground || !wasForeground) continue;
+        foregroundOverlap += 1;
+        rowOverlap += 1;
+        const red = current[index] - saved[index];
+        const green = current[index + 1] - saved[index + 1];
+        const blue = current[index + 2] - saved[index + 2];
+        channelDelta[0] += red;
+        channelDelta[1] += green;
+        channelDelta[2] += blue;
+        rowLumaDelta += 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        const delta = Math.max(Math.abs(red), Math.abs(green), Math.abs(blue));
+        maxChannelDelta = Math.max(maxChannelDelta, delta);
+        significantPixels += Number(delta >= 3);
+      }
+      const darker = rowOverlap > 0 && rowLumaDelta / rowOverlap <= -6;
+      if (darker && !wasDarker) darkerBands += 1;
+      wasDarker = darker;
+    }
+    return {
+      foreground, referenceForeground, foregroundOverlap, blackForeground, referenceBlackForeground,
+      changedPixels, significantPixels, maxChannelDelta, channelDelta, darkerBands,
+    };
   }
 
   for (const method of ["clear", "drawArrays", "drawElements"]) {
@@ -124,36 +216,48 @@ export function installBrowserProbe() {
       original.apply(this, args);
       const observation = observations.get(this);
       if (!observation) return;
-      if (method !== "clear") observation.draws += 1;
+      if (method === "clear") observation.models = [];
+      else observation.draws += 1;
       if (observation.scheduled) return;
       observation.scheduled = true;
       queueMicrotask(() => {
         observation.scheduled = false;
         observation.frame = sampleFrame(this);
+        observation.frames += 1;
       });
     };
   }
 
   Object.defineProperty(globalThis, Symbol.for("ScriptSaber.WebHarness"), {
     value: {
-      read(canvas, { saveAs, compareTo, measureSilhouettes } = {}) {
+      read(canvas, { saveAs, compareTo, measureSilhouettes, measureProjection, regions } = {}) {
         const gl = canvasContexts.get(canvas);
         if (!gl) return { wasmInstances, gl: null };
 
-        const { links, errors, draws, frame } = observations.get(gl);
+        const { links, errors, draws, frames, frame, uploads, models } = observations.get(gl);
         const version = gl.getParameter(gl.VERSION);
         const lost = gl.isContextLost();
         const error = gl.getError();
-        const comparison = compareTo ? compareFrames(frame, referenceFrames.get(compareTo), compareTo) : null;
+        const comparison = compareTo ? compareFrames(frame, referenceFrames.get(compareTo), compareTo, regions) : null;
         if (saveAs && frame) referenceFrames.set(saveAs, frame);
         const width = frame?.metrics.width ?? 0;
         const middle = Math.floor(width / 2);
         const silhouettes = measureSilhouettes && frame ? [
           measureSilhouette(frame, 0, middle), measureSilhouette(frame, middle, width),
         ] : null;
+        const program = measureProjection && gl.getParameter(gl.CURRENT_PROGRAM);
+        function uniform(name) {
+          const location = getUniformLocation.call(gl, program, name);
+          const value = location && gl.getUniform(program, location);
+          return ArrayBuffer.isView(value) ? Array.from(value) : value;
+        }
+        const projection = program ? {
+          scale: uniform("uFrameScale"), fit: uniform("uFit"), zoom: uniform("uZoom"), models,
+        } : null;
         return {
           wasmInstances, silhouettes,
-          gl: { version, lost, error, errors, links, draws, frame: frame?.metrics ?? null, comparison },
+          gl: { version, lost, error, errors, links, draws, frames, frame: frame?.metrics ?? null,
+            comparison, uploads, projection },
         };
       },
     },

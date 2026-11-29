@@ -1,6 +1,7 @@
 import { StudioEditor, type EditorSnapshot, type StudioDiagnostic, type StudioSignature } from "./editor";
 import { createWasmHost, executeJson, type StudioHost } from "./host";
 import { WebGlPreview } from "./preview";
+import { PreviewCommands, type PreviewControl } from "./preview-commands";
 import { PreviewControls } from "./preview-controls";
 import {
   formatFrameCommand,
@@ -41,6 +42,7 @@ type Status = { state: "loading" | "ready" | "issue" | "error"; message: string 
 class Studio {
   private readonly editor: StudioEditor;
   private readonly controls: PreviewControls;
+  private readonly simulation: PreviewCommands;
   private snapshot: EditorSnapshot | null = null;
   private phase: Phase = "idle";
   private action: string | null = null;
@@ -55,10 +57,10 @@ class Studio {
       onResetView: () => {
         this.preview.resetView();
       },
-      onFrameEnabledChange: (enabled) => this.applySimulationCommand(formatFrameCommand(enabled)),
-      onSpeedChange: (side, speedMps) => this.applySimulationCommand(formatSpeedCommand(side, speedMps)),
-      onPoseChange: (side, pose) => this.applySimulationCommand(formatPoseSetCommand(side, pose)),
-      onPoseReset: (side) => this.applySimulationCommand(`pose ${side} reset`),
+      onFrameEnabledChange: (enabled) => this.queueSimulationCommand("frame", () => formatFrameCommand(enabled)),
+      onSpeedChange: (side, speedMps) => this.queueSimulationCommand(`speed ${side}`, () => formatSpeedCommand(side, speedMps)),
+      onPoseChange: (side, pose) => this.queueSimulationCommand(`pose ${side}`, () => formatPoseSetCommand(side, pose)),
+      onPoseReset: (side) => this.queueSimulationCommand(`pose ${side}`, () => `pose ${side} reset`),
     });
     this.editor = new StudioEditor({
       parent: ui.source,
@@ -70,6 +72,18 @@ class Studio {
       },
       onSignature: showSignature,
       onError: (error) => showNotice("error", errorMessage("The editor could not finish the action", error)),
+    });
+    this.simulation = new PreviewCommands({
+      schedule: (update) => this.editor.updatePreview(update),
+      execute: (command) => executeJson<unknown>(this.host, command),
+      refresh: async () => {
+        if (!this.snapshot || this.contextLost) return;
+        const scene = await this.readScene(this.snapshot.revision);
+        if (this.contextLost) return;
+        this.renderScene(scene);
+        this.updateStatus();
+      },
+      onError: (error) => showNotice("error", errorMessage("Preview control could not be applied", error)),
     });
   }
 
@@ -87,7 +101,6 @@ class Studio {
       if (!example) return;
       const title = exampleTitle(example);
       void this.runAction(`Opening ${title}…`, "The example could not be opened", async () => {
-        this.preview.resetView();
         await this.editor.useDocument(() => this.host.execute(`example ${example}`));
         this.activeExample = example;
       });
@@ -135,7 +148,6 @@ class Studio {
         return;
       }
       void this.runAction(`Opening ${file.name}…`, "The file could not be opened", async () => {
-        this.preview.resetView();
         await this.editor.useDocument(() => this.host.openFile(file));
         this.activeExample = null;
         showNotice("success", `Opened ${file.name}.`);
@@ -150,6 +162,7 @@ class Studio {
     showNotice("success", "");
     this.updateStatus();
     try {
+      await this.simulation.whenIdle();
       await action();
     } catch (error) {
       showNotice("error", errorMessage(failure, error));
@@ -202,19 +215,8 @@ class Studio {
     this.updateStatus();
   }
 
-  private async applySimulationCommand(command: string) {
-    const revision = this.snapshot?.revision;
-    if (revision === undefined || this.action !== null) return;
-    try {
-      await executeJson<unknown>(this.host, command);
-      const currentRevision = this.snapshot?.revision;
-      if (currentRevision === undefined) return;
-      const scene = await this.readScene(currentRevision);
-      if (this.contextLost) return;
-      this.renderScene(scene);
-    } catch (error) {
-      showNotice("error", errorMessage("Preview control could not be applied", error));
-    }
+  private queueSimulationCommand(control: PreviewControl, command: () => string): void {
+    if (this.snapshot && this.action === null) this.simulation.set(control, command);
   }
 
   private async updatePreview(revision: number) {
@@ -230,7 +232,7 @@ class Studio {
   private renderScene(scene: RenderScene) {
     this.previewError = null;
     ui.rendererMode.hidden = false;
-    this.controls.sync(scene);
+    this.controls.sync(scene, (control) => this.simulation.hasPending(control));
     const stopped = scene.evaluationStopped;
     this.sourceIssue = stopped?.message ?? null;
     if (scene.source.stale) {

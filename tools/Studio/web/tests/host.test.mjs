@@ -48,7 +48,7 @@ test("opens exact file bytes and preserves the active file after an invalid drop
   await host.openFile(file);
   const status = await executeJson(host, "status");
   assert.equal(status.name, file.name);
-  assert.equal(status.revision, 1);
+  assert.equal(status.revision, 2);
   assert.equal(await executeText(host, "show"), source);
 
   await assert.rejects(
@@ -61,6 +61,52 @@ test("opens exact file bytes and preserves the active file after an invalid drop
   );
   assert.equal((await executeJson(host, "status")).name, file.name);
   assert.equal(await executeText(host, "show"), source);
+});
+
+test("keeps simulation across examples and same-name file opens with fresh revisions", async t => {
+  const host = await WasmHost.fromBytes(wasm);
+  t.after(() => host.dispose());
+
+  await executeJson(host, "camera set -35 10 0 1.4 0 0 0.45");
+  await executeJson(host, "pose left set false 0 0.18 -0.03 20 0 0");
+  await executeJson(host, "pose right set true -0.02 -0.13 0 0 12 0");
+  await executeJson(host, "speed left 0.7");
+  await executeJson(host, "speed right 8");
+  await executeJson(host, "frame on");
+  const readView = async () => {
+    const { camera, hands, frameEnabled } = await executeJson(host, "scene");
+    return { camera, left: hands.left.pose, right: hands.right.pose, frameEnabled };
+  };
+  const settings = await readView();
+
+  const example = await executeJson(host, "example compact-prism-core");
+  assert.equal(example.revision, 2);
+  assert.deepEqual(await readView(), settings);
+  const edit = JSON.stringify([{ start: 0, end: 0, text: "// uncommitted example edit\n" }]);
+  await executeJson(host, `replace-text 2 ${edit}`);
+  const name = "same.scriptsaber";
+  for (const [revision, length] of [[4, 700], [5, 400]]) {
+    const text = source.replace("700mm", `${length}mm`);
+    await host.openFile(new File([text], name));
+    const status = await executeJson(host, "status");
+    assert.equal(status.name, name);
+    assert.equal(status.revision, revision);
+    assert.equal(status.dirty, false);
+    assert.deepEqual(await readView(), settings);
+    assert.equal(await executeText(host, "show"), text);
+    const { steps } = await executeJson(host, "steps");
+    await executeJson(host, `step ${steps.length}`);
+    const { hands, source: sceneSource, frameEnabled, frameProgramAvailable } = await executeJson(host, "scene");
+    assert.equal(sceneSource.displayedRevision, revision);
+    assert.equal(frameEnabled, true);
+    assert.equal(frameProgramAvailable, false);
+    assert.equal(hands.left.pose.visible, false);
+    assert.equal(hands.right.pose.speedMps, 8);
+    assert.equal(hands.left.meshes.length, 1);
+    const z = hands.left.meshes[0].positionsM.map(position => position[2]);
+    assert.ok(Math.abs(Math.max(...z) - Math.min(...z) - length / 1_000) < 1e-6);
+  }
+  await assert.rejects(executeJson(host, "undo 5"), checkError("command-error"));
 });
 
 test("orders file opens, commands, and disposal by invocation", async () => {

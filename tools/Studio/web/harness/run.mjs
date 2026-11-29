@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { baselineGates, measureBaseline, measurePreviewFraming, measureWebGlStatus } from "./baseline.mjs";
 import { installBrowserProbe, readBrowserProbe } from "./browser-probe.mjs";
 import { editorGates, editorScreenshots, runEditContextScenario, runEditorScenarios } from "./editor-scenarios.mjs";
+import { previewGates, previewScreenshots, runMobileDrawerScenario, runPreviewControlsScenarios } from "./preview-controls-scenarios.mjs";
 import { serveDist } from "./static-server.mjs";
+import { runSurfaceScenarios, surfaceGates, surfaceScreenshots } from "./surface-scenarios.mjs";
 
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
 const runs = fileURLToPath(new URL("../../../../target/web-harness/runs/", import.meta.url));
@@ -17,11 +19,15 @@ const screenshotTargets = {
   "full-page.png": null,
   "preview-canvas.png": "preview-canvas",
   ...editorScreenshots,
+  ...surfaceScreenshots,
+  ...previewScreenshots,
 };
 const requiredGates = {
   startup: "Serve dist and navigate to it using Chromium within 30 seconds",
   ...baselineGates,
   ...editorGates,
+  ...surfaceGates,
+  ...previewGates,
   "webgl2-errors": "gl.getError() returns 0 and no WebGL2 errors were observed",
   screenshots: "All required scenario PNGs, with 1440 × 900 full-page images and non-empty preview canvas images",
   "page-errors": "0 uncaught page errors or crashes",
@@ -268,6 +274,8 @@ async function run() {
       enter("preview-framing");
       await measurePreviewFraming(page, gate);
       await runEditorScenarios(page, enter, gate, capture);
+      await runSurfaceScenarios(page, enter, gate, capture);
+      await runPreviewControlsScenarios(page, enter, gate, capture);
 
       enter("edit-context-surrogates");
       // CodeMirror activates the browser EditContext on the Android Chromium profile.
@@ -278,6 +286,7 @@ async function run() {
       await before(runDeadline, timeout => android.goto(http.url.href, { waitUntil: "load", timeout }));
       await waitForStudio(android, runDeadline);
       await runEditContextScenario(android, gate, name => capture(name, android));
+      await runMobileDrawerScenario(android, enter, gate, name => capture(name, android));
 
       enter("check-webgl2-errors");
       const gl = (await readBrowserProbe(page))?.gl;

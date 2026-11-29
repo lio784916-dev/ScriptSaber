@@ -68,7 +68,7 @@ interface WasmExports extends WebAssembly.Exports {
   studio_buffer_len_v1(buffer: number): number;
   studio_buffer_kind_v1(buffer: number): number;
   studio_session_example_v1(name: number): number;
-  studio_session_new_v1(name: number, source: number): number;
+  studio_session_open_v1(session: number, name: number, source: number): number;
   studio_session_drop_v1(session: number): number;
   studio_execute_v1(session: number, command: number): number;
 }
@@ -111,21 +111,16 @@ export class WasmHost implements StudioHost {
 
   openFile(file: StudioFile): Promise<void> {
     return this.enqueue(async () => {
-      const previous = this.activeSession();
+      const session = this.activeSession();
       if (!hasSourceExtension(file.name)) {
         throw new StudioHostError("unsupported-file", "Select a .scriptsaber file.");
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       const handle = this.withInput(encoder.encode(file.name), name =>
-        this.withInput(bytes, source => this.wasm.studio_session_new_v1(name, source)));
-      const replacement = this.readSession(handle);
-      try {
-        this.dropSession(previous);
-      } catch (error) {
-        this.dropSession(replacement);
-        throw error;
-      }
-      this.session = replacement;
+        this.withInput(bytes, source => this.wasm.studio_session_open_v1(session, name, source)));
+      this.readResponse(handle, kind => {
+        expectResponse(kind === responseKind.empty, "an empty response after opening the file");
+      });
     });
   }
 
