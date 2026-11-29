@@ -102,13 +102,12 @@ export interface StepEntry {
 
 export interface StepsResponse {
   steps: readonly StepEntry[];
-  displayedRevision: number;
-  currentRevision: number;
-  stop: number;
-  totalSteps: number;
-  stale: boolean;
-  readOnly: boolean;
-  stopResetReason: string | null;
+  revision?: number;
+  currentRevision?: number;
+  stop?: number;
+  stale?: boolean;
+  readOnly?: boolean;
+  stopResetReason?: string;
 }
 
 export interface BeginDragResponse {
@@ -118,7 +117,7 @@ export interface BeginDragResponse {
 export interface PreviewDragResponse {
   revision: number;
   currentRevision?: number;
-  displayedRevision?: number;
+  draftRevision?: number;
   stop: number;
   editId: number;
   sequence: number;

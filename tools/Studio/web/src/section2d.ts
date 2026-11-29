@@ -6,7 +6,6 @@ import {
   controlSourceRanges,
   describeControlReadonlyReason,
   mmToSvg,
-  svgToMm,
   type ControlEditability,
   type SectionViewport,
 } from "./section2d-math";
@@ -16,50 +15,44 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 export interface Section2dCallbacks {
   onSelectControl(control: SectionControl, ranges: readonly SourceRange[]): void;
   onJumpToRanges(ranges: readonly SourceRange[]): void;
-  onBeginDrag(control: SectionControl): Promise<number | null>;
+  onBeginDrag(control: SectionControl, stop: number, isCurrent: () => boolean): Promise<number | null>;
   onPreviewDrag(
     editId: number,
     sequence: number,
     xMm: number | null,
     yMm: number | null,
+    isCurrent: () => boolean,
   ): Promise<{ committable: boolean } | null>;
-  onCommitDrag(editId: number, sequence: number): Promise<void>;
+  onCommitDrag(editId: number, sequence: number, revision: number): Promise<boolean>;
   onCancelDrag(editId: number): Promise<void>;
 }
 
-interface PendingDragSetup {
-  controlKey: string;
-  control: SectionControl;
-  pointerId: number;
-  viewport: SectionViewport;
-  axis: ControlEditability;
-  startClientX: number;
-  startClientY: number;
-  latestClientX: number;
-  latestClientY: number;
-  shiftKey: boolean;
-  moved: boolean;
-  released: boolean;
-  cancelled: boolean;
+interface DragPosition {
+  xMm: number | null;
+  yMm: number | null;
 }
 
 interface ActiveDrag {
-  controlKey: string;
   control: SectionControl;
-  editId: number;
+  stop: number;
   pointerId: number;
   viewport: SectionViewport;
   axis: ControlEditability;
+  toSvg: DOMMatrix;
   startClientX: number;
   startClientY: number;
+  lastClientDelta: readonly [number, number];
   moved: boolean;
+  editId: number | null;
   sequence: number;
-  latestAcceptedSequence: number | null;
-  committable: boolean;
-  queued: { xMm: number | null; yMm: number | null } | null;
-  draining: Promise<void>;
+  committableSequence: number | null;
+  target: DragPosition;
+  queued: DragPosition | null;
+  draining: Promise<void> | null;
   rafId: number | null;
-  finishing: boolean;
+  finishing: Promise<void> | null;
+  cancelled: boolean;
+  committing: boolean;
 }
 
 export class Section2dView {
@@ -72,10 +65,8 @@ export class Section2dView {
   private readonly listeners = new AbortController();
 
   private scene: RenderScene | null = null;
-  private viewport: SectionViewport | null = null;
   private selectedKey: string | null = null;
   private locked = true;
-  private pendingSetup: PendingDragSetup | null = null;
   private activeDrag: ActiveDrag | null = null;
   private disposed = false;
 
@@ -86,7 +77,14 @@ export class Section2dView {
   }
 
   setDisabled(disabled: boolean) {
+    if (this.locked === disabled) return;
     this.locked = disabled;
+    for (const handle of this.svg.querySelectorAll(".section-handle")) {
+      handle.setAttribute("aria-disabled", String(disabled));
+      handle.setAttribute("tabindex", disabled ? "-1" : "0");
+    }
+    const jump = this.notice.querySelector("button");
+    if (jump) jump.disabled = disabled;
   }
 
   render(scene: RenderScene) {
@@ -101,89 +99,45 @@ export class Section2dView {
   }
 
   async cancelActiveDrag(): Promise<void> {
-    if (this.pendingSetup) {
-      this.pendingSetup.cancelled = true;
-      this.releasePointer(this.pendingSetup.pointerId);
-      this.pendingSetup = null;
-    }
-    const drag = this.activeDrag;
-    if (!drag || drag.finishing) return;
-    drag.finishing = true;
-    drag.queued = null;
-    if (drag.rafId !== null) {
-      cancelAnimationFrame(drag.rafId);
-      drag.rafId = null;
-    }
-    this.releasePointer(drag.pointerId);
-    delete this.svg.dataset.dragging;
-    try {
-      await drag.draining;
-    } catch {
-      // Ignore intermediate preview errors while cancelling.
-    }
-    this.activeDrag = null;
-    try {
-      await this.callbacks.onCancelDrag(drag.editId);
-    } finally {
-      this.redraw();
-    }
+    if (this.activeDrag) await this.finishDrag(this.activeDrag, true);
   }
 
   dispose() {
     this.disposed = true;
     this.resizeObserver.disconnect();
     this.listeners.abort();
-    if (this.activeDrag?.rafId !== null && this.activeDrag?.rafId !== undefined) {
-      cancelAnimationFrame(this.activeDrag.rafId);
-    }
+    void this.cancelActiveDrag();
   }
 
   private bindEvents() {
     const { signal } = this.listeners;
+    this.pane.addEventListener("pointerdown", (event) => {
+      if (this.locked) event.preventDefault();
+    }, { capture: true, signal });
     this.svg.addEventListener("pointermove", (event) => {
-      if (this.pendingSetup && this.pendingSetup.pointerId === event.pointerId) {
-        this.pendingSetup.latestClientX = event.clientX;
-        this.pendingSetup.latestClientY = event.clientY;
-        this.pendingSetup.shiftKey = event.shiftKey;
-        if (distanceSq(
-          event.clientX - this.pendingSetup.startClientX,
-          event.clientY - this.pendingSetup.startClientY,
-        ) >= 4) {
-          this.pendingSetup.moved = true;
-        }
-        return;
-      }
       const drag = this.activeDrag;
       if (!drag || drag.finishing || drag.pointerId !== event.pointerId) return;
-      if (!drag.moved && distanceSq(
-        event.clientX - drag.startClientX,
-        event.clientY - drag.startClientY,
-      ) < 4) {
-        return;
+      this.trackPointer(drag, event);
+      if (drag.queued && drag.rafId === null) {
+        drag.rafId = requestAnimationFrame(() => {
+          drag.rafId = null;
+          this.drainPreview(drag);
+        });
       }
-      drag.moved = true;
-      this.schedulePreviewDrag(drag, event.clientX, event.clientY, event.shiftKey);
     }, { signal });
 
     const onPointerDone = (event: PointerEvent, cancelled: boolean) => {
-      if (this.pendingSetup && this.pendingSetup.pointerId === event.pointerId) {
-        this.pendingSetup.latestClientX = event.clientX;
-        this.pendingSetup.latestClientY = event.clientY;
-        this.pendingSetup.shiftKey = event.shiftKey;
-        if (cancelled) this.pendingSetup.cancelled = true;
-        else this.pendingSetup.released = true;
-        this.releasePointer(event.pointerId);
-        return;
-      }
       const drag = this.activeDrag;
       if (!drag || drag.finishing || drag.pointerId !== event.pointerId) return;
+      if (!cancelled) this.trackPointer(drag, event);
       void this.finishDrag(drag, cancelled);
     };
 
     this.svg.addEventListener("pointerup", (event) => onPointerDone(event, false), { signal });
     this.svg.addEventListener("pointercancel", (event) => onPointerDone(event, true), { signal });
+    this.svg.addEventListener("lostpointercapture", (event) => onPointerDone(event, true), { signal });
     window.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && (this.activeDrag || this.pendingSetup)) {
+      if (event.key === "Escape" && !this.locked && this.activeDrag) {
         event.preventDefault();
         void this.cancelActiveDrag();
       }
@@ -193,8 +147,8 @@ export class Section2dView {
   private redraw() {
     const scene = this.scene;
     const section = scene?.section ?? null;
+    if (this.disposed) return;
     if (!scene || !section) {
-      this.viewport = null;
       this.meta.textContent = "No 2D section at this stop";
       this.coords.textContent = "";
       this.svg.replaceChildren();
@@ -206,9 +160,7 @@ export class Section2dView {
     const widthPx = Math.max(120, Math.round(rect.width) || 320);
     const heightPx = Math.max(120, Math.round(rect.height) || 320);
     const viewport = this.activeDrag?.viewport ?? computeSectionViewport(section, widthPx, heightPx);
-    this.viewport = viewport;
-
-    this.svg.setAttribute("viewBox", `0 0 ${widthPx} ${heightPx}`);
+    this.svg.setAttribute("viewBox", `0 0 ${viewport.widthPx} ${viewport.heightPx}`);
     this.svg.dataset.sectionState = section.closed ? "closed" : "open";
 
     const sectionTitle = section.name ?? "section";
@@ -216,15 +168,18 @@ export class Section2dView {
     this.meta.textContent = `${sectionTitle} · ${statusLabel} · ${section.pointsM.length} pts`;
 
     const children: SVGElement[] = [];
-    this.appendGrid(children, viewport);
+    const grid = computeGridLinesMm(viewport);
+    this.appendGrid(children, viewport, grid);
     this.appendContour(children, section, viewport);
     this.appendTangents(children, section, viewport);
-    this.appendControls(children, section, viewport, scene.source.stale);
+    const selected = this.appendControls(children, section, viewport, scene.source.stale);
+    this.coords.textContent = selected
+      ? `${selected.role}: (${formatMm(selected.positionMm[0])}, ${formatMm(selected.positionMm[1])})`
+      : `Grid ${grid.stepMm} mm`;
     this.svg.replaceChildren(...children);
   }
 
-  private appendGrid(out: SVGElement[], viewport: SectionViewport) {
-    const grid = computeGridLinesMm(viewport, 10);
+  private appendGrid(out: SVGElement[], viewport: SectionViewport, grid: ReturnType<typeof computeGridLinesMm>) {
     const group = svgEl("g", { class: "section-grid" });
 
     for (const xMm of grid.xs) {
@@ -323,7 +278,7 @@ export class Section2dView {
 
     for (const control of section.controls) {
       const key = controlKey(control);
-      const axis = controlAxisEditability(control);
+      const axis = stale ? { x: false, y: false, editable: false } : controlAxisEditability(control);
       const selected = key === this.selectedKey;
       if (selected) activeSelectedControl = control;
 
@@ -335,8 +290,9 @@ export class Section2dView {
         "data-role": control.role,
         "data-editable": String(axis.editable),
         "data-selected": String(selected),
-        tabindex: 0,
+        tabindex: this.locked ? -1 : 0,
         role: "button",
+        "aria-disabled": String(this.locked),
         "aria-label": `${control.role} at (${control.positionMm[0].toFixed(1)}mm, ${control.positionMm[1].toFixed(1)}mm)`,
       });
 
@@ -383,6 +339,7 @@ export class Section2dView {
       });
 
       handleGroup.addEventListener("keydown", (event) => {
+        if (this.locked || this.activeDrag) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           this.selectControl(control, stale, true);
@@ -392,13 +349,8 @@ export class Section2dView {
       group.append(handleGroup);
     }
 
-    if (activeSelectedControl) {
-      this.coords.textContent = `${activeSelectedControl.role}: (${formatMm(activeSelectedControl.positionMm[0])}, ${formatMm(activeSelectedControl.positionMm[1])})`;
-    } else {
-      this.coords.textContent = "Grid 10 mm";
-    }
-
     out.push(group);
+    return activeSelectedControl;
   }
 
   private handleControlPointerDown(
@@ -408,189 +360,146 @@ export class Section2dView {
     stale: boolean,
     event: PointerEvent,
   ) {
+    if (this.activeDrag) return;
+    const stop = this.scene?.source.stop;
+    const screenMatrix = this.svg.getScreenCTM();
+    if (axis.editable && stop !== undefined && screenMatrix) {
+      this.activeDrag = {
+        control,
+        stop,
+        pointerId: event.pointerId,
+        viewport,
+        axis,
+        toSvg: screenMatrix.inverse(),
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        lastClientDelta: [0, 0],
+        moved: false,
+        editId: null,
+        sequence: 0,
+        committableSequence: null,
+        target: { xMm: null, yMm: null },
+        queued: null,
+        draining: null,
+        rafId: null,
+        finishing: null,
+        cancelled: false,
+        committing: false,
+      };
+      this.svg.setPointerCapture(event.pointerId);
+    }
     this.selectControl(control, stale, false);
-    if (!axis.editable || this.activeDrag || this.pendingSetup) {
-      return;
+  }
+
+  private trackPointer(drag: ActiveDrag, event: PointerEvent) {
+    const clientDx = event.clientX - drag.startClientX;
+    const clientDy = event.clientY - drag.startClientY;
+    const [previousDx, previousDy] = drag.lastClientDelta;
+    // A modifier release alone should leave the displayed point in place.
+    if (event.type === "pointerup" && clientDx === previousDx && clientDy === previousDy) return;
+    drag.lastClientDelta = [clientDx, clientDy];
+    if (!drag.moved) {
+      if (distanceSq(drag.axis.x ? clientDx : 0, drag.axis.y ? clientDy : 0) < 4) return;
+      drag.moved = true;
+      this.svg.dataset.dragging = "true";
     }
 
-    const setup: PendingDragSetup = {
-      controlKey: controlKey(control),
-      control,
-      pointerId: event.pointerId,
-      viewport,
-      axis,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      latestClientX: event.clientX,
-      latestClientY: event.clientY,
-      shiftKey: event.shiftKey,
-      moved: false,
-      released: false,
-      cancelled: false,
+    const { a, b, c, d } = drag.toSvg;
+    const deltaX = (a * clientDx + c * clientDy) / drag.viewport.scalePxPerMm;
+    const deltaY = -(b * clientDx + d * clientDy) / drag.viewport.scalePxPerMm;
+    const precision = event.shiftKey ? 1 : 10;
+    const snap = (value: number) => Math.round(value * precision) / precision;
+    const coordinate = (editable: boolean, origin: number, delta: number) => {
+      if (!editable || snap(delta) === 0) return null;
+      const next = snap(origin + delta);
+      return next === origin ? null : next;
     };
-    this.pendingSetup = setup;
-    this.svg.setPointerCapture?.(event.pointerId);
-
-    void this.callbacks.onBeginDrag(control).then(async (editId) => {
-      if (this.pendingSetup === setup) {
-        this.pendingSetup = null;
-      }
-      if (editId === null) {
-        this.releasePointer(setup.pointerId);
-        return;
-      }
-      if (this.disposed || setup.cancelled) {
-        this.releasePointer(setup.pointerId);
-        await this.callbacks.onCancelDrag(editId);
-        return;
-      }
-
-      const drag: ActiveDrag = {
-        controlKey: setup.controlKey,
-        control: setup.control,
-        editId,
-        pointerId: setup.pointerId,
-        viewport: setup.viewport,
-        axis: setup.axis,
-        startClientX: setup.startClientX,
-        startClientY: setup.startClientY,
-        moved: setup.moved,
-        sequence: 0,
-        latestAcceptedSequence: null,
-        committable: false,
-        queued: null,
-        draining: Promise.resolve(),
-        rafId: null,
-        finishing: false,
-      };
-      this.activeDrag = drag;
-      this.svg.dataset.dragging = "true";
-
-      if (setup.moved) {
-        const coords = this.clientToDragMm(drag, setup.latestClientX, setup.latestClientY, setup.shiftKey);
-        drag.queued = coords;
-        this.drainPreview(drag);
-      }
-
-      if (setup.released) {
-        await this.finishDrag(drag, false);
-      }
-    }).catch(() => {
-      if (this.pendingSetup === setup) {
-        this.pendingSetup = null;
-      }
-      this.releasePointer(setup.pointerId);
-    });
+    const [originX, originY] = drag.control.positionMm;
+    const xMm = coordinate(drag.axis.x, originX, deltaX);
+    const yMm = coordinate(drag.axis.y, originY, deltaY);
+    if (xMm === drag.target.xMm && yMm === drag.target.yMm) return;
+    drag.target = { xMm, yMm };
+    drag.queued = drag.target;
   }
 
-  private schedulePreviewDrag(
-    drag: ActiveDrag,
-    clientX: number,
-    clientY: number,
-    shiftKey: boolean,
-  ) {
-    drag.queued = this.clientToDragMm(drag, clientX, clientY, shiftKey);
-    drag.rafId ??= requestAnimationFrame(() => {
-      drag.rafId = null;
-      if (!drag.finishing && this.activeDrag === drag) {
-        this.drainPreview(drag);
-      }
-    });
+  private drainPreview(drag: ActiveDrag): Promise<void> | null {
+    if (!drag.draining && drag.queued && !drag.cancelled) {
+      drag.draining = this.sendPreviews(drag).finally(() => { drag.draining = null; });
+    }
+    return drag.draining;
   }
 
-  private drainPreview(drag: ActiveDrag) {
-    drag.draining = drag.draining.then(async () => {
-      while (drag.queued && !drag.finishing && !this.disposed && this.activeDrag === drag) {
-        const next = drag.queued;
-        drag.queued = null;
-        drag.sequence += 1;
-        const seq = drag.sequence;
-        const result = await this.callbacks.onPreviewDrag(drag.editId, seq, next.xMm, next.yMm);
-        if (result !== null) {
-          drag.latestAcceptedSequence = seq;
-          drag.committable = result.committable;
-        }
+  private async sendPreviews(drag: ActiveDrag) {
+    const isCurrent = () => this.activeDrag === drag && !drag.cancelled && !this.disposed;
+    while (isCurrent() && drag.queued) {
+      const { xMm, yMm } = drag.queued;
+      drag.queued = null;
+      drag.committableSequence = null;
+      if (xMm === null && yMm === null) {
+        // Returning to the origin restores the exact source, including unsnapped values.
+        await this.cancelEdit(drag);
+        continue;
       }
-    });
+      if (drag.editId === null) {
+        drag.editId = await this.callbacks.onBeginDrag(drag.control, drag.stop, isCurrent);
+        if (!isCurrent() || drag.editId === null) return;
+        if (drag.queued) continue;
+      }
+      const sequence = ++drag.sequence;
+      const ack = await this.callbacks.onPreviewDrag(drag.editId, sequence, xMm, yMm, isCurrent);
+      if (ack?.committable) drag.committableSequence = sequence;
+    }
   }
 
-  private async finishDrag(drag: ActiveDrag, cancelled: boolean) {
-    if (drag.finishing) return;
-    drag.finishing = true;
+  private finishDrag(drag: ActiveDrag, cancelled: boolean): Promise<void> {
+    if (cancelled && !drag.committing) drag.cancelled = true;
+    if (drag.finishing) return drag.finishing;
+
     if (drag.rafId !== null) {
       cancelAnimationFrame(drag.rafId);
       drag.rafId = null;
     }
+    drag.finishing = this.completeDrag(drag);
     this.releasePointer(drag.pointerId);
     delete this.svg.dataset.dragging;
-
-    if (!cancelled && drag.moved && drag.queued) {
-      const next = drag.queued;
-      drag.queued = null;
-      drag.sequence += 1;
-      const seq = drag.sequence;
-      drag.draining = drag.draining.then(async () => {
-        const result = await this.callbacks.onPreviewDrag(drag.editId, seq, next.xMm, next.yMm);
-        if (result !== null) {
-          drag.latestAcceptedSequence = seq;
-          drag.committable = result.committable;
-        }
-      });
-    } else {
-      drag.queued = null;
-    }
-
-    try {
-      await drag.draining;
-    } catch {
-      // Fall through to cancel if preview failed.
-    }
-
-    if (this.activeDrag === drag) {
-      this.activeDrag = null;
-    }
-
-    if (!cancelled && drag.moved && drag.latestAcceptedSequence !== null && drag.committable) {
-      await this.callbacks.onCommitDrag(drag.editId, drag.latestAcceptedSequence);
-    } else {
-      await this.callbacks.onCancelDrag(drag.editId);
-    }
-    this.redraw();
+    return drag.finishing;
   }
 
-  private clientToDragMm(
-    drag: ActiveDrag,
-    clientX: number,
-    clientY: number,
-    shiftKey: boolean,
-  ): { xMm: number | null; yMm: number | null } {
-    const rect = this.svg.getBoundingClientRect();
-    const scaleX = rect.width > 0 ? drag.viewport.widthPx / rect.width : 1;
-    const scaleY = rect.height > 0 ? drag.viewport.heightPx / rect.height : 1;
-    const svgX = (clientX - rect.left) * scaleX;
-    const svgY = (clientY - rect.top) * scaleY;
-    const [rawX, rawY] = svgToMm(drag.viewport, svgX, svgY);
-    const snap = (value: number) => (shiftKey ? Math.round(value) : Math.round(value * 10) / 10);
-    return {
-      xMm: drag.axis.x ? snap(rawX) : null,
-      yMm: drag.axis.y ? snap(rawY) : null,
-    };
+  private async completeDrag(drag: ActiveDrag) {
+    try {
+      await (drag.cancelled ? drag.draining : this.drainPreview(drag));
+      if (!drag.cancelled && drag.editId !== null && drag.committableSequence !== null) {
+        drag.committing = true;
+        if (await this.callbacks.onCommitDrag(drag.editId, drag.committableSequence, drag.control.revision)) {
+          drag.editId = null;
+        }
+      }
+    } finally {
+      try {
+        await this.cancelEdit(drag);
+      } finally {
+        this.activeDrag = null;
+        this.redraw();
+      }
+    }
+  }
+
+  private async cancelEdit(drag: ActiveDrag) {
+    const editId = drag.editId;
+    drag.editId = null;
+    if (editId !== null) await this.callbacks.onCancelDrag(editId);
   }
 
   private selectControl(control: SectionControl, stale: boolean, jump: boolean) {
     this.selectedKey = controlKey(control);
     const { primary, references } = controlSourceRanges(control);
     const allRanges = [primary, ...references];
-    this.callbacks.onSelectControl(control, allRanges);
-    if (jump) {
-      this.callbacks.onJumpToRanges(references.length > 0 ? references : [primary]);
-    }
+    const jumpRanges = stale ? [] : references.length > 0 ? references : [primary];
+    this.callbacks.onSelectControl(control, stale ? [] : allRanges);
+    if (jump && jumpRanges.length > 0) this.callbacks.onJumpToRanges(jumpRanges);
     const axis = controlAxisEditability(control);
-    if (!axis.editable || !axis.x || !axis.y) {
-      this.showNotice(
-        describeControlReadonlyReason(control, stale),
-        references.length > 0 ? references : [primary],
-      );
+    if (stale || !axis.x || !axis.y) {
+      this.showNotice(describeControlReadonlyReason(control, stale), jumpRanges);
     } else {
       this.hideNotice();
     }
@@ -601,12 +510,15 @@ export class Section2dView {
     this.notice.hidden = false;
     const text = document.createElement("span");
     text.textContent = message;
+    this.notice.replaceChildren(text);
+    if (ranges.length === 0) return;
     const jumpButton = document.createElement("button");
+    jumpButton.disabled = this.locked;
     jumpButton.type = "button";
     jumpButton.dataset.testid = "section-2d-jump";
     jumpButton.textContent = "Show in source";
     jumpButton.addEventListener("click", () => this.callbacks.onJumpToRanges(ranges));
-    this.notice.replaceChildren(text, jumpButton);
+    this.notice.append(jumpButton);
   }
 
   private hideNotice() {

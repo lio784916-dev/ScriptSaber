@@ -187,7 +187,7 @@ export class StudioEditor {
     });
   }
 
-  updatePreview(update: () => Promise<void>): Promise<void> {
+  updatePreview<T>(update: () => Promise<T>): Promise<T> {
     // A scene read and its view commands must observe one source revision.
     return this.enqueue(update);
   }
@@ -517,7 +517,8 @@ export class StudioEditor {
   }
 
   private mapSourceRange(range: SourceRange): { from: number; to: number } | null {
-    if (this.disposed || range.revision !== this.revision || this.hasPendingEdits()) return null;
+    if (this.disposed || this.composing || this.view.compositionStarted
+      || range.revision !== this.revision || this.hasPendingEdits()) return null;
     const from = this.source.editorAt(range.start, -1);
     const to = this.source.editorAt(range.end, 1);
     if (from === undefined || to === undefined || from >= to) return null;

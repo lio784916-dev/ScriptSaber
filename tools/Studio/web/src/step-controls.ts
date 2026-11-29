@@ -3,7 +3,7 @@ import { resolveViewMode, type PreviewViewMode, type UserViewMode } from "./sect
 
 export interface StepControlsCallbacks {
   onSelectStop(stop: number): void | Promise<void>;
-  onChangeViewMode(mode: UserViewMode): void;
+  onChangeViewMode(mode: UserViewMode): void | Promise<void>;
 }
 
 export class StepControls {
@@ -44,19 +44,17 @@ export class StepControls {
     for (const mode of ["3d", "2d", "split"] as const) {
       this.modeButtons[mode].addEventListener("click", () => {
         this.userMode = mode;
-        callbacks.onChangeViewMode(mode);
+        void callbacks.onChangeViewMode(mode);
       });
     }
 
+    const keepEditorFocus = (event: Event) => {
+      if (this.locked) event.preventDefault();
+    };
+    this.select.closest(".preview-stepbar")?.addEventListener("pointerdown", keepEditorFocus, true);
+    this.modeButtons["3d"].parentElement?.addEventListener("pointerdown", keepEditorFocus, true);
+
     this.applyState();
-  }
-
-  getUserViewMode(): UserViewMode {
-    return this.userMode;
-  }
-
-  getResolvedViewMode(): PreviewViewMode {
-    return this.resolvedMode;
   }
 
   setUserViewMode(mode: UserViewMode) {
@@ -72,7 +70,7 @@ export class StepControls {
     this.stop = scene.source.stop;
     this.totalSteps = scene.source.totalSteps;
 
-    const nextKey = `${steps.displayedRevision}:${steps.steps.length}:${steps.steps.map((s) => `${s.stop}:${s.target}.${s.operation}`).join("|")}`;
+    const nextKey = `${this.totalSteps}:${steps.steps.map((s) => `${s.stop}:${s.target}.${s.operation}`).join("|")}`;
     if (nextKey !== this.stepsKey) {
       this.stepsKey = nextKey;
       const options = [new Option(`0 / ${this.totalSteps} · Initial`, "0")];
@@ -83,11 +81,9 @@ export class StepControls {
     }
     this.select.value = String(this.stop);
 
-    const hasMeshes = [scene.hands.left, scene.hands.right].some(
-      (hand) => hand.pose.visible && hand.meshes.some((mesh) => mesh.indices.length > 0),
-    );
     const hasSection = scene.section !== null;
-    this.resolvedMode = resolveViewMode(this.userMode, hasMeshes, hasSection);
+    // A captured section is the current operation even when earlier meshes are also present.
+    this.resolvedMode = resolveViewMode(this.userMode, !hasSection, hasSection);
     this.stage.dataset.viewMode = this.resolvedMode;
     this.pane3d.hidden = this.resolvedMode === "2d";
     this.pane2d.hidden = this.resolvedMode === "3d";

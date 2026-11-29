@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { b2DragGates, b2DragScreenshots, runB2DragScenarios } from "./b2-drag-scenarios.mjs";
+import { b2Gates, b2Screenshots, runB2Scenarios } from "./b2-scenarios.mjs";
 import { baselineGates, measureBaseline, measurePreviewFraming, measureWebGlStatus } from "./baseline.mjs";
 import { installBrowserProbe, readBrowserProbe } from "./browser-probe.mjs";
 import { editorGates, editorScreenshots, runEditContextScenario, runEditorScenarios } from "./editor-scenarios.mjs";
@@ -23,6 +25,8 @@ const screenshotTargets = {
   ...editorScreenshots,
   ...surfaceScreenshots,
   ...previewScreenshots,
+  ...b2Screenshots,
+  ...b2DragScreenshots,
 };
 const requiredGates = {
   startup: "Serve dist and navigate to it using Chromium within 30 seconds",
@@ -30,6 +34,8 @@ const requiredGates = {
   ...editorGates,
   ...surfaceGates,
   ...previewGates,
+  ...b2Gates,
+  ...b2DragGates,
   "webgl2-errors": "gl.getError() returns 0 and no WebGL2 errors were observed",
   screenshots: "All required scenario PNGs, with 1440 × 900 full-page images and non-empty preview canvas images",
   "page-errors": "0 uncaught page errors or crashes",
@@ -280,6 +286,14 @@ async function run() {
       await runSurfaceScenarios(page, enter, gate, capture);
       await runPreviewControlsScenarios(page, enter, gate, capture, speedUploads);
 
+      enter("b2-start");
+      const stepping = await newPage();
+      await before(runDeadline, timeout => stepping.goto(http.url.href, { waitUntil: "load", timeout }));
+      await waitForStudio(stepping, runDeadline);
+      const captureB2 = name => capture(name, stepping);
+      await runB2Scenarios(stepping, enter, gate, captureB2);
+      await runB2DragScenarios(stepping, enter, gate, captureB2);
+
       enter("edit-context-surrogates");
       // CodeMirror activates the browser EditContext on the Android Chromium profile.
       const android = await newPage({
@@ -293,12 +307,14 @@ async function run() {
 
       enter("check-webgl2-errors");
       const gl = (await readBrowserProbe(page))?.gl;
+      const steppingGl = (await readBrowserProbe(stepping))?.gl;
       const androidGl = (await readBrowserProbe(android))?.gl;
       measureWebGlStatus(gl, gate);
       gate("webgl2-errors", {
         lastError: gl?.error ?? null, observedErrors: gl?.errors ?? null,
+        stepping: { lastError: steppingGl?.error ?? null, observedErrors: steppingGl?.errors ?? null },
         android: { lastError: androidGl?.error ?? null, observedErrors: androidGl?.errors ?? null },
-      }, gl?.error === 0 && gl.errors.length === 0 && androidGl?.error === 0 && androidGl.errors.length === 0);
+      }, [gl, steppingGl, androidGl].every(context => context?.error === 0 && context.errors.length === 0));
     });
   } catch (error) {
     controller.abort();

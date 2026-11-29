@@ -495,6 +495,10 @@ body, h1, h2, p {
   cursor: pointer;
 }
 
+.section-handle[aria-disabled="true"] {
+  cursor: default;
+}
+
 .section-handle-hit {
   fill: transparent;
 }
