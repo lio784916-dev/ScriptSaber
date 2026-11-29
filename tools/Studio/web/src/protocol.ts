@@ -1,0 +1,249 @@
+export type Vector2 = readonly [number, number];
+export type Vector3 = readonly [number, number, number];
+export type RgbSrgb = readonly [number, number, number];
+export type SaberSide = "left" | "right";
+
+export const POSITION_LIMIT_M = 1_000_000;
+export const MIN_CAMERA_DISTANCE_M = 0.01;
+export const ROTATION_LIMIT_DEG = 360;
+
+export interface CameraState {
+  targetM: Vector3;
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  distanceM: number;
+}
+
+export interface SaberPose {
+  visible: boolean;
+  positionM: Vector3;
+  rotationDeg: Vector3;
+  speedMps: number;
+}
+
+export interface SurfaceStripes {
+  kind: "stripes";
+  axis: "u" | "v";
+  repeat: number;
+  colorsSrgb: readonly [RgbSrgb, RgbSrgb];
+}
+
+export interface SurfaceNoiseTexture {
+  kind: "noise";
+  scaleM: number;
+  seed: number;
+  range: readonly [number, number];
+}
+
+export type SurfaceTexture = SurfaceStripes | SurfaceNoiseTexture;
+
+export interface SurfaceNormalMap {
+  scaleM: number;
+  seed: number;
+  heightM: number;
+}
+
+export interface MatCapLight {
+  direction: Vector3;
+  cosWidth: number;
+  intensity: number;
+  colorSrgb: RgbSrgb;
+}
+
+export interface SurfaceMatCap {
+  colorSrgb: RgbSrgb;
+  lights: readonly MatCapLight[];
+}
+
+export interface MeshSurface {
+  texture: SurfaceTexture | null;
+  normalMap: SurfaceNormalMap | null;
+  matcap: SurfaceMatCap | null;
+}
+
+export interface SourceRange {
+  revision: number;
+  start: number;
+  end: number;
+}
+
+export interface SceneOperation {
+  revision: number;
+  stop: number;
+  line: number;
+  column: number;
+  target: string;
+  operation: string;
+  nameSpan: SourceRange;
+  callSpan: SourceRange;
+}
+
+export interface SceneHalt {
+  revision: number;
+  range: SourceRange;
+  line: number;
+  column: number;
+  message: string;
+  operation: {
+    name: string;
+    nameRange: SourceRange;
+    target: string | null;
+  } | null;
+}
+
+export interface SceneMesh {
+  name: string;
+  creationStop: number;
+  positionsM: Vector3[];
+  normals: Vector3[];
+  uvs: Vector2[];
+  indices: number[];
+  baseColorSource: "playerColor" | "fixedSrgb";
+  baseColorSrgb: RgbSrgb;
+  frameColorSrgb: RgbSrgb | null;
+  colorSrgb: RgbSrgb;
+  emission: number;
+  surface: MeshSurface | null;
+  provenance: SceneOperation[];
+}
+
+export interface RenderHand {
+  pose: SaberPose;
+  frameError: string | null;
+  meshes: SceneMesh[];
+}
+
+export interface SceneSource {
+  displayedRevision: number;
+  currentRevision: number;
+  draftRevision: number | null;
+  stop: number;
+  totalSteps: number;
+  requestedStop: number;
+  requestedRevision: number;
+  stale: boolean;
+  readOnly: boolean;
+  stopResetReason: string | null;
+  cursorByteOffset: number | null;
+}
+
+export interface SectionControl {
+  step: number;
+  role: string;
+  revision: number;
+  positionM: Vector2;
+  readOnly: boolean;
+}
+
+export interface RenderSection {
+  name: string | null;
+  pointsM: Vector2[];
+  closed: boolean;
+  controls: SectionControl[];
+  provenance: SceneOperation[];
+}
+
+export interface RenderScene {
+  source: SceneSource;
+  camera: CameraState;
+  hands: {
+    left: RenderHand;
+    right: RenderHand;
+  };
+  frameEnabled: boolean;
+  frameProgramAvailable: boolean;
+  section: RenderSection | null;
+  highlight: SceneOperation | null;
+  evaluationStopped: SceneHalt | null;
+}
+
+export interface SpeedCommandResponse {
+  side: SaberSide;
+  speedMps: number;
+}
+
+export interface FrameCommandResponse {
+  enabled: boolean;
+}
+
+export function normalizeAngleDeg(degrees: number): number {
+  if (!Number.isFinite(degrees)) {
+    throw new RangeError("Angle in degrees must be finite.");
+  }
+  const wrapped = ((((degrees + 180) % 360) + 360) % 360) - 180;
+  const normalized = wrapped === -180 ? 180 : wrapped;
+  return normalized === 0 ? 0 : normalized;
+}
+
+export function formatNumber(value: number, label: string): string {
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`${label} must be finite.`);
+  }
+  const rounded = Number(value.toFixed(6));
+  return String(rounded === 0 ? 0 : rounded);
+}
+
+function assertBounded(value: number, min: number, max: number, label: string): number {
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new RangeError(`${label} must be between ${min} and ${max}.`);
+  }
+  return value;
+}
+
+export function formatCameraSetCommand(camera: CameraState): string {
+  const yaw = assertBounded(camera.yawDeg, -ROTATION_LIMIT_DEG, ROTATION_LIMIT_DEG, "camera yaw");
+  const pitch = assertBounded(camera.pitchDeg, -ROTATION_LIMIT_DEG, ROTATION_LIMIT_DEG, "camera pitch");
+  const roll = assertBounded(camera.rollDeg, -ROTATION_LIMIT_DEG, ROTATION_LIMIT_DEG, "camera roll");
+  const distance = assertBounded(
+    camera.distanceM,
+    MIN_CAMERA_DISTANCE_M,
+    POSITION_LIMIT_M,
+    "camera distance",
+  );
+  const [x, y, z] = camera.targetM.map((component, index) =>
+    assertBounded(component, -POSITION_LIMIT_M, POSITION_LIMIT_M, `camera target[${index}]`),
+  );
+  return [
+    "camera set",
+    formatNumber(yaw, "camera yaw"),
+    formatNumber(pitch, "camera pitch"),
+    formatNumber(roll, "camera roll"),
+    formatNumber(distance, "camera distance"),
+    formatNumber(x, "camera target X"),
+    formatNumber(y, "camera target Y"),
+    formatNumber(z, "camera target Z"),
+  ].join(" ");
+}
+
+export function formatPoseSetCommand(side: SaberSide, pose: Omit<SaberPose, "speedMps">): string {
+  const [x, y, z] = pose.positionM.map((component, index) =>
+    assertBounded(component, -POSITION_LIMIT_M, POSITION_LIMIT_M, `${side} position[${index}]`),
+  );
+  const [rx, ry, rz] = pose.rotationDeg.map((component, index) =>
+    assertBounded(component, -ROTATION_LIMIT_DEG, ROTATION_LIMIT_DEG, `${side} rotation[${index}]`),
+  );
+  return [
+    "pose",
+    side,
+    "set",
+    pose.visible ? "true" : "false",
+    formatNumber(x, `${side} position X`),
+    formatNumber(y, `${side} position Y`),
+    formatNumber(z, `${side} position Z`),
+    formatNumber(rx, `${side} rotation X`),
+    formatNumber(ry, `${side} rotation Y`),
+    formatNumber(rz, `${side} rotation Z`),
+  ].join(" ");
+}
+
+export function formatSpeedCommand(side: SaberSide, speedMps: number): string {
+  if (!Number.isFinite(speedMps) || speedMps < 0) {
+    throw new RangeError(`${side} saber speed must be finite and nonnegative.`);
+  }
+  return `speed ${side} ${formatNumber(speedMps, `${side} speed`)}`;
+}
+
+export function formatFrameCommand(enabled: boolean): string {
+  return enabled ? "frame on" : "frame off";
+}

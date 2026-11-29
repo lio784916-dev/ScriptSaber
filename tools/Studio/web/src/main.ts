@@ -1,6 +1,13 @@
 import { StudioEditor, type EditorSnapshot, type StudioDiagnostic, type StudioSignature } from "./editor";
 import { createWasmHost, executeJson, type StudioHost } from "./host";
-import { WebGlPreview, type RenderScene } from "./preview";
+import { WebGlPreview } from "./preview";
+import { PreviewControls } from "./preview-controls";
+import {
+  formatFrameCommand,
+  formatPoseSetCommand,
+  formatSpeedCommand,
+  type RenderScene,
+} from "./protocol";
 import "./style.css";
 
 const initialExample = "etched-saber";
@@ -33,6 +40,7 @@ type Status = { state: "loading" | "ready" | "issue" | "error"; message: string 
 
 class Studio {
   private readonly editor: StudioEditor;
+  private readonly controls: PreviewControls;
   private snapshot: EditorSnapshot | null = null;
   private phase: Phase = "idle";
   private action: string | null = null;
@@ -43,6 +51,15 @@ class Studio {
   private diagnosticRows: HTMLButtonElement[] = [];
 
   constructor(private readonly host: StudioHost, private readonly preview: WebGlPreview) {
+    this.controls = new PreviewControls({
+      onResetView: () => {
+        this.preview.resetView();
+      },
+      onFrameEnabledChange: (enabled) => this.applySimulationCommand(formatFrameCommand(enabled)),
+      onSpeedChange: (side, speedMps) => this.applySimulationCommand(formatSpeedCommand(side, speedMps)),
+      onPoseChange: (side, pose) => this.applySimulationCommand(formatPoseSetCommand(side, pose)),
+      onPoseReset: (side) => this.applySimulationCommand(`pose ${side} reset`),
+    });
     this.editor = new StudioEditor({
       parent: ui.source,
       host,
@@ -70,6 +87,7 @@ class Studio {
       if (!example) return;
       const title = exampleTitle(example);
       void this.runAction(`Opening ${title}…`, "The example could not be opened", async () => {
+        this.preview.resetView();
         await this.editor.useDocument(() => this.host.execute(`example ${example}`));
         this.activeExample = example;
       });
@@ -117,6 +135,7 @@ class Studio {
         return;
       }
       void this.runAction(`Opening ${file.name}…`, "The file could not be opened", async () => {
+        this.preview.resetView();
         await this.editor.useDocument(() => this.host.openFile(file));
         this.activeExample = null;
         showNotice("success", `Opened ${file.name}.`);
@@ -183,6 +202,21 @@ class Studio {
     this.updateStatus();
   }
 
+  private async applySimulationCommand(command: string) {
+    const revision = this.snapshot?.revision;
+    if (revision === undefined || this.action !== null) return;
+    try {
+      await executeJson<unknown>(this.host, command);
+      const currentRevision = this.snapshot?.revision;
+      if (currentRevision === undefined) return;
+      const scene = await this.readScene(currentRevision);
+      if (this.contextLost) return;
+      this.renderScene(scene);
+    } catch (error) {
+      showNotice("error", errorMessage("Preview control could not be applied", error));
+    }
+  }
+
   private async updatePreview(revision: number) {
     let scene = await this.readScene(revision);
     if (!scene.source.stale && scene.source.stop !== scene.source.totalSteps) {
@@ -190,9 +224,13 @@ class Studio {
       scene = await this.readScene(revision);
     }
     if (this.contextLost) return;
+    this.renderScene(scene);
+  }
 
+  private renderScene(scene: RenderScene) {
     this.previewError = null;
     ui.rendererMode.hidden = false;
+    this.controls.sync(scene);
     const stopped = scene.evaluationStopped;
     this.sourceIssue = stopped?.message ?? null;
     if (scene.source.stale) {
@@ -263,6 +301,7 @@ class Studio {
     ui.download.disabled = locked;
     ui.undo.disabled = locked || !(this.snapshot?.canUndo || this.phase === "pending");
     ui.redo.disabled = locked || !this.snapshot?.canRedo || this.phase !== "idle";
+    this.controls.setDisabled(locked);
     for (const row of this.diagnosticRows) row.disabled = locked || this.phase !== "idle";
 
     const status = this.currentStatus();

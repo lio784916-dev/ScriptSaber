@@ -58,10 +58,69 @@
           <div class="panel-heading">
             <h2 id="preview-title">3D Preview</h2>
             <span class="panel-meta">Orthographic</span>
+            <div class="preview-heading-actions">
+              <button type="button" id="preview-reset-view" data-testid="preview-reset-view" title="Reset preview camera" disabled>Reset</button>
+              <button type="button" id="preview-controls-toggle" data-testid="preview-controls-toggle" aria-expanded="false" aria-controls="preview-controls-drawer" disabled>Controls</button>
+            </div>
           </div>
           <div class="preview-stage">
             <canvas id="preview-canvas" data-testid="preview-canvas" data-render-state="loading" role="img" aria-label="3D preview of the sabers"></canvas>
             <p id="preview-message" class="preview-message" role="status">Loading preview…</p>
+          </div>
+          <!-- Future extension slot inside simulation-controls: playback loop & discrete event triggers -->
+          <div class="preview-quickbar" data-testid="simulation-controls">
+            <label class="quickbar-toggle" for="frame-enabled-toggle">
+              <input type="checkbox" id="frame-enabled-toggle" data-testid="frame-enabled-toggle" disabled />
+              <span>on frame</span>
+            </label>
+            <div class="quickbar-speeds">
+              <label class="speed-control" for="speed-left-input">
+                <span class="speed-label">L</span>
+                <input type="range" id="speed-left-input" data-testid="speed-left-input" min="0" max="12" step="0.1" value="0" disabled />
+                <output id="speed-left-value" data-testid="speed-left-value" for="speed-left-input">0.0 m/s</output>
+              </label>
+              <label class="speed-control" for="speed-right-input">
+                <span class="speed-label">R</span>
+                <input type="range" id="speed-right-input" data-testid="speed-right-input" min="0" max="12" step="0.1" value="0" disabled />
+                <output id="speed-right-value" data-testid="speed-right-value" for="speed-right-input">0.0 m/s</output>
+              </label>
+            </div>
+          </div>
+          <div class="preview-controls-drawer" id="preview-controls-drawer" data-testid="preview-controls-drawer" hidden>
+            <div class="pose-group" data-testid="pose-left-controls">
+              <div class="pose-group-header">
+                <label class="pose-visible" for="pose-left-visible">
+                  <input type="checkbox" id="pose-left-visible" data-testid="pose-left-visible" checked disabled />
+                  <span>Left saber</span>
+                </label>
+                <button type="button" id="pose-left-reset" data-testid="pose-left-reset" disabled>Reset</button>
+              </div>
+              <div class="pose-fields">
+                <label><span>Pos X</span><input type="number" id="pose-left-pos-x" data-testid="pose-left-pos-x" step="0.01" value="0" disabled /></label>
+                <label><span>Pos Y</span><input type="number" id="pose-left-pos-y" data-testid="pose-left-pos-y" step="0.01" value="0.12" disabled /></label>
+                <label><span>Pos Z</span><input type="number" id="pose-left-pos-z" data-testid="pose-left-pos-z" step="0.01" value="0" disabled /></label>
+                <label><span>Rot X</span><input type="number" id="pose-left-rot-x" data-testid="pose-left-rot-x" step="1" value="0" disabled /></label>
+                <label><span>Rot Y</span><input type="number" id="pose-left-rot-y" data-testid="pose-left-rot-y" step="1" value="0" disabled /></label>
+                <label><span>Rot Z</span><input type="number" id="pose-left-rot-z" data-testid="pose-left-rot-z" step="1" value="0" disabled /></label>
+              </div>
+            </div>
+            <div class="pose-group" data-testid="pose-right-controls">
+              <div class="pose-group-header">
+                <label class="pose-visible" for="pose-right-visible">
+                  <input type="checkbox" id="pose-right-visible" data-testid="pose-right-visible" checked disabled />
+                  <span>Right saber</span>
+                </label>
+                <button type="button" id="pose-right-reset" data-testid="pose-right-reset" disabled>Reset</button>
+              </div>
+              <div class="pose-fields">
+                <label><span>Pos X</span><input type="number" id="pose-right-pos-x" data-testid="pose-right-pos-x" step="0.01" value="0" disabled /></label>
+                <label><span>Pos Y</span><input type="number" id="pose-right-pos-y" data-testid="pose-right-pos-y" step="0.01" value="-0.12" disabled /></label>
+                <label><span>Pos Z</span><input type="number" id="pose-right-pos-z" data-testid="pose-right-pos-z" step="0.01" value="0" disabled /></label>
+                <label><span>Rot X</span><input type="number" id="pose-right-rot-x" data-testid="pose-right-rot-x" step="1" value="0" disabled /></label>
+                <label><span>Rot Y</span><input type="number" id="pose-right-rot-y" data-testid="pose-right-rot-y" step="1" value="0" disabled /></label>
+                <label><span>Rot Z</span><input type="number" id="pose-right-rot-z" data-testid="pose-right-rot-z" step="1" value="0" disabled /></label>
+              </div>
+            </div>
           </div>
           <div class="preview-footer">
             <span id="geometry-stats"></span>
