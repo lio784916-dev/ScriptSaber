@@ -1,8 +1,17 @@
 use std::ops::Range;
 
-use crate::{MeshDefinition, MeshKind, build_mesh, extrusion::SectionPoint};
+use crate::{
+    MeshDefinition,
+    analysis::{missing_before_statement, token_span},
+    build_mesh,
+    extrusion::SectionPoint,
+};
 
-use super::{Diagnostic, Parser, parser};
+use super::{
+    Diagnostic, GeometryOperation, GeometryStep, Parser,
+    geometry_steps::{GeometryTrace, qualified_name},
+    parser,
+};
 
 /// The geometry visible just after a selected static operation.
 #[derive(Debug, PartialEq)]
@@ -42,20 +51,82 @@ pub struct SceneHandle {
     /// Byte ranges of editable XY numeric literals in the original input.
     /// Each range includes any sign and ends just before the length unit.
     pub coordinates: [Option<Range<usize>>; 2],
+    /// Whole point argument, including its parentheses.
+    pub argument_span: Range<usize>,
+    /// Explicit argument name when written, such as `control1`.
+    pub role_span: Option<Range<usize>>,
+    /// Source expression and direct-edit information for X and Y, respectively.
+    pub provenance: [CoordinateProvenance; 2],
+}
+
+/// The original source corresponding to one evaluated point coordinate.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CoordinateProvenance {
+    /// Whole expression at the argument site in the original UTF-8 input.
+    pub expression_span: Range<usize>,
+    /// Direct-edit information when the entire expression is a length literal.
+    pub editable: Option<EditableCoordinate>,
+    /// Shared bindings referred to at the argument site, in source order.
+    pub references: Vec<CoordinateReference>,
+}
+
+/// A reference from a coordinate expression to a numeric declaration.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CoordinateReference {
+    /// Span of the binding name in the coordinate expression.
+    pub reference_span: Range<usize>,
+    /// Span of the binding name in its declaration.
+    pub binding_span: Range<usize>,
+}
+
+/// The source range and unit of a directly editable coordinate.
+#[derive(Debug, PartialEq, Eq)]
+pub struct EditableCoordinate {
+    /// Signed numeric part in the original UTF-8 input, excluding its unit.
+    pub number_span: Range<usize>,
+    /// Length unit as written, such as `mm`.
+    pub unit: &'static str,
+}
+
+/// Evaluated geometry before the first failure in the source, if one occurred.
+#[derive(Debug, PartialEq)]
+pub struct PartialGeometry {
+    /// Completed operations in source order, including any beyond the requested stop.
+    pub steps: Vec<GeometryStep>,
+    /// The operation and diagnostic that halted evaluation, if any.
+    pub halt: Option<GeometryHalt>,
+    /// The requested stop, capped at the number of completed operations.
+    pub displayed_stop: usize,
+    /// The scene at `displayed_stop`. Stop 0 is an empty scene.
+    pub scene: GeometryScene,
+}
+
+/// The first failure that prevented further evaluation.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GeometryHalt {
+    pub diagnostic: Diagnostic,
+    /// Span of the offending token or a zero-width span where a token is missing.
+    pub span: Range<usize>,
+    /// Operation being read, when one had already been identified.
+    pub operation: Option<GeometryOperation>,
+    failure_path: Option<String>,
+    vertex_budget_paths: Vec<String>,
+}
+
+impl GeometryHalt {
+    /// Whether geometry from this qualified path could affect the failure.
+    /// A shared vertex budget can depend on any path used to construct live meshes.
+    pub fn can_depend_on_path(&self, path: &str) -> bool {
+        self.failure_path.as_deref() == Some(path)
+            || self.vertex_budget_paths.iter().any(|source| source == path)
+    }
 }
 
 /// Validates a complete source and evaluates the scene at a geometry step.
 /// Step 0 returns an empty scene. Step numbers match [`super::geometry_steps`].
 pub fn geometry_scene(bytes: &[u8], stop: usize) -> Result<GeometryScene, Diagnostic> {
     let mut parser = parser(bytes)?;
-    parser.scene = Some(SceneCapture {
-        stop,
-        step: 0,
-        result: GeometryScene {
-            section: None,
-            meshes: Vec::new(),
-        },
-    });
+    parser.scene = Some(SceneCapture::new(stop));
     parser.definition()?;
     let capture = parser.scene.take().expect("geometry scene enabled");
     if stop > capture.step {
@@ -70,6 +141,80 @@ pub fn geometry_scene(bytes: &[u8], stop: usize) -> Result<GeometryScene, Diagno
     Ok(capture.result)
 }
 
+/// Evaluates a UTF-8 source up to its first error and captures the selected scene.
+/// Invalid UTF-8 returns a diagnostic. Errors in UTF-8 source are kept in the result.
+pub fn evaluate_geometry(
+    bytes: &[u8],
+    requested_stop: usize,
+) -> Result<PartialGeometry, Diagnostic> {
+    let mut evaluator = parser(bytes)?;
+    evaluator.geometry_trace = Some(GeometryTrace::new(evaluator.offset));
+    evaluator.scene = Some(SceneCapture::new(requested_stop));
+    let result = evaluator.definition();
+    let trace = evaluator
+        .geometry_trace
+        .take()
+        .expect("geometry trace enabled");
+    let capture = evaluator.scene.take().expect("geometry scene enabled");
+    debug_assert_eq!(trace.steps.len(), capture.step);
+    let halt = result.err().map(|diagnostic| {
+        let operation = trace.active_operation();
+        let span = operation
+            .as_ref()
+            .and_then(|operation| {
+                if operation.name.is_empty() {
+                    Some(operation.name_span.clone())
+                } else {
+                    missing_before_statement(
+                        evaluator.source,
+                        operation.name_span.end,
+                        diagnostic.byte_offset,
+                    )
+                }
+            })
+            .unwrap_or_else(|| token_span(evaluator.source, diagnostic.byte_offset));
+        let mut vertex_budget_paths = Vec::new();
+        if trace.shared_vertex_budget {
+            vertex_budget_paths.extend(
+                trace
+                    .live_mesh_paths
+                    .iter()
+                    .map(|&(kind, _, path)| (kind, path))
+                    .chain(trace.mesh_path)
+                    .map(|(kind, path)| qualified_name(kind, path)),
+            );
+            vertex_budget_paths.sort_unstable();
+            vertex_budget_paths.dedup();
+        }
+        GeometryHalt {
+            diagnostic,
+            span,
+            operation,
+            failure_path: trace
+                .failure_path
+                .map(|(kind, name)| qualified_name(kind, name)),
+            vertex_budget_paths,
+        }
+    });
+    let displayed_stop = requested_stop.min(capture.step);
+    let scene = if displayed_stop == 0 || displayed_stop == requested_stop {
+        capture.result
+    } else {
+        // Knowing the last successful stop lets us capture just that scene.
+        // Repeating evaluation avoids building a copy of the scene at every stop.
+        let mut evaluator = parser(bytes)?;
+        evaluator.scene = Some(SceneCapture::new(displayed_stop));
+        let _ = evaluator.definition();
+        evaluator.scene.expect("geometry scene enabled").result
+    };
+    Ok(PartialGeometry {
+        steps: trace.steps,
+        halt,
+        displayed_stop,
+        scene,
+    })
+}
+
 pub(super) struct SceneCapture {
     stop: usize,
     step: usize,
@@ -77,17 +222,24 @@ pub(super) struct SceneCapture {
 }
 
 impl SceneCapture {
+    fn new(stop: usize) -> Self {
+        Self {
+            stop,
+            step: 0,
+            result: GeometryScene {
+                section: None,
+                meshes: Vec::new(),
+            },
+        }
+    }
+
     fn capture_meshes<'a>(&mut self, meshes: impl IntoIterator<Item = &'a MeshDefinition>) {
         self.result.meshes = meshes
             .into_iter()
             .map(|definition| {
-                let block = match definition.kind() {
-                    MeshKind::Blade => "blade",
-                    MeshKind::Grip => "grip",
-                };
                 let mesh = build_mesh(definition);
                 SceneMesh {
-                    name: format!("{block}.{}", definition.name()),
+                    name: qualified_name(definition.kind(), definition.name()),
                     positions_m: mesh.positions,
                     indices: mesh.indices,
                 }
@@ -98,7 +250,9 @@ impl SceneCapture {
 
 pub(super) struct ScenePoint {
     pub(super) position_m: [f32; 2],
-    pub(super) coordinates: [Option<Range<usize>>; 2],
+    pub(super) argument_span: Range<usize>,
+    pub(super) role_span: Option<Range<usize>>,
+    pub(super) provenance: [CoordinateProvenance; 2],
 }
 
 impl Parser<'_> {
@@ -130,7 +284,15 @@ impl Parser<'_> {
                     step: capture.step,
                     role: role.into(),
                     position_m: point.position_m,
-                    coordinates: point.coordinates,
+                    coordinates: std::array::from_fn(|axis| {
+                        point.provenance[axis]
+                            .editable
+                            .as_ref()
+                            .map(|source| source.number_span.clone())
+                    }),
+                    argument_span: point.argument_span,
+                    role_span: point.role_span,
+                    provenance: point.provenance,
                 }));
             }
             if capture.step == capture.stop {

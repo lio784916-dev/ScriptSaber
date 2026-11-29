@@ -40,7 +40,7 @@ impl<'a> Parser<'a> {
         let mut has_emission = false;
         self.skip_trivia();
         while self.consume('.') {
-            let (method, start) = self.identifier()?;
+            let (method, start) = self.operation_method(None)?;
             self.punctuation('(')?;
             match method {
                 "color" if !has_color => {
@@ -113,17 +113,24 @@ impl<'a> Parser<'a> {
         self.skip_trivia();
         let pattern = if name == "texture" && self.consume('.') {
             let (member, start) = self.identifier()?;
-            match (member, named) {
+            let previous = self.begin_suboperation(start, member);
+            let result = match (member, named) {
                 ("noise", _) => Pattern::Noise(self.noise_expression()?),
                 ("stripes", _) => {
                     Pattern::Color(ColorTexture::Stripes(self.stripes_expression(globals)?))
                 }
-                (method, Some(pattern)) => return self.pattern_method(pattern, method, start),
+                (method, Some(pattern)) => {
+                    let result = self.pattern_method(pattern, method, start)?;
+                    self.restore_operation(previous);
+                    return Ok(result);
+                }
                 ("range" | "toNormal", None) => {
                     return Err(self.error(name_start, "unknown texture pattern `texture`"));
                 }
                 _ => return Err(self.error(start, "expected `texture.noise` or `texture.stripes`")),
-            }
+            };
+            self.restore_operation(previous);
+            result
         } else {
             named.ok_or_else(|| {
                 self.error(name_start, format!("unknown texture pattern `{name}`"))
@@ -140,13 +147,14 @@ impl<'a> Parser<'a> {
     fn pattern_method(
         &mut self,
         pattern: Pattern,
-        method: &str,
+        method: &'a str,
         start: usize,
     ) -> Result<Pattern, Diagnostic> {
+        let previous = self.begin_suboperation(start, method);
         let Pattern::Noise(noise) = pattern else {
             return Err(self.error(start, "only noise supports `range` and `toNormal`"));
         };
-        match method {
+        let result = match method {
             "range" => {
                 self.punctuation('(')?;
                 let (min_start, min) = self.surface_decimal()?;
@@ -167,9 +175,7 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 let range = [min as f32, max as f32];
-                Ok(Pattern::Color(
-                    ColorTexture::noise(noise, range).expect("validated noise range"),
-                ))
+                Pattern::Color(ColorTexture::noise(noise, range).expect("validated noise range"))
             }
             "toNormal" => {
                 self.punctuation('(')?;
@@ -185,10 +191,12 @@ impl<'a> Parser<'a> {
                     )
                 })?;
                 self.punctuation(')')?;
-                Ok(Pattern::Normal(normal))
+                Pattern::Normal(normal)
             }
-            _ => Err(self.error(start, "expected noise `range` or `toNormal`")),
-        }
+            _ => return Err(self.error(start, "expected noise `range` or `toNormal`")),
+        };
+        self.restore_operation(previous);
+        Ok(result)
     }
 
     fn noise_expression(&mut self) -> Result<Noise, Diagnostic> {
@@ -256,7 +264,7 @@ impl<'a> Parser<'a> {
         let mut has_color = false;
         self.skip_trivia();
         while self.consume('.') {
-            let (method, start) = self.identifier()?;
+            let (method, start) = self.operation_method(None)?;
             match method {
                 "color" if !has_color => {
                     self.punctuation('(')?;

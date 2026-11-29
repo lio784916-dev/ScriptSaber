@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use crate::{Geometry, MeshDefinition, MeshKind, build_mesh};
 
@@ -13,6 +13,10 @@ pub struct GeometryStep {
     pub column: usize,
     /// The operation name as written, such as `path2`, `move`, or `delete`.
     pub operation: String,
+    /// UTF-8 byte span of the operation name in the original input.
+    pub name_span: Range<usize>,
+    /// UTF-8 byte span from the operation name through its last token.
+    pub call_span: Range<usize>,
     /// The qualified section or mesh name, such as `blade.body`.
     pub target: Arc<str>,
     /// The resulting change to the target after this operation.
@@ -42,35 +46,77 @@ pub enum GeometryChange {
 /// Invalid input returns the first diagnostic from [`super::open`] and no steps.
 pub fn geometry_steps(bytes: &[u8]) -> Result<Vec<GeometryStep>, Diagnostic> {
     let mut parser = parser(bytes)?;
-    parser.geometry_trace = Some(GeometryTrace {
-        steps: Vec::new(),
-        offset: parser.offset,
-        location: SourceLocation::new(),
-        last_target: None,
-    });
+    parser.geometry_trace = Some(GeometryTrace::new(parser.offset));
     parser.definition()?;
     Ok(parser.geometry_trace.expect("geometry trace enabled").steps)
 }
 
+/// The source operation being read when prefix evaluation stopped.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GeometryOperation {
+    /// The operation name as written. An unfinished name may be empty.
+    pub name: String,
+    /// UTF-8 byte span of the operation name in the original input.
+    pub name_span: Range<usize>,
+    /// The qualified section or mesh name, when the operation has one.
+    pub target: Option<Arc<str>>,
+}
+
 pub(super) struct GeometryTrace<'a> {
-    steps: Vec<GeometryStep>,
+    pub(super) steps: Vec<GeometryStep>,
     offset: usize,
     location: SourceLocation,
     last_target: Option<(MeshKind, &'a str, Arc<str>)>,
+    active: Option<ActiveOperation<'a>>,
+    pub(super) mesh_path: Option<(MeshKind, &'a str)>,
+    pub(super) live_mesh_paths: Vec<(MeshKind, &'a str, &'a str)>,
+    pub(super) failure_path: Option<(MeshKind, &'a str)>,
+    pub(super) shared_vertex_budget: bool,
+}
+
+pub(super) struct ActiveOperation<'a> {
+    offset: usize,
+    name: &'a str,
+    target: Option<(MeshKind, &'a str)>,
 }
 
 impl<'a> GeometryTrace<'a> {
+    pub(super) fn new(offset: usize) -> Self {
+        Self {
+            steps: Vec::new(),
+            offset,
+            location: SourceLocation::new(),
+            last_target: None,
+            active: None,
+            mesh_path: None,
+            live_mesh_paths: Vec::new(),
+            failure_path: None,
+            shared_vertex_budget: false,
+        }
+    }
+
+    pub(super) fn active_operation(&self) -> Option<GeometryOperation> {
+        let active = self.active.as_ref()?;
+        Some(GeometryOperation {
+            name: active.name.into(),
+            name_span: active.offset..active.offset + active.name.len(),
+            target: active
+                .target
+                .map(|(kind, name)| qualified_name(kind, name).into()),
+        })
+    }
+
     fn push(
         &mut self,
         source: &str,
-        offset: usize,
+        call_span: Range<usize>,
         operation: &str,
         (kind, name): (MeshKind, &'a str),
         change: GeometryChange,
     ) {
         // Step offsets advance in source order, so each character is visited once.
-        self.location.advance(&source[self.offset..offset]);
-        self.offset = offset;
+        self.location.advance(&source[self.offset..call_span.start]);
+        self.offset = call_span.start;
         let target = match &self.last_target {
             // Calls in a chain refer to the same name token. Compare its source
             // slice identity without scanning or copying a long name each time.
@@ -80,11 +126,7 @@ impl<'a> GeometryTrace<'a> {
                 Arc::clone(qualified)
             }
             _ => {
-                let block = match kind {
-                    MeshKind::Blade => "blade",
-                    MeshKind::Grip => "grip",
-                };
-                let qualified: Arc<str> = format!("{block}.{name}").into();
+                let qualified: Arc<str> = qualified_name(kind, name).into();
                 self.last_target = Some((kind, name, Arc::clone(&qualified)));
                 qualified
             }
@@ -93,13 +135,76 @@ impl<'a> GeometryTrace<'a> {
             line: self.location.line,
             column: self.location.column,
             operation: operation.into(),
+            name_span: call_span.start..call_span.start + operation.len(),
+            call_span,
             target,
             change,
         });
+        self.active = None;
     }
 }
 
+pub(super) fn qualified_name(kind: MeshKind, name: &str) -> String {
+    let block = match kind {
+        MeshKind::Blade => "blade",
+        MeshKind::Grip => "grip",
+    };
+    format!("{block}.{name}")
+}
+
 impl<'a> Parser<'a> {
+    pub(super) fn begin_operation(
+        &mut self,
+        offset: usize,
+        name: &'a str,
+        target: Option<(MeshKind, &'a str)>,
+    ) {
+        let _ = self.replace_operation(offset, name, target);
+    }
+
+    pub(super) fn replace_operation(
+        &mut self,
+        offset: usize,
+        name: &'a str,
+        target: Option<(MeshKind, &'a str)>,
+    ) -> Option<ActiveOperation<'a>> {
+        self.geometry_trace
+            .as_mut()?
+            .active
+            .replace(ActiveOperation {
+                offset,
+                name,
+                target,
+            })
+    }
+
+    pub(super) fn begin_suboperation(
+        &mut self,
+        offset: usize,
+        name: &'a str,
+    ) -> Option<ActiveOperation<'a>> {
+        let trace = self.geometry_trace.as_mut()?;
+        let target = trace.active.as_ref().and_then(|operation| operation.target);
+        trace.active.replace(ActiveOperation {
+            offset,
+            name,
+            target,
+        })
+    }
+
+    pub(super) fn restore_operation(&mut self, previous: Option<ActiveOperation<'a>>) {
+        if let Some(trace) = &mut self.geometry_trace {
+            trace.active = previous;
+        }
+    }
+
+    pub(super) fn end_operation(&mut self) {
+        if let Some(trace) = &mut self.geometry_trace {
+            trace.active = None;
+            trace.mesh_path = None;
+        }
+    }
+
     pub(super) fn record_geometry(
         &mut self,
         offset: usize,
@@ -108,13 +213,13 @@ impl<'a> Parser<'a> {
         change: GeometryChange,
     ) {
         if let Some(trace) = &mut self.geometry_trace {
-            trace.push(self.source, offset, operation, target, change);
+            trace.push(self.source, offset..self.offset, operation, target, change);
         }
     }
 
     pub(super) fn record_new_mesh(
         &mut self,
-        offset: usize,
+        call_span: Range<usize>,
         operation: &str,
         name: &'a str,
         mesh: &MeshDefinition,
@@ -131,7 +236,7 @@ impl<'a> Parser<'a> {
         };
         trace.push(
             self.source,
-            offset,
+            call_span,
             operation,
             (mesh.kind, name),
             bounds.mesh([0.0; 3]),

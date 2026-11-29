@@ -10,6 +10,7 @@
 //! Read each mesh's surface effects through [`MeshDefinition::surface`].
 //! Use [`SaberDefinition::frame_program`] to evaluate color updates for one hand.
 
+pub mod analysis;
 mod extrusion;
 mod frame;
 mod mesh;
@@ -17,14 +18,16 @@ mod native;
 mod surface;
 mod syntax;
 
+pub use analysis::Dimension;
 pub use frame::{FrameColor, FrameEvaluationError, FrameProgram};
 pub use mesh::{Mesh, build, build_handle, build_mesh};
 pub use surface::{
     ColorTexture, MatCap, MatCapLight, Noise, NormalMap, Stripes, Surface, TextureAxis,
 };
 pub use syntax::{
-    Diagnostic, GeometryChange, GeometryScene, GeometryStep, SceneHandle, SceneMesh, SceneSection,
-    geometry_scene, geometry_steps, open,
+    CoordinateProvenance, CoordinateReference, Diagnostic, EditableCoordinate, GeometryChange,
+    GeometryHalt, GeometryOperation, GeometryScene, GeometryStep, PartialGeometry, SceneHandle,
+    SceneMesh, SceneSection, evaluate_geometry, geometry_scene, geometry_steps, open,
 };
 
 const MAX_EMISSION: u32 = 8;

@@ -22,10 +22,14 @@ Usage:
 
 const COMMANDS: &str = "\
 replace FILE                       Replace the current buffer with a UTF-8 file and reset the cursor
+replace-text BASE_REVISION JSON_ARRAY
+                                   Replace UTF-8 byte ranges together. Use {start,end,text} objects
 cursor L C                         Move to a 1-based line and Unicode scalar column
 show                               Write the current buffer to stdout
 status                             Write the document status and revisions as JSON
 check                              Validate the current buffer and list surviving mesh names as JSON
+diagnostics                        List diagnostics for the current edit as JSON
+complete [BYTE_OFFSET]             List completions and argument hints at an offset or the cursor
 steps                              List geometry stops and their source positions as JSON
 step [N]                           Advance one stop or select stop N (0 before the first call)
 controls                           List control points at the displayed stop as JSON
@@ -117,7 +121,9 @@ fn run_command(
         && !matches!(
             command,
             "replace"
+                | "replace-text"
                 | "cursor"
+                | "complete"
                 | "step"
                 | "dump"
                 | "begin-drag"
@@ -137,6 +143,18 @@ fn run_command(
                 return Err("replace requires a UTF-8 file path".into());
             }
             session.replace(Path::new(arg))?;
+        }
+        "replace-text" => {
+            let (base, replacements) = arg
+                .split_once(char::is_whitespace)
+                .filter(|(_, replacements)| !replacements.trim().is_empty())
+                .ok_or("replace-text requires BASE_REVISION JSON_ARRAY")?;
+            let base = integer(base, "base revision")?;
+            writeln!(
+                out,
+                "{}",
+                session.replace_text(base, replacements.trim_start())?
+            )?;
         }
         "cursor" => {
             let position = || -> Option<(i64, i64)> {
@@ -167,6 +185,15 @@ fn run_command(
                 })
                 .collect();
             writeln!(out, "{}", serde_json::json!({ "meshes": meshes }))?;
+        }
+        "diagnostics" => writeln!(out, "{}", session.diagnostics())?,
+        "complete" => {
+            let offset = if arg.is_empty() {
+                None
+            } else {
+                Some(integer(arg.trim_end(), "byte offset")?)
+            };
+            writeln!(out, "{}", session.complete(offset)?)?;
         }
         "steps" => session.write_steps(out)?,
         "step" => {

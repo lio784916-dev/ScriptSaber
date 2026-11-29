@@ -92,6 +92,7 @@ impl FrameCompiler<'_, '_> {
             self.step(start)?;
             match self.parser.take_word() {
                 "let" => {
+                    let previous = self.parser.begin_suboperation(start, "let");
                     let (name, name_start) = self.parser.identifier()?;
                     if name == "saber" {
                         return Err(self
@@ -106,6 +107,7 @@ impl FrameCompiler<'_, '_> {
                     self.parser.punctuation('=')?;
                     let value = self.expression(0)?;
                     self.locals.insert(name, value);
+                    self.parser.restore_operation(previous);
                 }
                 group @ ("blade" | "grip") => self.color_update(group, meshes)?,
                 _ => {
@@ -138,13 +140,24 @@ impl FrameCompiler<'_, '_> {
                 )
             })?;
         self.parser.punctuation('.')?;
-        self.parser.word("color")?;
+        let dot_end = self.parser.offset;
+        let target = Some((kind, name));
+        let previous = self.parser.replace_operation(dot_end, "", target);
+        self.parser.skip_trivia();
+        let color_start = self.parser.offset;
+        let method = self.parser.take_word();
+        self.parser
+            .mark_method(dot_end, color_start, method, target);
+        if method != "color" {
+            return Err(self.parser.error(color_start, "expected `color`"));
+        }
         self.parser.punctuation('(')?;
         self.parser.skip_trivia();
         let start = self.parser.offset;
         let head = self.parser.take_word();
         self.parser.skip_trivia();
         let (from, to, amount) = if head == "mix" && self.parser.consume('(') {
+            let color = self.parser.begin_suboperation(start, "mix");
             self.step(start)?;
             let from = self.fixed_color()?;
             self.parser.punctuation(',')?;
@@ -159,6 +172,7 @@ impl FrameCompiler<'_, '_> {
                     .error(amount_start, "mix amount must be a unitless number"));
             }
             self.parser.punctuation(')')?;
+            self.parser.restore_operation(color);
             (from, to, amount.operand)
         } else {
             self.parser.offset = start;
@@ -166,6 +180,7 @@ impl FrameCompiler<'_, '_> {
             (color, color, Operand::Constant(0.0))
         };
         self.parser.punctuation(')')?;
+        self.parser.restore_operation(previous);
         self.instructions.push(Instruction::Color {
             mesh: index as u8,
             from,
@@ -206,6 +221,7 @@ impl FrameCompiler<'_, '_> {
             if !self.parser.consume('/') {
                 return Ok(value);
             }
+            let previous = self.parser.begin_suboperation(start, "/");
             self.step(start)?;
             self.parser.skip_trivia();
             let divisor_start = self.parser.offset;
@@ -245,6 +261,7 @@ impl FrameCompiler<'_, '_> {
                 Operand::Register(value) => self.register(Instruction::Divide { value, divisor }),
             };
             value = Number { dimension, operand };
+            self.parser.restore_operation(previous);
         }
     }
 
@@ -256,6 +273,7 @@ impl FrameCompiler<'_, '_> {
                 return Ok(value);
             }
             let (method, start) = self.parser.identifier()?;
+            let previous = self.parser.begin_suboperation(start, method);
             if method != "clamp" {
                 return Err(self
                     .parser
@@ -279,6 +297,7 @@ impl FrameCompiler<'_, '_> {
                 Operand::Constant(value) => Operand::Constant(value.clamp(min, max)),
                 Operand::Register(value) => self.register(Instruction::Clamp { value, min, max }),
             };
+            self.parser.restore_operation(previous);
         }
     }
 

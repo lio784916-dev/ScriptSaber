@@ -1,11 +1,16 @@
 use std::collections::HashMap;
 use std::io::Write;
+use std::ops::Range;
 use std::sync::Arc;
 
 use scriptsaber_core::{GeometryChange, GeometryStep};
 use serde_json::{Value, json};
 
 use crate::Result;
+
+pub fn span(range: &Range<usize>) -> Value {
+    json!({"start": range.start, "end": range.end})
+}
 
 fn call(stop: usize, step: &GeometryStep) -> Value {
     json!({
@@ -14,10 +19,12 @@ fn call(stop: usize, step: &GeometryStep) -> Value {
         "column": step.column,
         "target": &step.target[..],
         "operation": step.operation,
+        "nameSpan": span(&step.name_span),
+        "callSpan": span(&step.call_span),
     })
 }
 
-pub fn write_stops(steps: &[GeometryStep], out: &mut impl Write) -> Result<()> {
+pub fn write_stops(steps: &[GeometryStep], context: &Value, out: &mut impl Write) -> Result<()> {
     out.write_all(b"{\"steps\":[")?;
     for (index, step) in steps.iter().enumerate() {
         if index != 0 {
@@ -25,7 +32,14 @@ pub fn write_stops(steps: &[GeometryStep], out: &mut impl Write) -> Result<()> {
         }
         serde_json::to_writer(&mut *out, &call(index + 1, step))?;
     }
-    out.write_all(b"]}\n")?;
+    out.write_all(b"]")?;
+    for (key, value) in context.as_object().expect("view metadata is an object") {
+        out.write_all(b",")?;
+        serde_json::to_writer(&mut *out, key)?;
+        out.write_all(b":")?;
+        serde_json::to_writer(&mut *out, value)?;
+    }
+    out.write_all(b"}\n")?;
     Ok(())
 }
 

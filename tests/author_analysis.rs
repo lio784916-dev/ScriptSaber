@@ -1,0 +1,312 @@
+use scriptsaber_core::analysis::{Dimension, Scope, ValueType, analyze};
+
+const ETCHED: &str = include_str!("../examples/design/etched-saber.scriptsaber");
+
+#[test]
+fn classifies_the_complete_etched_saber_without_diagnostics() {
+    let analysis = analyze(ETCHED);
+    assert!(analysis.diagnostics().is_empty());
+    for (name, expected_type, scope) in [
+        ("grain", ValueType::Noise, Scope::Global),
+        ("steelCap", ValueType::MatCap, Scope::Global),
+        ("etchedSteel", ValueType::Material, Scope::Global),
+        ("wrapStripes", ValueType::ColorTexture, Scope::Global),
+        ("section", ValueType::ClosedPath2, Scope::Blade),
+        ("body", ValueType::Mesh, Scope::Blade),
+        ("handle", ValueType::Mesh, Scope::Grip),
+        ("t", ValueType::Number(Dimension::Scalar), Scope::Frame),
+    ] {
+        let declaration = analysis
+            .declarations()
+            .iter()
+            .find(|value| value.name == name)
+            .unwrap();
+        assert_eq!(declaration.value_type, expected_type, "{name}");
+        assert_eq!(declaration.scope, scope);
+        assert_eq!(&ETCHED[declaration.range.clone()], name);
+    }
+    assert!(analysis.references().iter().any(|reference| {
+        &ETCHED[reference.range.clone()] == "section"
+            && &ETCHED[reference.declaration.clone()] == "section"
+            && reference.declaration.start < reference.range.start
+    }));
+}
+
+#[test]
+fn recovers_after_an_etched_expression_and_ignores_comment_declarations() {
+    let good = "let body = section.extrude(700mm, endScale = 0.15).material(etchedSteel)";
+    let source = ETCHED.replace(
+        good,
+        "let body = section.\n    // let example = box(0s, 0s, 0s) }\n    let dependent = body.move(x = 1mm)\n    let invalid = cylinder(1s, 3mm)\n    let tooBright = cylinder(1mm, 3mm).emission(9)",
+    );
+    let analysis = analyze(&source);
+    let diagnostics = analysis.diagnostics();
+    assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
+    let dot_end = source.find("section.\n").unwrap() + "section.".len();
+    assert_eq!(diagnostics[0].range, dot_end..dot_end);
+    assert_eq!(&source[diagnostics[1].range.clone()], "1s");
+    assert_eq!(&source[diagnostics[2].range.clone()], "9");
+    for name in ["rib", "handle", "collar"] {
+        assert!(
+            analysis
+                .declarations()
+                .iter()
+                .any(|binding| binding.name == name && binding.value_type == ValueType::Mesh)
+        );
+    }
+    for name in ["example", "dependent"] {
+        assert!(
+            !analysis
+                .declarations()
+                .iter()
+                .any(|binding| binding.name == name && binding.value_type == ValueType::Mesh)
+        );
+    }
+    assert!(
+        !analysis
+            .declarations()
+            .iter()
+            .any(|binding| binding.name == "example")
+    );
+}
+
+#[test]
+fn recovers_at_the_next_let_inside_unclosed_call_parentheses() {
+    let source = "blade {\n  let torn = box(1mm,\n  // let fake = box(0, 0, 0)\n  let good = cylinder(2mm, 4mm)\n}\n";
+    let analysis = analyze(source);
+    assert_eq!(
+        analysis.diagnostics().len(),
+        1,
+        "{:?}",
+        analysis.diagnostics()
+    );
+    let good = analysis
+        .declarations()
+        .iter()
+        .find(|binding| binding.name == "good")
+        .unwrap();
+    assert_eq!(good.value_type, ValueType::Mesh);
+    assert_eq!(good.scope, Scope::Blade);
+}
+
+#[test]
+fn unresolved_block_discards_ambiguous_lets_and_recovers_at_a_later_block() {
+    let source = "blade {\n  let torn = box(1mm,\nlet ambiguous = bad()\n\ngrip { let usable = cylinder(2mm, 3mm) }\n";
+    let analysis = analyze(source);
+    let ambiguous = source.find("ambiguous").unwrap();
+    assert_eq!(analysis.scope_at(ambiguous), None);
+    assert!(analysis.visible_declarations(ambiguous).next().is_none());
+    assert!(
+        !analysis
+            .declarations()
+            .iter()
+            .any(|binding| binding.name == "ambiguous")
+    );
+    let usable = analysis
+        .declarations()
+        .iter()
+        .find(|binding| binding.name == "usable")
+        .unwrap();
+    assert_eq!(usable.scope, Scope::Grip);
+    assert_eq!(usable.value_type, ValueType::Mesh);
+    assert!(
+        analysis
+            .diagnostics()
+            .iter()
+            .all(|diagnostic| !diagnostic.range.contains(&ambiguous))
+    );
+}
+
+#[test]
+fn maintains_byte_ranges_and_original_locations_with_bom_crlf_and_unicode() {
+    let source = "\u{feff}// 日本語\r\nblade {\r\n  let broken = box(1💥, 2mm, 3mm)\r\n  let good = cylinder(3mm, 4mm)\r\n}\r\n";
+    let analysis = analyze(source);
+    let diagnostics = analysis.diagnostics();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(&source[diagnostic.range.clone()], "💥");
+    assert_eq!((diagnostic.line, diagnostic.column), (3, 21));
+    assert!(analysis.scope_at(diagnostic.range.start + 1).is_none());
+    assert!(analysis.scope_at(1).is_none());
+    let declaration = analysis
+        .declarations()
+        .iter()
+        .find(|binding| binding.name == "good")
+        .unwrap();
+    assert_eq!(
+        &source[declaration.expression.clone()],
+        "cylinder(3mm, 4mm)"
+    );
+}
+
+#[test]
+fn exposes_open_paths_dimensions_and_live_meshes_at_the_cursor() {
+    let source = "let angle = 15deg\nlet time = 2s\nlet rate = 8m / time\nlet scalar = 1\nblade {\n  let length = 4mm\n  let guide = cylinder(2mm, 4mm)\n  let section = path2(0mm, length).lineTo(2mm, length + 1mm)\n  delete guide\n  let keep = cylinder(3mm, 4mm)\n}\n";
+    let analysis = analyze(source);
+    for (name, dimension) in [
+        ("angle", Dimension::Angle),
+        ("time", Dimension::Time),
+        ("rate", Dimension::Speed),
+        ("scalar", Dimension::Scalar),
+        ("length", Dimension::Length),
+    ] {
+        let binding = analysis
+            .declarations()
+            .iter()
+            .find(|binding| binding.name == name)
+            .unwrap();
+        assert_eq!(binding.value_type, ValueType::Number(dimension), "{name}");
+    }
+    let delete = source.find("delete guide").unwrap();
+    assert!(
+        analysis
+            .visible_declarations(delete)
+            .any(|binding| binding.name == "guide")
+    );
+    assert!(
+        !analysis
+            .visible_declarations(delete + "delete guide".len())
+            .any(|binding| binding.name == "guide")
+    );
+    let section = analysis
+        .visible_declarations(delete)
+        .find(|binding| binding.name == "section")
+        .unwrap();
+    assert_eq!(section.value_type, ValueType::Path2);
+}
+
+#[test]
+fn checks_recovered_bindings_against_production_semantics() {
+    let source = r#"
+let broken = unknown
+let duplicate = material().color(#FFFFFF).color(#000000)
+let inlineCap = material().matcap(matcap())
+let fractionalSeed = texture.noise(scale = 1mm, seed = 0.5)
+let good = material()
+blade {
+    let guide = box(1mm, 1mm, 1mm)
+    let copy = guide.move(x = 1mm)
+    let live = cylinder(1mm, 2mm)
+    delete guide
+}
+on frame {
+    let rate = saber.speed / (1m / 1s)
+    let invalid = rate / rate
+}
+"#;
+    let analysis = analyze(source);
+    assert_eq!(
+        analysis.diagnostics().len(),
+        6,
+        "{:?}",
+        analysis.diagnostics()
+    );
+    for name in [
+        "duplicate",
+        "inlineCap",
+        "fractionalSeed",
+        "copy",
+        "invalid",
+    ] {
+        let binding = analysis
+            .declarations()
+            .iter()
+            .find(|binding| binding.name == name)
+            .unwrap();
+        assert_eq!(binding.value_type, ValueType::Unknown, "{name}");
+    }
+    assert!(
+        analysis
+            .visible_declarations(source.find("delete guide").unwrap())
+            .any(|binding| { binding.name == "good" && binding.value_type == ValueType::Material })
+    );
+}
+
+#[test]
+fn keeps_a_deleted_mesh_visible_at_positions_before_its_deletion() {
+    let source = "blade { let first = box(1mm,1mm,1mm) delete first }";
+    let analysis = analyze(source);
+    assert_eq!(analysis.diagnostics().len(), 1);
+    let target = source.find("delete").unwrap() + "delete ".len();
+    assert!(
+        analysis
+            .visible_declarations(target)
+            .any(|binding| { binding.name == "first" && binding.value_type == ValueType::Mesh })
+    );
+    assert!(
+        analysis
+            .complete(target)
+            .candidates
+            .iter()
+            .any(|candidate| candidate.label == "first")
+    );
+}
+
+#[test]
+fn does_not_assume_a_dedented_number_belongs_to_an_unclosed_block() {
+    let source = "blade {\n    let guide = box(1mm,2mm,3mm)\nlet outside = 4mm\nlet dependent = outside\n\ngrip { let handle = cylinder(1mm,2mm) }";
+    let analysis = analyze(source);
+    for name in ["outside", "dependent"] {
+        assert_eq!(analysis.scope_at(source.find(name).unwrap()), None);
+        assert!(
+            !analysis
+                .declarations()
+                .iter()
+                .any(|binding| binding.name == name)
+        );
+    }
+    assert!(
+        analysis
+            .declarations()
+            .iter()
+            .any(|binding| binding.name == "handle" && binding.value_type == ValueType::Mesh)
+    );
+}
+
+#[test]
+fn supports_keyword_spellings_as_names_when_they_do_not_start_statements() {
+    let source = "let let = 4mm\nlet amount =\nlet\n + 1mm\nblade {\n let delete = cylinder(1mm, 2mm)\n delete delete\n let keep = cylinder(1mm, 3mm)\n}\n";
+    assert!(scriptsaber_core::open(source.as_bytes()).is_ok());
+    let analysis = analyze(source);
+    assert!(analysis.diagnostics().is_empty());
+    let amount = analysis
+        .declarations()
+        .iter()
+        .find(|binding| binding.name == "amount")
+        .unwrap();
+    assert_eq!(amount.value_type, ValueType::Number(Dimension::Length));
+    let delete = analysis
+        .declarations()
+        .iter()
+        .find(|binding| binding.name == "delete")
+        .unwrap();
+    assert!(delete.deleted_at.is_some());
+}
+
+#[test]
+fn recognizes_an_unfinished_same_line_delete_after_a_complete_binding() {
+    let source = "blade { let box1 = box(1mm,1mm,1mm) delete  }";
+    let offset = source.find("delete").unwrap() + "delete ".len();
+    let analysis = analyze(source);
+    assert_eq!(analysis.diagnostics().len(), 1);
+    assert_eq!(analysis.complete(offset).candidates[0].label, "box1");
+}
+
+#[test]
+fn stripe_axis_remains_literal_when_shadowed_by_a_global_name() {
+    let source = format!("let v = 5\n{ETCHED}");
+    assert!(scriptsaber_core::open(source.as_bytes()).is_ok());
+    let analysis = analyze(&source);
+    for (name, expected) in [
+        ("wrapStripes", ValueType::ColorTexture),
+        ("wrappedGrip", ValueType::Material),
+        ("handle", ValueType::Mesh),
+    ] {
+        assert!(
+            analysis
+                .declarations()
+                .iter()
+                .any(|binding| binding.name == name && binding.value_type == expected)
+        );
+    }
+}

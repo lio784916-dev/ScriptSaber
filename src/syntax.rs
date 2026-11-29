@@ -2,6 +2,7 @@ use std::{collections::HashMap, error::Error, fmt, ops::Range, str};
 
 use crate::{
     BladeColor, BladeMaterial, Geometry, MAX_EMISSION, MeshDefinition, MeshKind, SaberDefinition,
+    analysis::Dimension,
     extrusion::{CUBIC_STEPS, MAX_SECTION_POINTS, Section, SectionPoint, append_cubic},
     frame::FrameProgram,
     valid_dimension,
@@ -10,12 +11,17 @@ use crate::{
 mod frame;
 mod geometry_scene;
 mod geometry_steps;
+mod number;
 mod static_scene;
 mod surface;
-pub use geometry_scene::{GeometryScene, SceneHandle, SceneMesh, SceneSection, geometry_scene};
+pub use geometry_scene::{
+    CoordinateProvenance, CoordinateReference, EditableCoordinate, GeometryHalt, GeometryScene,
+    PartialGeometry, SceneHandle, SceneMesh, SceneSection, evaluate_geometry, geometry_scene,
+};
 use geometry_scene::{SceneCapture, ScenePoint};
 use geometry_steps::{Bounds, GeometryTrace};
-pub use geometry_steps::{GeometryChange, GeometryStep, geometry_steps};
+pub use geometry_steps::{GeometryChange, GeometryOperation, GeometryStep, geometry_steps};
+use number::ResolveNumber;
 use static_scene::{GlobalValue, MeshBudget};
 
 const PROVISIONAL_VERSION: &str = "0.0";
@@ -33,7 +39,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    fn at(prefix: &str, message: String) -> Self {
+    pub(crate) fn at(prefix: &str, message: String) -> Self {
         let mut location = SourceLocation::new();
         location.advance(prefix.strip_prefix('\u{feff}').unwrap_or(prefix));
         Self {
@@ -124,6 +130,7 @@ impl<'a> Parser<'a> {
         let start = self.offset;
         let has_version = self.take_word() == "saber";
         if has_version {
+            self.begin_operation(start, "saber", None);
             self.skip_trivia();
             let version_start = self.offset;
             let version =
@@ -134,6 +141,7 @@ impl<'a> Parser<'a> {
                     format!("expected the provisional language version `{PROVISIONAL_VERSION}`"),
                 ));
             }
+            self.end_operation();
         } else {
             self.offset = start;
         }
@@ -148,14 +156,18 @@ impl<'a> Parser<'a> {
         self.skip_trivia();
         while !self.rest().is_empty() {
             let start = self.offset;
-            match self.take_word() {
+            let statement = self.take_word();
+            if !statement.is_empty() {
+                self.begin_operation(start, statement, None);
+            }
+            match statement {
                 "let" => {
                     let (name, name_start) = self.identifier()?;
                     if globals.contains_key(name) {
                         return Err(self.error(name_start, format!("duplicate name `{name}`")));
                     }
                     self.punctuation('=')?;
-                    let value = self.global_value(&globals)?;
+                    let value = self.global_value(&globals, name_start..name_start + name.len())?;
                     globals.insert(name, value);
                 }
                 "blade" if !has_blade => {
@@ -177,8 +189,9 @@ impl<'a> Parser<'a> {
                                 self.error(start, "expected `saber 0.0` before a box blade")
                             );
                         }
-                        let mesh = self.box_part("blade", MeshKind::Blade)?;
+                        let (mesh, span) = self.box_part("blade", MeshKind::Blade)?;
                         self.reserve_mesh(&mut budget, start, mesh.geometry.vertex_count())?;
+                        self.record_new_mesh(span, "box", "blade", &mesh);
                         meshes.push(mesh);
                         self.record_scene_meshes(&meshes, None);
                     }
@@ -186,8 +199,9 @@ impl<'a> Parser<'a> {
                 }
                 "handle" if !has_grip => {
                     self.punctuation('{')?;
-                    let mesh = self.box_part("handle", MeshKind::Grip)?;
+                    let (mesh, span) = self.box_part("handle", MeshKind::Grip)?;
                     self.reserve_mesh(&mut budget, start, mesh.geometry.vertex_count())?;
+                    self.record_new_mesh(span, "box", "handle", &mesh);
                     meshes.push(mesh);
                     self.record_scene_meshes(&meshes, None);
                     has_grip = true;
@@ -220,6 +234,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => return Err(self.error(start, "expected the end of the definition")),
             }
+            self.end_operation();
             self.skip_trivia();
         }
         if !has_blade {
@@ -239,18 +254,26 @@ impl<'a> Parser<'a> {
         &mut self,
         part_name: &'a str,
         kind: MeshKind,
-    ) -> Result<MeshDefinition, Diagnostic> {
+    ) -> Result<(MeshDefinition, Range<usize>), Diagnostic> {
         let mut size_meters = None;
         let mut material = None;
-        let (size_meters, box_start) = loop {
+        let (size_meters, box_span) = loop {
             self.skip_trivia();
             let start = self.offset;
             if self.consume('}') {
                 break size_meters.ok_or_else(|| self.error(start, "expected `box`"))?;
             }
-            match self.take_word() {
-                "box" if size_meters.is_none() => size_meters = Some((self.box_size()?, start)),
-                "material" if material.is_none() => material = Some(self.material()?),
+            let statement = self.take_word();
+            if !statement.is_empty() {
+                self.begin_operation(start, statement, Some((kind, part_name)));
+            }
+            match statement {
+                "box" if size_meters.is_none() => {
+                    size_meters = Some((self.box_size()?, start..self.offset));
+                }
+                "material" if material.is_none() => {
+                    material = Some(self.material()?);
+                }
                 name @ ("box" | "material") => {
                     return Err(self.error(start, format!("duplicate {part_name} block `{name}`")));
                 }
@@ -259,6 +282,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => return Err(self.error(start, "expected `}` or `material`")),
             }
+            self.end_operation();
         };
         let mesh = MeshDefinition::new(
             part_name,
@@ -266,8 +290,8 @@ impl<'a> Parser<'a> {
             Geometry::LegacyBox(size_meters),
             material.unwrap_or_default(),
         );
-        self.record_new_mesh(box_start, "box", part_name, &mesh);
-        Ok(mesh)
+        self.begin_operation(box_span.start, "box", Some((kind, part_name)));
+        Ok((mesh, box_span))
     }
 
     fn section_path(
@@ -275,9 +299,10 @@ impl<'a> Parser<'a> {
         path_start: usize,
         target: (MeshKind, &'a str),
         meshes: &[MeshDefinition],
+        resolve: &ResolveNumber<'_>,
     ) -> Result<Section, Diagnostic> {
         let mut handles = Vec::new();
-        let point = self.section_point()?;
+        let point = self.section_point(resolve)?;
         let mut section = vec![SectionPoint {
             position: point.position_m,
             smooth: false,
@@ -295,11 +320,11 @@ impl<'a> Parser<'a> {
             if !self.consume('.') {
                 return Err(self.error(self.offset, "expected `.lineTo`, `.cubicTo`, or `.close`"));
             }
-            let (method, start) = self.identifier()?;
+            let (method, start) = self.operation_method(Some(target))?;
             let previous_points = section.len();
             match method {
                 "lineTo" if section.len() < MAX_SECTION_POINTS => {
-                    let point = self.section_point()?;
+                    let point = self.section_point(resolve)?;
                     section.push(SectionPoint {
                         position: point.position_m,
                         smooth: false,
@@ -314,17 +339,11 @@ impl<'a> Parser<'a> {
                 }
                 "cubicTo" if section.len() + CUBIC_STEPS <= MAX_SECTION_POINTS => {
                     self.punctuation('(')?;
-                    self.word("control1")?;
-                    self.punctuation('=')?;
-                    let control1 = self.section_point()?;
+                    let control1 = self.named_section_point("control1", resolve)?;
                     self.punctuation(',')?;
-                    self.word("control2")?;
-                    self.punctuation('=')?;
-                    let control2 = self.section_point()?;
+                    let control2 = self.named_section_point("control2", resolve)?;
                     self.punctuation(',')?;
-                    self.word("end")?;
-                    self.punctuation('=')?;
-                    let end = self.section_point()?;
+                    let end = self.named_section_point("end", resolve)?;
                     self.punctuation(')')?;
                     append_cubic(
                         &mut section,
@@ -342,6 +361,9 @@ impl<'a> Parser<'a> {
                     self.punctuation('(')?;
                     self.punctuation(')')?;
                     let section = Section::new(section).ok_or_else(|| {
+                        if let Some(trace) = &mut self.geometry_trace {
+                            trace.failure_path = Some(target);
+                        }
                         self.error(path_start, "path2 must enclose a simple section with nonzero area and representable dimensions")
                     })?;
                     self.record_scene_section(meshes, &section.points, true, &mut handles, []);
@@ -376,24 +398,50 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn section_point(&mut self) -> Result<ScenePoint, Diagnostic> {
+    fn named_section_point(
+        &mut self,
+        role: &str,
+        resolve: &ResolveNumber<'_>,
+    ) -> Result<ScenePoint, Diagnostic> {
+        self.word(role)?;
+        let role_span = self.offset - role.len()..self.offset;
+        self.punctuation('=')?;
+        let mut point = self.section_point(resolve)?;
+        point.role_span = Some(role_span);
+        Ok(point)
+    }
+
+    fn section_point(&mut self, resolve: &ResolveNumber<'_>) -> Result<ScenePoint, Diagnostic> {
+        self.skip_trivia();
+        let start = self.offset;
         self.punctuation('(')?;
-        let (x, x_span) = self.section_coordinate()?;
+        let (x, x_source) = self.section_coordinate(resolve)?;
         self.punctuation(',')?;
-        let (y, y_span) = self.section_coordinate()?;
+        let (y, y_source) = self.section_coordinate(resolve)?;
         self.punctuation(')')?;
         Ok(ScenePoint {
             position_m: [x, y],
-            coordinates: [Some(x_span), Some(y_span)],
+            argument_span: start..self.offset,
+            role_span: None,
+            provenance: [x_source, y_source],
         })
     }
 
-    fn section_coordinate(&mut self) -> Result<(f32, Range<usize>), Diagnostic> {
-        self.skip_trivia();
-        self.signed_length_with_span(
-            self.offset,
-            "section coordinate must be representable in meters",
-        )
+    fn section_coordinate(
+        &mut self,
+        resolve: &ResolveNumber<'_>,
+    ) -> Result<(f32, CoordinateProvenance), Diagnostic> {
+        let parsed = self.number_expression(resolve)?;
+        let start = parsed.provenance.expression_span.start;
+        if parsed.number.dimension != Dimension::Length {
+            return Err(self.error(start, "section coordinate requires a length"));
+        }
+        let value = parsed.number.value;
+        let meters = value as f32;
+        if !meters.is_finite() || (meters == 0.0 && value != 0.0) {
+            return Err(self.error(start, "section coordinate must be representable in meters"));
+        }
+        Ok((meters, parsed.provenance))
     }
 
     fn end_scale(&mut self) -> Result<f32, Diagnostic> {
@@ -548,10 +596,6 @@ impl<'a> Parser<'a> {
     }
 
     fn meters(&mut self) -> Result<f64, Diagnostic> {
-        self.meters_with_span().map(|(meters, _)| meters)
-    }
-
-    fn meters_with_span(&mut self) -> Result<(f64, Range<usize>), Diagnostic> {
         let start = self.offset;
         if !self.consume('-') {
             self.consume('+');
@@ -570,25 +614,16 @@ impl<'a> Parser<'a> {
         let value = self.source[start..unit_start]
             .parse::<f64>()
             .map_err(|_| self.error(start, "invalid decimal dimension"))?;
-        Ok((value / units_per_meter, start..unit_start))
+        Ok(value / units_per_meter)
     }
 
     fn signed_length(&mut self, start: usize, message: &str) -> Result<f32, Diagnostic> {
-        self.signed_length_with_span(start, message)
-            .map(|(meters, _)| meters)
-    }
-
-    fn signed_length_with_span(
-        &mut self,
-        start: usize,
-        message: &str,
-    ) -> Result<(f32, Range<usize>), Diagnostic> {
-        let (value, span) = self.meters_with_span()?;
+        let value = self.meters()?;
         let meters = value as f32;
         if !meters.is_finite() || (meters == 0.0 && value != 0.0) {
             return Err(self.error(start, message));
         }
-        Ok((meters, span))
+        Ok(meters)
     }
 
     fn decimal_digits(&mut self) -> Option<(&'a str, &'a str)> {
@@ -615,6 +650,44 @@ impl<'a> Parser<'a> {
             Ok((word, start))
         } else {
             Err(self.error(start, "expected an identifier"))
+        }
+    }
+
+    fn operation_method(
+        &mut self,
+        target: Option<(MeshKind, &'a str)>,
+    ) -> Result<(&'a str, usize), Diagnostic> {
+        let dot_end = self.offset;
+        self.begin_operation(dot_end, "", target);
+        let (method, start) = self.identifier()?;
+        self.mark_method(dot_end, start, method, target);
+        Ok((method, start))
+    }
+
+    fn mark_method(
+        &mut self,
+        dot_end: usize,
+        start: usize,
+        method: &'a str,
+        target: Option<(MeshKind, &'a str)>,
+    ) {
+        let starts_statement = if matches!(method, "let" | "delete") {
+            let end = self.offset;
+            self.skip_trivia();
+            let has_name = self
+                .rest()
+                .as_bytes()
+                .first()
+                .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_');
+            self.offset = end;
+            has_name || self.source[dot_end..start].contains(['\r', '\n'])
+        } else {
+            false
+        };
+        if method.is_empty() || starts_statement {
+            self.begin_operation(dot_end, "", target);
+        } else {
+            self.begin_operation(start, method, target);
         }
     }
 

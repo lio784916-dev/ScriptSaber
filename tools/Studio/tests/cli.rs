@@ -7,6 +7,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use toml::Table;
 
+#[path = "cli/handoff.rs"]
+mod handoff;
+#[path = "cli/incomplete_source.rs"]
+mod incomplete_source;
+
 const SOURCE: &str = "my saber.scriptsaber";
 const REPLACEMENT: &str = "new buffer.scriptsaber";
 const ORIGINAL: &str = "\u{feff}saber 0.0\r\n// 開いた内容 \"引用\"\r\n";
@@ -195,13 +200,19 @@ fn geometry_steps_show_each_call_and_the_geometry_at_that_point() {
         assert_eq!(call["stop"], index + 1);
         assert_eq!(call["operation"], operation);
     }
+    let source_range = |fragment: &str| {
+        let start = ETCHED.find(fragment).unwrap();
+        json!({"start": start, "end": start + fragment.len()})
+    };
     assert_eq!(
         calls[0],
-        json!({"stop": 1, "line": 26, "column": 17, "target": "blade.guide", "operation": "box"})
+        json!({"stop": 1, "line": 26, "column": 17, "target": "blade.guide", "operation": "box",
+            "nameSpan": source_range("box"), "callSpan": source_range("box(40mm, 12mm, 700mm)")})
     );
     assert_eq!(
         calls[13],
-        json!({"stop": 14, "line": 42, "column": 5, "target": "blade.guide", "operation": "delete"})
+        json!({"stop": 14, "line": 42, "column": 5, "target": "blade.guide", "operation": "delete",
+            "nameSpan": source_range("delete"), "callSpan": source_range("delete guide")})
     );
 
     assert_eq!(
@@ -596,7 +607,7 @@ fn rejects_malformed_state_before_running_commands() {
         ),
         (format!("{dump}\n[execution]\ntime = 0\n"), "execution"),
         (
-            dump.replace("version = 1", "version = 3"),
+            dump.replace("version = 1", "version = 4"),
             "unsupported state version",
         ),
         (dump.replace("column = 1", "column = true"), "cursor column"),

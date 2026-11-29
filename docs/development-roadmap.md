@@ -4,7 +4,7 @@
 
 「セイバーを作ってゲーム内で遊ぶ」体験を成立させるため、PC 版 Beat Saber Mod と公式の ScriptSaber Studio を実用水準に仕上げる。現在は Studio の実用化を最優先に進める。[ScriptSaber Studio の完成像](studio-vision.md)
 
-Studio の完成条件に、書きかけでも補完・診断・プレビューを使い続けられることを含める。Etched Saber の制御点を動かし、固定構図の PNG と本文を Undo で元に戻す操作は CLI で試せる。次の IDE の課題は、書きかけの式の後にある宣言で解析を再開し、診断と表示中の形の出所を示すこと。GUI の直接操作も同じ編集処理に接続する。[Studio の編集・解析設計](studio-architecture.md)
+Studio の完成条件に、書きかけでも補完・診断・プレビューを使い続けられることを含める。CLI では書きかけの式から後続の宣言へ解析を続け、評価できた形を出力できる。旧版のプレビューを読み取り専用で保持し、別のセッションへ共有できる。今後は GUI の直接操作を同じ編集処理に接続し、カメラ、左右の姿勢、表面材質、外部入力とイベントを扱う。[Studio の編集・解析設計](studio-architecture.md)
 
 両製品に必要な `scriptsaber-core` の機能と接続は、製品の開発に合わせて整える。第三者向けの API の整備は、両製品の仕様が定まってから進める。
 
@@ -14,17 +14,17 @@ Studio の完成条件に、書きかけでも補完・診断・プレビュー�
 
 ## 現在の実装と残っている整理
 
-- **PC Mod と Studio。** PC Mod は外部クレート依存のない Rust コアを Windows DLL として呼び、C# がゲームとの接続と Unity への反映を担う。Etched Saber の全体作例は、先細りの刃、名前付き部品、速度に応じた色の更新、標準のトレイル、UV 縞、3D ノイズと二灯 MatCap を組み合わせている。Studio の Rust CLI は同じ Rust コアを使い、`check` で最終的な部品名を、`step` で各呼び出し後の断面とメッシュの寸法を確認できる。本文、カーソル、形状の停止位置は保存・復元できる。 [PC Mod](pc-mod.md) · [Etched Saber の作例](../examples/design/etched-saber.scriptsaber) · [Studio CLI](studio-cli.md)
+- **PC Mod と Studio。** PC Mod は外部クレート依存のない Rust コアを Windows DLL として呼び、C# がゲームとの接続と Unity への反映を担う。Etched Saber の全体作例は、先細りの刃、名前付き部品、速度に応じた色の更新、標準のトレイル、UV 縞、3D ノイズと二灯 MatCap を組み合わせている。Studio の Rust CLI は同じコアで形状の停止位置をたどり、断面と部品を固定構図の PNG にできる。範囲置換と制御点の編集は同じ Undo・Redo 履歴を使う。`dump` / `restore` で保存済み・編集中・表示中の本文と停止状態を共有する。 [PC Mod](pc-mod.md) · [Etched Saber の作例](../examples/design/etched-saber.scriptsaber) · [Studio CLI](studio-cli.md)
 - **構文。** Etched Saber では `let`、`blade` / `grip`、`on frame` と `saber.speed` を使い、冒頭の暫定宣言 `saber 0.0` は省略できる。箱だけを指定する簡易な `blade` 記法では暫定宣言が必要で、簡易記法の柄には `handle` を使える。初期構想にある必須の `saber 1.0` や `context.swingSpeed` は当時の仮文法で、正式文法は今後確定する。旧 C# PoC の `src/Geometry/` と `src/Language/` は現行 Mod のビルド対象から外れている。 [現行パーサー](../src/syntax.rs) · [PC Mod のプロジェクト](../src/BeatSaberMod/ScriptSaber.csproj) · [初期構想](concept.md)
 - **公開インターフェース。** Rust の公開 API からは `open()`、メッシュ生成、基本材質と表面設定の取得、フレーム評価を利用できる。`MeshDefinition::surface()` で部品ごとの UV 縞、3D ノイズの色と法線への適用設定、MatCap と各灯の評価済み設定を読み取れる。`SaberDefinition::frame_program()` で色更新を持つプログラムを取得し、片手の速度からメッシュごとの色更新を記述順に求める。Windows の接続文書には名前付きメッシュ、表面設定、フレーム処理の契約を記載している。 [Rust API](../src/lib.rs) · [メッシュ ABI](../src/native.rs) · [Windows DLL と C# の接続](windows-interop.md#名前付きメッシュ)
-- **解析と診断。** `open()` は UTF-8 ソースを検証して評価に使える定義を作り、失敗時は最初の診断を返す。現行 Studio の `check`、`steps`、`step` も本文全体を検査し、不正な場合は最初の診断を返す。エディター向けに宣言・メタデータ・複数診断・ソース範囲を独立して取得する API は未整備。 [現行パーサー](../src/syntax.rs)
+- **解析と診断。** Mod の読み込みと Studio の `check` は `open()` で UTF-8 ソース全体を検証し、失敗時は最初の診断を返す。Studio の `diagnostics` と `complete` は `analysis::analyze` を使い、複数診断、型・次元、宣言と参照範囲、位置に応じた補完や引数ヒントを返す。`evaluate_geometry` は評価済みの操作と停止理由を返し、`steps`、`step`、`render` はその結果を表示する。 [共通コアの解析](../src/analysis.rs) · [形状の部分評価](../src/syntax/geometry_scene.rs)
 - **描画規則。** UV 縞の積分、3D 格子ノイズのハッシュと補間、法線摂動、二灯 MatCap の角度減衰の計算は Unity シェーダーにある。発光の色空間変換と、固定色では 0 を渡す Bloom 用アルファの決定は C# の描画側にある。 [表面シェーダー](../src/Shaders/Surface.shader) · [SaberVisual.cs](../src/BeatSaberMod/SaberVisual.cs)
 
 ## 開発中に守る設計方針
 
 - **単一の言語処理系を使う。** Mod と Studio の構文解釈、診断、静的解析を `scriptsaber-core` に集約する。表面設定、フレーム評価、メタデータ、パラメータ定義、診断は、Mod や Studio が必要とする範囲でコアから使えるようにする。コアは OS、Unity、Beat Saber 固有の API から独立させ、外部クレートへの依存をゼロか必要最小限に保つ。将来、第三者が `wasm32` や Android arm64 に持ち出せる余地を残す。
 - **C ABI の所有権を維持する。** 入出力と呼び出しをまたぐ状態は呼び出し側が所有する。DLL が一時領域と受け取ったアドレスを利用するのは呼び出し中に限り、容量が足りなければ `BufferTooSmall` と必要量を返す。呼び出し側は不足分を確保して再試行する。`SSB` ヘッダーを持つ不透明な定義は実行時の受け渡し専用とし、永続化には元の `.scriptsaber` を使う。DLL の更新後はソースから開き直す。ABI の追加・変更に合わせて Mod の接続文書を更新する。第三者向けの C ヘッダーは両製品の仕様が定まってから整える。 [Windows DLL と C# の接続](windows-interop.md) · [不透明な定義の実装](../src/native/definition.rs)
-- **解析と実行時評価の境界を設ける。** 宣言、メタデータ、診断、スコープ、静的に推論した型と物理単位の次元は共通コアの解析で扱う。ソース範囲は本文の版と対にした UTF-8 の 0 始まり半開バイト範囲とし、エディターの位置へ変換できるようにする。評価では操作ごとの形状とソース上の由来をたどれるようにし、Studio で必要になる範囲から書きかけの回復・部分評価を整える。具象構文木（CST）を含む具体的な解析の構成は、その必要性に応じて決める。
+- **解析と実行時評価の境界を設ける。** 宣言、メタデータ、診断、スコープ、静的に推論した型と物理単位の次元は共通コアの解析で扱う。ソース範囲は本文の版と対にした UTF-8 の 0 始まり半開バイト範囲とし、エディターの位置へ変換できるようにする。書きかけの回復は解析で扱い、評価は最初の失敗までに得られた形状とソース上の由来を返す。具象構文木（CST）を含む具体的な解析の構成は、その必要性に応じて決める。
 - **再現に必要な描画・形状の規則を文書化する。** 表面と発光の仕様が安定したら、座標系、色空間、縞の積分、ノイズハッシュと補間、法線摂動、MatCap の計算、Bloom アルファを、別のレンダラーで再現できる粒度で記録する。三次ベジェの分割数や各面の UV 展開規則など、見た目に直結する形状生成の既定値も仕様に反映する。 [PC Mod の作例と描画](pc-mod.md)
 
 ## 公開製品と開発・検証用コードの境界

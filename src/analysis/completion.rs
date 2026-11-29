@@ -1,0 +1,806 @@
+//! Context-sensitive completions and argument hints for authoring source.
+
+use std::ops::Range;
+
+use crate::{
+    MAX_EMISSION,
+    surface::{MAX_LIGHT_INTENSITY, MAX_STRIPE_REPEAT},
+};
+
+use super::{
+    Analysis, Dimension, Scope, ValueType,
+    token::{Token, TokenKind},
+};
+
+/// A completion that inserts text into the source document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionCandidate {
+    pub label: String,
+    pub insert_text: String,
+    /// Half-open UTF-8 range in the analyzed source to replace with `insert_text`.
+    pub replacement: Range<usize>,
+    pub kind: CompletionKind,
+    pub value_type: ValueType,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompletionKind {
+    Operation,
+    Binding,
+    Parameter,
+    Value,
+    Unit,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Completion {
+    pub candidates: Vec<CompletionCandidate>,
+    pub signature: Option<SignatureHelp>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignatureHelp {
+    pub operation: &'static str,
+    pub parameters: &'static [ParameterHint],
+    /// Zero-based index in `parameters`, if the containing argument can be identified.
+    pub active_parameter: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParameterForm {
+    Positional,
+    Named,
+    NamedInAnyOrder,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParameterHint {
+    pub name: &'static str,
+    pub value_type: ValueType,
+    pub alternative_type: Option<ValueType>,
+    pub form: ParameterForm,
+    pub optional: bool,
+    pub range: Option<ValueRange>,
+}
+
+impl ParameterHint {
+    /// Type of either component when the argument is a two-component tuple.
+    pub fn component_type(&self) -> Option<ValueType> {
+        match self.value_type {
+            ValueType::Point2 => Some(ValueType::Number(Dimension::Length)),
+            ValueType::ColorPair => Some(ValueType::Color),
+            _ => None,
+        }
+    }
+
+    pub(super) fn accepts(&self, value_type: ValueType) -> bool {
+        self.value_type == value_type || self.alternative_type == Some(value_type)
+    }
+}
+
+/// Numeric bounds in source units for angles (degrees) and base units otherwise.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ValueRange {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub min_inclusive: bool,
+    pub max_inclusive: bool,
+}
+
+pub(super) struct Operation {
+    pub(super) receiver: Option<ValueType>,
+    pub(super) name: &'static str,
+    pub(super) result: ValueType,
+    pub(super) parameters: &'static [ParameterHint],
+    pub(super) callable: bool,
+}
+
+pub(super) fn operation(receiver: Option<ValueType>, name: &str) -> Option<&'static Operation> {
+    OPERATIONS
+        .iter()
+        .find(|operation| operation.receiver == receiver && operation.name == name)
+}
+
+const fn call(
+    receiver: Option<ValueType>,
+    name: &'static str,
+    result: ValueType,
+    parameters: &'static [ParameterHint],
+) -> Operation {
+    Operation {
+        receiver,
+        name,
+        result,
+        parameters,
+        callable: true,
+    }
+}
+
+const fn property(receiver: ValueType, name: &'static str, result: ValueType) -> Operation {
+    Operation {
+        receiver: Some(receiver),
+        name,
+        result,
+        parameters: &[],
+        callable: false,
+    }
+}
+
+const fn positional(name: &'static str, value_type: ValueType) -> ParameterHint {
+    ParameterHint {
+        name,
+        value_type,
+        alternative_type: None,
+        form: ParameterForm::Positional,
+        optional: false,
+        range: None,
+    }
+}
+
+const fn named(name: &'static str, value_type: ValueType) -> ParameterHint {
+    ParameterHint {
+        form: ParameterForm::Named,
+        ..positional(name, value_type)
+    }
+}
+
+const fn axis(name: &'static str) -> ParameterHint {
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..positional(name, LENGTH)
+    }
+}
+
+const fn between(parameter: ParameterHint, min: f64, max: f64) -> ParameterHint {
+    ParameterHint {
+        range: Some(ValueRange {
+            min: Some(min),
+            max: Some(max),
+            min_inclusive: true,
+            max_inclusive: true,
+        }),
+        ..parameter
+    }
+}
+
+const fn positive(parameter: ParameterHint, max: Option<f64>) -> ParameterHint {
+    ParameterHint {
+        range: Some(ValueRange {
+            min: Some(0.0),
+            max,
+            min_inclusive: false,
+            max_inclusive: max.is_some(),
+        }),
+        ..parameter
+    }
+}
+
+const SCALAR: ValueType = Number(Dimension::Scalar);
+const LENGTH: ValueType = Number(Dimension::Length);
+const ANGLE: ValueType = Number(Dimension::Angle);
+const XY: &[ParameterHint] = &[positional("x", LENGTH), positional("y", LENGTH)];
+const EMISSION: &[ParameterHint] = &[between(
+    positional("emission", SCALAR),
+    0.0,
+    MAX_EMISSION as f64,
+)];
+const COLOR: &[ParameterHint] = &[positional("color", Color)];
+
+use ValueType::{
+    Axis, ClosedPath2, Color, ColorPair, ColorTexture, Context, FrameMesh, MatCap, Material, Mesh,
+    Noise, NormalTexture, Number, Path2, Point2, Saber, TextureNamespace,
+};
+
+const OPERATIONS: &[Operation] = &[
+    call(None, "path2", Path2, XY),
+    call(
+        None,
+        "box",
+        Mesh,
+        &[
+            positive(positional("x", LENGTH), None),
+            positive(positional("y", LENGTH), None),
+            positive(positional("z", LENGTH), None),
+        ],
+    ),
+    call(
+        None,
+        "cylinder",
+        Mesh,
+        &[
+            positive(positional("radius", LENGTH), None),
+            positive(positional("length", LENGTH), None),
+        ],
+    ),
+    call(None, "material", Material, &[]),
+    call(None, "matcap", MatCap, &[]),
+    call(
+        None,
+        "mix",
+        Color,
+        &[
+            positional("from", Color),
+            positional("to", Color),
+            positional("amount", SCALAR),
+        ],
+    ),
+    call(Some(Path2), "lineTo", Path2, XY),
+    call(
+        Some(Path2),
+        "cubicTo",
+        Path2,
+        &[
+            named("control1", Point2),
+            named("control2", Point2),
+            named("end", Point2),
+        ],
+    ),
+    call(Some(Path2), "close", ClosedPath2, &[]),
+    call(
+        Some(ClosedPath2),
+        "extrude",
+        Mesh,
+        &[
+            positive(positional("length", LENGTH), None),
+            ParameterHint {
+                optional: true,
+                ..positive(named("endScale", SCALAR), Some(1.0))
+            },
+        ],
+    ),
+    call(Some(Mesh), "move", Mesh, &[axis("x"), axis("y"), axis("z")]),
+    call(
+        Some(Mesh),
+        "material",
+        Mesh,
+        &[positional("material", Material)],
+    ),
+    call(Some(Mesh), "color", Mesh, COLOR),
+    call(Some(Mesh), "emission", Mesh, EMISSION),
+    call(Some(Material), "color", Material, COLOR),
+    call(Some(Material), "emission", Material, EMISSION),
+    call(
+        Some(Material),
+        "matcap",
+        Material,
+        &[positional("matcap", MatCap)],
+    ),
+    call(
+        Some(Material),
+        "texture",
+        Material,
+        &[ParameterHint {
+            alternative_type: Some(Noise),
+            ..positional("pattern", ColorTexture)
+        }],
+    ),
+    call(
+        Some(Material),
+        "normalMap",
+        Material,
+        &[positional("normalMap", NormalTexture)],
+    ),
+    call(Some(MatCap), "color", MatCap, COLOR),
+    call(
+        Some(MatCap),
+        "light",
+        MatCap,
+        &[
+            between(named("angle", ANGLE), 0.0, 360.0),
+            between(named("tilt", ANGLE), 0.0, 90.0),
+            between(named("intensity", SCALAR), 0.0, MAX_LIGHT_INTENSITY as f64),
+            named("color", Color),
+            positive(named("width", ANGLE), Some(90.0)),
+        ],
+    ),
+    call(
+        Some(TextureNamespace),
+        "noise",
+        Noise,
+        &[
+            positive(named("scale", LENGTH), None),
+            between(named("seed", SCALAR), 0.0, u32::MAX as f64),
+        ],
+    ),
+    call(
+        Some(TextureNamespace),
+        "stripes",
+        ColorTexture,
+        &[
+            named("along", Axis),
+            between(named("repeat", SCALAR), 1.0, MAX_STRIPE_REPEAT as f64),
+            named("colors", ColorPair),
+        ],
+    ),
+    call(
+        Some(Noise),
+        "range",
+        ColorTexture,
+        &[
+            between(positional("min", SCALAR), 0.0, 1.0),
+            between(positional("max", SCALAR), 0.0, 1.0),
+        ],
+    ),
+    call(
+        Some(Noise),
+        "toNormal",
+        NormalTexture,
+        &[positive(named("height", LENGTH), None)],
+    ),
+    call(Some(FrameMesh), "color", FrameMesh, COLOR),
+    call(
+        Some(SCALAR),
+        "clamp",
+        SCALAR,
+        &[positional("min", SCALAR), positional("max", SCALAR)],
+    ),
+    property(Saber, "speed", Number(Dimension::Speed)),
+    property(Context, "playerColor", Color),
+];
+
+impl Analysis<'_> {
+    /// Returns suggestions and the enclosing call's argument hints at a UTF-8 byte offset.
+    pub fn complete(&self, offset: usize) -> Completion {
+        let Some(scope) = self.scope_at(offset) else {
+            return Completion::default();
+        };
+        let nearby = self
+            .tokens
+            .partition_point(|token| token.range.end < offset);
+        let touches_cursor = || {
+            self.tokens[nearby..]
+                .iter()
+                .take_while(|token| token.range.start <= offset)
+        };
+        if touches_cursor()
+            .any(|token| token.kind == TokenKind::Comment && token.range.start < offset)
+        {
+            return Completion::default();
+        }
+
+        let start = self.statement_start(offset);
+        let edited = touches_cursor().find(|token| {
+            matches!(token.kind, TokenKind::Word | TokenKind::Number) && start <= token.range.start
+        });
+        let replacement = edited.map_or(offset..offset, |token| token.range.clone());
+        let prefix = &self.source()[replacement.start..offset];
+        let first = self
+            .tokens
+            .partition_point(|token| token.range.start < start);
+        let tokens: Vec<_> = self.tokens[first..]
+            .iter()
+            .take_while(|token| token.range.end <= replacement.start)
+            .filter(|token| token.kind != TokenKind::Comment)
+            .collect();
+        let mut candidates = Candidates {
+            replacement,
+            prefix,
+            results: Vec::new(),
+        };
+        let call = self.active_call(&tokens, scope);
+        let signature = call.as_ref().map(|call| SignatureHelp {
+            operation: call.operation.name,
+            parameters: call.operation.parameters,
+            active_parameter: call.active_parameter(&tokens, prefix),
+        });
+
+        if tokens.last().is_some_and(|token| token.text == ".") {
+            let receiver = self.receiver_type(&tokens, tokens.len() - 1);
+            self.member_candidates(scope, receiver, offset, &mut candidates);
+        } else if matches!(scope, Scope::Blade | Scope::Grip)
+            && matches!(tokens.as_slice(), [word] if word.text == "delete")
+        {
+            for declaration in self.visible_declarations(candidates.replacement.start) {
+                if declaration.scope == scope && declaration.value_type == Mesh {
+                    candidates.push(
+                        &declaration.name,
+                        &declaration.name,
+                        CompletionKind::Binding,
+                        Mesh,
+                    );
+                }
+            }
+        } else if let Some(call) = &call {
+            self.argument_candidates(call, &tokens, edited, offset, &mut candidates);
+        } else if matches!(tokens.as_slice(), [keyword, _, equals] if keyword.text == "let" && equals.text == "=")
+        {
+            for operation in OPERATIONS.iter().filter(|operation| {
+                is_constructor(operation.name, scope) && operation.receiver.is_none()
+            }) {
+                candidates.push(
+                    operation.name,
+                    operation.name,
+                    CompletionKind::Operation,
+                    operation.result,
+                );
+            }
+            if scope == Scope::Global {
+                candidates.push(
+                    "texture",
+                    "texture",
+                    CompletionKind::Value,
+                    TextureNamespace,
+                );
+            }
+            if scope == Scope::Frame {
+                candidates.push(
+                    "saber.speed",
+                    "saber.speed",
+                    CompletionKind::Value,
+                    Number(Dimension::Speed),
+                );
+            }
+            for declaration in self.visible_declarations(candidates.replacement.start) {
+                let valid = match scope {
+                    Scope::Global => matches!(
+                        declaration.value_type,
+                        Noise | ColorTexture | NormalTexture | Number(_)
+                    ),
+                    Scope::Blade | Scope::Grip => {
+                        matches!(declaration.value_type, Path2 | ClosedPath2 | Number(_))
+                    }
+                    Scope::Frame => {
+                        declaration.scope == Scope::Frame
+                            && matches!(declaration.value_type, Number(_))
+                    }
+                };
+                if valid {
+                    candidates.push(
+                        &declaration.name,
+                        &declaration.name,
+                        CompletionKind::Binding,
+                        declaration.value_type,
+                    );
+                }
+            }
+        }
+        candidates.results.sort_by(|a, b| a.label.cmp(&b.label));
+        Completion {
+            candidates: candidates.results,
+            signature,
+        }
+    }
+
+    fn member_candidates(
+        &self,
+        scope: Scope,
+        receiver: ValueType,
+        offset: usize,
+        candidates: &mut Candidates<'_>,
+    ) {
+        let group = match receiver {
+            ValueType::BladeGroup => Some(Scope::Blade),
+            ValueType::GripGroup => Some(Scope::Grip),
+            _ => None,
+        };
+        if let Some(group) = group {
+            for declaration in self.declarations().iter().filter(|declaration| {
+                declaration.scope == group
+                    && declaration.value_type == Mesh
+                    && declaration.expression.end <= offset
+                    && declaration
+                        .deleted_at
+                        .is_none_or(|deleted| offset < deleted)
+            }) {
+                candidates.push(
+                    &declaration.name,
+                    &declaration.name,
+                    CompletionKind::Binding,
+                    FrameMesh,
+                );
+            }
+        } else {
+            for operation in OPERATIONS.iter().filter(|operation| {
+                operation.receiver == Some(receiver)
+                    && (receiver != Context || scope != Scope::Frame)
+            }) {
+                candidates.push(
+                    operation.name,
+                    operation.name,
+                    CompletionKind::Operation,
+                    operation.result,
+                );
+            }
+        }
+    }
+
+    fn active_call(&self, tokens: &[&Token<'_>], scope: Scope) -> Option<ActiveCall> {
+        let mut opens = Vec::<OpenArguments>::new();
+        for (index, token) in tokens.iter().enumerate() {
+            match token.text {
+                "(" => opens.push(OpenArguments {
+                    open: index,
+                    starts: vec![index + 1],
+                }),
+                ")" => {
+                    opens.pop();
+                }
+                "," => {
+                    if let Some(open) = opens.last_mut() {
+                        open.starts.push(index + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for arguments in opens.into_iter().rev() {
+            let Some(index) = arguments.open.checked_sub(1) else {
+                continue;
+            };
+            let name = tokens[index];
+            if name.kind != TokenKind::Word {
+                continue;
+            }
+            let method = index >= 2 && tokens[index - 1].text == ".";
+            let operation = if method {
+                let receiver = self.receiver_type(tokens, index - 1);
+                operation(Some(receiver), name.text)
+            } else if is_constructor(name.text, scope)
+                || (name.text == "mix" && scope == Scope::Frame)
+            {
+                operation(None, name.text)
+            } else {
+                None
+            };
+            if let Some(operation) = operation.filter(|operation| operation.callable) {
+                return Some(ActiveCall {
+                    operation,
+                    starts: arguments.starts,
+                });
+            }
+        }
+        None
+    }
+
+    fn receiver_type(&self, tokens: &[&Token<'_>], dot: usize) -> ValueType {
+        let Some(mut start) = term_start(tokens, dot) else {
+            return ValueType::Unknown;
+        };
+        while start >= 2 && tokens[start - 1].text == "." {
+            let Some(previous) = term_start(tokens, start - 1) else {
+                return ValueType::Unknown;
+            };
+            start = previous;
+        }
+        self.expression_type(&tokens[start..dot], tokens[dot].range.start)
+    }
+
+    fn argument_candidates(
+        &self,
+        call: &ActiveCall,
+        tokens: &[&Token<'_>],
+        edited: Option<&Token<'_>>,
+        offset: usize,
+        candidates: &mut Candidates<'_>,
+    ) {
+        let argument = &tokens[call.argument_start()..];
+        if argument.is_empty() && call.unordered() {
+            for parameter in call.operation.parameters.iter().filter(|parameter| {
+                !call.starts[..call.starts.len() - 1]
+                    .iter()
+                    .any(|&start| tokens[start].text == parameter.name)
+            }) {
+                self.parameter_candidate(parameter, candidates);
+            }
+            return;
+        }
+        let Some(parameter) = call
+            .active_parameter(tokens, candidates.prefix)
+            .map(|index| &call.operation.parameters[index])
+        else {
+            return;
+        };
+        if !matches!(parameter.form, ParameterForm::Positional) {
+            if argument.is_empty() {
+                self.parameter_candidate(parameter, candidates);
+                return;
+            }
+            if !matches!(argument.get(1), Some(token) if token.text == "=") {
+                return;
+            }
+        }
+        let value = if parameter.form == ParameterForm::Positional {
+            argument
+        } else {
+            &argument[2..]
+        };
+        let expected_type = if value.first().is_some_and(|token| token.text == "(") {
+            parameter.component_type().unwrap_or(parameter.value_type)
+        } else {
+            parameter.value_type
+        };
+        if let (Number(dimension), Some(token)) = (expected_type, edited)
+            && token.kind == TokenKind::Number
+        {
+            candidates.units(token, offset, dimension);
+            return;
+        }
+        let binding_slot = value
+            .last()
+            .is_none_or(|token| matches!(token.text, "(" | "," | "+" | "-" | "*" | "/"));
+        if !binding_slot {
+            return;
+        }
+        if expected_type == Axis {
+            for axis in ["u", "v"] {
+                candidates.push(axis, axis, CompletionKind::Value, Axis);
+            }
+        }
+        if expected_type == Color
+            && matches!(call.operation.receiver, Some(Material | Mesh))
+            && call.operation.name == "color"
+        {
+            candidates.push(
+                "context.playerColor",
+                "context.playerColor",
+                CompletionKind::Value,
+                Color,
+            );
+        }
+        for declaration in self.visible_declarations(candidates.replacement.start) {
+            let value_type = declaration.value_type;
+            let allowed = !matches!(value_type, Number(_))
+                || match call.operation.name {
+                    "path2" | "lineTo" | "cubicTo" => true,
+                    "mix" => declaration.scope == Scope::Frame,
+                    "clamp" => declaration.scope == Scope::Frame && declaration.value.is_some(),
+                    _ => false,
+                };
+            if allowed && (value_type == expected_type || parameter.accepts(value_type)) {
+                candidates.push(
+                    &declaration.name,
+                    &declaration.name,
+                    CompletionKind::Binding,
+                    value_type,
+                );
+            }
+        }
+    }
+
+    fn parameter_candidate(&self, parameter: &ParameterHint, candidates: &mut Candidates<'_>) {
+        let after = self
+            .tokens
+            .partition_point(|token| token.range.start < candidates.replacement.end);
+        let next = self.tokens[after..]
+            .iter()
+            .find(|token| token.kind != TokenKind::Comment);
+        let insert_text = if next.is_some_and(|token| token.text == "=") {
+            parameter.name.to_owned()
+        } else {
+            format!("{} = ", parameter.name)
+        };
+        candidates.push(
+            parameter.name,
+            &insert_text,
+            CompletionKind::Parameter,
+            parameter.value_type,
+        );
+    }
+}
+
+fn is_constructor(name: &str, scope: Scope) -> bool {
+    match scope {
+        Scope::Global => matches!(name, "material" | "matcap"),
+        Scope::Blade | Scope::Grip => matches!(name, "path2" | "box" | "cylinder"),
+        Scope::Frame => false,
+    }
+}
+
+fn term_start(tokens: &[&Token<'_>], end: usize) -> Option<usize> {
+    let last = end.checked_sub(1)?;
+    match tokens[last].kind {
+        TokenKind::Word | TokenKind::Number | TokenKind::Color => Some(last),
+        TokenKind::Symbol(')') => {
+            let mut depth = 1;
+            for index in (0..last).rev() {
+                match tokens[index].text {
+                    ")" => depth += 1,
+                    "(" => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    return Some(
+                        index
+                            .checked_sub(1)
+                            .filter(|&word| tokens[word].kind == TokenKind::Word)
+                            .unwrap_or(index),
+                    );
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+struct OpenArguments {
+    open: usize,
+    starts: Vec<usize>,
+}
+
+struct ActiveCall {
+    operation: &'static Operation,
+    starts: Vec<usize>,
+}
+
+impl ActiveCall {
+    fn unordered(&self) -> bool {
+        self.operation
+            .parameters
+            .first()
+            .is_some_and(|parameter| parameter.form == ParameterForm::NamedInAnyOrder)
+    }
+
+    fn argument_start(&self) -> usize {
+        self.starts[self.starts.len() - 1]
+    }
+
+    fn active_parameter(&self, tokens: &[&Token<'_>], prefix: &str) -> Option<usize> {
+        if self.unordered() {
+            let name = tokens
+                .get(self.argument_start())
+                .map_or(prefix, |token| token.text);
+            self.operation
+                .parameters
+                .iter()
+                .position(|parameter| parameter.name == name)
+        } else {
+            let index = self.starts.len() - 1;
+            (index < self.operation.parameters.len()).then_some(index)
+        }
+    }
+}
+
+struct Candidates<'a> {
+    replacement: Range<usize>,
+    prefix: &'a str,
+    results: Vec<CompletionCandidate>,
+}
+
+impl Candidates<'_> {
+    fn push(
+        &mut self,
+        label: &str,
+        insert_text: &str,
+        kind: CompletionKind,
+        value_type: ValueType,
+    ) {
+        if label.starts_with(self.prefix) {
+            self.results.push(CompletionCandidate {
+                label: label.to_owned(),
+                insert_text: insert_text.to_owned(),
+                replacement: self.replacement.clone(),
+                kind,
+                value_type,
+            });
+        }
+    }
+
+    fn units(&mut self, token: &Token<'_>, offset: usize, dimension: Dimension) {
+        let digits = token
+            .text
+            .find(|ch: char| ch.is_ascii_alphabetic())
+            .unwrap_or(token.text.len());
+        let start = token.range.start + digits;
+        if offset < start {
+            return;
+        }
+        let units: &[&str] = match dimension {
+            Dimension::Length => &["mm", "cm", "m"],
+            Dimension::Angle => &["deg"],
+            Dimension::Time => &["ms", "s"],
+            Dimension::Scalar | Dimension::Speed => &[],
+        };
+        let prefix = &token.text[digits..offset - token.range.start];
+        for unit in units.iter().filter(|unit| unit.starts_with(prefix)) {
+            self.results.push(CompletionCandidate {
+                label: (*unit).to_owned(),
+                insert_text: (*unit).to_owned(),
+                replacement: start..token.range.end,
+                kind: CompletionKind::Unit,
+                value_type: Number(dimension),
+            });
+        }
+    }
+}
