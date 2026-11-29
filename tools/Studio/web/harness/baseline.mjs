@@ -9,7 +9,8 @@ export const baselineGates = {
   "studio-ready": "The Studio reports ready",
   "wasm-initialized": "A successful WASM response and a successful WebAssembly instantiation",
   "built-in-examples": "The eight official example IDs, with Etched Saber selected",
-  "pane-layout": "Visible, non-overlapping panes inside the viewport with no horizontal overflow",
+  "pane-layout": "Visible, non-overlapping panes inside the viewport with no horizontal overflow and more width for source than preview",
+  "preview-framing": "The desktop and stacked canvases are portrait and show two centered, level, separate, vertical silhouettes with narrower tips above the grips",
   "webgl2-context": "An active WebGL2 context on the preview canvas",
   "webgl2-program-link": "At least one link attempt, all successful",
   "webgl2-foreground-pixels": "A draw with at least 250 visible non-black pixels that differ from the clear color",
@@ -81,7 +82,8 @@ export async function measureBaseline(page, successfulWasmResponses, gate) {
   });
   gate("pane-layout", layout,
     layout.outsideOrInvisible.length === 0 && layout.overlap.length === 0 &&
-    layout.horizontalOverflow.length === 0 && layout.canvasInPreview);
+    layout.horizontalOverflow.length === 0 && layout.canvasInPreview &&
+    layout.panes["editor-pane"].width > layout.panes["preview-pane"].width);
 
   const startup = await page.evaluate(() => {
     const app = document.querySelector('[data-testid="studio-app"]');
@@ -109,4 +111,45 @@ export async function measureBaseline(page, successfulWasmResponses, gate) {
   measureWebGlStatus(gl, gate);
   gate("webgl2-foreground-pixels", gl ? { draws: gl.draws, frame: gl.frame } : null,
     gl?.draws > 0 && gl.frame?.width > 0 && gl.frame?.height > 0 && gl.frame?.foregroundPixels >= 250);
+}
+
+export async function measurePreviewFraming(page, gate) {
+  const desktop = await previewFraming(page);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stacked = await previewFraming(page);
+  await page.setViewportSize(viewport);
+  const restored = await previewFraming(page);
+
+  gate("preview-framing", { desktop, stacked, restored },
+    [desktop, stacked, restored].every(isUprightPair) && stacked.layout.stacked &&
+    !stacked.layout.horizontalOverflow && restored.frame.hash === desktop.frame.hash);
+}
+
+async function previewFraming(page) {
+  const layout = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const canvas = document.querySelector('[data-testid="preview-canvas"]').getBoundingClientRect();
+    const editor = document.querySelector('[data-testid="editor-pane"]').getBoundingClientRect();
+    const diagnostics = document.querySelector('[data-testid="diagnostics-pane"]').getBoundingClientRect();
+    return {
+      width: canvas.width, height: canvas.height, stacked: canvas.top > Math.max(editor.bottom, diagnostics.bottom),
+      horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+  const { gl, silhouettes } = await readBrowserProbe(page, { measureSilhouettes: true });
+  return { layout, frame: gl?.frame ?? null, silhouettes };
+}
+
+function isUprightPair({ layout, frame, silhouettes }) {
+  const [left, right] = silhouettes ?? [];
+  if (!frame || !left || !right) return false;
+  const { width, height } = frame;
+  return layout.width < layout.height && width === Math.round(layout.width) && height === Math.round(layout.height) &&
+    left.right + width * 0.05 < right.left &&
+    Math.abs(left.top - right.top) <= 2 && Math.abs(left.bottom - right.bottom) <= 2 &&
+    Math.abs((left.left + right.right) / 2 - (width - 1) / 2) <= 2 &&
+    [left, right].every(({ top, bottom, upper, lower }) =>
+      Math.abs((top + bottom) / 2 - (height - 1) / 2) <= 2 && bottom - top >= height * 0.6 &&
+      upper && lower && upper.width < lower.width * 0.75 && Math.abs(upper.centerX - lower.centerX) <= lower.width / 4);
 }

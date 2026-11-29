@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { baselineGates, measureBaseline, measureWebGlStatus } from "./baseline.mjs";
+import { baselineGates, measureBaseline, measurePreviewFraming, measureWebGlStatus } from "./baseline.mjs";
 import { installBrowserProbe, readBrowserProbe } from "./browser-probe.mjs";
 import { editorGates, editorScreenshots, runEditContextScenario, runEditorScenarios } from "./editor-scenarios.mjs";
 import { serveDist } from "./static-server.mjs";
@@ -264,6 +264,9 @@ async function run() {
       enter("capture-baseline");
       await capture("full-page.png");
       await capture("preview-canvas.png");
+
+      enter("preview-framing");
+      await measurePreviewFraming(page, gate);
       await runEditorScenarios(page, enter, gate, capture);
 
       enter("edit-context-surrogates");

@@ -71,6 +71,41 @@ export function installBrowserProbe() {
     };
   }
 
+  function measureSilhouette(frame, start, end) {
+    const { width, height } = frame.metrics;
+    const pixels = new Uint8Array(frame.pixels.buffer);
+    const rows = [];
+    let redMinusBlue = 0;
+    let count = 0;
+    for (let y = 0; y < height; y++) {
+      let left = end;
+      let right = -1;
+      for (let x = start; x < end; x++) {
+        // readPixels starts at the bottom. Report positions from the top of the canvas.
+        const index = ((height - 1 - y) * width + x) * 4;
+        if (pixels[index + 3] <= 127) continue;
+        left = Math.min(left, x);
+        right = x;
+        redMinusBlue += pixels[index] - pixels[index + 2];
+        count++;
+      }
+      if (right >= left) rows.push({ y, left, right });
+    }
+    if (!count) return null;
+    const top = rows[0].y;
+    const bottom = rows.at(-1).y;
+    function crossSection(fraction) {
+      const y = Math.round(top + (bottom - top) * fraction);
+      const row = rows.find(entry => entry.y === y);
+      return row ? { y, centerX: (row.left + row.right) / 2, width: row.right - row.left + 1 } : null;
+    }
+    return {
+      left: Math.min(...rows.map(row => row.left)), right: Math.max(...rows.map(row => row.right)),
+      top, bottom, upper: crossSection(0.12), lower: crossSection(0.90),
+      meanRedMinusBlue: redMinusBlue / count,
+    };
+  }
+
   function compareFrames(frame, reference, name) {
     if (!frame || !reference) return null;
     const sameSize = frame.metrics.width === reference.metrics.width && frame.metrics.height === reference.metrics.height;
@@ -101,7 +136,7 @@ export function installBrowserProbe() {
 
   Object.defineProperty(globalThis, Symbol.for("ScriptSaber.WebHarness"), {
     value: {
-      read(canvas, { saveAs, compareTo } = {}) {
+      read(canvas, { saveAs, compareTo, measureSilhouettes } = {}) {
         const gl = canvasContexts.get(canvas);
         if (!gl) return { wasmInstances, gl: null };
 
@@ -111,8 +146,13 @@ export function installBrowserProbe() {
         const error = gl.getError();
         const comparison = compareTo ? compareFrames(frame, referenceFrames.get(compareTo), compareTo) : null;
         if (saveAs && frame) referenceFrames.set(saveAs, frame);
+        const width = frame?.metrics.width ?? 0;
+        const middle = Math.floor(width / 2);
+        const silhouettes = measureSilhouettes && frame ? [
+          measureSilhouette(frame, 0, middle), measureSilhouette(frame, middle, width),
+        ] : null;
         return {
-          wasmInstances,
+          wasmInstances, silhouettes,
           gl: { version, lost, error, errors, links, draws, frame: frame?.metrics ?? null, comparison },
         };
       },

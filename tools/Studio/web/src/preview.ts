@@ -1,6 +1,14 @@
 type Vector3 = readonly [number, number, number];
 type Basis = readonly [Vector3, Vector3, Vector3];
 
+// Look across the blade face and rib while keeping +Z vertical and the +Y hand on the left.
+const [sinAzimuth, cosAzimuth] = sinCos(-50);
+const uprightView: Basis = [
+  [sinAzimuth, -cosAzimuth, 0],
+  [0, 0, 1],
+  [cosAzimuth, sinAzimuth, 0],
+];
+
 interface SceneMesh {
   positionsM: Vector3[];
   normals: Vector3[];
@@ -15,7 +23,6 @@ interface RenderHand {
 
 export interface RenderScene {
   source: { currentRevision: number; displayedRevision: number; stop: number; totalSteps: number; stale: boolean };
-  camera: { yawDeg: number; pitchDeg: number; rollDeg: number };
   hands: { left: RenderHand; right: RenderHand };
   evaluationStopped: { line: number; column: number; message: string } | null;
 }
@@ -94,7 +101,7 @@ export class WebGlPreview {
     const hands = [scene.hands.left, scene.hands.right].filter(
       (hand) => hand.pose.visible && hand.meshes.some((mesh) => mesh.indices.length > 0),
     );
-    const geometry = buildGeometry(hands, viewBasis(scene.camera));
+    const geometry = buildGeometry(hands, uprightView);
     const { gl } = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, geometry.vertices, gl.STATIC_DRAW);
@@ -214,16 +221,6 @@ function buildGeometry(hands: RenderHand[], basis: Basis) {
     height: Math.max(height / scale, Number.EPSILON),
     meshCount: parts.length,
   };
-}
-
-function viewBasis({ yawDeg, pitchDeg, rollDeg }: RenderScene["camera"]): Basis {
-  // Present the pair diagonally while keeping the default Engine orbit direction.
-  const [[sy, cy], [sp, cp], [sr, cr]] = [yawDeg, pitchDeg, rollDeg - 24].map(sinCos);
-  return [
-    [-cr * sy + sr * sp * cy, sr * cp, cr * cy + sr * sp * sy],
-    [cr * sp * cy + sr * sy, cr * cp, cr * sp * sy - sr * cy],
-    [cp * cy, -sp, cp * sy],
-  ];
 }
 
 function handRotation(degrees: Vector3): Basis {

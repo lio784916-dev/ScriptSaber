@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { readBrowserProbe } from "./browser-probe.mjs";
 import {
   downloadSource, dragFile, drewSaber, editorState, frameState, openExample, replaceInLine,
   selectionState, sourceEditor, waitForEdit,
@@ -31,6 +32,7 @@ export const editorScreenshots = {
 };
 
 export const editorGates = {
+  "preview-hand-order": "Compact Prism Core draws the left-hand player color on the left and the right-hand player color on the right",
   "example-switch": "Green Prism and Etched Saber show their exact source and distinct nonblank WebGL2 frames; switching back restores every pixel",
   "section-completion": "Typing section. in Etched Saber opens an extrude option and choosing it inserts extrude at the cursor",
   "material-completion": "Typing .material( in Etched Saber opens the etchedSteel and wrappedGrip options; choosing etchedSteel inserts it at the cursor",
@@ -122,6 +124,12 @@ async function switchExamples(page, etched, green, enter, gate, capture) {
   const greenSource = await downloadSource(page, `${greenId}.scriptsaber`, green);
   const greenFrame = await frameState(page, { saveAs: "green", compareTo: "etched" });
   await capture("example-green-canvas.png");
+
+  await openExample(page, "compact-prism-core");
+  const { silhouettes } = await readBrowserProbe(page, { measureSilhouettes: true });
+  const [left, right] = silhouettes ?? [];
+  gate("preview-hand-order", silhouettes,
+    left?.meanRedMinusBlue > 20 && right?.meanRedMinusBlue < -20);
 
   const etchedState = await openExample(page, etchedId);
   const etchedSource = await downloadSource(page, `${etchedId}.scriptsaber`, etched);
