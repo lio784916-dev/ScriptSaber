@@ -33,7 +33,7 @@ const abiErrors = {
   11: "handle-limit",
 } as const satisfies Record<number, string>;
 
-const nativeErrorCodes = ["invalid-request", "unknown-command", "command-error", "file-error", "unsupported-file"] as const;
+const nativeErrorCodes = ["invalid-request", "unknown-command", "command-error", "file-error", "unsupported-file", "live-busy"] as const;
 
 type HostErrorCode =
   | (typeof abiErrors)[keyof typeof abiErrors]
@@ -252,10 +252,28 @@ interface NativeRequest {
   params?: Record<string, string>;
 }
 
+type LiveReply =
+  | { method: "liveReady" }
+  | { method: "livePrepared"; token: number; ready: boolean }
+  | { method: "liveApplied"; token: number; ok: boolean };
+
+export interface LiveChange {
+  documentChanged: boolean;
+  cursorChanged: boolean;
+  cameraMode?: "explicit" | "auto";
+  example?: string | null;
+}
+
+interface LiveUpdates {
+  prepare(token: number): boolean;
+  apply(token: number, change: LiveChange): Promise<boolean>;
+  release(token: number): void;
+}
+
 type NativeMessage = (event: MessageEvent<unknown>) => void;
 
 interface WebViewChannel {
-  postMessage(request: NativeRequest): void;
+  postMessage(request: NativeRequest | LiveReply): void;
   postMessageWithAdditionalObjects?(request: NativeRequest, files: File[]): void;
   addEventListener(type: "message", receive: NativeMessage): void;
   removeEventListener(type: "message", receive: NativeMessage): void;
@@ -271,6 +289,7 @@ export class NativeHost implements StudioHost {
   private pending = Promise.resolve();
   private nextId = 1;
   private receive: NativeMessage | null = null;
+  private liveUpdates: LiveUpdates | null = null;
   private closed = false;
 
   constructor(channel: WebViewChannel) {
@@ -314,6 +333,11 @@ export class NativeHost implements StudioHost {
     return saved;
   }
 
+  setLiveUpdates(updates: LiveUpdates): void {
+    this.liveUpdates = updates;
+    this.channel.postMessage({ method: "liveReady" });
+  }
+
   dispose(): Promise<void> {
     return this.enqueue(() => {
       if (this.closed) return;
@@ -323,7 +347,37 @@ export class NativeHost implements StudioHost {
   }
 
   private readonly onMessage: NativeMessage = event => {
-    this.receive?.(event);
+    const { data } = event;
+    if (!isRecord(data) || typeof data.token !== "number" || !Number.isSafeInteger(data.token) || data.token <= 0) {
+      this.receive?.(event);
+      return;
+    }
+    const { token } = data;
+    switch (data.event) {
+      case "livePrepare": {
+        const ready = this.liveUpdates?.prepare(token) ?? false;
+        this.channel.postMessage({ method: "livePrepared", token, ready });
+        break;
+      }
+      case "liveChanged": {
+        const change: LiveChange = {
+          documentChanged: data.documentChanged === true,
+          cursorChanged: data.cursorChanged === true,
+          cameraMode: data.cameraMode === "explicit" || data.cameraMode === "auto" ? data.cameraMode : undefined,
+          example: typeof data.example === "string" || data.example === null ? data.example : undefined,
+        };
+        const reply = (ok: boolean) => this.channel.postMessage({ method: "liveApplied", token, ok });
+        const applied = this.liveUpdates?.apply(token, change);
+        if (applied) void applied.then(reply, () => reply(false));
+        else reply(false);
+        break;
+      }
+      case "liveRelease":
+        this.liveUpdates?.release(token);
+        break;
+      default:
+        this.receive?.(event);
+    }
   };
 
   private enqueue<T>(operation: () => T | Promise<T>): Promise<T> {

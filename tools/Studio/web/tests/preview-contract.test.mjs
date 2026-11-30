@@ -16,6 +16,7 @@ import {
   MIN_ZOOM,
   applyDragDelta,
   applyZoomWheel,
+  buildCameraBasis,
   buildModelMatrices,
   buildViewBasis,
   composeHandRotation,
@@ -141,6 +142,24 @@ test("vertical drag keeps the fitted world center on the screen axis", () => {
   assertClose(restored[2], -0.3);
 });
 
+test("uses the Engine camera target and orbit for the native preview", () => {
+  const camera = { targetM: [0.1, 0.2, 0.3], yawDeg: 90, pitchDeg: 30, rollDeg: 90, distanceM: 2 };
+  const basis = buildCameraBasis(camera, 0);
+  const expected = [[0, Math.sqrt(3) / 2, 0.5], [1, 0, 0], [0, -0.5, Math.sqrt(3) / 2]];
+  for (const [axis, row] of basis.entries()) {
+    row.forEach((value, component) => assertClose(value, expected[axis][component]));
+  }
+  const hand = handRotationBasis([0, 0, 0]);
+  const pivot = { anchorWorldM: camera.targetM, offsetM: [0, 0, 0] };
+  const { modelToView } = buildModelMatrices(basis, hand, camera.targetM, pivot);
+  assert.deepEqual([...modelToView.slice(12, 15)], [0, 0, 0]);
+
+  const engineDefault = { targetM: [0, 0, 0.3], yawDeg: 18.43494882292201, pitchDeg: 26.56505117707799, rollDeg: 0, distanceM: 1 };
+  const explicit = buildCameraBasis(engineDefault, 0);
+  assert.notDeepEqual(explicit, buildViewBasis(DEFAULT_BASE_AZIMUTH_DEG, 0));
+  assert.notDeepEqual(explicit, buildCameraBasis({ ...engineDefault, yawDeg: engineDefault.yawDeg + 1 }, 0));
+});
+
 test("preserves a submillimetre fitted center when a hand moves to the pose limits", () => {
   const view = buildViewBasis(DEFAULT_BASE_AZIMUTH_DEG, -58);
   const hand = composeHandRotation([15, 0, -34], 45);
@@ -212,6 +231,7 @@ test("computes geometry cache key from revision, stop, and stale state only", ()
   };
   assert.equal(geometryCacheKey(scene), "4:21:live");
   assert.equal(geometryCacheKey({ ...scene, frameEnabled: false }), "4:21:live");
+  assert.equal(geometryCacheKey({ ...scene, camera: { ...scene.camera, distanceM: 2 } }), "4:21:live");
   assert.equal(
     geometryCacheKey({ ...scene, source: { ...scene.source, stop: 13 } }),
     "4:13:live",

@@ -10,7 +10,8 @@ use windows::core::{PCWSTR, Result};
 
 pub(super) const NAVIGATION_PROBE_URL: &str = "https://navigation-check.invalid/";
 
-const SMOKE_JS: &str = r#"navigationProbeUrl => {
+const LIVE_JS: &str = include_str!("live-smoke.js");
+const SMOKE_JS: &str = r#"(navigationProbeUrl, observeLive) => {
     const bridge = window.chrome.webview;
     const inspection = () => ({
         ready: document.querySelector(".studio")?.dataset.ready,
@@ -66,6 +67,7 @@ const SMOKE_JS: &str = r#"navigationProbeUrl => {
                 drawn: canvas.dataset.renderState === "drawn",
                 glError: canvas.getContext("webgl2")?.getError(),
             });
+            if (observeLive) observeLive(bridge);
         } catch (error) {
             send({failure: {...inspection(), error: String(error)}});
         }
@@ -100,6 +102,8 @@ pub(super) struct Stats {
 pub(super) struct Smoke {
     report: PathBuf,
     verify_navigation: bool,
+    verify_live: bool,
+    ready: Cell<bool>,
     pub(super) stage: Cell<&'static str>,
     pub(super) runtime: RefCell<String>,
     inspection: RefCell<Value>,
@@ -115,6 +119,9 @@ impl Smoke {
             verify_navigation: std::env::var_os("SCRIPTSABER_STUDIO_TEST_BLOCKED_NAVIGATION")
                 .as_deref()
                 == Some("1".as_ref()),
+            verify_live: std::env::var_os("SCRIPTSABER_STUDIO_TEST_LIVE").as_deref()
+                == Some("1".as_ref()),
+            ready: Cell::new(false),
             stage: Cell::new("startup"),
             runtime: RefCell::default(),
             inspection: RefCell::default(),
@@ -140,7 +147,8 @@ impl Smoke {
                 },
             ));
         let url = json!(self.verify_navigation.then_some(NAVIGATION_PROBE_URL));
-        let script = wide(format!("({SMOKE_JS})({url})"));
+        let probe = if self.verify_live { LIVE_JS } else { "null" };
+        let script = wide(format!("({SMOKE_JS})({url}, {probe})"));
         unsafe { core.ExecuteScript(PCWSTR(script.as_ptr()), &handler) }
     }
 
@@ -160,6 +168,13 @@ impl Smoke {
 
     pub(super) fn accept(&self, text: &str) -> studio_engine::Result<bool> {
         let message: Value = serde_json::from_str(text)?;
+        if self.verify_live
+            && let Some(observation) = message.get("studioDesktopLive")
+        {
+            let path = self.report.with_extension("live.json");
+            std::fs::write(path, serde_json::to_vec(observation)?)?;
+            return Ok(true);
+        }
         let Some(report) = message.get("studioDesktopSmoke") else {
             return Ok(false);
         };
@@ -228,7 +243,12 @@ impl Smoke {
             "blockedNavigations": blocked_navigations,
             "navigation": navigation,
         }))?;
+        self.ready.set(true);
         Ok(true)
+    }
+
+    pub(super) fn waiting_for_live_test(&self) -> bool {
+        self.verify_live && self.ready.get()
     }
 
     pub(super) fn failure(&self, error: &str) -> studio_engine::Result<()> {

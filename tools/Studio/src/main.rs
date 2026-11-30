@@ -1,6 +1,7 @@
 mod cli_session;
 mod render;
 
+use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,6 +16,8 @@ Usage:
   scriptsaber-studio restore STATE [--source FILE]
   scriptsaber-studio examples
   scriptsaber-studio example NAME
+  scriptsaber-studio live --pipe NAME COMMAND [ARG...]
+  scriptsaber-studio live --pipe NAME --stdin
 ";
 
 const COMMANDS: &str = "\
@@ -68,6 +71,10 @@ enum Invocation {
         state: PathBuf,
         source: Option<PathBuf>,
     },
+    Live {
+        pipe: String,
+        command: Option<String>,
+    },
 }
 
 fn parse_args() -> std::result::Result<Invocation, String> {
@@ -76,6 +83,7 @@ fn parse_args() -> std::result::Result<Invocation, String> {
         Some("-h" | "--help") => return Ok(Invocation::Help),
         Some("open") => false,
         Some("restore") => true,
+        Some("live") => return parse_live_args(args),
         Some("examples") => {
             return match args.next() {
                 None => Ok(Invocation::Examples),
@@ -96,7 +104,7 @@ fn parse_args() -> std::result::Result<Invocation, String> {
                     .map_err(|_| "expected a Unicode example name")?,
             ));
         }
-        _ => return Err("expected open, restore, examples, or example".into()),
+        _ => return Err("expected open, restore, examples, example, or live".into()),
     };
     let mut file = None;
     let mut source = None;
@@ -143,6 +151,35 @@ fn parse_args() -> std::result::Result<Invocation, String> {
     } else {
         Ok(Invocation::Open(file))
     }
+}
+
+fn parse_live_args(
+    mut args: impl Iterator<Item = OsString>,
+) -> std::result::Result<Invocation, String> {
+    match args.next().as_deref().and_then(|arg| arg.to_str()) {
+        Some("-h" | "--help") => return Ok(Invocation::Help),
+        Some("--pipe") => {}
+        _ => return Err("live requires --pipe NAME".into()),
+    }
+    let pipe = args
+        .next()
+        .and_then(|name| name.into_string().ok())
+        .filter(|name| !name.is_empty())
+        .ok_or("--pipe requires a local pipe name")?;
+    let command = args
+        .map(|argument| {
+            argument
+                .into_string()
+                .map_err(|_| "expected a Unicode command")
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let command = match command.as_slice() {
+        [] => return Err("expected a live command or --stdin".into()),
+        [flag] if flag == "--stdin" => None,
+        [flag, ..] if flag == "--stdin" => return Err("--stdin does not accept arguments".into()),
+        _ => Some(command.join(" ")),
+    };
+    Ok(Invocation::Live { pipe, command })
 }
 
 fn run_command(
@@ -216,7 +253,9 @@ fn run(invocation: Invocation) -> Result<()> {
             let mut out = io::stdout().lock();
             write!(
                 out,
-                "{USAGE}\nCommands are read one per line from stdin.\n{COMMANDS}"
+                "{USAGE}\nLocal sessions read commands one per line from stdin.\n\
+                 On Windows, live sends one command to an open Studio window.\n\
+                 With --stdin, live reads one UTF-8 command through EOF.\n\n{COMMANDS}"
             )?;
             out.flush()?;
             return Ok(());
@@ -230,6 +269,7 @@ fn run(invocation: Invocation) -> Result<()> {
         Invocation::Example(name) => CliSession::example(&name)?,
         Invocation::Open(path) => CliSession::open(&path)?,
         Invocation::Restore { state, source } => CliSession::restore(&state, source.as_deref())?,
+        Invocation::Live { pipe, command } => return run_live(&pipe, command),
     };
     let stdin = io::stdin();
     let interactive = stdin.is_terminal();
@@ -260,6 +300,48 @@ fn run(invocation: Invocation) -> Result<()> {
             Err(error) => return Err(error),
         }
     }
+}
+
+#[cfg(windows)]
+fn run_live(pipe: &str, command: Option<String>) -> Result<()> {
+    use std::io::Read;
+
+    use scriptsaber_studio::live::{self, MAX_REQUEST_BYTES, Response};
+
+    live::validate_name(pipe)?;
+    let command = match command {
+        Some(command) => command,
+        None => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .lock()
+                .take(MAX_REQUEST_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > MAX_REQUEST_BYTES {
+                return Err(
+                    format!("live command exceeds the {MAX_REQUEST_BYTES}-byte limit").into(),
+                );
+            }
+            String::from_utf8(bytes)?
+        }
+    };
+    if command.trim().is_empty() {
+        return Err("expected a live command".into());
+    }
+    let mut out = io::stdout().lock();
+    match live::connect(pipe, &command)? {
+        Response::Empty => {}
+        Response::Text(text) => out.write_all(text.as_bytes())?,
+        Response::Json(value) => writeln!(out, "{value}")?,
+        Response::Error(message) => return Err(message.into()),
+    }
+    out.flush()?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_live(_pipe: &str, _command: Option<String>) -> Result<()> {
+    Err("live is available only on Windows".into())
 }
 
 fn main() -> ExitCode {

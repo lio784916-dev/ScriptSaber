@@ -4,6 +4,8 @@ Studio CLI で 1 個の UTF-8 `.scriptsaber` や内蔵作例を開き、未保�
 
 ## Windows x64 用にビルドする
 
+Windows の専用ウィンドウで編集中のファイルには `live --pipe` で接続できます。[起動とライブ操作の例](studio-desktop.md#開いているウィンドウを-cli-から操作する)
+
 リポジトリのルートで、Rust 1.88 以降の Windows MSVC ツールチェーンを使ってビルドします。
 
 ```powershell

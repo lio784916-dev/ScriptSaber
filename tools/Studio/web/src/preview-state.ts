@@ -1,4 +1,4 @@
-import type { RenderHand, RenderScene, RgbSrgb, SaberPose, Vector3 } from "./protocol";
+import type { CameraState, RenderHand, RenderScene, RgbSrgb, SaberPose, Vector3 } from "./protocol";
 
 export const DEFAULT_BASE_AZIMUTH_DEG = -50;
 export const MIN_PITCH_DEG = -85;
@@ -195,6 +195,19 @@ export function buildViewBasis(baseAzimuthDeg: number, pitchDeg: number): Basis3
     sinPitch * up[2] + cosPitch * depth[2],
   ];
   return [right, pitchedUp, pitchedDepth];
+}
+
+/** Engine orthographic orbit in WebGL axes, with depth increasing away from the viewer. */
+export function buildCameraBasis(camera: CameraState, pitchOffsetDeg: number): Basis3 {
+  const [sy, cy] = sinCosDeg(camera.yawDeg);
+  const [sp, cp] = sinCosDeg(camera.pitchDeg + pitchOffsetDeg);
+  const [sr, cr] = sinCosDeg(camera.rollDeg);
+  const right: Vector3 = [-sy, 0, cy];
+  const up: Vector3 = [sp * cy, cp, sp * sy];
+  const roll = (a: Vector3, b: Vector3, sine: number): Vector3 => [
+    cr * a[0] + sine * b[0], cr * a[1] + sine * b[1], cr * a[2] + sine * b[2],
+  ];
+  return [roll(right, up, sr), roll(up, right, -sr), [cp * cy, -sp, cp * sy]];
 }
 
 export function transformByBasis(basis: Basis3, [x, y, z]: Vector3): Vector3 {

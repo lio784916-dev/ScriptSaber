@@ -102,6 +102,10 @@ export class Section2dView {
     if (this.activeDrag) await this.finishDrag(this.activeDrag, true);
   }
 
+  hasActiveDrag(): boolean {
+    return this.activeDrag !== null;
+  }
+
   dispose() {
     this.disposed = true;
     this.resizeObserver.disconnect();

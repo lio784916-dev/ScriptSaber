@@ -34,6 +34,14 @@ impl Session {
     /// explicit history move or document switch. The first error reports its
     /// one-based line, leaving the successful prefix applied and undoable.
     pub fn paste_commands(&mut self, input: &str) -> Result<Value> {
+        self.paste_commands_observed(input, |_, _| {})
+    }
+
+    pub(super) fn paste_commands_observed(
+        &mut self,
+        input: &str,
+        mut applied: impl FnMut(&str, &str),
+    ) -> Result<Value> {
         let mut replies = Vec::new();
         let mut history_start = self.undo.len();
         for (line, command) in document_lines(input).enumerate() {
@@ -44,12 +52,13 @@ impl Session {
             let (name, args) = command
                 .split_once(char::is_whitespace)
                 .unwrap_or((command, ""));
+            let args = args.trim_start();
             let history_boundary = matches!(name, "undo" | "redo" | "example");
             if history_boundary {
                 self.group_history_since(history_start);
             }
             let mut reply = Value::Null;
-            let handled = self.execute_single(name, args.trim_start(), |output| {
+            let handled = self.execute_single(name, args, |output| {
                 reply = output_value(output);
                 Ok(())
             });
@@ -59,6 +68,7 @@ impl Session {
             let line = line + 1;
             let error = match handled {
                 Ok(true) => {
+                    applied(name, args);
                     replies.push(json!({"line": line, "command": name, "result": reply}));
                     continue;
                 }
@@ -172,10 +182,24 @@ mod tests {
     #[test]
     fn command_failure_keeps_the_applied_prefix_and_skips_later_lines() {
         let mut session = Session::from_example("etched-saber").unwrap();
+        let commands = json!("camera set 10 20 30 2\nframe on\npose right invalid\nframe off");
+        let mut applied = Vec::new();
         let error = session
-            .paste_commands("camera set 10 20 30 2\nframe on\npose right invalid\nframe off")
+            .execute_observed(
+                "paste-commands",
+                &commands.to_string(),
+                |_| Ok(()),
+                |command, args| applied.push((command.to_owned(), args.to_owned())),
+            )
             .unwrap_err();
         assert!(error.to_string().starts_with("paste-commands line 3:"));
+        assert_eq!(
+            applied,
+            [
+                ("camera".to_owned(), "set 10 20 30 2".to_owned()),
+                ("frame".to_owned(), "on".to_owned())
+            ]
+        );
         assert_eq!(session.view_settings().camera.distance_m, 2.0);
         assert!(session.view_settings().frame_enabled);
     }

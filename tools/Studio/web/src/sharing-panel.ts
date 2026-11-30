@@ -82,6 +82,10 @@ export class SharingPanel {
     else if (tab === "toml") await this.refreshToml();
   }
 
+  isOpen(): boolean {
+    return this.dialog.open;
+  }
+
   close() {
     if (this.dialog.open) this.dialog.close();
   }

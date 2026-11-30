@@ -37,6 +37,7 @@ export class PreviewControls {
 
   private locked = true;
   private frameProgramAvailable = false;
+  private readonly rangePointers = new Set<number>();
 
   constructor(callbacks: PreviewControlsCallbacks) {
     this.resetViewButton.addEventListener("click", () => callbacks.onResetView());
@@ -44,9 +45,14 @@ export class PreviewControls {
     this.frameToggle.addEventListener("change", () => {
       void callbacks.onFrameEnabledChange(this.frameToggle.checked);
     });
+    const endPointer = (event: PointerEvent) => this.rangePointers.delete(event.pointerId);
+    window.addEventListener("pointerup", endPointer, true);
+    window.addEventListener("pointercancel", endPointer, true);
+    window.addEventListener("blur", () => this.rangePointers.clear());
 
     for (const side of ["left", "right"] as const) {
       const speed = this.speedInputs[side];
+      speed.range.addEventListener("pointerdown", (event) => this.rangePointers.add(event.pointerId));
       speed.range.addEventListener("input", () => {
         const value = Number(speed.range.value);
         speed.output.textContent = formatSpeedLabel(value);
@@ -103,7 +109,13 @@ export class PreviewControls {
     this.applyDisabledState();
   }
 
-  sync(scene: RenderScene, hasPending: (control: PreviewControl) => boolean) {
+  hasActiveInput(): boolean {
+    return this.rangePointers.size > 0 || Object.values(this.poseInputs).some(pose =>
+      pose.coordinates.some(({ input, value }) => document.activeElement === input && input.valueAsNumber !== value),
+    );
+  }
+
+  sync(scene: RenderScene, hasPending: (control: PreviewControl) => boolean, syncFocused = false) {
     this.frameProgramAvailable = scene.frameProgramAvailable;
     if (!hasPending("frame")) this.frameToggle.checked = scene.frameEnabled;
 
@@ -122,7 +134,7 @@ export class PreviewControls {
         inputs.coordinates.forEach((coordinate, index) => {
           coordinate.value = values[index];
           const { input } = coordinate;
-          if (document.activeElement !== input) input.value = String(coordinate.value);
+          if (syncFocused || document.activeElement !== input) input.value = String(coordinate.value);
         });
       }
     }

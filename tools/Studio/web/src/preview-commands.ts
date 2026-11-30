@@ -1,6 +1,6 @@
 import type { SaberSide } from "./protocol";
 
-export type PreviewControl = "frame" | `speed ${SaberSide}` | `pose ${SaberSide}`;
+export type PreviewControl = "camera" | "frame" | `speed ${SaberSide}` | `pose ${SaberSide}`;
 
 interface PreviewCommandOptions {
   schedule(update: () => Promise<void>): Promise<void>;
@@ -26,6 +26,10 @@ export class PreviewCommands {
 
   hasPending(control: PreviewControl): boolean {
     return this.pending.has(control);
+  }
+
+  isBusy(): boolean {
+    return this.running !== null;
   }
 
   async whenIdle(): Promise<void> {

@@ -1,8 +1,9 @@
 import { BloomPipeline } from "./bloom";
-import type { RenderHand, RenderScene, RgbSrgb, SceneMesh, Vector3 } from "./protocol";
+import type { CameraState, RenderHand, RenderScene, RgbSrgb, SceneMesh, Vector3 } from "./protocol";
 import {
   applyDragDelta,
   applyZoomWheel,
+  buildCameraBasis,
   buildModelMatrices,
   buildViewBasis,
   composeHandRotation,
@@ -93,7 +94,9 @@ export class WebGlPreview {
   private referenceBounds: StaticBounds | null = null;
   private dynamicFrame: PreviewDynamicFrame | null = null;
   private view: PreviewViewState = createDefaultPreviewView();
+  private camera: CameraState | null = null;
   private drag: { pointerId: number; x: number; y: number } | null = null;
+  private inputLocked = false;
   private drawRequest: number | null = null;
   private disposed = false;
 
@@ -159,6 +162,20 @@ export class WebGlPreview {
     return this.view;
   }
 
+  setCamera(camera: CameraState | null): void {
+    this.camera = camera;
+    this.referenceBounds = null;
+    this.setViewState(createDefaultPreviewView());
+  }
+
+  hasActiveDrag(): boolean {
+    return this.drag !== null;
+  }
+
+  setInputLocked(locked: boolean): void {
+    this.inputLocked = locked;
+  }
+
   resetView(): PreviewViewState {
     this.referenceBounds = null;
     this.setViewState(createDefaultPreviewView());
@@ -191,7 +208,7 @@ export class WebGlPreview {
     const { canvas } = this;
     const { signal } = this.inputListeners;
     canvas.addEventListener("pointerdown", (event) => {
-      if (this.drag || !event.isPrimary || event.button !== 0) return;
+      if (this.inputLocked || this.drag || !event.isPrimary || event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);
       this.drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
       canvas.dataset.dragging = "true";
@@ -211,6 +228,7 @@ export class WebGlPreview {
     canvas.addEventListener("lostpointercapture", endDrag, { signal });
     canvas.addEventListener("wheel", (event) => {
       event.preventDefault();
+      if (this.inputLocked) return;
       const deltaMode = event.deltaMode;
       const units = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
         deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientHeight : 1;
@@ -408,18 +426,30 @@ export class WebGlPreview {
       return;
     }
 
-    // Fit only the first visible model or the one present when Reset is pressed.
-    const anchorWorldM = visibleHands[0].hand.pose.positionM;
-    const bounds = this.referenceBounds ??= this.computeReferenceBounds(frame, anchorWorldM);
-    if (!bounds) return;
-    const fitWidth = Math.max(bounds.width / bounds.scale, Number.EPSILON);
-    const fitHeight = Math.max(bounds.height / bounds.scale, Number.EPSILON);
-    const pixelsPerUnit = Math.min((width * 0.82) / fitWidth, (height * 0.76) / fitHeight);
+    const camera = this.camera;
+    let pivot: StaticBounds["pivot"];
+    let frameScale: number;
+    let pixelsPerUnit: number;
+    if (camera) {
+      pivot = { anchorWorldM: camera.targetM, offsetM: [0, 0, 0] };
+      frameScale = 1;
+      pixelsPerUnit = (Math.min(width, height) * 0.76) / camera.distanceM;
+    } else {
+      // Fit only the first visible model or the one present when Reset is pressed.
+      const fitted = this.referenceBounds ??= this.computeReferenceBounds(frame, visibleHands[0].hand.pose.positionM);
+      if (!fitted) return;
+      pivot = fitted.pivot;
+      frameScale = fitted.scale;
+      const fitWidth = Math.max(fitted.width / frameScale, Number.EPSILON);
+      const fitHeight = Math.max(fitted.height / frameScale, Number.EPSILON);
+      pixelsPerUnit = Math.min((width * 0.82) / fitWidth, (height * 0.76) / fitHeight);
+    }
 
-    const viewBasis = buildViewBasis(this.view.baseAzimuthDeg, this.view.pitchDeg);
+    const viewBasis = camera ? buildCameraBasis(camera, this.view.pitchDeg)
+      : buildViewBasis(this.view.baseAzimuthDeg, this.view.pitchDeg);
     const projectedHands = visibleHands.map(({ meshes, hand }) => {
       const handBasis = composeHandRotation(hand.pose.rotationDeg, this.view.localSpinDeg);
-      const matrices = buildModelMatrices(viewBasis, handBasis, hand.pose.positionM, bounds.pivot);
+      const matrices = buildModelMatrices(viewBasis, handBasis, hand.pose.positionM, pivot);
       return { meshes, hand, ...matrices };
     });
     let near = Infinity;
@@ -435,7 +465,7 @@ export class WebGlPreview {
     const targets = this.bloom.beginScene(width, height);
     gl.useProgram(this.program);
     gl.uniform1i(this.uniforms.packedSrgb, Number(targets.format === "rgba8"));
-    gl.uniform1f(this.uniforms.frameScale, bounds.scale);
+    gl.uniform1f(this.uniforms.frameScale, frameScale);
     gl.uniform2f(this.uniforms.fit, (2 * pixelsPerUnit) / width, (2 * pixelsPerUnit) / height);
     gl.uniform1f(this.uniforms.zoom, this.view.zoom);
 

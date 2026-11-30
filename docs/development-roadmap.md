@@ -35,7 +35,7 @@ B3 に続く開発は次の順で進める。
 1. **Studio Web の Bloom。** PC Mod に沿った Bloom 用アルファ規則を実装した。Chromium の実描画でプレイヤー色のにじみと、固定色およびフレーム更新色の面・背景の色を検証した。 [WebHarness の検証項目](studio-web.md#webharness-で検証する)
 2. **描画・形状の再現契約。** 現行の形状生成と表面描画の規則・既定値をまとめ、PC Mod、Studio WebGL2、Studio CLI の再現範囲を記録した。 [描画・形状の再現契約](rendering-contract.md)
 3. **Windows ローカル版 C1。** WebView2 の専用ウィンドウで共通 UI を開き、インプロセス IPC、ファイルの直接開閉・上書き保存、セッション TOML の入出力を実装した。[Windows ローカル版の検証手順](studio-desktop.md#自動検証)
-4. **Windows ローカル版 C2。** C1 の検証・レビュー・コミット後、名前付きパイプで起動中の専用ウィンドウを CLI からライブ操作する。
+4. **Windows ローカル版 C2。** 現在のユーザー専用の名前付きパイプから、起動中のウィンドウを CLI で操作できる。別プロセスからの本文編集・直接保存・停止位置やカメラの変更・TOML 復元を実ウィンドウで検証した。[ライブ操作の手順](studio-desktop.md#開いているウィンドウを-cli-から操作する)
 
 Studio の両レンダラーは Engine が返す構造化されたシーンを使う。WebGL2 は部品の表面設定と Bloom を描画する。CLI の CPU 描画はカメラ、左右のメッシュと姿勢、`on frame` 適用後を含む基本色を使い、形状・構図・色変化を PNG に出力する。 [描画と実行の構成](studio-architecture.md#描画シーンとレンダラー)
 
@@ -79,7 +79,7 @@ Mod の実用化、Studio の完成、開発終了やアーカイブの前に、
 - [x] Web 版と Windows ローカル版の画面から同じ論理コマンドを使える。[共通の StudioHost と専用ウィンドウの検証](studio-desktop.md#自動検証)
 - [x] Web 版で AI 相談用プロンプトの出力、回答の適用、TOML 共有ができ、GitHub Pages に配置するワークフローがある。[公開手順](studio-web.md#github-pages-に公開する)
 - [ ] 初回デプロイ後、GitHub Pages 上で作例を編集し、ダウンロードできることを確認する。
-- [ ] Windows ローカル版で直接保存、CLI ライブ操作、AI 相談と回答の適用ができる。
+- [x] Windows ローカル版で直接保存、CLI ライブ操作、AI 相談用プロンプトの取得と回答の適用ができる。[専用ウィンドウの検証](studio-desktop.md#自動検証)
 - [ ] Etched Saber を編集中に、`section.` と `.material(` でその場所に合う補完が出る。書きかけの式は連鎖診断を抑え、コメント中の記述を除き、同じスコープだと判断できる次の宣言から解析を続ける。評価の停止位置とプレビューの表示内容を確認でき、修正した完成ソースの評価結果が PC 版 Mod と一致する。[Etched Saber で確認する制作の流れ](studio-vision.md#etched-saber-で確認する制作の流れ)
 - [x] Mod が使う C ABI の接続文書がその時点の実装と一致する。現行の六つのエクスポートを Rust と C# の定義に照合し、InteropSmoke でメッシュ・材質・フレーム処理と出力バッファを検証した。 [Windows DLL と C# の接続](windows-interop.md)
 - [ ] 両製品の仕様が定まった後、第三者向けの公開 Rust API、C ABI の文書、C ヘッダーを実装と照合する。

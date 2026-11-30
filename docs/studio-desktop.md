@@ -35,11 +35,38 @@ exe を起動すると Etched Saber が開きます。PowerShell から起動時
 
 [共通の編集・プレビュー操作](studio-web.md#作例を編集する)
 
-## 自動検証
+## 開いているウィンドウを CLI から操作する
 
-単体テストではコマンドの往復、UTF-8 本文の保存、失敗や取り消し後の状態、TOML の復元を確認します。専用ウィンドウの統合テストは Windows の対話デスクトップで実行します。初回描画、IPC の応答、外部リクエストと WASM リクエストが 0 件であることを調べ、制限時間内の正常終了を確認します。
+専用ウィンドウを `--pipe` 付きで起動すると、自分で付けたパイプ名で接続できます。省略時の名前は `scriptsaber-studio-<PID>` です。パイプを開けるのはウィンドウを起動した Windows ユーザーです。CLI のビルド方法は [Studio CLI](studio-cli.md#windows-x64-用にビルドする) を参照してください。
+
+次の例はリポジトリのルートで実行します。起動したウィンドウに Etched Saber が表示されたら、同じ PowerShell から残りのコマンドを実行します。
 
 ```powershell
+$desktop = '.\tools\Studio\desktop\target\x86_64-pc-windows-msvc\release\scriptsaber-studio-desktop.exe'
+Start-Process -FilePath $desktop -ArgumentList '--pipe', 'etched-demo'
+```
+
+```powershell
+$studio = '.\target\x86_64-pc-windows-msvc\release\scriptsaber-studio.exe'
+& $studio live --pipe etched-demo status
+& $studio live --pipe etched-demo speed right 6
+& $studio live --pipe etched-demo step 4
+```
+
+`status` で現在の版を確認でき、`step 4` でウィンドウの停止位置が変わります。ローカルファイルを開いて編集した場合は、`save` でそのファイルに書き戻せます。作例や TOML を復元した直後は、まずウィンドウの **Save source** で保存先を選びます。
+
+`dump` は現在のセッション TOML を標準出力へ返します。`restore` の相対パスはウィンドウの作業ディレクトリを基準に解決します。CLI を別の場所から起動したときは絶対パスを指定してください。引用符の多い置換や長いコマンドは、`live --pipe etched-demo --stdin` に UTF-8 の標準入力で 1 コマンドを渡し、EOF で送信できます。
+
+IME 変換やドラッグの最中、または **AI / Share** を開いている間は、CLI の変更コマンドに使用中エラーを返します。操作を確定するかダイアログを閉じてから再実行します。`status` などの照会は、その時点の Engine の状態を返します。
+
+## 自動検証
+
+単体テストではコマンドの往復、UTF-8 本文の保存、失敗や取り消し後の状態、TOML の復元を確認します。Windows の対話デスクトップで行う統合テストでは、初回描画、IPC の応答、外部・WASM リクエスト各 0 件と正常終了を確認します。別プロセスの CLI から本文・停止位置・カメラを変え、ウィンドウの表示と保存バイト列を照合します。IME 変換中の競合とクライアントの途中切断も対象です。
+
+先に CLI をビルドします。別の出力先を使う場合は `SCRIPTSABER_STUDIO_TEST_CLI` に CLI の絶対パスを設定します。
+
+```powershell
+cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir target --manifest-path .\tools\Studio\Cargo.toml -p scriptsaber-studio
 cargo test --locked --target x86_64-pc-windows-msvc --manifest-path .\tools\Studio\desktop\Cargo.toml
 cargo test --release --locked --target x86_64-pc-windows-msvc --manifest-path .\tools\Studio\desktop\Cargo.toml --test window -- --ignored
 ```

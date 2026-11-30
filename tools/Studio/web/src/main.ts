@@ -1,5 +1,5 @@
 import { StudioEditor, type EditorSnapshot, type StudioDiagnostic, type StudioSignature } from "./editor";
-import { createStudioHost, executeJson, executeText, NativeHost, type StudioHost } from "./host";
+import { createStudioHost, executeJson, executeText, NativeHost, type LiveChange, type StudioHost } from "./host";
 import { WebGlPreview } from "./preview";
 import { PreviewCommands, type PreviewControl } from "./preview-commands";
 import { PreviewControls } from "./preview-controls";
@@ -15,6 +15,7 @@ import {
   formatSpeedCommand,
   formatStepCommand,
   type BeginDragResponse,
+  type CameraState,
   type CommitEditResponse,
   type PasteCommandsResponse,
   type PreviewDragResponse,
@@ -69,9 +70,11 @@ class Studio {
   private snapshot: EditorSnapshot | null = null;
   private latestScene: RenderScene | null = null;
   private latestSteps: StepsResponse | null = null;
+  private cameraModeOnNextScene: LiveChange["cameraMode"];
   private initializeStopOnNextSnapshot = true;
   private phase: Phase = "idle";
   private action: string | null = null;
+  private liveUpdate: { token: number; applying: boolean; focused: Element | null } | null = null;
   private selectingStop = false;
   private activeExample: string | null = initialExample;
   private previewError: string | null = null;
@@ -84,6 +87,7 @@ class Studio {
     this.controls = new PreviewControls({
       onResetView: () => {
         this.preview.resetView();
+        if (nativeHost) this.queueSimulationCommand("camera", () => "camera reset");
       },
       onFrameEnabledChange: (enabled) => this.queueSimulationCommand("frame", () => formatFrameCommand(enabled)),
       onSpeedChange: (side, speedMps) => this.queueSimulationCommand(`speed ${side}`, () => formatSpeedCommand(side, speedMps)),
@@ -94,7 +98,7 @@ class Studio {
       onSelectStop: (stop) => this.selectStop(stop),
       onChangeViewMode: async () => {
         await this.section2d.cancelActiveDrag();
-        if (this.latestScene && this.latestSteps) {
+        if (!this.liveUpdate && this.latestScene && this.latestSteps) {
           this.renderScene(this.latestScene, this.latestSteps);
         }
       },
@@ -124,7 +128,10 @@ class Studio {
     });
     this.simulation = new PreviewCommands({
       schedule: (update) => this.editor.updatePreview(update),
-      execute: (command) => executeJson<unknown>(this.host, command),
+      execute: async (command) => {
+        await executeJson(this.host, command);
+        if (command === "camera reset") this.cameraModeOnNextScene = "auto";
+      },
       refresh: () => this.refreshCurrentPreview(),
       onError: (error) => showNotice("error", errorMessage("Preview control could not be applied", error)),
     });
@@ -192,6 +199,53 @@ class Studio {
     this.updateExample();
     this.bindActions();
     await this.editor.useDocument();
+    this.nativeHost?.setLiveUpdates({
+      prepare: (token) => this.prepareLiveUpdate(token),
+      apply: (token, change) => this.applyLiveUpdate(token, change),
+      release: (token) => {
+        if (this.liveUpdate?.token === token && !this.liveUpdate.applying) this.finishLiveUpdate();
+      },
+    });
+  }
+
+  private prepareLiveUpdate(token: number): boolean {
+    if (!this.snapshot || !this.canEditSection() || this.sharing.isOpen() || this.simulation.isBusy()
+      || this.section2d.hasActiveDrag() || this.preview.hasActiveDrag() || this.controls.hasActiveInput()) return false;
+    const focused = document.activeElement;
+    if (!this.editor.tryLockForLiveUpdate()) return false;
+    this.liveUpdate = { token, focused, applying: false };
+    this.preview.setInputLocked(true);
+    this.updateStatus();
+    return true;
+  }
+
+  private async applyLiveUpdate(token: number, change: LiveChange): Promise<boolean> {
+    if (this.liveUpdate?.token !== token || this.liveUpdate.applying) return false;
+    this.liveUpdate.applying = true;
+    try {
+      if (change.documentChanged) this.prepareOpenedDocument("live");
+      if (change.cameraMode) this.cameraModeOnNextScene = change.cameraMode;
+      if (change.documentChanged || change.example !== undefined) {
+        this.activeExample = change.example ?? null;
+        this.updateExample();
+      }
+      await this.editor.syncFromLive(change.documentChanged, change.cursorChanged);
+      return this.previewError === null;
+    } catch (error) {
+      showNotice("error", errorMessage("Live Studio update could not be applied", error));
+      return false;
+    } finally {
+      this.finishLiveUpdate();
+    }
+  }
+
+  private finishLiveUpdate(): void {
+    const focused = this.liveUpdate?.focused;
+    this.liveUpdate = null;
+    this.preview.setInputLocked(false);
+    this.editor.unlockLiveUpdate();
+    this.updateStatus();
+    if (document.activeElement === document.body && focused instanceof HTMLElement && focused.isConnected) focused.focus();
   }
 
   private bindActions() {
@@ -211,8 +265,10 @@ class Studio {
       void this.runAction("Applying redo…", "Redo could not be applied", () => this.editor.redo());
     });
     ui.openShare.addEventListener("click", () => {
-      if (!this.snapshot || this.action) return;
-      void this.section2d.cancelActiveDrag().then(() => this.sharing.open("ai"));
+      if (!this.snapshot || this.action || this.liveUpdate) return;
+      void this.section2d.cancelActiveDrag().then(() => {
+        if (!this.liveUpdate) return this.sharing.open("ai");
+      });
     });
     ui.openFile.addEventListener("click", () => this.openNativeFile());
     ui.download.addEventListener("click", () => {
@@ -254,7 +310,7 @@ class Studio {
         showNotice("error", "Drop one .scriptsaber or .toml file at a time.");
         return;
       }
-      if (!this.snapshot || this.action) {
+      if (!this.snapshot || this.action || this.liveUpdate) {
         showNotice("error", "Wait for the current Studio action to finish before opening a file.");
         return;
       }
@@ -319,19 +375,20 @@ class Studio {
     this.updateExample();
   }
 
-  private prepareOpenedDocument(kind: "source" | "session") {
+  private prepareOpenedDocument(kind: "source" | "session" | "live") {
     this.initializeStopOnNextSnapshot = kind === "source";
     this.stepControls.setUserViewMode("auto");
-    if (kind === "session") {
+    if (kind !== "source") {
       this.section2d.clearSelection();
       this.editor.setProvenanceHighlight([]);
       // Restored sessions may reuse the previous revision and stop for a different mesh.
       this.preview.clear();
     }
+    if (this.nativeHost && kind === "session") this.cameraModeOnNextScene = "explicit";
   }
 
   private async runAction(message: string, failure: string, action: () => Promise<void>) {
-    if (this.action) return;
+    if (this.action || this.liveUpdate) return;
     const focused = document.activeElement;
     this.action = message;
     showNotice("success", "");
@@ -394,11 +451,11 @@ class Studio {
   }
 
   private queueSimulationCommand(control: PreviewControl, command: () => string): void {
-    if (this.snapshot && this.action === null) this.simulation.set(control, command);
+    if (this.snapshot && this.action === null && !this.liveUpdate) this.simulation.set(control, command);
   }
 
   private canEditSection(): boolean {
-    return this.phase === "idle" && this.action === null && !this.selectingStop && !this.contextLost;
+    return this.phase === "idle" && this.action === null && !this.liveUpdate && !this.selectingStop && !this.contextLost;
   }
 
   private async beginDrag(control: SectionControl, stop: number, isCurrent: () => boolean): Promise<number | null> {
@@ -540,6 +597,13 @@ class Studio {
       this.section2d.clearSelection();
       this.editor.setProvenanceHighlight([]);
     }
+    if (this.nativeHost) {
+      const cameraMode = this.cameraModeOnNextScene;
+      if (cameraMode || (this.latestScene && !sameCamera(this.latestScene.camera, scene.camera))) {
+        this.preview.setCamera(cameraMode === "auto" ? null : scene.camera);
+        this.cameraModeOnNextScene = undefined;
+      }
+    }
     this.latestScene = scene;
     this.latestSteps = steps;
     ui.rendererMode.hidden = false;
@@ -547,7 +611,7 @@ class Studio {
     ui.app.dataset.displayedRevision = String(scene.source.displayedRevision);
     ui.app.dataset.stale = String(scene.source.stale);
 
-    this.controls.sync(scene, (control) => this.simulation.hasPending(control));
+    this.controls.sync(scene, (control) => this.simulation.hasPending(control), this.liveUpdate !== null);
     this.stepControls.sync(scene, steps);
     this.section2d.render(scene);
     this.editor.setStepHighlight(scene.highlight ? scene.highlight.callSpan : null);
@@ -620,7 +684,7 @@ class Studio {
   }
 
   private updateStatus() {
-    const locked = !this.snapshot || this.action !== null;
+    const locked = !this.snapshot || this.action !== null || this.liveUpdate !== null;
     ui.example.disabled = locked;
     ui.openShare.disabled = locked || this.phase !== "idle";
     ui.openFile.disabled = locked;
@@ -641,6 +705,7 @@ class Studio {
   private currentStatus(): Status {
     if (this.phase === "composing") return { state: "loading", message: "Composing text…" };
     if (this.action) return { state: "loading", message: this.action };
+    if (this.liveUpdate) return { state: "loading", message: "Synchronizing live command…" };
     if (!this.snapshot) return { state: "loading", message: "Starting Studio Engine…" };
     if (this.phase === "pending") return { state: "loading", message: "Analyzing source…" };
     if (this.previewError) return { state: "error", message: "Preview unavailable" };
@@ -648,6 +713,11 @@ class Studio {
     if (this.snapshot.diagnostics.length > 0) return { state: "issue", message: "Source has diagnostics" };
     return { state: "ready", message: "Engine ready" };
   }
+}
+
+function sameCamera(first: CameraState, second: CameraState): boolean {
+  return first.yawDeg === second.yawDeg && first.pitchDeg === second.pitchDeg && first.rollDeg === second.rollDeg
+    && first.distanceM === second.distanceM && first.targetM.every((value, axis) => value === second.targetM[axis]);
 }
 
 void start().catch((error: unknown) => {

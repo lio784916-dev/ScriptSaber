@@ -121,16 +121,19 @@ export class StudioEditor {
   private source = new EditorText("");
   private documentName = "";
   private revision = 0;
+  private engineCursor: EngineStatus["cursor"] | undefined;
   private canUndo = false;
   private canRedo = false;
   private pending = ChangeSet.empty(0);
   private readonly batches: PendingEdit[] = [];
   private editRejected = false;
   private queue: Promise<void> = Promise.resolve();
+  private queuedOperations = 0;
   private scheduled = false;
   private committing = false;
   private unpublished = false;
   private locks = 0;
+  private liveLocked = false;
   private composing = false;
   private compositionEnd: ReturnType<typeof setTimeout> | undefined;
   private editContext: EventTarget | null = null;
@@ -189,14 +192,50 @@ export class StudioEditor {
 
   updatePreview<T>(update: () => Promise<T>): Promise<T> {
     // A scene read and its view commands must observe one source revision.
-    return this.enqueue(update);
+    return this.enqueue(() => {
+      this.requireNoLiveUpdate();
+      return update();
+    });
   }
 
   readSharingSnapshot<T>(read: () => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
+      this.requireNoLiveUpdate();
       await this.syncCursor();
       return read();
     });
+  }
+
+  tryLockForLiveUpdate(): boolean {
+    if (this.disposed || this.revision === 0 || this.liveLocked || this.locks > 0 || this.queuedOperations > 0
+      || this.composing || this.view.compositionStarted || this.unpublished || this.hasPendingEdits()) return false;
+    this.liveLocked = true;
+    this.query = null;
+    closeCompletion(this.view);
+    this.options.onSignature?.(null);
+    this.syncAccess();
+    return true;
+  }
+
+  syncFromLive(documentChanged: boolean, cursorChanged: boolean): Promise<void> {
+    return this.enqueue(async () => {
+      if (!this.liveLocked || this.hasPendingEdits()) throw new Error("Studio has unfinished editor input.");
+      const [source, status] = await Promise.all([executeText(this.options.host, "show"), this.status()]);
+      if (documentChanged || status.revision !== this.revision || source !== this.source.source) {
+        this.loadSource(source, status);
+      } else if (cursorChanged || this.engineCursor?.line !== status.cursor.line
+        || this.engineCursor.column !== status.cursor.column) {
+        this.applyEngineCursor(status.cursor, true);
+      }
+      this.documentName = status.name;
+      await this.publish(status);
+    });
+  }
+
+  unlockLiveUpdate(): void {
+    this.liveLocked = false;
+    this.syncAccess();
+    this.requestSignature();
   }
 
   undo(): Promise<void> { return this.history("undo"); }
@@ -206,6 +245,7 @@ export class StudioEditor {
     if (this.compositionEnd !== undefined) await this.waitForFinalInput();
     this.requireFinishedComposition();
     await this.enqueue(() => {
+      this.requireNoLiveUpdate();
       this.requireFinishedComposition();
       return this.commitPending();
     });
@@ -225,7 +265,7 @@ export class StudioEditor {
   }
 
   jumpTo(diagnostic: StudioDiagnostic): void {
-    if (!this.diagnostics.includes(diagnostic) || this.phase !== "idle") return;
+    if (!this.diagnostics.includes(diagnostic) || this.phase !== "idle" || this.liveLocked) return;
     const anchor = this.source.editorAt(diagnostic.start, -1);
     if (anchor === undefined) return;
     this.view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
@@ -258,6 +298,7 @@ export class StudioEditor {
   }
 
   jumpToRange(range: SourceRange): void {
+    if (this.liveLocked) return;
     const mapped = this.mapSourceRange(range);
     if (!mapped) return;
     this.view.dispatch({
@@ -295,10 +336,7 @@ export class StudioEditor {
         if (status.revision !== this.revision || status.name !== this.documentName || source !== this.source.source) {
           this.loadSource(source, status);
         } else {
-          const anchor = cursorPosition(this.view.state.doc, status.cursor);
-          if (anchor !== this.view.state.selection.main.head) {
-            this.view.dispatch({ selection: { anchor }, scrollIntoView: true, annotations: appliedByHost.of(true) });
-          }
+          this.applyEngineCursor(status.cursor);
         }
         await this.publish(status);
       }
@@ -327,7 +365,7 @@ export class StudioEditor {
   }
 
   private readonly startIme = (): void => {
-    if (this.locks > 0 || this.revision === 0 || this.disposed) return;
+    if (this.locks > 0 || this.liveLocked || this.revision === 0 || this.disposed) return;
     clearTimeout(this.compositionEnd);
     this.compositionEnd = undefined;
     if (!this.composing) this.sealPendingEdit();
@@ -364,6 +402,10 @@ export class StudioEditor {
     if (this.composing || this.view.compositionStarted) throw new Error("Finish text composition first.");
   }
 
+  private requireNoLiveUpdate(): void {
+    if (this.liveLocked) throw new Error("A live Studio command is in progress.");
+  }
+
   private waitForFinalInput(): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, 0));
   }
@@ -384,20 +426,22 @@ export class StudioEditor {
 
   private syncAccess(): void {
     if (this.disposed) return;
-    const enabled = this.revision !== 0 && this.locks === 0;
+    const enabled = this.revision !== 0 && this.locks === 0 && !this.liveLocked;
     if (this.view.state.facet(EditorView.editable) !== enabled) this.view.dispatch({ effects: this.access.reconfigure(editable(enabled)) });
     this.observeEditContext((this.view.contentDOM as HTMLElement & { editContext?: EventTarget | null }).editContext ?? null);
     this.setPhase();
   }
 
   private enqueue<T>(operation: () => T | Promise<T>): Promise<T> {
-    const result = this.queue.then(operation);
+    this.queuedOperations++;
+    const result = this.queue.then(operation).finally(() => { this.queuedOperations--; });
     this.queue = result.then(() => undefined, () => undefined);
     return result;
   }
 
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     if (this.compositionEnd !== undefined) await this.waitForFinalInput();
+    this.requireNoLiveUpdate();
     this.requireFinishedComposition();
     const wasFocused = this.view.hasFocus;
     this.locks++;
@@ -491,6 +535,7 @@ export class StudioEditor {
   }
 
   private historyInput(direction: "undo" | "redo"): boolean {
+    if (this.liveLocked) return true;
     if ((this.composing && this.compositionEnd === undefined) || this.view.compositionStarted) return false;
     void this.history(direction).catch(error => this.options.onError(error));
     return true;
@@ -502,6 +547,7 @@ export class StudioEditor {
     const prefix = line.text.slice(0, position - line.from);
     const column = Array.from(line.number === 1 ? prefix.replace(/^\ufeff/, "") : prefix).length + 1;
     await this.options.host.execute(`cursor ${line.number} ${column}`);
+    this.engineCursor = { line: line.number, column };
   }
 
   private history(direction: "undo" | "redo"): Promise<void> {
@@ -538,6 +584,13 @@ export class StudioEditor {
     });
   }
 
+  private applyEngineCursor(cursor: EngineStatus["cursor"], collapseSelection = false): void {
+    const anchor = cursorPosition(this.view.state.doc, cursor);
+    const selection = this.view.state.selection.main;
+    if (anchor === selection.head && (!collapseSelection || selection.empty)) return;
+    this.view.dispatch({ selection: { anchor }, scrollIntoView: true, annotations: appliedByHost.of(true) });
+  }
+
   private mapSourceRange(range: SourceRange): { from: number; to: number } | null {
     if (this.disposed || this.composing || this.view.compositionStarted
       || range.revision !== this.revision || this.hasPendingEdits()) return null;
@@ -557,6 +610,7 @@ export class StudioEditor {
     if (this.disposed || this.composing || this.hasPendingEdits() || doc !== this.view.state.doc) return;
     if (response.revision !== status.revision) throw new Error("Studio diagnostics belong to a different source revision.");
     this.diagnostics = response.diagnostics;
+    this.engineCursor = status.cursor;
     this.unpublished = false;
     const marks = this.diagnostics.flatMap(diagnostic => this.diagnosticMark(diagnostic) ?? []);
     this.view.dispatch(setDiagnostics(this.view.state, marks));
@@ -616,7 +670,7 @@ export class StudioEditor {
 
   private matches(doc: Text, position: number): boolean {
     const selection = this.view.state.selection.main;
-    return !this.disposed && !this.composing && this.locks === 0 && this.view.state.doc === doc
+    return !this.disposed && !this.composing && !this.liveLocked && this.locks === 0 && this.view.state.doc === doc
       && selection.empty && selection.head === position;
   }
 

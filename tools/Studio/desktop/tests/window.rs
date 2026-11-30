@@ -1,11 +1,19 @@
 #![cfg(windows)]
 
 use std::fs;
-use std::process::Command;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use studio_engine::Camera;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+};
+use windows::core::BOOL;
 
 #[test]
 #[ignore = "requires an interactive Windows desktop with WebView2"]
@@ -62,4 +70,335 @@ fn opens_source_and_preserves_unsaved_session_when_navigation_is_blocked() {
     assert_eq!(report["ipc"]["hasFile"], true);
     assert_eq!(fs::read(fixture).unwrap(), source);
     eprintln!("{report:#}");
+}
+
+#[test]
+#[ignore = "requires an interactive Windows desktop with WebView2 and the Windows Studio CLI"]
+fn separate_cli_updates_the_same_visible_session_and_saves_source() {
+    let default_cli = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../target/x86_64-pc-windows-msvc/release/scriptsaber-studio.exe");
+    let cli = std::env::var_os("SCRIPTSABER_STUDIO_TEST_CLI").map_or(default_cli, PathBuf::from);
+    assert!(
+        cli.is_file(),
+        "Build the Studio CLI or set SCRIPTSABER_STUDIO_TEST_CLI: {cli:?}"
+    );
+    let cli = cli.canonicalize().unwrap();
+    let (folder, _temp) = match std::env::var_os("SCRIPTSABER_STUDIO_TEST_RUN_DIR") {
+        Some(parent) => (
+            tempfile::Builder::new()
+                .prefix("window.")
+                .tempdir_in(parent)
+                .unwrap()
+                .keep(),
+            None,
+        ),
+        None => {
+            let temp = tempfile::tempdir().unwrap();
+            (temp.path().to_owned(), Some(temp))
+        }
+    };
+    eprintln!("Live desktop results: {}", folder.display());
+    let executable = folder.join("scriptsaber-studio-desktop.exe");
+    let fixture = folder.join("ライブ編集.scriptsaber");
+    let report = folder.join("report.json");
+    let observation = report.with_extension("live.json");
+    let saved_state = folder.join("共有 セッション.toml");
+    let pipe = format!(
+        "scriptsaber-live-window-{}",
+        folder.file_name().unwrap().to_string_lossy()
+    );
+    let source = format!(
+        "\u{feff}{}",
+        include_str!("../../../../examples/design/etched-saber.scriptsaber")
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n")
+    );
+    fs::copy(
+        env!("CARGO_BIN_EXE_scriptsaber-studio-desktop"),
+        &executable,
+    )
+    .unwrap();
+    fs::write(&fixture, &source).unwrap();
+    let mut desktop = DesktopChild(
+        Command::new(executable)
+            .current_dir(&folder)
+            .arg(&fixture)
+            .args(["--pipe", &pipe, "--smoke-test"])
+            .arg(&report)
+            .env("SCRIPTSABER_STUDIO_TEST_LIVE", "1")
+            .env_remove("SCRIPTSABER_STUDIO_TEST_BLOCKED_NAVIGATION")
+            .spawn()
+            .unwrap(),
+    );
+    let run = |command: &str| live_cli(&cli, &pipe, command);
+    let read = |command: &str| {
+        let output = run(command);
+        assert!(output.status.success(), "{command}: {output:?}");
+        assert!(output.stderr.is_empty(), "{command}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let status = || serde_json::from_str::<Value>(&read("status")).unwrap();
+    let startup = desktop.wait_for(&report, "initial scene", |report| report["ok"] == true);
+    assert_eq!(startup["sceneDrawn"], true);
+    assert_eq!(startup["externalRequests"], 0);
+    assert_eq!(startup["wasmRequests"], 0);
+    desktop.wait_for(&observation, "IME start", |ui| {
+        ui["status"] == "Composing text…"
+    });
+    let initial = status();
+    assert_eq!(initial["revision"], 1);
+    assert_eq!(initial["hasFile"], true);
+
+    // A client closing before the end of its frame must leave the listener usable.
+    let mut partial = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!(r"\\.\pipe\{pipe}"))
+        .unwrap();
+    partial.write_all(&[100, 0, 0, 0, b's']).unwrap();
+    drop(partial);
+    assert_eq!(status(), initial);
+    assert_error(&run("unknown-live-command"), "unknown logical command");
+    let start = source.find("#2863AD").unwrap();
+    let edits = json!([{ "start": start, "end": start + 7, "text": "#36DF5F" }]);
+    let replace = format!("replace-text 1 {edits}");
+    assert_error(&run(&replace), "Studio is busy");
+    assert_eq!(read("show"), source);
+    let idle = desktop.wait_for(&observation, "IME end", |ui| ui["status"] == "Engine ready");
+
+    let edited_source = source.replace("#2863AD", "#36DF5F");
+    read(&replace);
+    let edit = desktop.wait_for(&observation, "editor and 3D update", |ui| {
+        ui["revision"] == 2
+            && ui["displayedRevision"] == 2
+            && ui["dirty"] == true
+            && ui["draws"].as_u64() > idle["draws"].as_u64()
+            && ui["canvas"] == "drawn"
+            && ui["undo"] == true
+    });
+    assert!(edit["code"].as_str().unwrap().contains("#36DF5F"));
+    assert_eq!(edit["glError"], 0);
+    assert!(read("ai-context").contains(&edited_source));
+    desktop.wait_for(&observation, "AI / Share prompt", |ui| {
+        ui["shareOpen"] == true
+            && ui["sharePrompt"]
+                .as_str()
+                .is_some_and(|prompt| prompt.contains("#36DF5F"))
+    });
+    assert_eq!(status()["revision"], 2);
+    let frame_before_share = read("frame get");
+    assert_error(&run("frame off"), "Studio is busy");
+    assert_eq!(read("frame get"), frame_before_share);
+    desktop.wait_for(&observation, "AI / Share closed", |ui| {
+        ui["shareOpen"] == false
+    });
+
+    // A failed pasted batch still publishes its committed prefix and diagnostics.
+    let start = edited_source.find("1.5mm, 680mm").unwrap();
+    let invalid = json!([{ "start": start, "end": start + 5, "text": "1.5s" }]);
+    let batch = json!(format!("replace-text 2 {invalid}\nunknown-live-command"));
+    assert_error(
+        &run(&format!("paste-commands {batch}")),
+        "paste-commands line 2",
+    );
+    desktop.wait_for(&observation, "failed batch diagnostics", |ui| {
+        ui["revision"] == 3 && ui["diagnostics"].as_u64().is_some_and(|count| count > 0)
+    });
+    read("undo 3");
+    desktop.wait_for(&observation, "undo and redo controls", |ui| {
+        ui["revision"] == 4 && ui["diagnostics"] == 0 && ui["redo"] == true
+    });
+    assert_eq!(read("show"), edited_source);
+
+    read("cursor 1 4");
+    desktop.wait_for(&observation, "editor cursor", |ui| ui["caretColumn"] == 4);
+    read("speed right 0");
+    read("frame on");
+    let frame = desktop.wait_for(&observation, "frame enabled", |ui| {
+        ui["frame"] == true && ui["rightSpeed"] == "0.0 m/s"
+    });
+    read("speed right 8");
+    let speed = desktop.wait_for(&observation, "speed and 3D redraw", |ui| {
+        ui["rightSpeed"] == "8.0 m/s"
+            && ui["revision"] == 4
+            && ui["matrix"].is_array()
+            && ui["draws"].as_u64() > frame["draws"].as_u64()
+    });
+    assert_eq!(speed["uploads"], frame["uploads"]);
+    assert_eq!(speed["caretColumn"], 4);
+    let defaults = Camera::default();
+    let [x, y, z] = defaults.target_m;
+    read(&format!(
+        "camera set {} {} {} {} {x} {y} {z}",
+        defaults.yaw_deg, defaults.pitch_deg, defaults.roll_deg, defaults.distance_m
+    ));
+    let explicit = desktop.wait_for(&observation, "explicit default camera projection", |ui| {
+        ui["fit"].is_array()
+            && ui["fit"] != speed["fit"]
+            && ui["draws"].as_u64() > speed["draws"].as_u64()
+    });
+    assert_eq!(explicit["uploads"], speed["uploads"]);
+    read("camera reset");
+    let auto = desktop.wait_for(&observation, "camera reset auto-fit", |ui| {
+        ui["fit"] == speed["fit"] && ui["draws"].as_u64() > explicit["draws"].as_u64()
+    });
+    assert_eq!(auto["uploads"], explicit["uploads"]);
+    read("camera set 10 20 30 2");
+    let camera = desktop.wait_for(&observation, "camera redraw", |ui| {
+        ui["matrix"] != auto["matrix"]
+            && ui["matrix"].is_array()
+            && ui["draws"].as_u64() > auto["draws"].as_u64()
+    });
+    assert_eq!(camera["uploads"], auto["uploads"]);
+
+    let preview = json!("pose right set true 0 -0.12 0 0 35 0\nstep 4");
+    read(&format!("paste-commands {preview}"));
+    desktop.wait_for(&observation, "2D stop and preview controls", |ui| {
+        ui["frame"] == true
+            && ui["rightYaw"] == "35"
+            && ui["stop"] == 4
+            && ui["step"] == 4
+            && ui["mode"] == "2d"
+            && ui["section"] == "open"
+            && ui["sectionGeometry"] == 1
+    });
+    assert!(read("save").is_empty());
+    desktop.wait_for(&observation, "clean saved document", |ui| {
+        ui["dirty"] == false
+    });
+    assert_eq!(status()["dirty"], false);
+    assert_eq!(fs::read(&fixture).unwrap(), edited_source.as_bytes());
+
+    fs::write(&saved_state, read("dump")).unwrap();
+    read("example green-prism");
+    desktop.wait_for(&observation, "example switch", |ui| {
+        ui["example"] == "green-prism"
+    });
+    assert!(read(&format!("restore {}", saved_state.display())).is_empty());
+    desktop.wait_for(&observation, "restored document and view", |ui| {
+        ui["revision"] == 1
+            && ui["example"].is_null()
+            && ui["name"] == "ライブ編集.scriptsaber"
+            && ui["stop"] == 4
+            && ui["step"] == 4
+            && ui["mode"] == "2d"
+            && ui["section"] == "open"
+            && ui["frame"] == true
+            && ui["rightSpeed"] == "8.0 m/s"
+            && ui["rightYaw"] == "35"
+            && ui["undo"] == false
+            && ui["redo"] == false
+            && ui["glError"] == 0
+    });
+    assert_eq!(status()["hasFile"], false);
+    assert_eq!(read("show"), edited_source);
+    assert_error(&run("save"), "No source file is bound");
+
+    desktop.close_window();
+    assert!(desktop.wait_for_exit().success());
+    assert!(!run("status").status.success());
+}
+
+fn live_cli(cli: &Path, pipe: &str, command: &str) -> Output {
+    let mut child = Command::new(cli)
+        .args(["live", "--pipe", pipe, "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(command.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn assert_error(output: &Output, expected: &str) {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(expected),
+        "{output:?}"
+    );
+}
+
+struct DesktopChild(Child);
+
+impl DesktopChild {
+    fn wait_for(&mut self, file: &Path, stage: &str, matches: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            let observation = fs::read(file)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            if let Some(observation) = observation.as_ref().filter(|value| matches(value)) {
+                eprintln!(
+                    "{stage}: {}",
+                    json!({
+                        "revision": observation["revision"], "stop": observation["stop"],
+                        "draws": observation["draws"], "uploads": observation["uploads"],
+                    })
+                );
+                return observation.clone();
+            }
+            let exit = self.0.try_wait().unwrap();
+            assert!(
+                exit.is_none() && Instant::now() < deadline,
+                "{stage}: exit={exit:?} observation={observation:#?}"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn close_window(&self) {
+        unsafe extern "system" fn find_window(window: HWND, context: LPARAM) -> BOOL {
+            let (pid, found) = unsafe { &mut *(context.0 as *mut (u32, Option<HWND>)) };
+            let mut owner = 0;
+            unsafe {
+                GetWindowThreadProcessId(window, Some(&mut owner));
+            }
+            if owner == *pid {
+                *found = Some(window);
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut context = (self.0.id(), None::<HWND>);
+        unsafe {
+            let _ = EnumWindows(Some(find_window), LPARAM(&raw mut context as isize));
+            PostMessageW(
+                Some(context.1.expect("Studio window")),
+                WM_CLOSE,
+                WPARAM(0),
+                LPARAM(0),
+            )
+            .unwrap();
+        }
+    }
+
+    fn wait_for_exit(&mut self) -> ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(exit) = self.0.try_wait().unwrap() {
+                return exit;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Studio did not exit after WM_CLOSE"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for DesktopChild {
+    fn drop(&mut self) {
+        if self.0.try_wait().is_ok_and(|exit| exit.is_none()) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
 }

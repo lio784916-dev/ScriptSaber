@@ -1,9 +1,11 @@
 mod dialogs;
+mod live;
 mod smoke;
 mod webview;
 
 use crate::session::NativeSession;
 use dialogs::WindowsPicker;
+use live::Live;
 use smoke::Smoke;
 
 use std::cell::RefCell;
@@ -38,34 +40,43 @@ type AppResult<T> = studio_engine::Result<T>;
 struct Arguments {
     source: Option<PathBuf>,
     smoke_report: Option<PathBuf>,
+    pipe: String,
 }
 
 impl Arguments {
     fn parse(values: impl IntoIterator<Item = OsString>) -> AppResult<Self> {
         let mut source = None;
         let mut smoke_report = None;
+        let mut pipe = None;
         let mut values = values.into_iter();
+        let usage = "Usage: scriptsaber-studio-desktop [--pipe NAME] [file.scriptsaber]";
         while let Some(value) = values.next() {
             if value == "--smoke-test" && smoke_report.is_none() {
                 smoke_report = Some(PathBuf::from(
                     values.next().ok_or("--smoke-test requires a report file")?,
                 ));
+            } else if value == "--pipe" && pipe.is_none() {
+                let name = values.next().ok_or("--pipe requires a name")?;
+                let name = name.into_string().map_err(|_| "Invalid pipe name")?;
+                scriptsaber_studio::live::validate_name(&name)?;
+                pipe = Some(name);
             } else if source.is_none() {
                 let path = PathBuf::from(value);
                 if !path
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("scriptsaber"))
                 {
-                    return Err("Usage: scriptsaber-studio-desktop [file.scriptsaber]".into());
+                    return Err(usage.into());
                 }
                 source = Some(path);
             } else {
-                return Err("Usage: scriptsaber-studio-desktop [file.scriptsaber]".into());
+                return Err(usage.into());
             }
         }
         Ok(Self {
             source,
             smoke_report,
+            pipe: pipe.unwrap_or_else(|| format!("scriptsaber-studio-{}", std::process::id())),
         })
     }
 }
@@ -74,7 +85,7 @@ pub fn main() -> ExitCode {
     match Arguments::parse(std::env::args_os().skip(1)) {
         Ok(args) => {
             let smoke = args.smoke_report.map(Smoke::new);
-            match run(args.source.as_deref(), smoke.as_ref()) {
+            match run(args.source.as_deref(), &args.pipe, smoke.as_ref()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     if let Some(smoke) = &smoke {
@@ -93,10 +104,11 @@ pub fn main() -> ExitCode {
     }
 }
 
-fn run(source: Option<&Path>, smoke: Option<&Smoke>) -> AppResult<()> {
+fn run(source: Option<&Path>, pipe: &str, smoke: Option<&Smoke>) -> AppResult<()> {
     let mut session = NativeSession::new(source)?;
     let _apartment = Apartment::new()?;
     let window = Window::create()?;
+    let mut live = Live::start(window.0, pipe)?;
     let queue = Queue::new(window.0);
     let mut environment = None;
     let mut view: Option<ICoreWebView2> = None;
@@ -117,7 +129,7 @@ fn run(source: Option<&Path>, smoke: Option<&Smoke>) -> AppResult<()> {
     loop {
         match unsafe { GetMessageW(&mut message, None, 0, 0) }.0 {
             -1 => return Err(Error::from_thread().into()),
-            0 if smoke.is_some() => {
+            0 if smoke.is_some_and(|smoke| !smoke.waiting_for_live_test()) => {
                 return Err("Studio closed before the smoke test completed".into());
             }
             0 => return Ok(()),
@@ -127,6 +139,9 @@ fn run(source: Option<&Path>, smoke: Option<&Smoke>) -> AppResult<()> {
         if host_message && message.message == WM_TIMER && message.wParam.0 == STARTUP_TIMER {
             return Err("Timed out waiting for WebView2 and the first Studio scene".into());
         }
+        if host_message && message.message == WM_TIMER && message.wParam.0 == live::TIMER {
+            live.check_timeout(view.as_ref());
+        }
         if !host_message || message.message != WAKE {
             unsafe {
                 let _ = TranslateMessage(&message);
@@ -134,7 +149,7 @@ fn run(source: Option<&Path>, smoke: Option<&Smoke>) -> AppResult<()> {
             }
         }
 
-        while let Some(event) = queue.next() {
+        while let Some(event) = queue.next().or_else(|| live.next().map(Event::Live)) {
             match event {
                 Event::Environment(created) => {
                     let created = created?;
@@ -176,10 +191,34 @@ fn run(source: Option<&Path>, smoke: Option<&Smoke>) -> AppResult<()> {
                     if let Some(smoke) = smoke
                         && smoke.accept(&text)?
                     {
+                        if smoke.waiting_for_live_test() {
+                            unsafe {
+                                let _ = KillTimer(Some(window.0), STARTUP_TIMER);
+                            }
+                            continue;
+                        }
                         return Ok(());
                     }
                     let response = match dropped {
-                        Ok(path) => session.handle_message(&text, &picker, path.as_deref()),
+                        Ok(path) => {
+                            if let Ok(message) = serde_json::from_str(&text) {
+                                if path.is_none() && live.message(&message, &mut session, core) {
+                                    continue;
+                                }
+                                if live.blocks_web_request(&message) {
+                                    webview::reply(
+                                        core,
+                                        &bridge_error(
+                                            message["id"].clone(),
+                                            "live-busy",
+                                            "Studio is applying a live command",
+                                        ),
+                                    )?;
+                                    continue;
+                                }
+                            }
+                            session.handle_message(&text, &picker, path.as_deref())
+                        }
                         Err(error) => drop_error(&text, &error),
                     };
                     if let Some(smoke) = smoke {
@@ -187,6 +226,7 @@ fn run(source: Option<&Path>, smoke: Option<&Smoke>) -> AppResult<()> {
                     }
                     webview::reply(core, &response)?;
                 }
+                Event::Live(request) => live.dispatch(request, &mut session, view.as_ref()),
                 Event::SmokeInspection(inspection) => {
                     if let Some(smoke) = smoke {
                         smoke.set_inspection(&inspection);
@@ -209,12 +249,20 @@ fn profile_directory(smoke: Option<&Smoke>) -> AppResult<PathBuf> {
 fn drop_error(message: &str, error: &Error) -> String {
     let id =
         serde_json::from_str::<Value>(message).map_or(Value::Null, |value| value["id"].clone());
+    bridge_error(
+        id,
+        "unsupported-file",
+        &format!("Could not get the dropped file from WebView2: {error}"),
+    )
+}
+
+fn bridge_error(id: Value, code: &str, message: &str) -> String {
     json!({
         "id": id,
         "ok": false,
         "error": {
-            "code": "unsupported-file",
-            "message": format!("Could not get the dropped file from WebView2: {error}"),
+            "code": code,
+            "message": message,
         },
     })
     .to_string()
@@ -377,6 +425,7 @@ enum Event {
         text: String,
         dropped: WinResult<Option<PathBuf>>,
     },
+    Live(scriptsaber_studio::live::Request),
     SmokeInspection(String),
     Failure(String),
 }

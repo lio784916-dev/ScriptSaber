@@ -188,6 +188,43 @@ test("serializes native requests by ID and continues after an error", { timeout:
   await assert.rejects(host.execute("status"), checkError("closed"));
 });
 
+test("acknowledges live updates independently of native command replies", { timeout: 2000 }, async () => {
+  const bridge = new WebViewChannel();
+  const host = new NativeHost(bridge);
+  bridge.reply({ event: "livePrepare", token: 1 });
+  assert.deepEqual(bridge.posted.shift().request, { method: "livePrepared", token: 1, ready: false });
+
+  const released = [];
+  host.setLiveUpdates({
+    prepare: token => token === 2,
+    apply: async (token, change) => {
+      assert.equal(token, 2);
+      assert.deepEqual(change, { documentChanged: true, cursorChanged: true, cameraMode: "explicit", example: null });
+      return await executeText(host, "show") === source;
+    },
+    release: token => released.push(token),
+  });
+  assert.deepEqual(bridge.posted.shift().request, { method: "liveReady" });
+
+  const status = executeJson(host, "status");
+  await waitForRequests();
+  assert.deepEqual(bridge.posted.shift().request, { id: 1, method: "execute", params: { command: "status" } });
+  bridge.reply({ event: "livePrepare", token: 2 });
+  assert.deepEqual(bridge.posted.shift().request, { method: "livePrepared", token: 2, ready: true });
+  bridge.reply({ event: "liveChanged", token: 2, documentChanged: true, cursorChanged: true, cameraMode: "explicit", example: null });
+  assert.equal(bridge.posted.length, 0);
+  bridge.reply({ id: 1, ok: true, result: { kind: "json", value: { dirty: false } } });
+  assert.deepEqual(await status, { dirty: false });
+  await waitForRequests();
+  assert.deepEqual(bridge.posted.shift().request, { id: 2, method: "execute", params: { command: "show" } });
+  bridge.reply({ id: 2, ok: true, result: { kind: "text", text: source } });
+  await waitForRequests();
+  assert.deepEqual(bridge.posted.shift().request, { method: "liveApplied", token: 2, ok: true });
+  bridge.reply({ event: "liveRelease", token: 2 });
+  assert.deepEqual(released, [2]);
+  await host.dispose();
+});
+
 test("routes native file and TOML operations through the bridge", { timeout: 2000 }, async () => {
   const bridge = new WebViewChannel();
   const host = new NativeHost(bridge);

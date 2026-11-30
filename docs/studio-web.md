@@ -150,4 +150,4 @@ CLI の終了コードは合格が `0`、不合格が `1` です。標準出力�
 | [`tools/Studio/wasm/`](../tools/Studio/wasm) と [`tools/Studio/engine/`](../tools/Studio/engine) | 生の WASM ABI と、CLI と共有する Engine。 |
 | [`tools/Studio/web/harness/`](../tools/Studio/web/harness) | 本番静的成果物を使う開発用の自動検証 CLI。 |
 
-同じ UI は Windows 専用ウィンドウでも使えます。Windows ローカル版では、開いている `.scriptsaber` に直接保存できます。名前付きパイプでの CLI ライブ操作は次の段階です。[Windows ローカル版の使い方](studio-desktop.md) · [開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
+Windows ローカル版では同じ UI を専用ウィンドウで使い、開いている `.scriptsaber` に直接保存できます。ローカル CLI から名前付きパイプで接続すると、ウィンドウで編集中のセッションを操作できます。[Windows ローカル版の使い方](studio-desktop.md)

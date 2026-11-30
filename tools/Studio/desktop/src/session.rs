@@ -4,6 +4,11 @@ use scriptsaber_studio::files;
 use serde_json::{Value, json};
 use studio_engine::{CommandOutput, Result, Session};
 
+#[cfg(windows)]
+mod live;
+#[cfg(windows)]
+pub(crate) use live::changes_session;
+
 #[derive(Clone, Copy)]
 pub enum FileKind {
     Source,
@@ -104,7 +109,9 @@ impl NativeSession {
             return Err(BridgeError::request("only openFile accepts a dropped file"));
         }
         match method {
-            "execute" => self.execute(string_field(params, "command")?),
+            "execute" => self
+                .execute(string_field(params, "command")?)
+                .map(Reply::web),
             "openFile" => {
                 if !params.is_null() && !params.as_object().is_some_and(|fields| fields.is_empty())
                 {
@@ -132,29 +139,41 @@ impl NativeSession {
         }
     }
 
-    fn execute(&mut self, input: &str) -> BridgeResult<Value> {
-        let line = input.trim_end_matches(['\r', '\n']).trim_start();
-        let (command, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    fn execute(&mut self, input: &str) -> BridgeResult<Reply> {
+        self.execute_observed(input, |_, _| {})
+    }
+
+    fn execute_observed(
+        &mut self,
+        input: &str,
+        applied: impl FnMut(&str, &str),
+    ) -> BridgeResult<Reply> {
+        let (command, args) = split_command(input);
         let document = self.engine.document_id();
         let has_file = self.source.is_some();
-        let mut response = json!({"kind": "empty"});
-        let handled = self.engine.execute(command, args.trim_start(), |output| {
-            response = match output {
-                CommandOutput::Text(text) => json!({"kind": "text", "text": text}),
-                CommandOutput::Json(mut value) => {
-                    if command == "status" {
-                        value["hasFile"] = Value::Bool(has_file);
+        let mut response = Reply::Empty;
+        let handled = self.engine.execute_observed(
+            command,
+            args,
+            |output| {
+                response = match output {
+                    CommandOutput::Text(text) => Reply::Text(text.to_owned()),
+                    CommandOutput::Json(mut value) => {
+                        if command == "status" {
+                            value["hasFile"] = Value::Bool(has_file);
+                        }
+                        Reply::Json(value)
                     }
-                    json!({"kind": "json", "value": value})
-                }
-                CommandOutput::Steps(steps) => {
-                    let mut value = steps.metadata().clone();
-                    value["steps"] = steps.entries().collect();
-                    json!({"kind": "json", "value": value})
-                }
-            };
-            Ok(())
-        });
+                    CommandOutput::Steps(steps) => {
+                        let mut value = steps.metadata().clone();
+                        value["steps"] = steps.entries().collect();
+                        Reply::Json(value)
+                    }
+                };
+                Ok(())
+            },
+            applied,
+        );
         // A failed batch can still have switched documents in its successful prefix.
         if self.engine.document_id() != document {
             self.source = None;
@@ -210,28 +229,38 @@ impl NativeSession {
     }
 
     fn save_file(&mut self, picker: &impl FilePicker, name: &str) -> BridgeResult<bool> {
-        let text = self.engine.current_source();
-        if let Some(path) = &self.source {
-            files::write_text(path, &text).map_err(BridgeError::file)?;
-        } else {
-            let Some(path) = choose_destination(picker, name, FileKind::Source)? else {
-                return Ok(false);
-            };
-            let name = file_name(&path)?.to_owned();
-            let path = files::resolve(&path).map_err(BridgeError::file)?;
-            require_distinct(
-                self.restored_state.as_deref(),
-                &path,
-                "The source file must be different from the restored session file.",
-            )?;
-            files::write_text(&path, &text).map_err(BridgeError::file)?;
-            self.engine
-                .rename_document(name)
-                .map_err(BridgeError::command)?;
-            self.source = Some(path);
+        if self.source.is_some() {
+            self.save_bound_source()?;
+            return Ok(true);
         }
+        let Some(path) = choose_destination(picker, name, FileKind::Source)? else {
+            return Ok(false);
+        };
+        let name = file_name(&path)?.to_owned();
+        let path = files::resolve(&path).map_err(BridgeError::file)?;
+        require_distinct(
+            self.restored_state.as_deref(),
+            &path,
+            "The source file must be different from the restored session file.",
+        )?;
+        let text = self.engine.current_source();
+        files::write_text(&path, &text).map_err(BridgeError::file)?;
+        self.engine
+            .rename_document(name)
+            .map_err(BridgeError::command)?;
+        self.source = Some(path);
         self.engine.mark_saved(text);
         Ok(true)
+    }
+
+    fn save_bound_source(&mut self) -> BridgeResult<()> {
+        let path = self.source.as_deref().ok_or_else(|| {
+            BridgeError::file("No source file is bound. Use Save source in the Studio window.")
+        })?;
+        let text = self.engine.current_source();
+        files::write_text(path, &text).map_err(BridgeError::file)?;
+        self.engine.mark_saved(text);
+        Ok(())
     }
 
     fn dump_session(&self, picker: &impl FilePicker, name: &str) -> BridgeResult<bool> {
@@ -248,6 +277,28 @@ impl NativeSession {
         files::write_text(&path, &toml).map_err(BridgeError::file)?;
         Ok(true)
     }
+}
+
+enum Reply {
+    Empty,
+    Text(String),
+    Json(Value),
+}
+
+impl Reply {
+    fn web(self) -> Value {
+        match self {
+            Self::Empty => json!({"kind": "empty"}),
+            Self::Text(text) => json!({"kind": "text", "text": text}),
+            Self::Json(value) => json!({"kind": "json", "value": value}),
+        }
+    }
+}
+
+fn split_command(input: &str) -> (&str, &str) {
+    let line = input.trim_end_matches(['\r', '\n']).trim_start();
+    let (command, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    (command, args.trim_start())
 }
 
 fn string_field<'a>(object: &'a Value, name: &str) -> BridgeResult<&'a str> {

@@ -67,7 +67,7 @@ blade {
 
 ## 今後の予定
 
-Windows ローカル版は専用ウィンドウで起動し、ローカルファイルへ直接保存できます。次は名前付きパイプで CLI のライブ操作を実装します。GitHub Pages の公開先での動作確認は初回デプロイ後に行います。第三者向け API は PC Mod と Studio の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
+Windows ローカル版では、専用ウィンドウでファイルを編集して直接保存でき、CLI からも同じセッションを操作できます。GitHub Pages の公開先での動作確認は初回デプロイ後に行います。第三者向け API は PC Mod と Studio の仕様が定まってから整備します。[Windows 版のライブ操作](docs/studio-desktop.md#開いているウィンドウを-cli-から操作する) · [開発ロードマップ](docs/development-roadmap.md)
 
 ## ライセンス
 

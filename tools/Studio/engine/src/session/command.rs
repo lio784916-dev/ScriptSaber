@@ -19,12 +19,29 @@ impl Session {
         arg: &str,
         publish: impl FnOnce(CommandOutput<'_>) -> Result<()>,
     ) -> Result<bool> {
+        self.execute_observed(command, arg, publish, |_, _| {})
+    }
+
+    /// Observe each successfully applied logical command, including the prefix of a failed paste.
+    pub fn execute_observed(
+        &mut self,
+        command: &str,
+        arg: &str,
+        publish: impl FnOnce(CommandOutput<'_>) -> Result<()>,
+        mut applied: impl FnMut(&str, &str),
+    ) -> Result<bool> {
         if command == "paste-commands" {
             let commands = json_string(arg, "paste-commands requires JSON_STRING")?;
-            publish(CommandOutput::Json(self.paste_commands(&commands)?))?;
+            publish(CommandOutput::Json(
+                self.paste_commands_observed(&commands, applied)?,
+            ))?;
             return Ok(true);
         }
-        self.execute_single(command, arg, publish)
+        let handled = self.execute_single(command, arg, publish)?;
+        if handled {
+            applied(command, arg);
+        }
+        Ok(handled)
     }
 
     pub(super) fn execute_single(
