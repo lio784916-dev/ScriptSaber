@@ -1,5 +1,5 @@
 use super::dialogs::native_path;
-use super::smoke::{NAVIGATION_PROBE_URL, Smoke, Stats};
+use super::smoke::{NAVIGATION_PROBE_URL, Smoke, Stats, observe_preview_download};
 use super::{Event, Queue, wide};
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -76,7 +76,12 @@ pub(super) fn prepare(
 ) -> Result<ICoreWebView2> {
     let core = unsafe { controller.CoreWebView2()? };
     configure_settings(&core)?;
-    restrict_navigation(&core, queue, smoke.map(|smoke| smoke.stats.clone()))?;
+    restrict_navigation(
+        &core,
+        queue,
+        smoke.map(|smoke| smoke.stats.clone()),
+        smoke.and_then(Smoke::preview_png_path),
+    )?;
     intercept_resources(&core, environment, smoke.map(|smoke| smoke.stats.clone()))?;
     register_messages(&core, queue)?;
     Ok(core)
@@ -113,7 +118,12 @@ enum StartupNavigation {
     Complete,
 }
 
-fn restrict_navigation(core: &ICoreWebView2, queue: &Queue, stats: Option<Stats>) -> Result<()> {
+fn restrict_navigation(
+    core: &ICoreWebView2,
+    queue: &Queue,
+    stats: Option<Stats>,
+    preview_png_path: Option<PathBuf>,
+) -> Result<()> {
     let startup = Rc::new(Cell::new(StartupNavigation::Pending));
     let starting = startup.clone();
     let navigation = queue.clone();
@@ -184,18 +194,30 @@ fn restrict_navigation(core: &ICoreWebView2, queue: &Queue, stats: Option<Stats>
                 &mut registration,
             )?;
         core.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
-            &DownloadStartingEventHandler::create(Box::new(|_, argument| {
+            &DownloadStartingEventHandler::create(Box::new(move |_, argument| {
                 if let Some(argument) = argument {
-                    // The AI prompt export creates its Markdown download inside this document.
-                    let local_blob = argument
-                        .DownloadOperation()
-                        .and_then(|download| com_text(|value| download.Uri(value)))
-                        .is_ok_and(|uri| {
+                    // Exports create their downloads inside this document.
+                    let download = argument.DownloadOperation().ok();
+                    let local_blob = download
+                        .as_ref()
+                        .and_then(|download| com_text(|value| download.Uri(value)).ok())
+                        .is_some_and(|uri| {
                             uri.strip_prefix("blob:").is_some_and(|url| {
                                 url.strip_prefix(HOME).is_some_and(|path| !path.is_empty())
                             })
                         });
                     argument.SetCancel(!local_blob)?;
+                    if local_blob
+                        && let Some(path) = &preview_png_path
+                        && let Some(download) = download
+                        && com_text(|value| download.MimeType(value))
+                            .is_ok_and(|mime| mime == "image/png")
+                    {
+                        let filename = wide(path.as_os_str());
+                        argument.SetResultFilePath(PCWSTR(filename.as_ptr()))?;
+                        argument.SetHandled(true)?;
+                        observe_preview_download(&download, path)?;
+                    }
                 }
                 Ok(())
             })),

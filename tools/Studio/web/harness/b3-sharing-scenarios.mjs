@@ -14,6 +14,7 @@ export const b3Screenshots = {
 
 export const b3Gates = {
   "b3-ai-prompt": "Both reply formats share verified examples and one current source, with editing context only for logical commands",
+  "b3-ai-repair": "Opening and refreshing AI Prompt pairs the current source and diagnostics with a repair request when the request field is blank",
   "b3-paste-source": "A fenced source changes the exact document and 3D pixels, with one Undo and Redo. An ambiguous reply preserves source, preview and input",
   "b3-paste-commands": "Fenced and plain commands group edits into one Undo. A line error leaves the successful prefix in the editor and 3D preview",
   "b3-session-roundtrip": "A downloaded session restores source, stop 13, stale display, controls and pixels by paste and file drop",
@@ -36,7 +37,7 @@ async function openShare(page, tab) {
   if (tab !== "ai") await page.getByTestId("share-tab-" + tab).click();
 }
 
-async function waitForShareNotice(page, state, pattern) {
+export async function waitForShareNotice(page, state, pattern) {
   const notice = page.getByTestId("share-notice").and(page.locator(`[data-state="${state}"]`))
     .filter({ hasText: pattern });
   await notice.waitFor({ state: "visible" });
@@ -81,7 +82,7 @@ function readPrompt(prompt, source, replyFormat, withDiagnostics = false) {
       text.slice(0, headings[0]?.index).includes(sourceName),
     sections: headings.map(heading => heading[1]),
     sectionOrder: equal(headings.map(heading => heading[1]), expectedHeadings),
-    request: sections.get("Request") === request,
+    request: sections.get("Request") ?? "",
     reply: replyFormat === "source"
       ? reply.includes("exactly one") && reply.includes("`scriptsaber`") && reply.includes("complete")
       : reply.includes("one command per line") && reply.includes("Current base revision is `" + commandContext?.currentRevision + "`") &&
@@ -99,8 +100,8 @@ function readPrompt(prompt, source, replyFormat, withDiagnostics = false) {
   };
 }
 
-function promptIsComplete(prompt) {
-  return prompt.instructionFirst && prompt.sectionOrder && prompt.request && prompt.reply &&
+function promptIsComplete(prompt, expectedRequest = request) {
+  return prompt.instructionFirst && prompt.sectionOrder && prompt.request === expectedRequest && prompt.reply &&
     prompt.reference && prompt.examples && prompt.source && prompt.noSessionDump;
 }
 
@@ -324,20 +325,24 @@ async function runToml(page, enter, gate, capture, source, prompt) {
   await editor.press("End");
   const expectedCursor = { line: 2, column: Array.from(draft.split("\n")[1]).length + 1 };
   const original = await sessionState(page, draft, { saveAs: "b3-toml" });
-  const diagnostic = (await page.getByTestId("diagnostic-row").first().textContent()).match(/^(\d+):(\d+)\s+(.+)$/);
+  const diagnosticRows = await page.getByTestId("diagnostic-row").allTextContents();
+  const diagnostics = diagnosticRows.map(text => text.match(/^(\d+):(\d+)\s+(.+)$/));
 
   await openShare(page, "ai");
-  await page.getByTestId("copy-ai-prompt").and(page.locator(":enabled")).waitFor({ state: "visible" });
+  const copy = page.getByTestId("copy-ai-prompt").and(page.locator(":enabled"));
+  await copy.waitFor({ state: "visible" });
   const output = page.getByTestId("ai-prompt-output");
   const reopened = readPrompt(await output.inputValue(), draft, "commands", true);
-  await page.getByTestId("ai-reply-format").selectOption("source");
+  const format = page.getByTestId("ai-reply-format");
+  await format.selectOption("source");
   const reopenedSource = readPrompt(await output.inputValue(), draft, "source", true);
-  const diagnosticMatches = diagnostic != null &&
-    reopened.diagnosticText.includes(`Line ${diagnostic[1]}, column ${diagnostic[2]}: ${diagnostic[3]}`) &&
-    reopened.diagnosticText.includes(draft.split("\n")[Number(diagnostic[1]) - 1]) &&
+  const draftLines = draft.split("\n");
+  const diagnosticMatches = diagnostics.length > 0 && diagnostics.every(diagnostic => diagnostic != null &&
+    reopened.diagnosticText.includes(`Line ${diagnostic[1]}, column ${diagnostic[2]}: ${diagnostic[3]}\n`) &&
+    reopened.diagnosticText.includes(`${diagnostic[1]} | ${draftLines[Number(diagnostic[1]) - 1]}`)) &&
     reopenedSource.diagnosticText === reopened.diagnosticText;
   const downloadMatches = download => download.filename === "etched-saber-ai-prompt.md" && download.identical;
-  gate("b3-ai-prompt", { ...prompt, reopened, reopenedSource, diagnostic: diagnostic?.[0], diagnosticMatches },
+  gate("b3-ai-prompt", { ...prompt, reopened, reopenedSource, diagnosticRows, diagnosticMatches },
     promptIsComplete(prompt.sourceResult) && prompt.sourceResult.rawSource &&
     prompt.sourceResult.commandContext == null && promptIsComplete(prompt.commandResult) &&
     prompt.commandResult.rawSource && matchesCommandContext(prompt.commandResult, prompt.step, prompt.controls) &&
@@ -348,6 +353,29 @@ async function runToml(page, enter, gate, capture, source, prompt) {
     reopened.commandContext.cursor.column === expectedCursor.column && reopened.commandContext.stop === 13 &&
     reopened.commandContext.currentRevision > prompt.commandResult.commandContext.currentRevision && diagnosticMatches);
 
+  enter("b3-ai-repair");
+  const requestInput = page.getByTestId("ai-request-input");
+  await requestInput.fill("");
+  const blankRequest = await requestInput.inputValue();
+  await page.getByTestId("share-tab-paste").click();
+  await page.getByTestId("share-tab-ai").click();
+  await copy.waitFor({ state: "visible" });
+  const repair = readPrompt(await output.inputValue(), draft, "source", true);
+  await format.selectOption("commands");
+  const refresh = page.getByTestId("refresh-ai-prompt");
+  await refresh.click();
+  await copy.waitFor({ state: "visible" });
+  const refreshed = readPrompt(await output.inputValue(), draft, "commands", true);
+  const repairIntent = "Fix all diagnostics below and preserve the intended shape and materials.";
+  gate("b3-ai-repair", { blankRequest, repair, refreshed, diagnosticRows },
+    blankRequest === "" && promptIsComplete(reopenedSource) && diagnosticMatches &&
+    promptIsComplete(repair, repairIntent + " Return the complete valid .scriptsaber file.") &&
+    promptIsComplete(refreshed, repairIntent + " Return only the Studio logical commands that repair the source.") &&
+    repair.diagnosticText === reopenedSource.diagnosticText && refreshed.diagnosticText === repair.diagnosticText &&
+    matchesCommandContext(refreshed, original.step, original.controls) &&
+    equal(refreshed.commandContext, reopened.commandContext));
+
+  enter("b3-session-roundtrip");
   await page.getByTestId("share-tab-toml").click();
   const download = await downloadBytes(page, "download-toml");
   const toml = download.bytes.toString("utf8");

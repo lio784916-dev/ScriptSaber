@@ -129,7 +129,7 @@ fn run(source: Option<&Path>, pipe: &str, smoke: Option<&Smoke>) -> AppResult<()
     loop {
         match unsafe { GetMessageW(&mut message, None, 0, 0) }.0 {
             -1 => return Err(Error::from_thread().into()),
-            0 if smoke.is_some_and(|smoke| !smoke.waiting_for_live_test()) => {
+            0 if smoke.is_some_and(|smoke| !smoke.waiting_for_window_test()) => {
                 return Err("Studio closed before the smoke test completed".into());
             }
             0 => return Ok(()),
@@ -191,7 +191,7 @@ fn run(source: Option<&Path>, pipe: &str, smoke: Option<&Smoke>) -> AppResult<()
                     if let Some(smoke) = smoke
                         && smoke.accept(&text)?
                     {
-                        if smoke.waiting_for_live_test() {
+                        if smoke.waiting_for_window_test() {
                             unsafe {
                                 let _ = KillTimer(Some(window.0), STARTUP_TIMER);
                             }

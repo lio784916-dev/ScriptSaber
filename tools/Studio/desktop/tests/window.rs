@@ -73,6 +73,85 @@ fn opens_source_and_preserves_unsaved_session_when_navigation_is_blocked() {
 }
 
 #[test]
+#[ignore = "requires an interactive Windows desktop with WebView2"]
+fn saves_the_visible_preview_as_an_opaque_png() {
+    let (folder, _temp) = test_directory("preview-png.");
+    eprintln!("Desktop PNG results: {}", folder.display());
+    let fixture = folder.join("Compact Prism.scriptsaber");
+    let report = folder.join("report.json");
+    let png = report.with_extension("preview.png");
+    let executable = folder.join("scriptsaber-studio-desktop.exe");
+    fs::copy(
+        env!("CARGO_BIN_EXE_scriptsaber-studio-desktop"),
+        &executable,
+    )
+    .unwrap();
+    fs::write(
+        &fixture,
+        include_bytes!("../../../../examples/compact-prism-core.scriptsaber"),
+    )
+    .unwrap();
+    let mut desktop = DesktopChild(
+        Command::new(executable)
+            .current_dir(&folder)
+            .arg(&fixture)
+            .arg("--smoke-test")
+            .arg(&report)
+            .env("SCRIPTSABER_STUDIO_TEST_PREVIEW_PNG", "1")
+            .env_remove("SCRIPTSABER_STUDIO_TEST_BLOCKED_NAVIGATION")
+            .env_remove("SCRIPTSABER_STUDIO_TEST_LIVE")
+            .spawn()
+            .unwrap(),
+    );
+    let observation = desktop.wait_for(&report, "preview PNG", |report| report["ok"] == true);
+    assert_eq!(observation["sceneDrawn"], true);
+    assert_eq!(observation["glError"], 0);
+    assert_eq!(observation["externalRequests"], 0);
+    assert_eq!(observation["wasmRequests"], 0);
+    let preview = &observation["previewPng"];
+    let width = preview["width"].as_u64().unwrap();
+    let height = preview["height"].as_u64().unwrap();
+    assert_eq!(preview["canvasWidth"], width);
+    assert_eq!(preview["canvasHeight"], height);
+    assert_eq!(preview["opaque"], width * height);
+    assert!(preview["darkPixels"].as_u64().unwrap() > width * height / 2);
+    assert!(preview["redPixels"].as_u64().unwrap() > 100);
+    assert!(preview["bluePixels"].as_u64().unwrap() > 100);
+    assert!(preview["draws"].as_u64().unwrap() > 0);
+    assert_eq!(preview["uploads"], 0);
+    assert_eq!(
+        preview["notice"],
+        "Download started for Compact Prism-preview.png."
+    );
+
+    let download = desktop.wait_for(&png.with_extension("json"), "download", |report| {
+        report["state"].is_string()
+    });
+    assert_eq!(download["state"], "completed", "{download:#}");
+    assert_eq!(download["receivedBytes"], preview["bytes"]);
+    let bytes = fs::read(&png).unwrap();
+    assert_eq!(bytes.len() as u64, preview["bytes"]);
+    assert!(bytes.len() > 24);
+    assert_eq!(&bytes[..16], b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR");
+    assert_eq!(
+        u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as u64,
+        width
+    );
+    assert_eq!(
+        u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as u64,
+        height
+    );
+    let checksum = bytes.iter().fold(0x811c_9dc5_u32, |hash, &byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    assert_eq!(preview["checksum"], checksum);
+    desktop.close_window();
+    assert!(desktop.wait_for_exit().success());
+    assert_eq!(fs::read(&png).unwrap(), bytes);
+    eprintln!("{observation:#}");
+}
+
+#[test]
 #[ignore = "requires an interactive Windows desktop with WebView2 and the Windows Studio CLI"]
 fn separate_cli_updates_the_same_visible_session_and_saves_source() {
     let default_cli = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -83,20 +162,7 @@ fn separate_cli_updates_the_same_visible_session_and_saves_source() {
         "Build the Studio CLI or set SCRIPTSABER_STUDIO_TEST_CLI: {cli:?}"
     );
     let cli = cli.canonicalize().unwrap();
-    let (folder, _temp) = match std::env::var_os("SCRIPTSABER_STUDIO_TEST_RUN_DIR") {
-        Some(parent) => (
-            tempfile::Builder::new()
-                .prefix("window.")
-                .tempdir_in(parent)
-                .unwrap()
-                .keep(),
-            None,
-        ),
-        None => {
-            let temp = tempfile::tempdir().unwrap();
-            (temp.path().to_owned(), Some(temp))
-        }
-    };
+    let (folder, _temp) = test_directory("window.");
     eprintln!("Live desktop results: {}", folder.display());
     let executable = folder.join("scriptsaber-studio-desktop.exe");
     let fixture = folder.join("ライブ編集.scriptsaber");
@@ -308,6 +374,16 @@ fn separate_cli_updates_the_same_visible_session_and_saves_source() {
     desktop.close_window();
     assert!(desktop.wait_for_exit().success());
     assert!(!run("status").status.success());
+}
+
+fn test_directory(prefix: &str) -> (PathBuf, Option<tempfile::TempDir>) {
+    let mut builder = tempfile::Builder::new();
+    let builder = builder.prefix(prefix);
+    if let Some(parent) = std::env::var_os("SCRIPTSABER_STUDIO_TEST_RUN_DIR") {
+        return (builder.tempdir_in(parent).unwrap().keep(), None);
+    }
+    let temp = builder.tempdir().unwrap();
+    (temp.path().to_owned(), Some(temp))
 }
 
 fn live_cli(cli: &Path, pipe: &str, command: &str) -> Output {

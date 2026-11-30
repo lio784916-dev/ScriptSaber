@@ -1,3 +1,5 @@
+import { downloadBlob } from "./download.ts";
+
 export type CommandResult =
   | { kind: "empty" }
   | { kind: "text"; text: string }
@@ -153,18 +155,7 @@ export class WasmHost implements StudioHost {
         expectResponse(kind === responseKind.text, "current source");
         return new Blob([bytes], { type: "application/octet-stream" });
       });
-      const link = document.createElement("a");
-      const url = URL.createObjectURL(blob);
-      link.href = url;
-      link.download = hasSourceExtension(name) ? name : `${name}${sourceExtension}`;
-      link.hidden = true;
-      document.body.append(link);
-      try {
-        link.click();
-      } finally {
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 0);
-      }
+      downloadBlob(hasSourceExtension(name) ? name : `${name}${sourceExtension}`, blob);
       return "downloaded";
     });
   }

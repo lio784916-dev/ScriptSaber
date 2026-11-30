@@ -126,6 +126,31 @@ test("formats diagnostic locations and excerpts from the same source with safe M
   assert.ok(prompt.endsWith(`## Current Source\n\n\`\`\`\`\`\`\`scriptsaber\n${source}\n\`\`\`\`\`\`\`\n`));
 });
 
+test("uses a repair request for blank input only when the current source has diagnostics", () => {
+  const invalid = {
+    ...snapshot,
+    source: "blade {\n    delete missing\n}\n",
+    diagnostics: [{ line: 2, column: 12, message: "unknown mesh `missing`" }],
+  };
+  for (const [replyFormat, expectedReply] of [
+    ["source", "Return the complete valid .scriptsaber file."],
+    ["commands", "Return only the Studio logical commands that repair the source."],
+  ]) {
+    const repair = buildAiPrompt({ snapshot: invalid, request: " \n ", replyFormat });
+    assert.ok(repair.includes(`## Request\n\nFix all diagnostics below and preserve the intended shape and materials. ${expectedReply}\n\n`));
+    assert.ok(repair.includes("Line 2, column 12: unknown mesh `missing`\n  2 |     delete missing"));
+
+    const custom = buildAiPrompt({ snapshot: invalid, request: "Keep the brass finish.", replyFormat });
+    assert.ok(custom.includes("## Request\n\nKeep the brass finish.\n\n"));
+    assert.match(custom, /## Current Diagnostics/);
+    assert.doesNotMatch(custom, /Fix all diagnostics below/);
+
+    const clean = buildAiPrompt({ snapshot, request: "", replyFormat });
+    assert.match(clean, /Describe your request here/);
+    assert.doesNotMatch(clean, /Fix all diagnostics below|## Current Diagnostics/);
+  }
+});
+
 test("reads a coherent prompt snapshot through WASM when the visible mesh is from an older revision", async t => {
   const host = await WasmHost.fromBytes(wasm, "etched-saber");
   t.after(() => host.dispose());
@@ -152,6 +177,16 @@ test("reads a coherent prompt snapshot through WASM when the visible mesh is fro
   assert.deepEqual(current.commandContext.cursor, { line: 1, column: 4 });
   assert.equal(current.commandContext.view.frameEnabled, true);
   assert.equal(current.commandContext.view.right.speedMps, 7.5);
+
+  const repairedSource = source.replace("delete missing", "let body = box(52mm, 32mm, 700mm)");
+  await executeJson(host, formatPasteSourceCommand(current.currentRevision, repairedSource));
+  const refreshed = await executeJson(host, "ai-prompt-snapshot");
+  assert.equal(refreshed.currentRevision, current.currentRevision + 1);
+  assert.equal(refreshed.source, repairedSource);
+  assert.deepEqual(refreshed.diagnostics, []);
+  const refreshedPrompt = buildAiPrompt({ snapshot: refreshed, request: "", replyFormat: "source" });
+  assert.ok(refreshedPrompt.includes(repairedSource));
+  assert.doesNotMatch(refreshedPrompt, /Fix all diagnostics below|## Current Diagnostics|delete missing/);
 });
 
 test("extracts logical commands from plain text or a single fenced block", () => {
@@ -167,6 +202,7 @@ test("extracts logical commands from plain text or a single fenced block", () =>
   assert.equal(isSessionTomlFile("saber.scriptsaber"), false);
   assert.equal(defaultExportFilename("etched-saber.scriptsaber", ".md"), "etched-saber-ai-prompt.md");
   assert.equal(defaultExportFilename("etched-saber.scriptsaber", ".toml"), "etched-saber-session.toml");
+  assert.equal(defaultExportFilename("刀身.SCRIPTSABER", ".png"), "刀身-preview.png");
 });
 
 test("runs ai-context, paste-source, paste-commands, and session TOML restore via WASM", async t => {

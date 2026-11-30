@@ -1,3 +1,4 @@
+import { downloadBlob } from "./download";
 import {
   buildAiPrompt,
   defaultExportFilename,
@@ -15,6 +16,7 @@ export interface TomlSnapshot {
 
 export interface SharingPanelCallbacks {
   onLoadAiPromptSnapshot(): Promise<AiPromptSnapshot>;
+  onCapturePreviewPng(): { documentName: string; image: Promise<Blob> };
   onLoadToml(): Promise<TomlSnapshot>;
   onExportToml?(name: string): Promise<boolean>;
   onApplySource(text: string): Promise<void>;
@@ -44,6 +46,8 @@ export class SharingPanel {
   private readonly copyAiButton = el<HTMLButtonElement>("copy-ai-prompt");
   private readonly downloadAiButton = el<HTMLButtonElement>("download-ai-prompt");
   private readonly refreshAiButton = el<HTMLButtonElement>("refresh-ai-prompt");
+  private readonly savePreviewButton = el<HTMLButtonElement>("save-preview-png");
+  private readonly copyPreviewButton = el<HTMLButtonElement>("copy-preview-image");
 
   private readonly pasteMode = el<HTMLSelectElement>("paste-mode");
   private readonly pasteInput = el<HTMLTextAreaElement>("paste-input");
@@ -112,6 +116,8 @@ export class SharingPanel {
       downloadTextFile(name, this.aiPrompt, "text/markdown;charset=utf-8");
       this.showNotice("success", `Downloaded ${name}.`);
     });
+    this.savePreviewButton.addEventListener("click", () => void this.savePreviewPng());
+    this.copyPreviewButton.addEventListener("click", () => void this.copyPreviewImage());
 
     this.clearPasteButton.addEventListener("click", () => {
       this.pasteInput.value = "";
@@ -161,6 +167,36 @@ export class SharingPanel {
       replyFormat: format,
     });
     this.aiPromptOutput.value = this.aiPrompt;
+  }
+
+  private async savePreviewPng() {
+    await this.withBusy(async () => {
+      const { documentName, image } = this.callbacks.onCapturePreviewPng();
+      const name = defaultExportFilename(documentName, ".png");
+      downloadBlob(name, await image);
+      this.showNotice("success", `Download started for ${name}.`);
+    }, "Could not save preview PNG");
+  }
+
+  private async copyPreviewImage() {
+    await this.withBusy(async () => {
+      const clipboard = navigator.clipboard;
+      if (typeof clipboard?.write !== "function" || typeof ClipboardItem !== "function"
+        || ClipboardItem.supports?.("image/png") === false) {
+        this.showNotice("error", "Image clipboard is unavailable. Use Save PNG to attach the preview.");
+        return;
+      }
+      // Start the write during the click so encoding can finish after user activation expires.
+      const { image } = this.callbacks.onCapturePreviewPng();
+      const write = async () => clipboard.write([new ClipboardItem({ "image/png": image })]);
+      const [captured, copied] = await Promise.allSettled([image, write()]);
+      if (captured.status === "rejected") throw captured.reason;
+      if (copied.status === "rejected") {
+        this.showNotice("error", "Image clipboard could not be written. Use Save PNG to attach the preview.");
+        return;
+      }
+      this.showNotice("success", "3D preview image copied to clipboard.");
+    }, "Could not copy preview image");
   }
 
   private async refreshToml() {
@@ -259,6 +295,8 @@ export class SharingPanel {
     this.copyAiButton.disabled = disabled || !this.cachedAi;
     this.downloadAiButton.disabled = disabled || !this.cachedAi;
     this.refreshAiButton.disabled = disabled;
+    this.savePreviewButton.disabled = disabled;
+    this.copyPreviewButton.disabled = disabled;
     this.applyPasteButton.disabled = disabled;
     this.copyTomlButton.disabled = disabled || !this.cachedToml;
     this.downloadTomlButton.disabled = disabled || !this.cachedToml;
@@ -278,19 +316,7 @@ export class SharingPanel {
 }
 
 function downloadTextFile(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const link = document.createElement("a");
-  const url = URL.createObjectURL(blob);
-  link.href = url;
-  link.download = filename;
-  link.hidden = true;
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
+  downloadBlob(filename, new Blob([content], { type: mimeType }));
 }
 
 function formatError(context: string, error: unknown): string {

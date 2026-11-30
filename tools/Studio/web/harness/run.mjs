@@ -12,6 +12,7 @@ import { editorGates, editorScreenshots, runEditContextScenario, runEditorScenar
 import {
   previewGates, previewScreenshots, runInitialSpeedScenario, runMobileDrawerScenario, runPreviewControlsScenarios,
 } from "./preview-controls-scenarios.mjs";
+import { previewExportArtifact, previewExportGates, runPreviewExportScenarios } from "./preview-export-scenarios.mjs";
 import { serveDist } from "./static-server.mjs";
 import { runSurfaceScenarios, surfaceGates, surfaceScreenshots } from "./surface-scenarios.mjs";
 
@@ -32,6 +33,7 @@ const screenshotTargets = {
   ...b2DragScreenshots,
   ...b3Screenshots,
 };
+const requiredImages = [...Object.keys(screenshotTargets), previewExportArtifact];
 const requiredGates = {
   startup: "Serve dist and navigate to it using Chromium within 30 seconds",
   ...baselineGates,
@@ -42,8 +44,9 @@ const requiredGates = {
   ...b2Gates,
   ...b2DragGates,
   ...b3Gates,
+  ...previewExportGates,
   "webgl2-errors": "gl.getError() returns 0 and no WebGL2 errors were observed",
-  screenshots: "All required scenario PNGs, with 1440 × 900 full-page images and non-empty preview canvas images",
+  screenshots: "All required screenshots and the original downloaded preview PNG",
   "page-errors": "0 uncaught page errors or crashes",
   "console-errors": "0 console.error messages",
   "external-network": "0 external network requests",
@@ -140,15 +143,15 @@ async function monitor(context, site, log) {
 
 function pngDimensions(image) {
   if (image.length < 24 || !image.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
-    throw new Error("Playwright did not produce a PNG image");
+    throw new Error("An image artifact does not have a PNG header");
   }
   return { width: image.readUInt32BE(16), height: image.readUInt32BE(20) };
 }
 
 async function publish(dir, run, logs, captures) {
   const artifacts = ["result.json", "harness.log", ...Object.keys(captures)].sort();
-  if (run.passed && Object.keys(screenshotTargets).some(name => !artifacts.includes(name))) {
-    throw new Error("Missing required passing-run screenshot");
+  if (run.passed && requiredImages.some(name => !artifacts.includes(name))) {
+    throw new Error("Missing required passing-run PNG");
   }
 
   for (const [name, capture] of Object.entries(captures)) {
@@ -305,6 +308,7 @@ async function run() {
       const sharing = await newPage();
       await before(runDeadline, timeout => sharing.goto(http.url.href, { waitUntil: "load", timeout }));
       await waitForStudio(sharing, runDeadline);
+      await runPreviewExportScenarios(sharing, enter, gate, bytes => { captures[previewExportArtifact] = bytes; });
       await runB3Scenarios(sharing, enter, gate, name => capture(name, sharing));
 
       enter("edit-context-surrogates");
@@ -377,7 +381,7 @@ async function run() {
   }
   enter("check-screenshots");
   try {
-    const dimensions = Object.fromEntries(Object.keys(screenshotTargets).map(name =>
+    const dimensions = Object.fromEntries(requiredImages.map(name =>
       [name, captures[name] ? pngDimensions(captures[name]) : null]));
     gate("screenshots", dimensions, Object.entries(dimensions).every(([name, size]) => size &&
       (screenshotTargets[name] === null ? size.width === viewport.width && size.height === viewport.height :

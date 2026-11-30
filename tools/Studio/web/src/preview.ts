@@ -183,6 +183,36 @@ export class WebGlPreview {
     return this.view;
   }
 
+  async capturePng(): Promise<Blob> {
+    const { canvas, gl } = this;
+    if (this.disposed || gl.isContextLost()) {
+      throw new Error("The WebGL2 preview is unavailable.");
+    }
+    if (canvas.closest("[hidden]") || canvas.clientWidth === 0 || canvas.clientHeight === 0) {
+      throw new Error("Switch the preview to 3D or Split, then reopen AI / Share.");
+    }
+    const stage = canvas.closest(".preview-stage");
+    if (!stage || !this.draw()) {
+      throw new Error("Show a 3D preview with a visible saber before capturing an image.");
+    }
+
+    const snapshot = document.createElement("canvas");
+    snapshot.width = gl.drawingBufferWidth;
+    snapshot.height = gl.drawingBufferHeight;
+    const context = snapshot.getContext("2d", { alpha: false });
+    if (!context) throw new Error("The preview image could not be created.");
+    paintBackdrop(context, stage, canvas.getBoundingClientRect());
+    // Copy while the draw from this task is still in the WebGL drawing buffer.
+    context.drawImage(canvas, 0, 0);
+    if (gl.isContextLost()) throw new Error("The WebGL2 preview is unavailable.");
+    return new Promise((resolve, reject) => {
+      snapshot.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error("The preview image could not be encoded as PNG."));
+      }, "image/png");
+    });
+  }
+
   clear() {
     this.cachedKey = null;
     this.releaseStaticMeshes(this.staticHands);
@@ -397,10 +427,10 @@ export class WebGlPreview {
     return { pivot: { anchorWorldM, offsetM }, width, height, scale };
   }
 
-  private draw() {
+  private draw(): boolean {
     this.cancelDrawRequest();
     const { gl, canvas } = this;
-    if (this.disposed || gl.isContextLost()) return;
+    if (this.disposed || gl.isContextLost()) return false;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const cssWidth = canvas.clientWidth;
     const cssHeight = canvas.clientHeight;
@@ -423,7 +453,7 @@ export class WebGlPreview {
       gl.viewport(0, 0, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       canvas.dataset.renderState = "empty";
-      return;
+      return false;
     }
 
     const camera = this.camera;
@@ -437,7 +467,7 @@ export class WebGlPreview {
     } else {
       // Fit only the first visible model or the one present when Reset is pressed.
       const fitted = this.referenceBounds ??= this.computeReferenceBounds(frame, visibleHands[0].hand.pose.positionM);
-      if (!fitted) return;
+      if (!fitted) return false;
       pivot = fitted.pivot;
       frameScale = fitted.scale;
       const fitWidth = Math.max(fitted.width / frameScale, Number.EPSILON);
@@ -488,6 +518,7 @@ export class WebGlPreview {
 
     this.bloom.finishScene(targets, hasBloom);
     canvas.dataset.renderState = "drawn";
+    return true;
   }
 
   private setMaterialUniforms(material: SurfaceUniformPack, color: RgbSrgb | null) {
@@ -519,6 +550,43 @@ export class WebGlPreview {
     gl.uniform3f(uniforms.matcapLight1ColorLinear, ...material.matcapLight1ColorLinear);
     gl.uniform4f(uniforms.matcapLightIntensities, ...material.matcapLightIntensities);
   }
+}
+
+function paintBackdrop(context: CanvasRenderingContext2D, stage: Element, crop: DOMRect): void {
+  const { width, height, left, top } = stage.getBoundingClientRect();
+  const style = getComputedStyle(stage);
+  const grid = Number.parseFloat(style.getPropertyValue("--preview-grid-size"));
+  const falloff = Number.parseFloat(style.getPropertyValue("--preview-glow-falloff")) / 100;
+  const gridColor = style.getPropertyValue("--preview-grid-color");
+  const scaleX = context.canvas.width / crop.width;
+  const scaleY = context.canvas.height / crop.height;
+
+  // The gradient tiles and glow are positioned in the whole stage, even in Split view.
+  context.save();
+  context.scale(scaleX, scaleY);
+  context.translate(left - crop.left, top - crop.top);
+  context.fillStyle = style.backgroundColor;
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = gridColor;
+  for (let x = ((width - grid) / 2) % grid; x < width; x += grid) {
+    context.fillRect(x, 0, 1, height);
+  }
+  for (let y = ((height - grid) / 2) % grid; y < height; y += grid) {
+    context.fillRect(0, y, width, 1);
+  }
+
+  // CSS uses a farthest-corner ellipse, with radii sqrt(2) times its half dimensions.
+  const radius = falloff / Math.SQRT2;
+  context.translate(width / 2, height / 2);
+  context.scale(width * radius, height * radius);
+  const glow = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+  // Keep the RGB components constant as opacity falls in Canvas2D interpolation.
+  glow.addColorStop(0, style.getPropertyValue("--preview-glow-start"));
+  glow.addColorStop(1, style.getPropertyValue("--preview-glow-end"));
+  context.fillStyle = glow;
+  const half = 0.5 / radius;
+  context.fillRect(-half, -half, 2 * half, 2 * half);
+  context.restore();
 }
 
 function resolveUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): UniformLocations {

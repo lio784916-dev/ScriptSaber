@@ -367,6 +367,12 @@ body, h1, h2, p {
 }
 
 .preview-stage {
+  --preview-grid-color: #2c364064;
+  --preview-grid-size: 24px;
+  --preview-glow-rgb: 41 52 60;
+  --preview-glow-start: rgb(var(--preview-glow-rgb) / 50.196078%);
+  --preview-glow-end: rgb(var(--preview-glow-rgb) / 0);
+  --preview-glow-falloff: 72%;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -374,11 +380,14 @@ body, h1, h2, p {
   min-height: 0;
   background-color: #12171d;
   background-image:
-    radial-gradient(ellipse at center, #29343c80, transparent 72%),
-    linear-gradient(#2c364064 1px, transparent 1px),
-    linear-gradient(90deg, #2c364064 1px, transparent 1px);
+    radial-gradient(ellipse at center, var(--preview-glow-start),
+      var(--preview-glow-end) var(--preview-glow-falloff)),
+    linear-gradient(var(--preview-grid-color) 1px, transparent 1px),
+    linear-gradient(90deg, var(--preview-grid-color) 1px, transparent 1px);
   background-position: center;
-  background-size: auto, 24px 24px, 24px 24px;
+  background-size: auto,
+    var(--preview-grid-size) var(--preview-grid-size),
+    var(--preview-grid-size) var(--preview-grid-size);
 }
 
 .stale-banner {

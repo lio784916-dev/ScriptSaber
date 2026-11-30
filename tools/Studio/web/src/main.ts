@@ -141,6 +141,10 @@ class Studio {
         await this.simulation.whenIdle();
         return this.editor.readSharingSnapshot(() => executeJson<AiPromptSnapshot>(this.host, "ai-prompt-snapshot"));
       },
+      onCapturePreviewPng: () => ({
+        documentName: this.snapshot?.name ?? "scriptsaber-studio",
+        image: this.preview.capturePng(),
+      }),
       onLoadToml: async () => {
         await this.section2d.cancelActiveDrag();
         await this.simulation.whenIdle();

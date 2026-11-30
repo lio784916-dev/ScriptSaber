@@ -2,16 +2,51 @@ use super::webview::ORIGIN;
 use super::{Event, Queue, wide};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use webview2_com::ExecuteScriptCompletedHandler;
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
-use windows::core::{PCWSTR, Result};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON, COREWEBVIEW2_DOWNLOAD_STATE,
+    COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, ICoreWebView2,
+    ICoreWebView2DownloadOperation,
+};
+use webview2_com::{ExecuteScriptCompletedHandler, StateChangedEventHandler};
+use windows::Win32::Foundation::{E_FAIL, E_POINTER};
+use windows::core::{Error, PCWSTR, Result};
 
 pub(super) const NAVIGATION_PROBE_URL: &str = "https://navigation-check.invalid/";
 
+pub(super) fn observe_preview_download(
+    download: &ICoreWebView2DownloadOperation,
+    path: &Path,
+) -> Result<()> {
+    let report = path.with_extension("json");
+    let listener = StateChangedEventHandler::create(Box::new(move |operation, _| {
+        let operation = operation.ok_or(E_POINTER)?;
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+        let mut received = 0;
+        unsafe { operation.State(&mut state)? };
+        let (state, interrupt) = match state {
+            COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => ("completed", None),
+            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => {
+                let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+                unsafe { operation.InterruptReason(&mut reason)? };
+                ("interrupted", Some(reason.0))
+            }
+            _ => return Ok(()),
+        };
+        unsafe { operation.BytesReceived(&mut received)? };
+        std::fs::write(
+            &report,
+            json!({"state": state, "receivedBytes": received, "interruptReason": interrupt})
+                .to_string(),
+        )
+        .map_err(|error| Error::new(E_FAIL, error.to_string()))
+    }));
+    unsafe { download.add_StateChanged(&listener, &mut 0) }
+}
+
 const LIVE_JS: &str = include_str!("live-smoke.js");
-const SMOKE_JS: &str = r#"(navigationProbeUrl, observeLive) => {
+const SMOKE_JS: &str = r#"(navigationProbeUrl, observeLive, verifyPreviewPng) => {
     const bridge = window.chrome.webview;
     const inspection = () => ({
         ready: document.querySelector(".studio")?.dataset.ready,
@@ -56,13 +91,77 @@ const SMOKE_JS: &str = r#"(navigationProbeUrl, observeLive) => {
             dirty: afterEdit.dirty === true && after.dirty === true,
         };
     };
+    const checkPreviewPng = async canvas => {
+        document.getElementById("open-share").click();
+        const dialog = document.getElementById("share-dialog");
+        const button = document.getElementById("save-preview-png");
+        const ready = () => dialog.open && !button.disabled;
+        const deadline = performance.now() + 8000;
+        while (!ready() && performance.now() < deadline) await pause();
+        if (!ready()) throw new Error("Save PNG was unavailable in the sharing dialog");
+
+        // Observe the original blob while Chromium handles the real download.
+        const gl = canvas.getContext("webgl2");
+        const calls = { drawElements: 0, bufferData: 0, bufferSubData: 0 };
+        const methods = Object.entries(calls).map(([name]) => [name, gl[name]]);
+        for (const [name, method] of methods) {
+            gl[name] = (...args) => {
+                calls[name]++;
+                return method.apply(gl, args);
+            };
+        }
+        const createObjectURL = URL.createObjectURL;
+        const pending = Promise.withResolvers();
+        URL.createObjectURL = blob => {
+            const url = createObjectURL.call(URL, blob);
+            if (blob.type === "image/png") pending.resolve(blob);
+            return url;
+        };
+        let timeout;
+        let blob;
+        try {
+            timeout = setTimeout(() => pending.reject(new Error("Save PNG did not produce a blob")), 8000);
+            button.click();
+            blob = await pending.promise;
+        } finally {
+            clearTimeout(timeout);
+            URL.createObjectURL = createObjectURL;
+            for (const [name, method] of methods) gl[name] = method;
+        }
+
+        const bitmap = await createImageBitmap(blob);
+        const width = bitmap.width;
+        const height = bitmap.height;
+        const image = new OffscreenCanvas(width, height).getContext("2d");
+        image.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const { data } = image.getImageData(0, 0, width, height);
+        let opaque = 0, redPixels = 0, bluePixels = 0, darkPixels = 0;
+        for (let i = 0; i < data.length; i += 4) {
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            if (data[i + 3] === 255) opaque++;
+            if (r > 100 && r > g + 30 && r > b + 30) redPixels++;
+            if (b > 100 && b > r + 30 && b > g + 30) bluePixels++;
+            if (r < 60 && g < 60 && b < 60) darkPixels++;
+        }
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const checksum = bytes.reduce((hash, byte) => Math.imul(hash ^ byte, 0x01000193) >>> 0, 0x811c9dc5);
+        return {
+            width, height, canvasWidth: canvas.width, canvasHeight: canvas.height,
+            opaque, redPixels, bluePixels, darkPixels, bytes: bytes.length, checksum,
+            draws: calls.drawElements, uploads: calls.bufferData + calls.bufferSubData,
+            notice: document.getElementById("share-notice")?.textContent,
+        };
+    };
     const collect = async canvas => {
         try {
             const status = await execute("status");
             const navigation = navigationProbeUrl ? await checkNavigation(status.result.value, canvas) : null;
+            const previewPng = verifyPreviewPng ? await checkPreviewPng(canvas) : null;
             send({
                 status,
                 navigation,
+                previewPng,
                 resources: performance.getEntriesByType("resource").map(entry => entry.name),
                 drawn: canvas.dataset.renderState === "drawn",
                 glError: canvas.getContext("webgl2")?.getError(),
@@ -103,6 +202,7 @@ pub(super) struct Smoke {
     report: PathBuf,
     verify_navigation: bool,
     verify_live: bool,
+    verify_preview_png: bool,
     ready: Cell<bool>,
     pub(super) stage: Cell<&'static str>,
     pub(super) runtime: RefCell<String>,
@@ -121,6 +221,8 @@ impl Smoke {
                 == Some("1".as_ref()),
             verify_live: std::env::var_os("SCRIPTSABER_STUDIO_TEST_LIVE").as_deref()
                 == Some("1".as_ref()),
+            verify_preview_png: std::env::var_os("SCRIPTSABER_STUDIO_TEST_PREVIEW_PNG").as_deref()
+                == Some("1".as_ref()),
             ready: Cell::new(false),
             stage: Cell::new("startup"),
             runtime: RefCell::default(),
@@ -133,6 +235,11 @@ impl Smoke {
 
     pub(super) fn profile(&self) -> PathBuf {
         self.report.with_extension("webview2")
+    }
+
+    pub(super) fn preview_png_path(&self) -> Option<PathBuf> {
+        self.verify_preview_png
+            .then(|| self.report.with_extension("preview.png"))
     }
 
     pub(super) fn attach(&self, queue: &Queue, core: &ICoreWebView2) -> Result<()> {
@@ -148,7 +255,10 @@ impl Smoke {
             ));
         let url = json!(self.verify_navigation.then_some(NAVIGATION_PROBE_URL));
         let probe = if self.verify_live { LIVE_JS } else { "null" };
-        let script = wide(format!("({SMOKE_JS})({url}, {probe})"));
+        let script = wide(format!(
+            "({SMOKE_JS})({url}, {probe}, {})",
+            self.verify_preview_png
+        ));
         unsafe { core.ExecuteScript(PCWSTR(script.as_ptr()), &handler) }
     }
 
@@ -180,7 +290,7 @@ impl Smoke {
         };
         if let Some(failure) = report.get("failure") {
             self.inspection.replace(failure.clone());
-            return Err("Studio did not draw the initial scene".into());
+            return Err("Studio window smoke probe failed".into());
         }
         let resources = report["resources"]
             .as_array()
@@ -242,13 +352,14 @@ impl Smoke {
             "resourceTimings": resources,
             "blockedNavigations": blocked_navigations,
             "navigation": navigation,
+            "previewPng": report["previewPng"],
         }))?;
         self.ready.set(true);
         Ok(true)
     }
 
-    pub(super) fn waiting_for_live_test(&self) -> bool {
-        self.verify_live && self.ready.get()
+    pub(super) fn waiting_for_window_test(&self) -> bool {
+        (self.verify_live || self.verify_preview_png) && self.ready.get()
     }
 
     pub(super) fn failure(&self, error: &str) -> studio_engine::Result<()> {

@@ -25,9 +25,14 @@ export interface AiPromptOptions {
 }
 
 const REQUEST_PLACEHOLDER = "[ここにやりたい変更や相談内容を記入してください / Describe your request here]";
+const REPAIR_REQUEST = "Fix all diagnostics below and preserve the intended shape and materials.";
 
 export function buildAiPrompt({ snapshot, request, replyFormat }: AiPromptOptions): string {
   const { documentName, currentRevision, source, diagnostics, commandContext } = snapshot;
+  const repairReply = replyFormat === "source"
+    ? "Return the complete valid .scriptsaber file."
+    : "Return only the Studio logical commands that repair the source.";
+  const requestText = request.trim() || (diagnostics.length > 0 ? `${REPAIR_REQUEST} ${repairReply}` : REQUEST_PLACEHOLDER);
   const formatInstructions = replyFormat === "source"
     ? [
         "## Required Reply Format (Updated .scriptsaber)",
@@ -55,7 +60,7 @@ export function buildAiPrompt({ snapshot, request, replyFormat }: AiPromptOption
   const sections = [
     `You are assisting with editing the ScriptSaber file ${inlineCode(documentName)} in ScriptSaber Studio.`,
     "## Request",
-    request.trim() || REQUEST_PLACEHOLDER,
+    requestText,
     formatInstructions.join("\n"),
   ];
   if (diagnostics.length > 0) {
@@ -158,9 +163,9 @@ export function isSessionTomlFile(name: string): boolean {
 
 export function defaultExportFilename(
   documentName: string,
-  extension: ".md" | ".toml",
+  extension: ".md" | ".toml" | ".png",
 ): string {
   const stem = documentName.replace(/\.scriptsaber$/i, "").trim() || "scriptsaber-studio";
-  const suffix = extension === ".md" ? "-ai-prompt.md" : "-session.toml";
+  const suffix = { ".md": "-ai-prompt.md", ".toml": "-session.toml", ".png": "-preview.png" }[extension];
   return `${stem}${suffix}`;
 }
