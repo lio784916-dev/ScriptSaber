@@ -8,13 +8,20 @@ export interface StudioFile {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
+export type SaveFileResult = "downloaded" | "saved" | "cancelled";
+
 /** Studio operations can also be backed by an asynchronous native host. */
 export interface StudioHost {
   execute(command: string): Promise<CommandResult>;
-  openFile(file: StudioFile): Promise<void>;
+  openFile(file: StudioFile): Promise<OpenedFile | null>;
   restoreSession(toml: string): Promise<void>;
-  saveFile(name: string): Promise<void>;
+  saveFile(name: string): Promise<SaveFileResult>;
   dispose(): Promise<void>;
+}
+
+export interface OpenedFile {
+  name: string;
+  kind: "source" | "session";
 }
 
 const abiErrors = {
@@ -26,12 +33,15 @@ const abiErrors = {
   11: "handle-limit",
 } as const satisfies Record<number, string>;
 
+const nativeErrorCodes = ["invalid-request", "unknown-command", "command-error", "file-error", "unsupported-file"] as const;
+
 type HostErrorCode =
   | (typeof abiErrors)[keyof typeof abiErrors]
+  | (typeof nativeErrorCodes)[number]
   | "closed"
   | "resource-limit"
   | "invalid-response"
-  | "unsupported-file"
+  | "native-unavailable"
   | "wasm-load";
 
 export class StudioHostError extends Error {
@@ -111,7 +121,7 @@ export class WasmHost implements StudioHost {
     }));
   }
 
-  openFile(file: StudioFile): Promise<void> {
+  openFile(file: StudioFile): Promise<OpenedFile> {
     return this.enqueue(async () => {
       const session = this.activeSession();
       if (!hasSourceExtension(file.name)) {
@@ -123,6 +133,7 @@ export class WasmHost implements StudioHost {
       this.readResponse(handle, kind => {
         expectResponse(kind === responseKind.empty, "an empty response after opening the file");
       });
+      return { name: file.name, kind: "source" };
     });
   }
 
@@ -136,7 +147,7 @@ export class WasmHost implements StudioHost {
     });
   }
 
-  saveFile(name: string): Promise<void> {
+  saveFile(name: string): Promise<"downloaded"> {
     return this.enqueue(() => {
       const blob = this.run("show", (kind, bytes) => {
         expectResponse(kind === responseKind.text, "current source");
@@ -154,6 +165,7 @@ export class WasmHost implements StudioHost {
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 0);
       }
+      return "downloaded";
     });
   }
 
@@ -232,6 +244,137 @@ export class WasmHost implements StudioHost {
     const length = this.wasm.studio_buffer_len_v1(handle) >>> 0;
     return new Uint8Array(this.wasm.memory.buffer, address, length);
   }
+}
+
+interface NativeRequest {
+  id: number;
+  method: string;
+  params?: Record<string, string>;
+}
+
+type NativeMessage = (event: MessageEvent<unknown>) => void;
+
+interface WebViewChannel {
+  postMessage(request: NativeRequest): void;
+  postMessageWithAdditionalObjects?(request: NativeRequest, files: File[]): void;
+  addEventListener(type: "message", receive: NativeMessage): void;
+  removeEventListener(type: "message", receive: NativeMessage): void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Studio commands and file operations over the embedded WebView2 message channel. */
+export class NativeHost implements StudioHost {
+  private readonly channel: WebViewChannel;
+  private pending = Promise.resolve();
+  private nextId = 1;
+  private receive: NativeMessage | null = null;
+  private closed = false;
+
+  constructor(channel: WebViewChannel) {
+    this.channel = channel;
+    channel.addEventListener("message", this.onMessage);
+  }
+
+  async execute(command: string): Promise<CommandResult> {
+    const result = await this.request("execute", { command });
+    expectResponse(isRecord(result), "a command result");
+    if (result.kind === "empty") return { kind: "empty" };
+    if (result.kind === "text" && typeof result.text === "string") return { kind: "text", text: result.text };
+    expectResponse(result.kind === "json" && "value" in result, "an empty, text, or JSON command result");
+    return { kind: "json", value: result.value };
+  }
+
+  async openFile(file?: StudioFile): Promise<OpenedFile | null> {
+    if (file !== undefined && !(file instanceof File)) {
+      throw new StudioHostError("unsupported-file", "Drop a local .scriptsaber or .toml file.");
+    }
+    const result = await this.request("openFile", undefined, file);
+    if (result === null) return null;
+    expectResponse(isRecord(result) && typeof result.name === "string"
+      && (result.kind === "source" || result.kind === "session"), "the opened file's name and type");
+    return { name: result.name, kind: result.kind };
+  }
+
+  async restoreSession(toml: string): Promise<void> {
+    expectResponse(await this.request("restoreSession", { toml }) === null, "a session restore acknowledgement");
+  }
+
+  async saveFile(name: string): Promise<"saved" | "cancelled"> {
+    const saved = await this.request("saveFile", { name });
+    expectResponse(typeof saved === "boolean", "a save acknowledgement");
+    return saved ? "saved" : "cancelled";
+  }
+
+  async dumpSession(name: string): Promise<boolean> {
+    const saved = await this.request("dumpSession", { name });
+    expectResponse(typeof saved === "boolean", "a session export acknowledgement");
+    return saved;
+  }
+
+  dispose(): Promise<void> {
+    return this.enqueue(() => {
+      if (this.closed) return;
+      this.closed = true;
+      this.channel.removeEventListener("message", this.onMessage);
+    });
+  }
+
+  private readonly onMessage: NativeMessage = event => {
+    this.receive?.(event);
+  };
+
+  private enqueue<T>(operation: () => T | Promise<T>): Promise<T> {
+    const result = this.pending.then(operation);
+    this.pending = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private request(method: string, params?: Record<string, string>, file?: File): Promise<unknown> {
+    return this.enqueue(() => {
+      if (this.closed) throw new StudioHostError("closed", "The Studio session is closed.");
+      const id = this.nextId++;
+      const request = params === undefined ? { id, method } : { id, method, params };
+      return new Promise((resolve, reject) => {
+        this.receive = ({ data }) => {
+          if (!isRecord(data) || data.id !== id) return;
+          this.receive = null;
+          if (data.ok === true && "result" in data) {
+            resolve(data.result);
+          } else if (data.ok === false && isRecord(data.error)) {
+            const error = data.error;
+            const code = nativeErrorCodes.find(value => value === error.code);
+            reject(new StudioHostError(code ?? "invalid-response",
+              typeof error.message === "string" ? error.message : "Invalid Studio error response."));
+          } else {
+            reject(new StudioHostError("invalid-response", "Invalid Studio response."));
+          }
+        };
+        try {
+          if (file === undefined) {
+            this.channel.postMessage(request);
+          } else if (this.channel.postMessageWithAdditionalObjects) {
+            this.channel.postMessageWithAdditionalObjects(request, [file]);
+          } else {
+            throw new StudioHostError("native-unavailable", "Open the local file with the Open button.");
+          }
+        } catch (error) {
+          this.receive = null;
+          reject(error);
+        }
+      });
+    });
+  }
+}
+
+export async function createStudioHost(example: string): Promise<StudioHost> {
+  const page = window as Window & { chrome?: { webview?: WebViewChannel } };
+  if (page.location.origin !== "https://scriptsaber.studio.invalid") return createWasmHost(example);
+  const channel = page.chrome?.webview;
+  if (!channel) throw new StudioHostError("native-unavailable", "Studio's native connection is unavailable.");
+  return new NativeHost(channel);
 }
 
 export async function createWasmHost(example = "etched-saber"): Promise<StudioHost> {

@@ -21,6 +21,7 @@ export interface TomlSnapshot {
 export interface SharingPanelCallbacks {
   onLoadAiContext(): Promise<AiContextSnapshot>;
   onLoadToml(): Promise<TomlSnapshot>;
+  onExportToml?(name: string): Promise<boolean>;
   onApplySource(text: string): Promise<void>;
   onApplyCommands(commands: string): Promise<void>;
   onRestoreToml(toml: string): Promise<void>;
@@ -66,6 +67,7 @@ export class SharingPanel {
   private busy = false;
 
   constructor(private readonly callbacks: SharingPanelCallbacks) {
+    if (callbacks.onExportToml) this.downloadTomlButton.textContent = "Save .toml";
     this.bindEvents();
     this.setButtonsDisabled(false);
   }
@@ -120,12 +122,7 @@ export class SharingPanel {
     this.applyPasteButton.addEventListener("click", () => void this.handleApplyPaste());
 
     this.copyTomlButton.addEventListener("click", () => void this.copyText(this.cachedToml?.toml ?? "", "Session TOML copied to clipboard."));
-    this.downloadTomlButton.addEventListener("click", () => {
-      if (!this.cachedToml) return;
-      const name = defaultExportFilename(this.cachedToml.documentName, ".toml");
-      downloadTextFile(name, this.cachedToml.toml, "application/toml;charset=utf-8");
-      this.showNotice("success", `Downloaded ${name}.`);
-    });
+    this.downloadTomlButton.addEventListener("click", () => void this.exportToml());
     this.restoreTomlButton.addEventListener("click", () => void this.handleRestoreToml());
   }
 
@@ -176,6 +173,20 @@ export class SharingPanel {
       this.cachedToml = await this.callbacks.onLoadToml();
       this.tomlExportOutput.value = this.cachedToml.toml;
     }, "Could not export session TOML");
+  }
+
+  private async exportToml() {
+    if (!this.cachedToml) return;
+    const name = defaultExportFilename(this.cachedToml.documentName, ".toml");
+    const exportNative = this.callbacks.onExportToml;
+    if (exportNative) {
+      await this.withBusy(async () => {
+        if (await exportNative(name)) this.showNotice("success", "Session TOML saved.");
+      }, "Could not save session TOML");
+      return;
+    }
+    downloadTextFile(name, this.cachedToml.toml, "application/toml;charset=utf-8");
+    this.showNotice("success", `Downloaded ${name}.`);
   }
 
   private async handleApplyPaste() {

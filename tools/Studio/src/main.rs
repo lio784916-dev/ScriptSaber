@@ -1,5 +1,4 @@
 mod cli_session;
-mod files;
 mod render;
 
 use std::io::{self, BufRead, IsTerminal, Write};

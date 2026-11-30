@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { executeJson, executeText, StudioHostError, WasmHost } from "../src/host.ts";
+import { createStudioHost, executeJson, executeText, NativeHost, StudioHostError, WasmHost } from "../src/host.ts";
 
 const wasm = await readFile(new URL("../generated/studio_wasm.wasm", import.meta.url));
 const source = "\ufeff// 日本語と😀\r\nblade { let core = box(52mm, 32mm, 700mm) }\r\n";
@@ -122,4 +122,99 @@ test("orders file opens, commands, and disposal by invocation", async () => {
   await closed;
   await host.dispose();
   await assert.rejects(host.execute("show"), checkError("closed"));
+});
+
+class WebViewChannel extends EventTarget {
+  posted = [];
+
+  postMessage(request) {
+    this.posted.push({ request });
+  }
+
+  postMessageWithAdditionalObjects(request, files) {
+    this.posted.push({ request, files });
+  }
+
+  reply(data) {
+    this.dispatchEvent(new MessageEvent("message", { data }));
+  }
+}
+
+const waitForRequests = () => new Promise(resolve => setImmediate(resolve));
+
+test("selects the native bridge only at the embedded origin", async t => {
+  const bridge = new WebViewChannel();
+  const location = { origin: "https://scriptsaber.studio.invalid" };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { chrome: { webview: bridge }, location } });
+  t.after(() => { delete globalThis.window; });
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(wasm));
+
+  const desktop = await createStudioHost("etched-saber");
+  assert.ok(desktop instanceof NativeHost);
+  assert.equal(fetch.mock.callCount(), 0);
+  await desktop.dispose();
+
+  location.origin = "https://example.github.io";
+  const web = await createStudioHost("green-prism");
+  assert.ok(web instanceof WasmHost);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal((await executeJson(web, "status")).name, "green-prism.scriptsaber");
+  await web.dispose();
+});
+
+test("serializes native requests by ID and continues after an error", { timeout: 2000 }, async () => {
+  const bridge = new WebViewChannel();
+  const host = new NativeHost(bridge);
+  const status = executeJson(host, "status");
+  const invalid = assert.rejects(host.execute("unknown"), checkError("unknown-command"));
+  const show = executeText(host, "show");
+  const disposed = host.dispose();
+
+  await waitForRequests();
+  assert.deepEqual(bridge.posted, [{ request: { id: 1, method: "execute", params: { command: "status" } } }]);
+  bridge.reply({ id: 2, ok: true, result: { kind: "json", value: { dirty: true } } });
+  await waitForRequests();
+  assert.equal(bridge.posted.length, 1);
+  bridge.reply({ id: 1, ok: true, result: { kind: "json", value: { dirty: false } } });
+  assert.deepEqual(await status, { dirty: false });
+  assert.deepEqual(bridge.posted.at(-1), { request: { id: 2, method: "execute", params: { command: "unknown" } } });
+  bridge.reply({ id: 2, ok: false, error: { code: "unknown-command", message: "Unknown command." } });
+  await invalid;
+  assert.deepEqual(bridge.posted.at(-1), { request: { id: 3, method: "execute", params: { command: "show" } } });
+  bridge.reply({ id: 3, ok: true, result: { kind: "text", text: source } });
+  assert.equal(await show, source);
+  await disposed;
+  await host.dispose();
+  await assert.rejects(host.execute("status"), checkError("closed"));
+});
+
+test("routes native file and TOML operations through the bridge", { timeout: 2000 }, async () => {
+  const bridge = new WebViewChannel();
+  const host = new NativeHost(bridge);
+  const file = new File([source], "先端.scriptsaber");
+  const opened = host.openFile(file);
+  const picker = host.openFile();
+  const saved = host.saveFile(file.name);
+  const restore = host.restoreSession('format = "1"\n');
+  const exported = host.dumpSession("先端.toml");
+  const disposed = host.dispose();
+
+  await waitForRequests();
+  assert.deepEqual(bridge.posted[0].request, { id: 1, method: "openFile" });
+  assert.equal(bridge.posted[0].files[0], file);
+  bridge.reply({ id: 1, ok: true, result: { name: file.name, kind: "source" } });
+  assert.deepEqual(await opened, { name: file.name, kind: "source" });
+  assert.deepEqual(bridge.posted[1], { request: { id: 2, method: "openFile" } });
+  bridge.reply({ id: 2, ok: true, result: null });
+  assert.equal(await picker, null);
+  assert.deepEqual(bridge.posted[2], { request: { id: 3, method: "saveFile", params: { name: file.name } } });
+  bridge.reply({ id: 3, ok: true, result: true });
+  assert.equal(await saved, "saved");
+  assert.deepEqual(bridge.posted[3], { request: { id: 4, method: "restoreSession", params: { toml: 'format = "1"\n' } } });
+  bridge.reply({ id: 4, ok: true, result: null });
+  await restore;
+  assert.deepEqual(bridge.posted[4], { request: { id: 5, method: "dumpSession", params: { name: "先端.toml" } } });
+  bridge.reply({ id: 5, ok: true, result: false });
+  assert.equal(await exported, false);
+  await disposed;
 });

@@ -151,6 +151,14 @@ impl Session {
         self.saved = text;
     }
 
+    /// Update the document name after a host has saved it to a new file.
+    pub fn rename_document(&mut self, name: impl Into<String>) -> Result<()> {
+        let name = name.into();
+        validate_document_name(&name)?;
+        self.name = name;
+        Ok(())
+    }
+
     pub fn move_cursor(&mut self, line: i64, column: i64) -> Result<()> {
         let current_line = usize::try_from(line)
             .ok()

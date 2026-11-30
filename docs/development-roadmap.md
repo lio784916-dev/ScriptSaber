@@ -19,11 +19,11 @@ Studio の完成条件に、書きかけでも補完・診断・プレビュー�
 公式 Studio は共通の Web UI を二つの形態で配布する。Web 版は実用機能と GitHub Pages への公開ワークフローを整備した。公開先での確認は初回デプロイ後に行う。Windows ローカル版の開発は、初回デプロイや実チャットでの手動確認と独立して進める。
 
 - **Web 版。** GitHub Pages への配置後はリンクから導入作業なしで起動し、ブラウザー内で `studio-engine` の WASM ビルドを使う。ローカルファイルの受け渡しはドラッグ＆ドロップでの読み込みとブラウザー経由のダウンロードに統一し、File System Access API などのローカルファイルシステム API は使用しない。アプリ内で複数の公式作例を開き、そのまま編集して `.scriptsaber` をダウンロードできる。
-- **Windows ローカル版（予定）。** 同じ Web UI を実行ファイルに埋め込み、WebView2 の専用ウィンドウを持つ単体 exe として配布する。ローカルの `.scriptsaber` を直接読み込み、上書き保存できるようにする。UI のアセット提供とネイティブの `studio-engine` への IPC はホストのプロセス内で行う。ローカル HTTP / WebSocket サーバーと外部ブラウザータブは使用しない。従来の単体 CLI の `open` や `restore` も利用できる。
+- **Windows ローカル版。** 同じ Web UI を埋め込んだ単体 exe で WebView2 の専用ウィンドウを起動する。ローカルの `.scriptsaber` を直接読み込み、上書き保存できる。UI のアセット提供とネイティブの `studio-engine` への IPC はホストのプロセス内で行う。[Windows ローカル版のビルドと使い方](studio-desktop.md)
 
 Web 版では本文・診断・停止位置などをまとめた AI 相談用プロンプトと復元用 TOML をコピー・ダウンロードできる。Markdown の `.scriptsaber` 全文または論理コマンド列を貼り付けて適用し、同じ文書への連続した本文編集は一回の Undo で戻せる。
 
-OS とファイルシステムに依存しない `studio-engine` を CLI とブラウザー内の `studio-wasm` で共有する。CLI では、カメラ、左右の姿勢、外部入力と `on frame`、七つの内蔵作例、AI 相談と貼り付け、描画シーン、設定を含む TOML 共有まで、Engine の共通コマンドを使える。ファイルパスと CLI 固有の処理は CLI アダプターが担う。[Studio CLI](studio-cli.md)
+OS とファイルシステムに依存しない `studio-engine` を CLI、Windows ローカル版とブラウザー内の `studio-wasm` で共有する。CLI では、カメラ、左右の姿勢、外部入力と `on frame`、七つの内蔵作例、AI 相談と貼り付け、描画シーン、設定を含む TOML 共有まで、Engine の共通コマンドを使える。ローカルのファイル入出力は各ネイティブアダプターが担う。[Studio CLI](studio-cli.md)
 
 - **マイルストーン A。** WASM に接続した CodeMirror 6 のエディター、内蔵作例、診断と補完、Engine の Undo／Redo、ファイルのドロップとダウンロード、最小 WebGL2 プレビューを実装した。WebHarness は本番 `dist/` をサブパスで配信し、ヘッドレス Chromium で起動・編集・描画・通信を検証する。[Studio Web のビルドと検証](studio-web.md)
 - **B1。** PC Mod に沿った表面描画、ドラッグ回転・ズーム、左右の姿勢・速度と `on frame` を Web UI で操作できる。作例やファイルを切り替えても画面の中心と実寸の縮尺を保ち、同じ姿勢と速度で別のセイバーを比較できる。[比較の操作](studio-web.md#同じ条件でセイバーを見比べる)
@@ -34,7 +34,7 @@ B3 に続く開発は次の順で進める。
 
 1. **Studio Web の Bloom。** PC Mod に沿った Bloom 用アルファ規則を実装した。Chromium の実描画でプレイヤー色のにじみと、固定色およびフレーム更新色の面・背景の色を検証した。 [WebHarness の検証項目](studio-web.md#webharness-で検証する)
 2. **描画・形状の再現契約。** 現行の形状生成と表面描画の規則・既定値をまとめ、PC Mod、Studio WebGL2、Studio CLI の再現範囲を記録した。 [描画・形状の再現契約](rendering-contract.md)
-3. **Windows ローカル版 C1。** 事前に WebView2 Runtime とビルドに必要な Rust クレートを確認する。専用ウィンドウで共通 UI を開き、インプロセス IPC とファイルの直接開閉・上書き保存を実装する。
+3. **Windows ローカル版 C1。** WebView2 の専用ウィンドウで共通 UI を開き、インプロセス IPC、ファイルの直接開閉・上書き保存、セッション TOML の入出力を実装した。[Windows ローカル版の検証手順](studio-desktop.md#自動検証)
 4. **Windows ローカル版 C2。** C1 の検証・レビュー・コミット後、名前付きパイプで起動中の専用ウィンドウを CLI からライブ操作する。
 
 Studio の両レンダラーは Engine が返す構造化されたシーンを使う。WebGL2 は部品の表面設定と Bloom を描画する。CLI の CPU 描画はカメラ、左右のメッシュと姿勢、`on frame` 適用後を含む基本色を使い、形状・構図・色変化を PNG に出力する。 [描画と実行の構成](studio-architecture.md#描画シーンとレンダラー)
@@ -76,7 +76,7 @@ Mod の実用化、Studio の完成、開発終了やアーカイブの前に、
 - [x] Mod と Studio が共通の `scriptsaber-core` を言語処理に使う。 [PC Mod のネイティブ接続](windows-interop.md) · [Studio Engine のコア依存](../tools/Studio/engine/Cargo.toml)
 - [x] `studio-engine` が `wasm32-unknown-unknown` で警告とエラーなしにビルドでき、共通の論理コマンドを CLI から使える。
 - [x] `studio-wasm` と共通 Web UI を静的成果物にまとめ、外部通信ゼロの実ブラウザーで、作例からの編集、WebGL2 描画、診断・補完、履歴、ファイル入出力を検証できる。[WebHarness の手順](studio-web.md#webharness-で検証する)
-- [ ] Web 版と Windows ローカル版の画面から同じ論理コマンドを使える。
+- [x] Web 版と Windows ローカル版の画面から同じ論理コマンドを使える。[共通の StudioHost と専用ウィンドウの検証](studio-desktop.md#自動検証)
 - [x] Web 版で AI 相談用プロンプトの出力、回答の適用、TOML 共有ができ、GitHub Pages に配置するワークフローがある。[公開手順](studio-web.md#github-pages-に公開する)
 - [ ] 初回デプロイ後、GitHub Pages 上で作例を編集し、ダウンロードできることを確認する。
 - [ ] Windows ローカル版で直接保存、CLI ライブ操作、AI 相談と回答の適用ができる。

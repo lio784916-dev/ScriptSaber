@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
 
+use scriptsaber_studio::files;
 use serde_json::Value;
 use studio_engine::{Result, Session};
 
-use crate::{files, render};
+use crate::render;
 
 pub struct CliSession {
     pub engine: Session,

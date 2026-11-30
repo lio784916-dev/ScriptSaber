@@ -1,5 +1,5 @@
 import { StudioEditor, type EditorSnapshot, type StudioDiagnostic, type StudioSignature } from "./editor";
-import { createWasmHost, executeJson, executeText, type StudioHost } from "./host";
+import { createStudioHost, executeJson, executeText, NativeHost, type StudioHost } from "./host";
 import { WebGlPreview } from "./preview";
 import { PreviewCommands, type PreviewControl } from "./preview-commands";
 import { PreviewControls } from "./preview-controls";
@@ -37,6 +37,7 @@ const ui = {
   undo: element<HTMLButtonElement>("undo"),
   redo: element<HTMLButtonElement>("redo"),
   openShare: element<HTMLButtonElement>("open-share"),
+  openFile: element<HTMLButtonElement>("open-file"),
   download: element<HTMLButtonElement>("download-source"),
   source: element("source-editor"),
   signature: element("argument-hint"),
@@ -58,6 +59,7 @@ type Phase = "idle" | "pending" | "composing";
 type Status = { state: "loading" | "ready" | "issue" | "error"; message: string };
 
 class Studio {
+  private readonly nativeHost: NativeHost | null;
   private readonly editor: StudioEditor;
   private readonly controls: PreviewControls;
   private readonly stepControls: StepControls;
@@ -78,6 +80,7 @@ class Studio {
   private diagnosticRows: HTMLButtonElement[] = [];
 
   constructor(private readonly host: StudioHost, private readonly preview: WebGlPreview) {
+    const nativeHost = this.nativeHost = host instanceof NativeHost ? host : null;
     this.controls = new PreviewControls({
       onResetView: () => {
         this.preview.resetView();
@@ -143,6 +146,11 @@ class Studio {
           documentName: this.snapshot?.name ?? "scriptsaber-studio",
         }));
       },
+      onExportToml: nativeHost ? async (name) => {
+        await this.section2d.cancelActiveDrag();
+        await this.simulation.whenIdle();
+        return this.editor.readSharingSnapshot(() => nativeHost.dumpSession(name));
+      } : undefined,
       onApplySource: async (text) => {
         await this.section2d.cancelActiveDrag();
         await this.simulation.whenIdle();
@@ -173,6 +181,12 @@ class Studio {
   }
 
   async start() {
+    if (this.nativeHost) {
+      const { hasFile } = await executeJson<{ hasFile: boolean }>(this.host, "status");
+      if (hasFile) this.activeExample = null;
+      ui.openFile.hidden = false;
+      ui.download.textContent = "Save source";
+    }
     const { examples } = await executeJson<{ examples: string[] }>(this.host, "examples");
     for (const example of examples) ui.example.add(new Option(exampleTitle(example), example));
     this.updateExample();
@@ -200,12 +214,20 @@ class Studio {
       if (!this.snapshot || this.action) return;
       void this.section2d.cancelActiveDrag().then(() => this.sharing.open("ai"));
     });
+    ui.openFile.addEventListener("click", () => this.openNativeFile());
     ui.download.addEventListener("click", () => {
       const name = this.snapshot?.name;
       if (!name) return;
-      void this.runAction("Preparing download…", "The source could not be downloaded", async () => {
-        await this.editor.saveFile(name);
-        showNotice("success", `Download started for ${name}.`);
+      const [message, failure] = this.nativeHost
+        ? ["Saving source…", "The source could not be saved"]
+        : ["Preparing download…", "The source could not be downloaded"];
+      void this.runAction(message, failure, async () => {
+        const result = await this.editor.saveFile(name);
+        if (result === "downloaded") showNotice("success", `Download started for ${name}.`);
+        if (result === "saved") {
+          this.activeExample = null;
+          showNotice("success", `Saved ${this.snapshot?.name ?? name}.`);
+        }
       });
     });
     ui.canvas.addEventListener("webglcontextlost", () => {
@@ -236,6 +258,10 @@ class Studio {
         showNotice("error", "Wait for the current Studio action to finish before opening a file.");
         return;
       }
+      if (this.nativeHost) {
+        this.openNativeFile(file);
+        return;
+      }
       if (isSessionTomlFile(file.name)) {
         void this.runAction(`Restoring ${file.name}…`, "The session could not be restored", async () => {
           const bytes = new Uint8Array(await file.arrayBuffer());
@@ -261,8 +287,24 @@ class Studio {
   private openDocument(open: () => Promise<unknown>): Promise<void> {
     return this.editor.useDocument(async () => {
       await open();
-      this.initializeStopOnNextSnapshot = true;
-      this.stepControls.setUserViewMode("auto");
+      this.prepareOpenedDocument("source");
+    });
+  }
+
+  private openNativeFile(file?: File) {
+    const host = this.nativeHost;
+    if (!host || !this.snapshot) return;
+    const message = file ? `Opening ${file.name}…` : "Opening file…";
+    void this.runAction(message, "The file could not be opened", async () => {
+      let notice = "";
+      await this.editor.useDocument(async () => {
+        const opened = await host.openFile(file);
+        if (!opened) return false;
+        this.prepareOpenedDocument(opened.kind);
+        this.activeExample = null;
+        notice = opened.kind === "session" ? `Restored session from ${opened.name}.` : `Opened ${opened.name}.`;
+      });
+      showNotice("success", notice);
     });
   }
 
@@ -271,15 +313,21 @@ class Studio {
     await this.simulation.whenIdle();
     await this.editor.useDocument(async () => {
       await this.host.restoreSession(toml);
-      this.initializeStopOnNextSnapshot = false;
-      this.stepControls.setUserViewMode("auto");
+      this.prepareOpenedDocument("session");
+    });
+    this.activeExample = null;
+    this.updateExample();
+  }
+
+  private prepareOpenedDocument(kind: "source" | "session") {
+    this.initializeStopOnNextSnapshot = kind === "source";
+    this.stepControls.setUserViewMode("auto");
+    if (kind === "session") {
       this.section2d.clearSelection();
       this.editor.setProvenanceHighlight([]);
       // Restored sessions may reuse the previous revision and stop for a different mesh.
       this.preview.clear();
-    });
-    this.activeExample = null;
-    this.updateExample();
+    }
   }
 
   private async runAction(message: string, failure: string, action: () => Promise<void>) {
@@ -299,7 +347,7 @@ class Studio {
       this.updateExample();
       this.updateStatus();
       if (document.activeElement === document.body) {
-        if (focused instanceof HTMLElement && (focused === ui.example || focused === ui.download)) focused.focus();
+        if (focused instanceof HTMLElement && (focused === ui.example || focused === ui.openFile || focused === ui.download)) focused.focus();
         if (focused === ui.undo || focused === ui.redo) this.editor.focus();
       }
     }
@@ -575,6 +623,7 @@ class Studio {
     const locked = !this.snapshot || this.action !== null;
     ui.example.disabled = locked;
     ui.openShare.disabled = locked || this.phase !== "idle";
+    ui.openFile.disabled = locked;
     ui.download.disabled = locked;
     ui.undo.disabled = locked || !(this.snapshot?.canUndo || this.phase === "pending");
     ui.redo.disabled = locked || !this.snapshot?.canRedo || this.phase !== "idle";
@@ -614,7 +663,7 @@ void start().catch((error: unknown) => {
 });
 
 async function start() {
-  const host = await createWasmHost(initialExample);
+  const host = await createStudioHost(initialExample);
   await executeJson(host, formatSpeedCommand("left", 0));
   await executeJson(host, formatSpeedCommand("right", 8));
   await executeJson(host, formatFrameCommand(true));

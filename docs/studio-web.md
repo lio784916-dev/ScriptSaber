@@ -142,7 +142,7 @@ CLI の終了コードは合格が `0`、不合格が `1` です。標準出力�
 | ソース | 役割 |
 | --- | --- |
 | [`tools/Studio/web/`](../tools/Studio/web) | Vite でビルドする Vanilla TypeScript の共通 UI。エディターは CodeMirror 6。 |
-| [`src/host.ts`](../tools/Studio/web/src/host.ts) | `StudioHost` の論理コマンド・ファイル入出力の契約と、ブラウザー用 `WasmHost`。 |
+| [`src/host.ts`](../tools/Studio/web/src/host.ts) | `StudioHost` の論理コマンド・ファイル入出力の契約、ブラウザー用 `WasmHost` と WebView2 用 `NativeHost`。 |
 | [共有モーダル](../tools/Studio/web/src/sharing-panel.ts) と [共有テキストの整形](../tools/Studio/web/src/sharing-format.ts) | AI プロンプトの生成、回答の貼り付け、セッション TOML の共有・復元。 |
 | [`src/editor.ts`](../tools/Studio/web/src/editor.ts) と [`src/editor-text.ts`](../tools/Studio/web/src/editor-text.ts) | エディターと Engine の同期、IME と履歴、UTF-8 バイト範囲と UTF-16 位置の相互変換。 |
 | [`src/preview.ts`](../tools/Studio/web/src/preview.ts) と [`src/surface-shader.ts`](../tools/Studio/web/src/surface-shader.ts) | 部品ごとの WebGL2 描画と、PC Mod に沿った表面シェーダー。 |
@@ -150,4 +150,4 @@ CLI の終了コードは合格が `0`、不合格が `1` です。標準出力�
 | [`tools/Studio/wasm/`](../tools/Studio/wasm) と [`tools/Studio/engine/`](../tools/Studio/engine) | 生の WASM ABI と、CLI と共有する Engine。 |
 | [`tools/Studio/web/harness/`](../tools/Studio/web/harness) | 本番静的成果物を使う開発用の自動検証 CLI。 |
 
-Windows 専用ウィンドウとローカルファイルの直接保存を実装した後、名前付きパイプで CLI からのライブ操作に対応する予定です。Windows 版の開発は GitHub Pages の初回デプロイとは独立して進めます。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
+同じ UI は Windows 専用ウィンドウでも使えます。Windows ローカル版では、開いている `.scriptsaber` に直接保存できます。名前付きパイプでの CLI ライブ操作は次の段階です。[Windows ローカル版の使い方](studio-desktop.md) · [開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)

@@ -2,6 +2,9 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(windows)]
+mod windows_security;
+
 pub fn read_text(path: &Path) -> io::Result<String> {
     fs::read_to_string(path).map_err(|error| with_path(path, error))
 }
@@ -151,7 +154,7 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let permissions = match fs::metadata(path) {
+    let existing = match fs::metadata(path) {
         Ok(metadata) => {
             if !metadata.is_file() {
                 return Err(io::Error::new(
@@ -173,8 +176,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.custom_flags(libc::O_NONBLOCK);
             }
-            options.open(path)?;
-            Some(metadata.permissions())
+            Some((options.open(path)?, metadata.permissions()))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
@@ -182,15 +184,37 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("destination has no parent"))?;
+    #[cfg(not(windows))]
+    let permissions = existing.map(|(_, permissions)| permissions);
+    #[cfg(windows)]
+    let mut temporary = match &existing {
+        Some((file, _)) => windows_security::create_replacement(file, parent)?,
+        None => tempfile::NamedTempFile::new_in(parent)?,
+    };
+    #[cfg(not(windows))]
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     temporary.write_all(bytes)?;
     #[cfg(unix)]
     if let Some(permissions) = permissions {
         temporary.as_file().set_permissions(permissions)?;
     }
-    #[cfg(not(unix))]
-    let _ = permissions;
     temporary.as_file().sync_all()?;
+    #[cfg(windows)]
+    let temporary = {
+        let exists = existing.is_some();
+        drop(existing);
+        let temporary = temporary.into_temp_path();
+        if !exists {
+            // Another process may have created the destination with a private DACL.
+            temporary
+                .persist_noclobber(path)
+                .map_err(|error| error.error)?;
+            return Ok(());
+        }
+        temporary
+    };
+    #[cfg(not(any(windows, unix)))]
+    let _ = permissions;
     temporary.persist(path).map_err(|error| error.error)?;
     Ok(())
 }

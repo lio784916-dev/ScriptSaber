@@ -13,10 +13,10 @@ Web 版の実用機能と公開ワークフローを整備した。現在の共�
 | 配布形態 | Engine との接続 | ファイルの受け渡し |
 | --- | --- | --- |
 | Web 版 | 本番用の静的成果物を配信し、ブラウザー内の `studio-wasm` に接続する。GitHub Actions で GitHub Pages に配置できる。 | ドラッグ＆ドロップの `File` とブラウザー経由のダウンロードを使う。 |
-| Windows ローカル版（予定） | 単体 exe に UI の静的アセットを埋め込み、WebView2 の専用ウィンドウからネイティブの Engine にインプロセス IPC で接続する。 | OS のアダプターがローカルの `.scriptsaber` を直接読み込み、上書き保存する。 |
+| [Windows ローカル版](studio-desktop.md) | 単体 exe に UI の静的アセットを埋め込み、WebView2 の専用ウィンドウからネイティブの Engine にインプロセス IPC で接続する。 | OS のアダプターが `.scriptsaber` を直接開いて保存し、セッション `.toml` の入出力を扱う。 |
 | 単体 CLI | `scriptsaber-studio` の `open`、`restore`、`example` からネイティブの Engine を使う。 | 実ファイルの読み書き、標準入出力 REPL、CPU 描画の PNG 保存を CLI 層が扱う。 |
 
-ローカル版の UI のアセットは実行ファイルに埋め込み、ホスト内で WebView2 へ提供する。ローカル HTTP / WebSocket サーバーと外部ブラウザータブは使用しない。C1 で専用ウィンドウと直接ファイル入出力を実装し、検証・レビュー・コミット後に C2 に進む。C2 では CLI が名前付きパイプ経由で同じセッションに論理コマンドを渡し、結果を専用ウィンドウに反映する。
+ローカル版の UI のアセットはホスト内のリソースハンドラーから WebView2 へ提供する。C2 では CLI が名前付きパイプ経由で同じセッションに論理コマンドを渡し、結果を専用ウィンドウに反映する予定。
 
 論理機能は CLI で先行実装できる。パス、画面、入出力の処理をアダプターが担い、同じ Engine の論理コマンドを WASM・ネイティブのどちらからも使える構成で機能の一致を担保する。`examples/` の公式作例を Engine に同梱し、CLI の一覧取得と名前指定で開く操作を共通化している。Web 版の初回利用は、同梱作例を開き、編集して `.scriptsaber` をダウンロードするまで外部ファイルを用意せずに進められる。
 
@@ -24,7 +24,9 @@ Web 版の実用機能と公開ワークフローを整備した。現在の共�
 
 `StudioHost` は論理コマンドの実行、ファイルの読み込みと書き出し、セッション破棄を非同期のインターフェースとして提供する。`WasmHost` はブラウザーの WebAssembly API で `studio-wasm` の素の `extern "C"` ABI を呼び、操作を順に処理する。ドロップした `File` の元のバイト列を現在のセッションで開き、書き出しには `show` が返す UTF-8 をブラウザーのダウンロードに渡す。Vite はこれらを相対アセット参照の静的 `dist/` にまとめる。[StudioHost の実装](../tools/Studio/web/src/host.ts)
 
-`StudioHost.restoreSession(toml: string): Promise<void>` は、Engine が TOML を検証して返した新しいセッションに切り替え、従来のハンドルを解放する。無効な TOML で復元に失敗した場合は既存のセッションを保持する。
+WebView2 の `NativeHost` は、リクエスト ID 付きの JSON メッセージを順に送り、同じ ID の応答を受け取る。ホストがネイティブの `Session` を所有し、ファイルパスは OS の選択ダイアログ、ドロップ時に WebView2 が渡すファイルオブジェクト、起動引数から得る。保存は同じディレクトリの一時ファイルを使って置換し、成功後に Engine の保存済み本文を更新する。[ネイティブセッションの実装](../tools/Studio/desktop/src/session.rs)
+
+`StudioHost.restoreSession(toml: string): Promise<void>` は、Engine が TOML を検証して返した新しいセッションに切り替える。無効な TOML で復元に失敗した場合は既存のセッションを保持する。
 
 WebHarness は `dist/` を `/ScriptSaber/` で一時配信する開発用 CLI。Playwright のブラウザーコンテキストに計測を取り付け、入力、リクエスト、描画、PNG を外側から観測する。製品 UI の接続点は安定した `data-testid` と版や描画の状態を表す最小限の DOM 属性とする。WebHarness の計測・シナリオは開発用ディレクトリに置く。結果と成果物は `runId` の単位で照合し、定量合格後に同じ試行の PNG を確認する。[WebHarness の運用](studio-web.md#webharness-で検証する)
 

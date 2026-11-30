@@ -1,6 +1,7 @@
 /.local-notes/
 /target/
 /tools/Studio/target/
+/tools/Studio/desktop/target/
 /tools/Studio/web/dist/
 /tools/Studio/web/generated/
 /tools/Studio/web/node_modules/

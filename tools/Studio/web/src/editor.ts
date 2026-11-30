@@ -5,7 +5,7 @@ import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, Prec,
 import { Decoration, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 
 import { EditorText, normalizeEditorText, scalarEditorChanges, type EditorChangeRange } from "./editor-text";
-import { executeJson, executeText, type StudioHost } from "./host";
+import { executeJson, executeText, type SaveFileResult, type StudioHost } from "./host";
 import type { SourceRange } from "./protocol";
 
 export interface StudioDiagnostic {
@@ -171,10 +171,10 @@ export class StudioEditor {
     });
   }
 
-  useDocument(action?: () => Promise<unknown>): Promise<void> {
+  useDocument(action?: () => Promise<boolean | void>): Promise<void> {
     return this.exclusive(async () => {
       if (action) {
-        await action();
+        if (await action() === false) return;
         this.revision = 0;
       }
       const [source, status] = await Promise.all([
@@ -211,10 +211,16 @@ export class StudioEditor {
     });
   }
 
-  saveFile(name: string): Promise<void> {
+  saveFile(name: string): Promise<SaveFileResult> {
     return this.exclusive(async () => {
       this.requireDocument();
-      await this.options.host.saveFile(name);
+      const result = await this.options.host.saveFile(name);
+      if (result === "saved") {
+        const status = await this.status();
+        this.documentName = status.name;
+        await this.publish(status);
+      }
+      return result;
     });
   }
 
@@ -390,7 +396,7 @@ export class StudioEditor {
     return result;
   }
 
-  private async exclusive(operation: () => Promise<void>): Promise<void> {
+  private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     if (this.compositionEnd !== undefined) await this.waitForFinalInput();
     this.requireFinishedComposition();
     const wasFocused = this.view.hasFocus;
@@ -400,9 +406,9 @@ export class StudioEditor {
     this.options.onSignature?.(null);
     this.syncAccess();
     try {
-      await this.enqueue(async () => {
+      return await this.enqueue(async () => {
         await this.commitPending();
-        await operation();
+        return operation();
       });
     } finally {
       this.locks--;

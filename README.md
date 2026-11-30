@@ -19,7 +19,7 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 | --- | --- |
 | [`scriptsaber-core`](src/lib.rs) | PC Mod と Studio が共通で使う Rust の言語処理系。 |
 | [PC 版 Mod](src/BeatSaberMod) | Windows x64 の Beat Saber 1.40.8 のソロプレイでセイバーの外観を置き換える。 [ビルドと導入](docs/pc-mod.md) |
-| [公式 Studio](tools/Studio) | 共通の `studio-engine` を使う制作ツール。Web 版と単体 CLI を利用でき、Windows 専用ウィンドウは今後の開発対象。 [Web 版](docs/studio-web.md) · [CLI](docs/studio-cli.md) |
+| [公式 Studio](tools/Studio) | 共通の `studio-engine` を使う制作ツール。Web 版、直接保存できる Windows ローカル版、単体 CLI を利用できる。 [Web 版](docs/studio-web.md) · [Windows 版](docs/studio-desktop.md) · [CLI](docs/studio-cli.md) |
 | [仕様・文書](docs) と [公式作例](examples) | 使い方とビルド手順を案内し、現行の形状・表面・色・発光を再現する規則を記録する。 [描画・形状の再現契約](docs/rendering-contract.md) |
 
 ## 開発・検証・ビルド補助ツール
@@ -55,6 +55,7 @@ blade {
 - [PC 版 Mod のビルド・インストール手順](docs/pc-mod.md)
 - [ScriptSaber Studio の完成像](docs/studio-vision.md)
 - [ScriptSaber Studio Web のビルド・使い方・実ブラウザー検証](docs/studio-web.md)
+- [ScriptSaber Studio Windows ローカル版のビルド・保存・検証](docs/studio-desktop.md)
 - [ScriptSaber Studio CLI の内蔵作例、シーン描画と AI 協調](docs/studio-cli.md)
 - [PC 版 Mod で角柱の色と発光を指定する](docs/pc-mod.md#角柱の色と発光)
 - [刃と柄に個別の形状・材質を指定する](docs/pc-mod.md#刃と柄を組み合わせる) · [2 部品の DSL サンプル](examples/blade-and-handle.scriptsaber)
@@ -66,7 +67,7 @@ blade {
 
 ## 今後の予定
 
-Studio Web の発光のにじみ（Bloom）と描画・形状の再現契約を整備しました。次は共通 UI を Windows 専用ウィンドウに組み込み、ローカルファイルの直接保存に対応します。その後、名前付きパイプで CLI のライブ操作を実装します。GitHub Pages の公開先での動作確認は初回デプロイ後に行います。第三者向け API は PC Mod と Studio の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
+Windows ローカル版は専用ウィンドウで起動し、ローカルファイルへ直接保存できます。次は名前付きパイプで CLI のライブ操作を実装します。GitHub Pages の公開先での動作確認は初回デプロイ後に行います。第三者向け API は PC Mod と Studio の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
 
 ## ライセンス
 
