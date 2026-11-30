@@ -15,6 +15,7 @@
 - **ハーネスの作例専用部分を汎用化する。** 対象は `-ExpectEtchedSaberStatic`、`Motion`、`Full` のスイッチと `EtchedSaberExpectation.cs`、`GripStripeProbe.cs`。汎用の期待値指定に寄せる。
 - **C# を 1 か所にまとめる。** `src/` で Rust と混在している `src/BeatSaberMod`、`src/Interop`、`src/Unity`、`src/Shaders` をまとめる。`src/BeatSaberMod/.gitignore` はルートの `.gitignore` に一本化する。
 - **ビルド出力を一本化する。** `target/`、`tools/Studio/target`、`tools/Studio/desktop/target` を `target/` にそろえる。`npm run build:wasm` と desktop の既定の出力先も対象。
+- **WSL で Web を検証する前提を COMMANDS.md に書く。** T001 の受け入れで指摘した。`web-test`・`web-harness` を WSL で動かすには、`wasm32-unknown-unknown` ターゲットと、Playwright の Chromium が使う OS ライブラリー（`playwright install-deps chromium`）が要る。T001 では実装セッションが OS ライブラリーを `apt-get` で入れた（DECISIONS の D1）。COMMANDS.md は `rustup target add` を実装セッションで禁じているが、OS パッケージの扱いは書いていない。実装セッションが環境を準備してよい範囲を、あわせて決める。
 
 機能：
 
@@ -25,5 +26,5 @@
 ## 現在の状態
 
 - 統合ブランチ `experiment/opencode` で、指示書ベースの分業体制を試している。
-- T001（経緯名のファイルと識別子の改名）：SPEC と PLAN を確定済み。実装待ち。ブランチは `task/T001-rename-history-names`。
+- T001（経緯名のファイルと識別子の改名）：条件付き合格。`experiment/opencode` へマージした（`tasks/done/T001-rename-history-names/`）。進行中のタスクはない。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
