@@ -23,6 +23,7 @@
             <button type="button" id="undo" data-testid="undo" aria-keyshortcuts="Control+Z Meta+Z" title="Undo (Ctrl/⌘+Z)" disabled>Undo</button>
             <button type="button" id="redo" data-testid="redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" title="Redo (Ctrl/⌘+Shift+Z)" disabled>Redo</button>
           </div>
+          <button type="button" id="open-share" data-testid="open-share" disabled>AI / Share</button>
           <button type="button" class="download-button" id="download-source" data-testid="download-source" disabled>Download source</button>
         </div>
       </header>
@@ -161,6 +162,82 @@
         <span class="file-notice" id="file-notice" data-testid="file-notice" role="status" hidden></span>
       </footer>
     </div>
+
+    <dialog class="share-dialog" id="share-dialog" data-testid="share-dialog" aria-labelledby="share-dialog-title">
+      <div class="share-dialog-shell">
+        <header class="share-dialog-header">
+          <h2 id="share-dialog-title">AI Consultation &amp; Session Share</h2>
+          <button type="button" id="share-close" data-testid="share-close" aria-label="Close">Close</button>
+        </header>
+
+        <div class="share-tabs" role="tablist" data-testid="share-tabs">
+          <button type="button" role="tab" id="share-tab-ai" data-testid="share-tab-ai" aria-selected="true" aria-controls="share-panel-ai">AI Prompt</button>
+          <button type="button" role="tab" id="share-tab-paste" data-testid="share-tab-paste" aria-selected="false" aria-controls="share-panel-paste">Apply Reply</button>
+          <button type="button" role="tab" id="share-tab-toml" data-testid="share-tab-toml" aria-selected="false" aria-controls="share-panel-toml">Session TOML</button>
+        </div>
+
+        <p class="share-notice" id="share-notice" data-testid="share-notice" role="status" hidden></p>
+
+        <section class="share-panel" id="share-panel-ai" data-testid="share-panel-ai" role="tabpanel" aria-labelledby="share-tab-ai">
+          <label class="share-field" for="ai-request-input">
+            <span>Request to AI (optional)</span>
+            <textarea id="ai-request-input" data-testid="ai-request-input" rows="2" placeholder="Describe what you want to change or ask (optional)…"></textarea>
+          </label>
+          <label class="share-field share-field-inline" for="ai-reply-format">
+            <span>Expected AI reply format</span>
+            <select id="ai-reply-format" data-testid="ai-reply-format">
+              <option value="source">Updated .scriptsaber (Recommended)</option>
+              <option value="commands">Studio logical commands</option>
+            </select>
+          </label>
+          <label class="share-field" for="ai-prompt-output">
+            <span>Ready-to-paste AI prompt</span>
+            <textarea id="ai-prompt-output" data-testid="ai-prompt-output" rows="11" readonly></textarea>
+          </label>
+          <div class="share-actions">
+            <button type="button" class="share-primary" id="copy-ai-prompt" data-testid="copy-ai-prompt">Copy AI prompt</button>
+            <button type="button" id="download-ai-prompt" data-testid="download-ai-prompt">Download .md</button>
+            <button type="button" id="refresh-ai-prompt" data-testid="refresh-ai-prompt">Refresh</button>
+          </div>
+        </section>
+
+        <section class="share-panel" id="share-panel-paste" data-testid="share-panel-paste" role="tabpanel" aria-labelledby="share-tab-paste" hidden>
+          <label class="share-field share-field-inline" for="paste-mode">
+            <span>Reply type</span>
+            <select id="paste-mode" data-testid="paste-mode">
+              <option value="source">Source (.scriptsaber or Markdown code block)</option>
+              <option value="commands">Logical commands (1 per line)</option>
+            </select>
+          </label>
+          <label class="share-field" for="paste-input">
+            <span>Paste AI reply</span>
+            <textarea id="paste-input" data-testid="paste-input" rows="12" placeholder="Paste the AI reply containing a ```scriptsaber``` block or logical commands…"></textarea>
+          </label>
+          <div class="share-actions">
+            <button type="button" class="share-primary" id="apply-paste" data-testid="apply-paste">Apply to Studio</button>
+            <button type="button" id="clear-paste" data-testid="clear-paste">Clear</button>
+          </div>
+        </section>
+
+        <section class="share-panel" id="share-panel-toml" data-testid="share-panel-toml" role="tabpanel" aria-labelledby="share-tab-toml" hidden>
+          <label class="share-field" for="toml-export-output">
+            <span>Current session TOML (export)</span>
+            <textarea id="toml-export-output" data-testid="toml-export-output" rows="7" readonly></textarea>
+          </label>
+          <div class="share-actions">
+            <button type="button" class="share-primary" id="copy-toml" data-testid="copy-toml">Copy TOML</button>
+            <button type="button" id="download-toml" data-testid="download-toml">Download .toml</button>
+          </div>
+          <label class="share-field" for="toml-restore-input">
+            <span>Restore session from TOML (or drop a .toml file onto Studio)</span>
+            <textarea id="toml-restore-input" data-testid="toml-restore-input" rows="6" placeholder="Paste a Studio session TOML snapshot here…"></textarea>
+          </label>
+          <div class="share-actions">
+            <button type="button" class="share-primary" id="restore-toml" data-testid="restore-toml">Restore session</button>
+          </div>
+        </section>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

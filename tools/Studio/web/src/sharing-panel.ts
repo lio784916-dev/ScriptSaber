@@ -1,0 +1,279 @@
+import {
+  buildAiPrompt,
+  defaultExportFilename,
+  extractPastedCommands,
+  type AiReplyFormat,
+} from "./sharing-format";
+
+export type SharingTab = "ai" | "paste" | "toml";
+
+export interface AiContextSnapshot {
+  aiContext: string;
+  currentRevision: number;
+  documentName: string;
+}
+
+export interface TomlSnapshot {
+  toml: string;
+  documentName: string;
+}
+
+export interface SharingPanelCallbacks {
+  onLoadAiContext(): Promise<AiContextSnapshot>;
+  onLoadToml(): Promise<TomlSnapshot>;
+  onApplySource(text: string): Promise<void>;
+  onApplyCommands(commands: string): Promise<void>;
+  onRestoreToml(toml: string): Promise<void>;
+  onAppliedNotice(message: string): void;
+}
+
+export class SharingPanel {
+  private readonly dialog = el<HTMLDialogElement>("share-dialog");
+  private readonly closeButton = el<HTMLButtonElement>("share-close");
+  private readonly notice = el<HTMLElement>("share-notice");
+  private readonly tabs: Record<SharingTab, HTMLButtonElement> = {
+    ai: el<HTMLButtonElement>("share-tab-ai"),
+    paste: el<HTMLButtonElement>("share-tab-paste"),
+    toml: el<HTMLButtonElement>("share-tab-toml"),
+  };
+  private readonly panels: Record<SharingTab, HTMLElement> = {
+    ai: el<HTMLElement>("share-panel-ai"),
+    paste: el<HTMLElement>("share-panel-paste"),
+    toml: el<HTMLElement>("share-panel-toml"),
+  };
+
+  private readonly aiRequest = el<HTMLTextAreaElement>("ai-request-input");
+  private readonly aiReplyFormat = el<HTMLSelectElement>("ai-reply-format");
+  private readonly aiPromptOutput = el<HTMLTextAreaElement>("ai-prompt-output");
+  private readonly copyAiButton = el<HTMLButtonElement>("copy-ai-prompt");
+  private readonly downloadAiButton = el<HTMLButtonElement>("download-ai-prompt");
+  private readonly refreshAiButton = el<HTMLButtonElement>("refresh-ai-prompt");
+
+  private readonly pasteMode = el<HTMLSelectElement>("paste-mode");
+  private readonly pasteInput = el<HTMLTextAreaElement>("paste-input");
+  private readonly applyPasteButton = el<HTMLButtonElement>("apply-paste");
+  private readonly clearPasteButton = el<HTMLButtonElement>("clear-paste");
+
+  private readonly tomlExportOutput = el<HTMLTextAreaElement>("toml-export-output");
+  private readonly copyTomlButton = el<HTMLButtonElement>("copy-toml");
+  private readonly downloadTomlButton = el<HTMLButtonElement>("download-toml");
+  private readonly tomlRestoreInput = el<HTMLTextAreaElement>("toml-restore-input");
+  private readonly restoreTomlButton = el<HTMLButtonElement>("restore-toml");
+
+  private activeTab: SharingTab = "ai";
+  private cachedAi: AiContextSnapshot | null = null;
+  private cachedToml: TomlSnapshot | null = null;
+  private busy = false;
+
+  constructor(private readonly callbacks: SharingPanelCallbacks) {
+    this.bindEvents();
+  }
+
+  async open(tab: SharingTab = "ai") {
+    this.clearNotice();
+    this.selectTab(tab, false);
+    if (!this.dialog.open) {
+      this.dialog.showModal();
+    }
+    if (tab === "ai") await this.refreshAiPrompt();
+    else if (tab === "toml") await this.refreshToml();
+  }
+
+  close() {
+    if (this.dialog.open) this.dialog.close();
+  }
+
+  private bindEvents() {
+    this.closeButton.addEventListener("click", () => this.close());
+    this.dialog.addEventListener("click", (event) => {
+      if (event.target === this.dialog) this.close();
+    });
+
+    for (const tab of ["ai", "paste", "toml"] as const) {
+      this.tabs[tab].addEventListener("click", () => {
+        this.selectTab(tab, true);
+      });
+    }
+
+    const rebuildPrompt = () => this.updateAiPromptPreview();
+    this.aiRequest.addEventListener("input", rebuildPrompt);
+    this.aiReplyFormat.addEventListener("change", rebuildPrompt);
+    this.refreshAiButton.addEventListener("click", () => void this.refreshAiPrompt());
+    this.copyAiButton.addEventListener("click", () => void this.copyText(this.aiPromptOutput.value, "AI prompt copied to clipboard."));
+    this.downloadAiButton.addEventListener("click", () => {
+      if (!this.aiPromptOutput.value) return;
+      const name = defaultExportFilename(this.cachedAi?.documentName ?? "scriptsaber-studio", ".md");
+      downloadTextFile(name, this.aiPromptOutput.value, "text/markdown;charset=utf-8");
+      this.showNotice("success", `Downloaded ${name}.`);
+    });
+
+    this.clearPasteButton.addEventListener("click", () => {
+      this.pasteInput.value = "";
+      this.clearNotice();
+      this.pasteInput.focus();
+    });
+    this.applyPasteButton.addEventListener("click", () => void this.handleApplyPaste());
+
+    this.copyTomlButton.addEventListener("click", () => void this.copyText(this.tomlExportOutput.value, "Session TOML copied to clipboard."));
+    this.downloadTomlButton.addEventListener("click", () => {
+      if (!this.tomlExportOutput.value) return;
+      const name = defaultExportFilename(this.cachedToml?.documentName ?? "scriptsaber-studio", ".toml");
+      downloadTextFile(name, this.tomlExportOutput.value, "application/toml;charset=utf-8");
+      this.showNotice("success", `Downloaded ${name}.`);
+    });
+    this.restoreTomlButton.addEventListener("click", () => void this.handleRestoreToml());
+  }
+
+  private selectTab(tab: SharingTab, loadData: boolean) {
+    this.activeTab = tab;
+    this.clearNotice();
+    for (const key of ["ai", "paste", "toml"] as const) {
+      const selected = key === tab;
+      this.tabs[key].setAttribute("aria-selected", String(selected));
+      this.panels[key].hidden = !selected;
+    }
+    if (loadData) {
+      if (tab === "ai") void this.refreshAiPrompt();
+      else if (tab === "toml") void this.refreshToml();
+    }
+  }
+
+  private async refreshAiPrompt() {
+    await this.withBusy(async () => {
+      this.cachedAi = await this.callbacks.onLoadAiContext();
+      this.updateAiPromptPreview();
+    }, "Could not prepare AI prompt");
+  }
+
+  private updateAiPromptPreview() {
+    if (!this.cachedAi) {
+      this.aiPromptOutput.value = "";
+      return;
+    }
+    const format: AiReplyFormat = this.aiReplyFormat.value === "commands" ? "commands" : "source";
+    this.aiPromptOutput.value = buildAiPrompt({
+      aiContext: this.cachedAi.aiContext,
+      request: this.aiRequest.value,
+      replyFormat: format,
+      currentRevision: this.cachedAi.currentRevision,
+      documentName: this.cachedAi.documentName,
+    });
+  }
+
+  private async refreshToml() {
+    await this.withBusy(async () => {
+      this.cachedToml = await this.callbacks.onLoadToml();
+      this.tomlExportOutput.value = this.cachedToml.toml;
+    }, "Could not export session TOML");
+  }
+
+  private async handleApplyPaste() {
+    const raw = this.pasteInput.value;
+    if (!raw.trim()) {
+      this.showNotice("error", "Paste a .scriptsaber source or logical commands first.");
+      return;
+    }
+    const mode = this.pasteMode.value === "commands" ? "commands" : "source";
+    await this.withBusy(async () => {
+      if (mode === "source") {
+        await this.callbacks.onApplySource(raw);
+        this.callbacks.onAppliedNotice("Applied pasted source (1 Undo reverts it).");
+      } else {
+        const commands = extractPastedCommands(raw);
+        await this.callbacks.onApplyCommands(commands);
+        this.callbacks.onAppliedNotice("Applied pasted logical commands.");
+      }
+      this.pasteInput.value = "";
+      this.close();
+    }, mode === "source" ? "Could not apply pasted source" : "Could not apply pasted commands");
+  }
+
+  private async handleRestoreToml() {
+    const toml = this.tomlRestoreInput.value;
+    if (!toml.trim()) {
+      this.showNotice("error", "Paste a session TOML snapshot first.");
+      return;
+    }
+    await this.withBusy(async () => {
+      await this.callbacks.onRestoreToml(toml);
+      this.tomlRestoreInput.value = "";
+      this.callbacks.onAppliedNotice("Restored session from TOML.");
+      this.close();
+    }, "Could not restore session TOML");
+  }
+
+  private async copyText(text: string, successMessage: string) {
+    if (!text) return;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API is unavailable in this browser context.");
+      }
+      await navigator.clipboard.writeText(text);
+      this.showNotice("success", successMessage);
+    } catch (error) {
+      this.showNotice("error", formatError("Could not copy to clipboard", error));
+    }
+  }
+
+  private async withBusy(action: () => Promise<void>, failureContext: string) {
+    if (this.busy) return;
+    this.busy = true;
+    this.setButtonsDisabled(true);
+    this.clearNotice();
+    try {
+      await action();
+    } catch (error) {
+      this.showNotice("error", formatError(failureContext, error));
+    } finally {
+      this.busy = false;
+      this.setButtonsDisabled(false);
+    }
+  }
+
+  private setButtonsDisabled(disabled: boolean) {
+    this.copyAiButton.disabled = disabled;
+    this.downloadAiButton.disabled = disabled;
+    this.refreshAiButton.disabled = disabled;
+    this.applyPasteButton.disabled = disabled;
+    this.copyTomlButton.disabled = disabled;
+    this.downloadTomlButton.disabled = disabled;
+    this.restoreTomlButton.disabled = disabled;
+  }
+
+  private showNotice(state: "success" | "error", message: string) {
+    this.notice.dataset.state = state;
+    this.notice.textContent = message;
+    this.notice.hidden = message.length === 0;
+  }
+
+  private clearNotice() {
+    this.notice.hidden = true;
+    this.notice.textContent = "";
+  }
+}
+
+function downloadTextFile(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+}
+
+function formatError(context: string, error: unknown): string {
+  return error instanceof Error ? `${context}. ${error.message}` : `${context}.`;
+}
+
+function el<T extends HTMLElement>(id: string): T {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`Missing sharing element #${id}.`);
+  return found as T;
+}

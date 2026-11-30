@@ -1,5 +1,5 @@
 import { StudioEditor, type EditorSnapshot, type StudioDiagnostic, type StudioSignature } from "./editor";
-import { createWasmHost, executeJson, type StudioHost } from "./host";
+import { createWasmHost, executeJson, executeText, type StudioHost } from "./host";
 import { WebGlPreview } from "./preview";
 import { PreviewCommands, type PreviewControl } from "./preview-commands";
 import { PreviewControls } from "./preview-controls";
@@ -8,6 +8,8 @@ import {
   formatCancelEditCommand,
   formatCommitEditCommand,
   formatFrameCommand,
+  formatPasteCommandsCommand,
+  formatPasteSourceCommand,
   formatPoseSetCommand,
   formatPreviewDragCommand,
   formatSpeedCommand,
@@ -20,6 +22,8 @@ import {
   type StepsResponse,
 } from "./protocol";
 import { Section2dView } from "./section2d";
+import { isSessionTomlFile } from "./sharing-format";
+import { SharingPanel } from "./sharing-panel";
 import { StepControls } from "./step-controls";
 import "./style.css";
 
@@ -31,6 +35,7 @@ const ui = {
   example: element<HTMLSelectElement>("example-select"),
   undo: element<HTMLButtonElement>("undo"),
   redo: element<HTMLButtonElement>("redo"),
+  openShare: element<HTMLButtonElement>("open-share"),
   download: element<HTMLButtonElement>("download-source"),
   source: element("source-editor"),
   signature: element("argument-hint"),
@@ -56,6 +61,7 @@ class Studio {
   private readonly controls: PreviewControls;
   private readonly stepControls: StepControls;
   private readonly section2d: Section2dView;
+  private readonly sharing: SharingPanel;
   private readonly simulation: PreviewCommands;
   private snapshot: EditorSnapshot | null = null;
   private latestScene: RenderScene | null = null;
@@ -118,6 +124,59 @@ class Studio {
       refresh: () => this.refreshCurrentPreview(),
       onError: (error) => showNotice("error", errorMessage("Preview control could not be applied", error)),
     });
+    this.sharing = new SharingPanel({
+      onLoadAiContext: async () => {
+        await this.section2d.cancelActiveDrag();
+        await this.simulation.whenIdle();
+        let aiContext = "";
+        await this.editor.updatePreview(async () => {
+          aiContext = await executeText(this.host, "ai-context");
+        });
+        return {
+          aiContext,
+          currentRevision: this.editor.getRevision(),
+          documentName: this.snapshot?.name ?? "scriptsaber-studio",
+        };
+      },
+      onLoadToml: async () => {
+        await this.section2d.cancelActiveDrag();
+        await this.simulation.whenIdle();
+        let toml = "";
+        await this.editor.updatePreview(async () => {
+          toml = await executeText(this.host, "dump");
+        });
+        return {
+          toml,
+          documentName: this.snapshot?.name ?? "scriptsaber-studio",
+        };
+      },
+      onApplySource: async (text) => {
+        await this.section2d.cancelActiveDrag();
+        await this.simulation.whenIdle();
+        await this.editor.syncAfterEngineCommand(async () => {
+          await executeJson(this.host, formatPasteSourceCommand(this.editor.getRevision(), text));
+        });
+      },
+      onApplyCommands: async (commands) => {
+        await this.section2d.cancelActiveDrag();
+        await this.simulation.whenIdle();
+        const previousName = this.snapshot?.name;
+        try {
+          await this.editor.syncAfterEngineCommand(async () => {
+            await executeJson(this.host, formatPasteCommandsCommand(commands));
+          });
+        } finally {
+          if (this.snapshot?.name !== previousName) {
+            this.activeExample = null;
+            this.updateExample();
+          }
+        }
+      },
+      onRestoreToml: async (toml) => {
+        await this.restoreSession(toml);
+      },
+      onAppliedNotice: (message) => showNotice("success", message),
+    });
   }
 
   async start() {
@@ -143,6 +202,10 @@ class Studio {
     });
     ui.redo.addEventListener("click", () => {
       void this.runAction("Applying redo…", "Redo could not be applied", () => this.editor.redo());
+    });
+    ui.openShare.addEventListener("click", () => {
+      if (!this.snapshot || this.action) return;
+      void this.section2d.cancelActiveDrag().then(() => this.sharing.open("ai"));
     });
     ui.download.addEventListener("click", () => {
       const name = this.snapshot?.name;
@@ -180,6 +243,15 @@ class Studio {
         showNotice("error", "Wait for the current Studio action to finish before opening a file.");
         return;
       }
+      if (isSessionTomlFile(file.name)) {
+        void this.runAction(`Restoring ${file.name}…`, "The session could not be restored", async () => {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const toml = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+          await this.restoreSession(toml);
+          showNotice("success", `Restored session from ${file.name}.`);
+        });
+        return;
+      }
       void this.runAction(`Opening ${file.name}…`, "The file could not be opened", async () => {
         await this.openDocument(() => this.host.openFile(file));
         this.activeExample = null;
@@ -194,6 +266,19 @@ class Studio {
       this.initializeStopOnNextSnapshot = true;
       this.stepControls.setUserViewMode("auto");
     });
+  }
+
+  private async restoreSession(toml: string): Promise<void> {
+    await this.section2d.cancelActiveDrag();
+    await this.simulation.whenIdle();
+    await this.editor.useDocument(async () => {
+      await this.host.restoreSession(toml);
+      this.initializeStopOnNextSnapshot = false;
+      this.stepControls.setUserViewMode("auto");
+      this.preview.resetView();
+    });
+    this.activeExample = null;
+    this.updateExample();
   }
 
   private async runAction(message: string, failure: string, action: () => Promise<void>) {
@@ -488,6 +573,7 @@ class Studio {
   private updateStatus() {
     const locked = !this.snapshot || this.action !== null;
     ui.example.disabled = locked;
+    ui.openShare.disabled = locked || this.phase !== "idle";
     ui.download.disabled = locked;
     ui.undo.disabled = locked || !(this.snapshot?.canUndo || this.phase === "pending");
     ui.redo.disabled = locked || !this.snapshot?.canRedo || this.phase !== "idle";

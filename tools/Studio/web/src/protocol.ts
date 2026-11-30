@@ -130,6 +130,16 @@ export interface CommitEditResponse {
   stop: number;
 }
 
+export interface PasteCommandReply {
+  line: number;
+  command: string;
+  result: unknown;
+}
+
+export interface PasteCommandsResponse {
+  commands: readonly PasteCommandReply[];
+}
+
 export interface SceneOperation {
   revision: number;
   stop: number;
@@ -372,4 +382,12 @@ export function formatCommitEditCommand(editId: number, sequence: number): strin
 
 export function formatCancelEditCommand(editId: number): string {
   return `cancel-edit ${assertNonnegativeInt(editId, "edit ID")}`;
+}
+
+export function formatPasteSourceCommand(baseRevision: number, text: string): string {
+  return `paste-source ${assertNonnegativeInt(baseRevision, "base revision")} ${JSON.stringify(text)}`;
+}
+
+export function formatPasteCommandsCommand(commandsText: string): string {
+  return `paste-commands ${JSON.stringify(commandsText)}`;
 }

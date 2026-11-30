@@ -12,6 +12,7 @@ export interface StudioFile {
 export interface StudioHost {
   execute(command: string): Promise<CommandResult>;
   openFile(file: StudioFile): Promise<void>;
+  restoreSession(toml: string): Promise<void>;
   saveFile(name: string): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -69,6 +70,7 @@ interface WasmExports extends WebAssembly.Exports {
   studio_buffer_kind_v1(buffer: number): number;
   studio_session_example_v1(name: number): number;
   studio_session_open_v1(session: number, name: number, source: number): number;
+  studio_session_restore_v1(toml: number): number;
   studio_session_drop_v1(session: number): number;
   studio_execute_v1(session: number, command: number): number;
 }
@@ -121,6 +123,16 @@ export class WasmHost implements StudioHost {
       this.readResponse(handle, kind => {
         expectResponse(kind === responseKind.empty, "an empty response after opening the file");
       });
+    });
+  }
+
+  restoreSession(toml: string): Promise<void> {
+    return this.enqueue(() => {
+      const previous = this.activeSession();
+      const handle = this.withInput(encoder.encode(toml), snapshot => this.wasm.studio_session_restore_v1(snapshot));
+      const next = this.readSession(handle);
+      this.session = next;
+      this.dropSession(previous);
     });
   }
 

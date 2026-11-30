@@ -53,6 +53,8 @@ interface EngineStatus {
   revision: number;
   dirty: boolean;
   cursor: { line: number; column: number };
+  canUndo?: boolean;
+  canRedo?: boolean;
 }
 
 interface EngineCompletion {
@@ -117,10 +119,13 @@ export class StudioEditor {
   private readonly view: EditorView;
   private readonly access = new Compartment();
   private source = new EditorText("");
+  private documentName = "";
   private revision = 0;
-  // Counts mirror Engine availability. The Engine stores and applies the edits.
+  // Mirrors Engine availability from status (with local fallback counters).
   private undoCount = 0;
   private redoCount = 0;
+  private canUndo = false;
+  private canRedo = false;
   private pending = ChangeSet.empty(0);
   private readonly batches: PendingEdit[] = [];
   private editRejected = false;
@@ -272,6 +277,36 @@ export class StudioEditor {
       }
       this.loadSource(source, status, true, selectionHead);
       await this.publish(status);
+    });
+  }
+
+  syncAfterEngineCommand(operation: () => Promise<void>): Promise<void> {
+    return this.exclusive(async () => {
+      this.requireDocument();
+      const previousRevision = this.revision;
+      const previousName = this.documentName;
+      const selectionHead = this.view.state.selection.main.head;
+      let caught: unknown = undefined;
+      let failed = false;
+      try {
+        await operation();
+      } catch (error) {
+        caught = error;
+        failed = true;
+      }
+      const [source, status] = await Promise.all([executeText(this.options.host, "show"), this.status()]);
+      if (status.revision !== previousRevision || status.name !== previousName || source !== this.source.source) {
+        if (status.name !== previousName) {
+          this.undoCount = 0;
+          this.redoCount = 0;
+        } else if (status.revision > previousRevision) {
+          this.undoCount++;
+          this.redoCount = 0;
+        }
+        this.loadSource(source, status, status.name === previousName, selectionHead);
+      }
+      await this.publish(status);
+      if (failed) throw caught;
     });
   }
 
@@ -473,7 +508,7 @@ export class StudioEditor {
   private history(direction: "undo" | "redo"): Promise<void> {
     return this.exclusive(async () => {
       this.requireDocument();
-      if (direction === "undo" ? this.undoCount === 0 : this.redoCount === 0) return;
+      if (direction === "undo" ? !this.canUndo : !this.canRedo) return;
       const position = this.view.state.selection.main.head;
       const line = this.view.state.doc.lineAt(position);
       const prefix = line.text.slice(0, position - line.from);
@@ -481,8 +516,8 @@ export class StudioEditor {
       await this.options.host.execute(`cursor ${line.number} ${column}`);
       await executeJson(this.options.host, `${direction} ${this.revision}`);
       this.revision = 0;
-      this.undoCount += direction === "undo" ? -1 : 1;
-      this.redoCount += direction === "undo" ? 1 : -1;
+      this.undoCount = Math.max(0, this.undoCount + (direction === "undo" ? -1 : 1));
+      this.redoCount = Math.max(0, this.redoCount + (direction === "undo" ? 1 : -1));
       const [source, status] = await Promise.all([executeText(this.options.host, "show"), this.status()]);
       this.loadSource(source, status);
       await this.publish(status);
@@ -492,6 +527,7 @@ export class StudioEditor {
   private loadSource(source: string, status: EngineStatus, preserveSelection = false, previousHead?: number): void {
     if (this.disposed) return;
     this.source = new EditorText(source);
+    this.documentName = status.name;
     this.revision = status.revision;
     this.batches.length = 0;
     this.editRejected = false;
@@ -538,8 +574,10 @@ export class StudioEditor {
     this.unpublished = false;
     const marks = this.diagnostics.flatMap(diagnostic => this.diagnosticMark(diagnostic) ?? []);
     this.view.dispatch(setDiagnostics(this.view.state, marks));
+    this.canUndo = status.canUndo ?? this.undoCount > 0;
+    this.canRedo = status.canRedo ?? this.redoCount > 0;
     await this.options.onState({ name: status.name, revision: status.revision, dirty: status.dirty,
-      source: this.source.source, diagnostics: this.diagnostics, canUndo: this.undoCount > 0, canRedo: this.redoCount > 0 });
+      source: this.source.source, diagnostics: this.diagnostics, canUndo: this.canUndo, canRedo: this.canRedo });
   }
 
   private diagnosticMark(diagnostic: StudioDiagnostic): Diagnostic | undefined {

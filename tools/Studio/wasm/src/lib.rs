@@ -214,6 +214,17 @@ pub extern "C" fn studio_session_example_v1(name: u32) -> u32 {
     })
 }
 
+/// Restore a new session from a TOML session snapshot supplied in a UTF-8 buffer.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn studio_session_restore_v1(toml: u32) -> u32 {
+    STATE.with_borrow_mut(|state| {
+        state.respond(|state| {
+            let snapshot = input(&state.buffers, toml, "session snapshot")?;
+            state.create_session(Session::restore(snapshot))
+        })
+    })
+}
+
 /// Drop a session and return an empty response or an error.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub extern "C" fn studio_session_drop_v1(session: u32) -> u32 {

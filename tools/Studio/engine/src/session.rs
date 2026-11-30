@@ -617,6 +617,8 @@ impl Session {
             "cursor": {"line": self.line, "column": self.column},
             "stop": preview.displayed.stop(),
             "revision": self.revision,
+            "canUndo": !self.undo.is_empty(),
+            "canRedo": !self.redo.is_empty(),
             "displayedStop": preview.displayed_stop(self.revision),
         });
         append_fields(&mut status, preview.metadata(self.revision));

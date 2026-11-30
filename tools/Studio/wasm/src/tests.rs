@@ -204,3 +204,28 @@ fn errors_do_not_break_live_sessions_or_reuse_closed_handles() {
     assert!(receive(studio_session_drop_v1(other), Kind::Empty).is_empty());
     assert!(receive(studio_session_drop_v1(new), Kind::Empty).is_empty());
 }
+
+#[test]
+fn restores_session_from_toml_snapshot_and_rejects_invalid_toml() {
+    let source = example("etched-saber");
+    execute(source, "step 13", Kind::Json);
+    execute(source, "speed right 6.5", Kind::Json);
+    execute(source, "frame on", Kind::Json);
+    let dumped = execute(source, "dump", Kind::Text);
+    let expected_scene = execute(source, "scene", Kind::Json);
+
+    let snapshot = allocate(dumped.as_bytes());
+    let restored: u32 = receive(studio_session_restore_v1(snapshot), Kind::Session)
+        .parse()
+        .unwrap();
+    release(snapshot);
+    assert_eq!(execute(restored, "scene", Kind::Json), expected_scene);
+
+    let invalid = allocate(b"format = \"invalid\"\nversion = 99\n");
+    assert!(!receive(studio_session_restore_v1(invalid), Kind::CommandError).is_empty());
+    release(invalid);
+    assert_eq!(execute(restored, "scene", Kind::Json), expected_scene);
+
+    assert!(receive(studio_session_drop_v1(source), Kind::Empty).is_empty());
+    assert!(receive(studio_session_drop_v1(restored), Kind::Empty).is_empty());
+}
