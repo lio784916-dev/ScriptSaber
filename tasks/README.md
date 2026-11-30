@@ -8,14 +8,27 @@
 | 実装 | なし | コード・テスト・文書、PROGRESS.md、DECISIONS.md、BLOCKED.md、REPORT.md、PLAN.md への差し戻しステップの追記 | [roles/implement.md](roles/implement.md) |
 | 受け入れ | なし | ACCEPT.md、HANDOFF.md、done/ への移動、統合ブランチへのマージ | [roles/accept.md](roles/accept.md) |
 
-起動用の定型文は [PROMPTS.md](PROMPTS.md)。検証コマンドは [COMMANDS.md](COMMANDS.md) に ID 付きでまとめ、SPEC と PLAN からは ID で参照する。
+検証コマンドは [COMMANDS.md](COMMANDS.md) に ID 付きでまとめ、SPEC と PLAN からは ID で参照する。
+
+## 起動文
+
+新しいセッションの最初のメッセージに、次のどれかを送る。役割の判定は [AGENTS.md](../AGENTS.md) が行う。
+
+```text
+指示書セッション。<やりたいこと、.inbox/ の文書名、または HANDOFF の候補名>
+指示書セッション。T001 の BLOCKED を解消
+実装セッション。T001
+受け入れセッション。T001
+```
+
+- 実装セッションは、初回・中断後の再開・差し戻し後の再実装のどれでも同じ文面で起動する。
+- AGENTS.md を自動で読み込まないツールでは、先頭に「AGENTS.md を読んで。」を付ける。
 
 ## 構成
 
 ```text
 tasks/
   README.md      この運用手順
-  PROMPTS.md     3 種類のセッションの起動定型文
   COMMANDS.md    検証コマンド（ID 付き）
   HANDOFF.md     タスクをまたぐ申し送り（指示書・受け入れが更新）
   roles/         役割別のルール
@@ -51,11 +64,11 @@ tasks/
 2. **実装**：ステップごとにコミットする。全ステップが完了か BLOCKED になったら、REPORT を書いて終了する。
 3. **受け入れ**：判定を ACCEPT に書く。
    - 合格・条件付き合格：`done/` へ移動してマージする。
-   - 差し戻し：修正指示を書いて終了する。人が実装セッションを同じ定型文でもう一度起動する。
+   - 差し戻し：修正指示を書いて終了する。人が実装セッションを同じ起動文でもう一度起動する。
    - BLOCKED が残って判定できない：差し戻しとして扱い、人の判断が要る項目を HANDOFF に書く。人は指示書セッションで SPEC を補ってから再実装する。
 
 ## 人がやること
 
-- 3 種類のセッションを順に起動し、定型文の `<ID>` を差し替えて貼る。
+- 3 種類のセッションを、上の起動文で順に起動する。
 - 指示書セッションで質問に答え、SPEC と PLAN を承認する。
 - 受け入れの結果と HANDOFF.md を読み、次のタスクを決める。統合ブランチを `main` へマージするかを決める。
