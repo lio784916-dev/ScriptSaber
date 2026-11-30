@@ -1,12 +1,12 @@
-import { waitForShareNotice } from "./b3-sharing-scenarios.mjs";
+import { waitForShareNotice } from "./sharing-scenarios.mjs";
 import { downloadBytes, openExample } from "./editor-actions.mjs";
 import { dragPreview, previewFrame, settlePreview } from "./preview-actions.mjs";
 
-export const previewExportArtifact = "b3-preview-export.png";
+export const previewExportArtifact = "preview-export.png";
 
 export const previewExportGates = {
-  "b3-save-preview-png": "The downloaded PNG is opaque and matches the live 3D view, with no geometry uploads",
-  "b3-copy-preview-image": "Copy image writes a matching PNG and directs clipboard-denied and unsupported browsers to Save PNG",
+  "preview-export-save-png": "The downloaded PNG is opaque and matches the live 3D view, with no geometry uploads",
+  "preview-export-copy-image": "Copy image writes a matching PNG and directs clipboard-denied and unsupported browsers to Save PNG",
 };
 
 async function comparePreviewImage(page, screenshot, downloaded) {
@@ -70,7 +70,7 @@ function redrewWithoutUploads(before, after) {
 }
 
 export async function runPreviewExportScenarios(page, enter, gate, saveArtifact) {
-  enter("b3-save-preview-png");
+  enter("preview-export-save-png");
   await openExample(page, "compact-prism-core");
   await settlePreview(page);
   const initial = await previewFrame(page);
@@ -86,11 +86,11 @@ export async function runPreviewExportScenarios(page, enter, gate, saveArtifact)
   const signature = download.bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
   const image = signature ? await comparePreviewImage(page, visible, download.bytes) : null;
   const afterSave = await previewFrame(page);
-  gate("b3-save-preview-png", { filename: download.filename, signature, image, initial, frame, afterSave },
+  gate("preview-export-save-png", { filename: download.filename, signature, image, initial, frame, afterSave },
     download.filename === "compact-prism-core-preview.png" && signature && frame.hash !== initial.hash &&
     matchesPreview(image, frame) && redrewWithoutUploads(frame, afterSave));
 
-  enter("b3-copy-preview-image");
+  enter("preview-export-copy-image");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const copy = page.getByTestId("copy-preview-image");
   await copy.click();
@@ -126,7 +126,7 @@ export async function runPreviewExportScenarios(page, enter, gate, saveArtifact)
   const afterFallback = await previewFrame(page);
   await page.getByTestId("share-close").click();
   await page.getByTestId("preview-reset-view").click();
-  gate("b3-copy-preview-image", { copied, copiedImage, afterCopy, afterFallback, denied, unavailable, saveAvailable },
+  gate("preview-export-copy-image", { copied, copiedImage, afterCopy, afterFallback, denied, unavailable, saveAvailable },
     matchesPreview(copiedImage, frame) && redrewWithoutUploads(afterSave, afterCopy) &&
     afterFallback.uploads.vertex === frame.uploads.vertex && afterFallback.uploads.index === frame.uploads.index &&
     Boolean(denied && unavailable) && saveAvailable);

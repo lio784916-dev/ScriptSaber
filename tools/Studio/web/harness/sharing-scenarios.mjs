@@ -1,25 +1,25 @@
 import { readFile } from "node:fs/promises";
 import { DSL_REFERENCE, VERIFIED_EXAMPLES } from "../src/dsl-reference.ts";
-import { readStepState, selectStop } from "./b2-scenarios.mjs";
+import { readStepState, selectStop } from "./stepping-scenarios.mjs";
 import { downloadBytes, downloadSource, dragFile, openExample, replaceInLine, selectionState, sourceEditor, waitForEdit } from "./editor-actions.mjs";
 import { previewFrame, settlePreview } from "./preview-actions.mjs";
 
-export const b3Screenshots = {
-  "b3-ai-prompt.png": "share-dialog",
-  "b3-pasted-source.png": "preview-canvas",
-  "b3-partial-commands.png": "share-dialog",
-  "b3-toml-restored.png": "preview-canvas",
-  "b3-mobile-share.png": "share-dialog",
+export const sharingScreenshots = {
+  "sharing-ai-prompt.png": "share-dialog",
+  "sharing-pasted-source.png": "preview-canvas",
+  "sharing-partial-commands.png": "share-dialog",
+  "sharing-toml-restored.png": "preview-canvas",
+  "sharing-mobile.png": "share-dialog",
 };
 
-export const b3Gates = {
-  "b3-ai-prompt": "Both reply formats share verified examples and one current source, with editing context only for logical commands",
-  "b3-ai-repair": "Opening and refreshing AI Prompt pairs the current source and diagnostics with a repair request when the request field is blank",
-  "b3-paste-source": "A fenced source changes the exact document and 3D pixels, with one Undo and Redo. An ambiguous reply preserves source, preview and input",
-  "b3-paste-commands": "Fenced and plain commands group edits into one Undo. A line error leaves the successful prefix in the editor and 3D preview",
-  "b3-session-roundtrip": "A downloaded session restores source, stop 13, stale display, controls and pixels by paste and file drop",
-  "b3-session-invalid": "Malformed TOML and invalid UTF-8 report errors and retain document, controls and preview",
-  "b3-mobile-share": "The toolbar and each sharing tab fit horizontally at 390 × 844",
+export const sharingGates = {
+  "sharing-ai-prompt": "Both reply formats share verified examples and one current source, with editing context only for logical commands",
+  "sharing-ai-repair": "Opening and refreshing AI Prompt pairs the current source and diagnostics with a repair request when the request field is blank",
+  "sharing-paste-source": "A fenced source changes the exact document and 3D pixels, with one Undo and Redo. An ambiguous reply preserves source, preview and input",
+  "sharing-paste-commands": "Fenced and plain commands group edits into one Undo. A line error leaves the successful prefix in the editor and 3D preview",
+  "sharing-session-roundtrip": "A downloaded session restores source, stop 13, stale display, controls and pixels by paste and file drop",
+  "sharing-session-invalid": "Malformed TOML and invalid UTF-8 report errors and retain document, controls and preview",
+  "sharing-mobile": "The toolbar and each sharing tab fit horizontally at 390 × 844",
 };
 
 const sourceFile = new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url);
@@ -139,7 +139,7 @@ async function runPrompt(page, capture, source) {
   const sourceExport = await downloadBytes(page, "download-ai-prompt");
   const sourceExportText = sourceExport.bytes.toString("utf8");
   const sourceResult = readPrompt(sourceExportText, windowsSource, "source");
-  await capture("b3-ai-prompt.png");
+  await capture("sharing-ai-prompt.png");
   await page.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {
     configurable: true,
     value: () => Promise.reject(new Error("Harness clipboard refusal")),
@@ -193,7 +193,7 @@ async function moveHistory(page, action, source, compareTo) {
 
 async function runSourcePaste(page, gate, capture, source) {
   const sourceReply = source.replace("section.extrude(700mm", "section.extrude(475mm");
-  const original = await previewFrame(page, { saveAs: "b3-source-original" });
+  const original = await previewFrame(page, { saveAs: "sharing-source-original" });
   const ambiguous = fence("scriptsaber", sourceReply) + "\n\n" + fence("scriptsaber", source);
   await openShare(page, "paste");
   const field = page.getByTestId("paste-input");
@@ -204,16 +204,16 @@ async function runSourcePaste(page, gate, capture, source) {
   const retained = await field.inputValue() === ambiguous;
   await page.getByTestId("share-close").click();
   const rejectedSource = await downloadSource(page, sourceName, source);
-  const rejectedFrame = await previewFrame(page, { compareTo: "b3-source-original" });
+  const rejectedFrame = await previewFrame(page, { compareTo: "sharing-source-original" });
   await openShare(page, "paste");
   await field.fill("Here is the updated file.\n\n" + fence("scriptsaber", sourceReply));
   await apply.click();
   await page.getByTestId("share-dialog").waitFor({ state: "hidden" });
-  const applied = await documentState(page, sourceReply, { compareTo: "b3-source-original", saveAs: "b3-source-applied" });
-  await capture("b3-pasted-source.png");
-  const undone = await moveHistory(page, "undo", source, "b3-source-original");
-  const redone = await moveHistory(page, "redo", sourceReply, "b3-source-applied");
-  gate("b3-paste-source", { original, rejection, retained, rejectedSource, rejectedFrame, applied, undone, redone },
+  const applied = await documentState(page, sourceReply, { compareTo: "sharing-source-original", saveAs: "sharing-source-applied" });
+  await capture("sharing-pasted-source.png");
+  const undone = await moveHistory(page, "undo", source, "sharing-source-original");
+  const redone = await moveHistory(page, "redo", sourceReply, "sharing-source-applied");
+  gate("sharing-paste-source", { original, rejection, retained, rejectedSource, rejectedFrame, applied, undone, redone },
     original.foregroundPixels >= 250 && retained && rejectedSource.identical && samePixels(rejectedFrame) &&
     applied.source.identical && applied.undo && changedPixels(applied.frame) &&
     undone.source.identical && undone.redo && !undone.undo && samePixels(undone.frame) &&
@@ -229,7 +229,7 @@ function replaceText(source, before, after, revision) {
 }
 
 async function runCommandPaste(page, gate, capture, source) {
-  await previewFrame(page, { saveAs: "b3-command-original" });
+  await previewFrame(page, { saveAs: "sharing-command-original" });
   const firstOld = "section.extrude(475mm";
   const secondOld = "path2(-20mm";
   const panel = page.getByTestId("share-dialog");
@@ -254,8 +254,8 @@ async function runCommandPaste(page, gate, capture, source) {
   await panel.waitFor({ state: "hidden" });
   await sourceEditor(page).focus();
   const commandCursor = await selectionState(page);
-  const applied = await documentState(page, fenced.expected, { compareTo: "b3-command-original" });
-  const undone = await moveHistory(page, "undo", source, "b3-command-original");
+  const applied = await documentState(page, fenced.expected, { compareTo: "sharing-command-original" });
+  const undone = await moveHistory(page, "undo", source, "sharing-command-original");
 
   const plain = await prepareCommands("section.extrude(810mm", "path2(-35mm");
   const commands = [...plain.text, "invalid-command", "speed left 12"].join("\n");
@@ -263,13 +263,13 @@ async function runCommandPaste(page, gate, capture, source) {
   await apply.click();
   const rejection = await waitForShareNotice(page, "error", /line 3.*invalid-command/i);
   const retained = await input.inputValue() === commands;
-  await capture("b3-partial-commands.png");
+  await capture("sharing-partial-commands.png");
   await page.getByTestId("share-close").click();
-  const partial = await documentState(page, plain.expected, { compareTo: "b3-command-original" });
+  const partial = await documentState(page, plain.expected, { compareTo: "sharing-command-original" });
   const partialEditorMatches = await editorMatches(page, plain.expected);
   const speed = await page.getByTestId("speed-left-input").inputValue();
-  const partialUndone = await moveHistory(page, "undo", source, "b3-command-original");
-  gate("b3-paste-commands", { applied, commandCursor, undone, rejection, retained, partial, partialEditorMatches, speed, partialUndone },
+  const partialUndone = await moveHistory(page, "undo", source, "sharing-command-original");
+  gate("sharing-paste-commands", { applied, commandCursor, undone, rejection, retained, partial, partialEditorMatches, speed, partialUndone },
     commandCursor?.line === fenced.expected.split("\n")[1] && commandCursor.column === 7 &&
     applied.source.identical && applied.undo && changedPixels(applied.frame) &&
     undone.source.identical && undone.redo && samePixels(undone.frame) && retained &&
@@ -324,7 +324,7 @@ async function runToml(page, enter, gate, capture, source, prompt) {
   await editor.press("ArrowDown");
   await editor.press("End");
   const expectedCursor = { line: 2, column: Array.from(draft.split("\n")[1]).length + 1 };
-  const original = await sessionState(page, draft, { saveAs: "b3-toml" });
+  const original = await sessionState(page, draft, { saveAs: "sharing-toml" });
   const diagnosticRows = await page.getByTestId("diagnostic-row").allTextContents();
   const diagnostics = diagnosticRows.map(text => text.match(/^(\d+):(\d+)\s+(.+)$/));
 
@@ -342,7 +342,7 @@ async function runToml(page, enter, gate, capture, source, prompt) {
     reopened.diagnosticText.includes(`${diagnostic[1]} | ${draftLines[Number(diagnostic[1]) - 1]}`)) &&
     reopenedSource.diagnosticText === reopened.diagnosticText;
   const downloadMatches = download => download.filename === "etched-saber-ai-prompt.md" && download.identical;
-  gate("b3-ai-prompt", { ...prompt, reopened, reopenedSource, diagnosticRows, diagnosticMatches },
+  gate("sharing-ai-prompt", { ...prompt, reopened, reopenedSource, diagnosticRows, diagnosticMatches },
     promptIsComplete(prompt.sourceResult) && prompt.sourceResult.rawSource &&
     prompt.sourceResult.commandContext == null && promptIsComplete(prompt.commandResult) &&
     prompt.commandResult.rawSource && matchesCommandContext(prompt.commandResult, prompt.step, prompt.controls) &&
@@ -353,7 +353,7 @@ async function runToml(page, enter, gate, capture, source, prompt) {
     reopened.commandContext.cursor.column === expectedCursor.column && reopened.commandContext.stop === 13 &&
     reopened.commandContext.currentRevision > prompt.commandResult.commandContext.currentRevision && diagnosticMatches);
 
-  enter("b3-ai-repair");
+  enter("sharing-ai-repair");
   const requestInput = page.getByTestId("ai-request-input");
   await requestInput.fill("");
   const blankRequest = await requestInput.inputValue();
@@ -367,7 +367,7 @@ async function runToml(page, enter, gate, capture, source, prompt) {
   await copy.waitFor({ state: "visible" });
   const refreshed = readPrompt(await output.inputValue(), draft, "commands", true);
   const repairIntent = "Fix all diagnostics below and preserve the intended shape and materials.";
-  gate("b3-ai-repair", { blankRequest, repair, refreshed, diagnosticRows },
+  gate("sharing-ai-repair", { blankRequest, repair, refreshed, diagnosticRows },
     blankRequest === "" && promptIsComplete(reopenedSource) && diagnosticMatches &&
     promptIsComplete(repair, repairIntent + " Return the complete valid .scriptsaber file.") &&
     promptIsComplete(refreshed, repairIntent + " Return only the Studio logical commands that repair the source.") &&
@@ -375,7 +375,7 @@ async function runToml(page, enter, gate, capture, source, prompt) {
     matchesCommandContext(refreshed, original.step, original.controls) &&
     equal(refreshed.commandContext, reopened.commandContext));
 
-  enter("b3-session-roundtrip");
+  enter("sharing-session-roundtrip");
   await page.getByTestId("share-tab-toml").click();
   const download = await downloadBytes(page, "download-toml");
   const toml = download.bytes.toString("utf8");
@@ -392,29 +392,29 @@ async function runToml(page, enter, gate, capture, source, prompt) {
   }
   await openExample(page, "compact-prism-core");
   await settlePreview(page);
-  const different = await previewFrame(page, { compareTo: "b3-toml" });
+  const different = await previewFrame(page, { compareTo: "sharing-toml" });
   await restoreText(toml);
   await panel.waitFor({ state: "hidden" });
-  const pasted = await sessionState(page, draft, { compareTo: "b3-toml" });
+  const pasted = await sessionState(page, draft, { compareTo: "sharing-toml" });
 
   // A second restore can reuse every Engine revision and stop for different meshes.
   const oldGuide = "box(40mm";
   const widerGuide = "box(90mm";
   await restoreText(toml.replaceAll(oldGuide, widerGuide));
   await panel.waitFor({ state: "hidden" });
-  const alternate = await sessionState(page, draft.replace(oldGuide, widerGuide), { compareTo: "b3-toml" });
+  const alternate = await sessionState(page, draft.replace(oldGuide, widerGuide), { compareTo: "sharing-toml" });
 
   await openExample(page, "compact-prism-core");
   const acceptedDrop = await dragFile(page, download.filename, download.bytes);
   const fileNotice = page.getByTestId("file-notice");
   await fileNotice.filter({ hasText: /restored session from/i }).waitFor();
-  const dropped = await sessionState(page, draft, { compareTo: "b3-toml" });
-  await capture("b3-toml-restored.png");
+  const dropped = await sessionState(page, draft, { compareTo: "sharing-toml" });
+  await capture("sharing-toml-restored.png");
   const staleAt13 = ({ step }) => step.stop === 13 && step.selectedStop === 13 && step.stale &&
     step.displayedRevision !== step.revision && Boolean(step.banner) && step.canvasVisible;
   const restored = state => state.source.identical && staleAt13(state) && samePixels(state.frame) &&
     equal(state.controls, original.controls) && equal(state.cursor, original.cursor);
-  gate("b3-session-roundtrip", { filename: download.filename, exportMatches, original, different, pasted, alternate, acceptedDrop, dropped },
+  gate("sharing-session-roundtrip", { filename: download.filename, exportMatches, original, different, pasted, alternate, acceptedDrop, dropped },
     download.filename === "etched-saber-session.toml" && exportMatches && toml.includes("displayed_stop = 13") &&
     original.source.identical && original.frame.foregroundPixels >= 250 && staleAt13(original) &&
     original.cursor.line === draft.split("\n")[1] && original.cursor.column === expectedCursor.column &&
@@ -423,39 +423,39 @@ async function runToml(page, enter, gate, capture, source, prompt) {
     acceptedDrop && restored(pasted) && restored(dropped) &&
     alternate.source.identical && equal(alternate.step, pasted.step) && changedPixels(alternate.frame));
 
-  enter("b3-session-invalid");
+  enter("sharing-session-invalid");
   const invalid = "[document\nname = ";
   await restoreText(invalid);
   const rejectedPaste = await waitForShareNotice(page, "error", /could not restore session TOML/i);
   const retained = await restoreField.inputValue() === invalid;
   await page.getByTestId("share-close").click();
-  const afterInvalidPaste = await sessionState(page, draft, { compareTo: "b3-toml" });
+  const afterInvalidPaste = await sessionState(page, draft, { compareTo: "sharing-toml" });
   const badDrop = await dragFile(page, "invalid.toml", Buffer.from([0xff]));
   const rejectedDrop = fileNotice.and(page.locator('[data-state="error"]')).filter({ hasText: /UTF-8/i });
   await rejectedDrop.waitFor();
   const dropMessage = await rejectedDrop.textContent();
-  const afterInvalidDrop = await sessionState(page, draft, { compareTo: "b3-toml" });
-  gate("b3-session-invalid", { rejectedPaste, retained, afterInvalidPaste, badDrop, rejectedDrop: dropMessage, afterInvalidDrop },
+  const afterInvalidDrop = await sessionState(page, draft, { compareTo: "sharing-toml" });
+  gate("sharing-session-invalid", { rejectedPaste, retained, afterInvalidPaste, badDrop, rejectedDrop: dropMessage, afterInvalidDrop },
     retained && badDrop && [afterInvalidPaste, afterInvalidDrop].every(state =>
       restored(state) && equal(state.step, dropped.step) && state.undo === dropped.undo && state.redo === dropped.redo));
 }
 
-export async function runB3Scenarios(page, enter, gate, capture) {
+export async function runSharingScenarios(page, enter, gate, capture) {
   const source = await readFile(sourceFile, "utf8");
-  enter("b3-ai-prompt");
+  enter("sharing-ai-prompt");
   const prompt = await runPrompt(page, capture, source);
   await openExample(page, "etched-saber");
   await settlePreview(page);
-  enter("b3-paste-source");
+  enter("sharing-paste-source");
   const edited = await runSourcePaste(page, gate, capture, source);
-  enter("b3-paste-commands");
+  enter("sharing-paste-commands");
   await runCommandPaste(page, gate, capture, edited);
-  enter("b3-session-roundtrip");
+  enter("sharing-session-roundtrip");
   await runToml(page, enter, gate, capture, edited, prompt);
 }
 
 export async function runMobileSharingScenario(page, enter, gate, capture) {
-  enter("b3-mobile-share");
+  enter("sharing-mobile");
   await openShare(page, "ai");
   const layouts = {};
   for (const tab of ["ai", "paste", "toml"]) {
@@ -475,9 +475,9 @@ export async function runMobileSharingScenario(page, enter, gate, capture) {
       return { width: innerWidth, height: innerHeight, rootScroll: document.documentElement.scrollWidth, widths, fields };
     }, tab);
   }
-  await capture("b3-mobile-share.png");
+  await capture("sharing-mobile.png");
   await page.getByTestId("share-close").click();
-  gate("b3-mobile-share", { layouts }, Object.values(layouts).every(({ width, height, rootScroll, widths, fields }) =>
+  gate("sharing-mobile", { layouts }, Object.values(layouts).every(({ width, height, rootScroll, widths, fields }) =>
     width === 390 && height === 844 && rootScroll <= width && fields.length > 0 &&
     Object.values(widths).every(box => box.client > 0 && box.left >= 0 && box.right <= width && box.scroll <= box.client + 1) &&
     fields.every(box => box.left >= 0 && box.right > box.left && box.right <= width)));

@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { b2DragGates, b2DragScreenshots, runB2DragScenarios } from "./b2-drag-scenarios.mjs";
-import { b2Gates, b2Screenshots, runB2Scenarios } from "./b2-scenarios.mjs";
-import { b3Gates, b3Screenshots, runB3Scenarios, runMobileSharingScenario } from "./b3-sharing-scenarios.mjs";
+import { sectionDragGates, sectionDragScreenshots, runSectionDragScenarios } from "./section-drag-scenarios.mjs";
+import { steppingGates, steppingScreenshots, runSteppingScenarios } from "./stepping-scenarios.mjs";
+import { sharingGates, sharingScreenshots, runSharingScenarios, runMobileSharingScenario } from "./sharing-scenarios.mjs";
 import { baselineGates, measureBaseline, measurePreviewFraming, measureWebGlStatus } from "./baseline.mjs";
 import { bloomGates, bloomScreenshots, runBloomScenarios } from "./bloom-scenarios.mjs";
 import { installBrowserProbe, readBrowserProbe } from "./browser-probe.mjs";
@@ -29,9 +29,9 @@ const screenshotTargets = {
   ...surfaceScreenshots,
   ...bloomScreenshots,
   ...previewScreenshots,
-  ...b2Screenshots,
-  ...b2DragScreenshots,
-  ...b3Screenshots,
+  ...steppingScreenshots,
+  ...sectionDragScreenshots,
+  ...sharingScreenshots,
 };
 const requiredImages = [...Object.keys(screenshotTargets), previewExportArtifact];
 const requiredGates = {
@@ -41,9 +41,9 @@ const requiredGates = {
   ...surfaceGates,
   ...bloomGates,
   ...previewGates,
-  ...b2Gates,
-  ...b2DragGates,
-  ...b3Gates,
+  ...steppingGates,
+  ...sectionDragGates,
+  ...sharingGates,
   ...previewExportGates,
   "webgl2-errors": "gl.getError() returns 0 and no WebGL2 errors were observed",
   screenshots: "All required screenshots and the original downloaded preview PNG",
@@ -296,20 +296,20 @@ async function run() {
       await runBloomScenarios(page, enter, gate, capture);
       await runPreviewControlsScenarios(page, enter, gate, capture, speedUploads);
 
-      enter("b2-start");
+      enter("stepping-start");
       const stepping = await newPage();
       await before(runDeadline, timeout => stepping.goto(http.url.href, { waitUntil: "load", timeout }));
       await waitForStudio(stepping, runDeadline);
-      const captureB2 = name => capture(name, stepping);
-      await runB2Scenarios(stepping, enter, gate, captureB2);
-      await runB2DragScenarios(stepping, enter, gate, captureB2);
+      const captureStepping = name => capture(name, stepping);
+      await runSteppingScenarios(stepping, enter, gate, captureStepping);
+      await runSectionDragScenarios(stepping, enter, gate, captureStepping);
 
-      enter("b3-start");
+      enter("sharing-start");
       const sharing = await newPage();
       await before(runDeadline, timeout => sharing.goto(http.url.href, { waitUntil: "load", timeout }));
       await waitForStudio(sharing, runDeadline);
       await runPreviewExportScenarios(sharing, enter, gate, bytes => { captures[previewExportArtifact] = bytes; });
-      await runB3Scenarios(sharing, enter, gate, name => capture(name, sharing));
+      await runSharingScenarios(sharing, enter, gate, name => capture(name, sharing));
 
       enter("edit-context-surrogates");
       // CodeMirror activates the browser EditContext on the Android Chromium profile.

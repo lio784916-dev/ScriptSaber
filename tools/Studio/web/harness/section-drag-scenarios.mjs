@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { readStepState, selectStop } from "./b2-scenarios.mjs";
+import { readStepState, selectStop } from "./stepping-scenarios.mjs";
 import { downloadSource, openExample, selectionState, sourceEditor, waitForEdit } from "./editor-actions.mjs";
 import { dropPreviewSource, previewFrame, settlePreview } from "./preview-actions.mjs";
 
@@ -8,28 +8,28 @@ const etchedName = "etched-saber.scriptsaber";
 const etchedFile = new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url);
 const originalPoint = "control1 at (-15.0mm, 8.0mm)";
 const editedPoint = "control1 at (-12.0mm, 8.0mm)";
-const guideFrame = "b2-guide-4";
-const originalFrame = "b2-extruded-original";
-const editedFrame = "b2-extruded-edited";
+const guideFrame = "section-drag-guide-4";
+const originalFrame = "section-drag-extruded-original";
+const editedFrame = "section-drag-extruded-edited";
 
-export const b2DragScreenshots = {
-  "b2-control-draft.png": null,
-  "b2-control-extrusion.png": "preview-canvas",
-  "b2-control-provenance.png": null,
+export const sectionDragScreenshots = {
+  "section-drag-control-draft.png": null,
+  "section-drag-control-extrusion.png": "preview-canvas",
+  "section-drag-control-provenance.png": null,
 };
 
-export const b2DragGates = {
-  "b2-control-drag": "At stop 4 in Split, moving control1 X by +3 mm changes the draft contour, preserves the guide pixels, and commits only -15mm to -12mm; the extruded shape at stop 14 changes",
-  "b2-control-history": "A single Undo and Redo each restore the exact downloaded bytes, 2D contour and later extrusion pixels",
-  "b2-control-cancel": "Escape and pointercancel restore the committed contour; a one-pixel move leaves it unchanged, and all three preserve revision, source and available Redo",
-  "b2-control-provenance": "A shared Y coordinate stays unchanged during a diagonal drag; a control with both coordinates locked stays fixed and explains its lock, highlights the argument and binding, and jumps to the binding",
-  "b2-control-editor-race": "Typing while a control draft is displayed and stepping before pointer release preserve all typed text and add only the typing to Undo history",
-  "b2-control-composition": "An attempted 2D drag and stop change during a live IME candidate preserve the source until confirmation; Undo restores the composition and prior source histories separately",
+export const sectionDragGates = {
+  "section-drag-control-drag": "At stop 4 in Split, moving control1 X by +3 mm changes the draft contour, preserves the guide pixels, and commits only -15mm to -12mm; the extruded shape at stop 14 changes",
+  "section-drag-control-history": "A single Undo and Redo each restore the exact downloaded bytes, 2D contour and later extrusion pixels",
+  "section-drag-control-cancel": "Escape and pointercancel restore the committed contour; a one-pixel move leaves it unchanged, and all three preserve revision, source and available Redo",
+  "section-drag-control-provenance": "A shared Y coordinate stays unchanged during a diagonal drag; a control with both coordinates locked stays fixed and explains its lock, highlights the argument and binding, and jumps to the binding",
+  "section-drag-control-editor-race": "Typing while a control draft is displayed and stepping before pointer release preserve all typed text and add only the typing to Undo history",
+  "section-drag-control-composition": "An attempted 2D drag and stop change during a live IME candidate preserve the source until confirmation; Undo restores the composition and prior source histories separately",
 };
 
 function check(gate, name, actual, passed) {
   gate(name, actual, passed);
-  if (!passed) throw new Error(`B2 control scenario failed: ${name}`);
+  if (!passed) throw new Error(`Section drag scenario failed: ${name}`);
 }
 
 function control(page, role = "control1") {
@@ -158,7 +158,7 @@ async function touchCancel(page) {
 }
 
 async function testDragHistory(page, etched, enter, gate, capture) {
-  enter("b2-control-drag");
+  enter("section-drag-control-drag");
   await page.getByTestId("preview-mode-split").click();
   await selectStop(page, 14);
   const original3d = await previewFrame(page, { saveAs: originalFrame });
@@ -170,7 +170,7 @@ async function testDragHistory(page, etched, enter, gate, capture) {
     await waitForPoint(page, editedPoint);
     const section = await sectionState(page);
     const guide = await previewFrame(page, { compareTo: guideFrame });
-    await capture("b2-control-draft.png");
+    await capture("section-drag-control-draft.png");
     return { section, guide };
   });
   const committed = await waitForEdit(page, before.revision);
@@ -178,8 +178,8 @@ async function testDragHistory(page, etched, enter, gate, capture) {
   const committedBytes = await downloadSource(page, etchedName, edited);
   await selectStop(page, 14);
   const committed3d = await previewFrame(page, { saveAs: editedFrame, compareTo: originalFrame });
-  await capture("b2-control-extrusion.png");
-  check(gate, "b2-control-drag", { before, original3d, originalGuide, draft, committed2d, committedBytes, committed3d },
+  await capture("section-drag-control-extrusion.png");
+  check(gate, "section-drag-control-drag", { before, original3d, originalGuide, draft, committed2d, committedBytes, committed3d },
     before.mode === "split" && !before.undo && !before.redo && before.handle.label === originalPoint &&
     draft.section.dragging && draft.section.revision === before.revision && !draft.section.undo &&
     draft.section.handle.label === editedPoint && !sameContour(draft.section, before) && sameFrame(draft.guide) &&
@@ -188,7 +188,7 @@ async function testDragHistory(page, etched, enter, gate, capture) {
     original3d.foregroundPixels >= 250 && committed3d.foregroundPixels >= 250 &&
     committed3d.comparison?.sameSize === true && committed3d.comparison.changedPixels > 0);
 
-  enter("b2-control-history");
+  enter("section-drag-control-history");
   await page.getByTestId("undo").click();
   const { revision: undoRevision } = await waitForEdit(page, committed.revision);
   await settlePreview(page);
@@ -197,7 +197,7 @@ async function testDragHistory(page, etched, enter, gate, capture) {
   const undo2d = await sectionState(page);
   const undoBytes = await downloadSource(page, etchedName, etched);
 
-  enter("b2-control-cancel");
+  enter("section-drag-control-cancel");
   const escapeDraft = await mouseDrag(page, {}, async () => {
     await waitForPoint(page, editedPoint);
     const state = await sectionState(page);
@@ -218,7 +218,7 @@ async function testDragHistory(page, etched, enter, gate, capture) {
   const threshold = await sectionState(page);
   const cancelGuide = await previewFrame(page, { compareTo: guideFrame });
   const cancelBytes = await downloadSource(page, etchedName, etched);
-  check(gate, "b2-control-cancel", { escapeDraft, escape, touch, pointerCancel, thresholdDraft, threshold, cancelGuide, cancelBytes },
+  check(gate, "section-drag-control-cancel", { escapeDraft, escape, touch, pointerCancel, thresholdDraft, threshold, cancelGuide, cancelBytes },
     escapeDraft.dragging && touch.draft.dragging && touch.event?.trusted && touch.event.type === "touch" &&
     escapeDraft.handle.label === editedPoint && touch.draft.handle.label === editedPoint &&
     sameSection(thresholdDraft, before) &&
@@ -227,20 +227,20 @@ async function testDragHistory(page, etched, enter, gate, capture) {
       sameSection(state, before)) &&
     sameFrame(cancelGuide) && cancelBytes.identical);
 
-  enter("b2-control-history");
+  enter("section-drag-control-history");
   await page.getByTestId("redo").click();
   await waitForEdit(page, undoRevision);
   const redo2d = await sectionState(page);
   const redoBytes = await downloadSource(page, etchedName, edited);
   await selectStop(page, 14);
   const redo3d = await previewFrame(page, { compareTo: editedFrame });
-  check(gate, "b2-control-history", { undo2d, undo3d, undoBytes, redo2d, redo3d, redoBytes },
+  check(gate, "section-drag-control-history", { undo2d, undo3d, undoBytes, redo2d, redo3d, redoBytes },
     !undo2d.undo && undo2d.redo && undoBytes.identical && sameSection(undo2d, before) && sameFrame(undo3d) &&
     redo2d.undo && !redo2d.redo && redoBytes.identical && sameSection(redo2d, committed2d) && sameFrame(redo3d));
 }
 
 async function testControlProvenance(page, etched, enter, gate, capture) {
-  enter("b2-control-provenance");
+  enter("section-drag-control-provenance");
   const name = "section-provenance.scriptsaber";
   const binding = "let sharedY = 8mm";
   const argument = "(10mm + 5mm, sharedY)";
@@ -276,12 +276,12 @@ async function testControlProvenance(page, etched, enter, gate, capture) {
     const text = [...line.querySelectorAll(".cm-provenance-highlight")].map(span => span.textContent).join("");
     return text ? [text] : [];
   }));
-  await capture("b2-control-provenance.png");
+  await capture("section-drag-control-provenance.png");
   await page.getByTestId("section-2d-jump").click();
   const jumped = await selectionState(page);
   const after = await sectionState(page, "control2");
   const bytes = await downloadSource(page, name, edited);
-  check(gate, "b2-control-provenance", { before, singleAxis, editable, preLocked, locked, explanation, highlights, jumped, after, bytes },
+  check(gate, "section-drag-control-provenance", { before, singleAxis, editable, preLocked, locked, explanation, highlights, jumped, after, bytes },
     before.handle.editable && singleAxis.state.dragging && singleAxis.state.handle.label === editedPoint &&
     singleAxis.notice.includes("only X is directly editable") && singleAxis.notice.includes("shared binding") &&
     editable.revision > before.revision && editable.handle.label === editedPoint &&
@@ -299,7 +299,7 @@ async function goToFirstLineEnd(page) {
 }
 
 async function testEditorConcurrency(page, etched, enter, gate) {
-  enter("b2-control-editor-race");
+  enter("section-drag-control-editor-race");
   await openExample(page, "etched-saber");
   await page.getByTestId("preview-mode-2d").click();
   await selectStop(page, 4);
@@ -320,7 +320,7 @@ async function testEditorConcurrency(page, etched, enter, gate) {
   await selectStop(page, 4);
   const typed = await sectionState(page);
   const typedBytes = await downloadSource(page, etchedName, typedSource);
-  enter("b2-control-composition");
+  enter("section-drag-control-composition");
   await goToFirstLineEnd(page);
   const candidateText = " とう";
   const committedText = " 刀身";
@@ -360,14 +360,14 @@ async function testEditorConcurrency(page, etched, enter, gate) {
     undoneTyping.push({ bytes, prefixLength: expectedUndoHashes.indexOf(bytes.sha256) });
   }
   const final = await sectionState(page);
-  check(gate, "b2-control-composition",
+  check(gate, "section-drag-control-composition",
     { composing, composed, composedBytes, restoredControl, undoComposition },
     composing.disabled.step && composing.disabled.control === "true" && composing.ready === "loading" &&
     composing.section.stop === typed.stop && composing.section.revision === typed.revision && sameSection(composing.section, typed) &&
     composing.caret?.focused && composing.caret.line === `${originalFirstLine}${typedText}${candidateText}` &&
     composed.revision > typed.revision && composedBytes.identical && restoredControl.handle.editable &&
     sameSection(restoredControl, before) && undoComposition.identical);
-  check(gate, "b2-control-editor-race", { before, interrupted, typed, typedBytes, undoneTyping, final },
+  check(gate, "section-drag-control-editor-race", { before, interrupted, typed, typedBytes, undoneTyping, final },
     !before.undo && interrupted.draft.dragging && interrupted.draft.handle.label === editedPoint &&
     interrupted.step.stop === 6 && typed.revision > before.revision && typed.undo && !typed.redo &&
     typed.revision === typed.displayedRevision && sameSection(typed, before) && typedBytes.identical &&
@@ -376,7 +376,7 @@ async function testEditorConcurrency(page, etched, enter, gate) {
     undoneTyping.at(-1)?.bytes.identical && !final.undo && final.redo && sameSection(final, before));
 }
 
-export async function runB2DragScenarios(page, enter, gate, capture) {
+export async function runSectionDragScenarios(page, enter, gate, capture) {
   const etched = await readFile(etchedFile, "utf8");
   await openExample(page, "green-prism");
   await openExample(page, "etched-saber");

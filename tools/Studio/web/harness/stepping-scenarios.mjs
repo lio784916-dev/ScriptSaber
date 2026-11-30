@@ -2,19 +2,19 @@ import { readFile } from "node:fs/promises";
 import { dragFile, replaceInLine } from "./editor-actions.mjs";
 import { dragPreview, nextPreviewFrame, previewFrame, settlePreview } from "./preview-actions.mjs";
 
-export const b2Screenshots = {
-  "b2-open-section.png": "section-2d-pane",
-  "b2-closed-section.png": "section-2d-pane",
-  "b2-split.png": "preview-pane",
-  "b2-guide-present.png": "preview-canvas",
-  "b2-guide-deleted.png": "preview-canvas",
-  "b2-stale.png": "preview-pane",
+export const steppingScreenshots = {
+  "stepping-open-section.png": "section-2d-pane",
+  "stepping-closed-section.png": "section-2d-pane",
+  "stepping-split.png": "preview-pane",
+  "stepping-guide-present.png": "preview-canvas",
+  "stepping-guide-deleted.png": "preview-canvas",
+  "stepping-stale.png": "preview-pane",
 };
 
-export const b2Gates = {
-  "b2-step-views": "Etched Saber shows the guide at stops 1–2, auto 2D with an open then closed contour at 3–6, auto 3D extrusion at 7, and the guide alongside the open contour in Split at 4",
-  "b2-guide-camera": "Deleting the guide removes one box per hand and changes at least 250 pixels with identical camera angle, center and magnification",
-  "b2-stale-recovery": "An early error preserves the older Split geometry and blocks control dragging; browsing an older stop preserves the live stop request, which recovers with the original geometry and editable controls after the error is corrected",
+export const steppingGates = {
+  "stepping-views": "Etched Saber shows the guide at stops 1–2, auto 2D with an open then closed contour at 3–6, auto 3D extrusion at 7, and the guide alongside the open contour in Split at 4",
+  "stepping-guide-camera": "Deleting the guide removes one box per hand and changes at least 250 pixels with identical camera angle, center and magnification",
+  "stepping-stale-recovery": "An early error preserves the older Split geometry and blocks control dragging; browsing an older stop preserves the live stop request, which recovers with the original geometry and editable controls after the error is corrected",
 };
 
 const etchedFile = new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url);
@@ -85,7 +85,7 @@ function guideOnly(state) {
 }
 
 async function runStepViews(page, enter, gate, capture) {
-  enter("b2-step-views");
+  enter("stepping-views");
   const initial = await clickStop(page, "first", 0);
   const guideBox = await clickStop(page, "next", 1);
   const boxFrame = await previewFrame(page);
@@ -93,19 +93,19 @@ async function runStepViews(page, enter, gate, capture) {
   const movedFrame = await previewFrame(page);
   const path = await clickStop(page, "next", 3);
   const cubic = await clickStop(page, "next", 4);
-  if (cubic.sectionVisible) await capture("b2-open-section.png");
+  if (cubic.sectionVisible) await capture("stepping-open-section.png");
   const open = await clickStop(page, "next", 5);
   const closed = await clickStop(page, "next", 6);
-  if (closed.sectionVisible) await capture("b2-closed-section.png");
+  if (closed.sectionVisible) await capture("stepping-closed-section.png");
   const extrusion = await clickStop(page, "next", 7);
   const extrusionFrame = await previewFrame(page);
 
   await selectStop(page, 4);
   const split = await selectMode(page, "split");
   const splitFrame = await previewFrame(page);
-  await capture("b2-split.png");
+  await capture("stepping-split.png");
 
-  gate("b2-step-views", {
+  gate("stepping-views", {
     initial, guideBox, boxFrame, guideMoved, movedFrame, path, cubic, open, closed,
     extrusion, extrusionFrame, split, splitFrame,
   }, viewIs(initial, 0, "3d", "empty", null) && initial.meshCount === 0 &&
@@ -134,7 +134,7 @@ function equal(actual, expected) {
 }
 
 async function runGuideComparison(page, enter, gate, capture) {
-  enter("b2-guide-camera");
+  enter("stepping-guide-camera");
   await selectMode(page, "3d");
   const present = await selectStop(page, 13);
   const defaultFrame = await previewFrame(page, { measureProjection: true });
@@ -142,17 +142,17 @@ async function runGuideComparison(page, enter, gate, capture) {
   await page.getByTestId("preview-canvas").hover();
   const rotated = await previewFrame(page);
   await page.mouse.wheel(0, -100);
-  const before = await nextPreviewFrame(page, rotated, { measureProjection: true, saveAs: "b2-guide" });
-  await capture("b2-guide-present.png");
+  const before = await nextPreviewFrame(page, rotated, { measureProjection: true, saveAs: "stepping-guide" });
+  await capture("stepping-guide-present.png");
   const deleted = await clickStop(page, "next", 14);
-  const after = await previewFrame(page, { measureProjection: true, compareTo: "b2-guide" });
-  await capture("b2-guide-deleted.png");
+  const after = await previewFrame(page, { measureProjection: true, compareTo: "stepping-guide" });
+  await capture("stepping-guide-deleted.png");
   await clickStop(page, "prev", 13);
-  const restored = await previewFrame(page, { compareTo: "b2-guide" });
+  const restored = await previewFrame(page, { compareTo: "stepping-guide" });
 
   const beforeFraming = framing(before);
   const afterFraming = framing(after);
-  gate("b2-guide-camera", { present, deleted, beforeFraming, afterFraming, before, after, restored },
+  gate("stepping-guide-camera", { present, deleted, beforeFraming, afterFraming, before, after, restored },
     present.mode === "3d" && deleted.mode === "3d" && deleted.operation === "blade.guide.delete" &&
     present.meshCount - deleted.meshCount === 2 && present.triangleCount - deleted.triangleCount === 24 &&
     beforeFraming?.hands.length === 2 && beforeFraming.zoom > 1 &&
@@ -195,11 +195,11 @@ async function probeControlDrag(page, whileDown) {
 }
 
 async function runStaleRecovery(page, enter, gate, capture) {
-  enter("b2-stale-recovery");
+  enter("stepping-stale-recovery");
   await selectStop(page, 4);
   const original = await selectMode(page, "split");
   const editable = await controlState(page);
-  const originalFrame = await previewFrame(page, { measureProjection: true, saveAs: "b2-live-section" });
+  const originalFrame = await previewFrame(page, { measureProjection: true, saveAs: "stepping-live-section" });
   const source = await readFile(etchedFile, "utf8");
   // A rejected document must preserve the manual mode and the live stop request through the next edit.
   await dragFile(page, "invalid.scriptsaber", Buffer.from([0xff]));
@@ -220,7 +220,7 @@ async function runStaleRecovery(page, enter, gate, capture) {
   const attemptedControl = await controlState(page);
   const notice = page.getByTestId("section-2d-notice");
   const readonlyReason = await notice.isVisible() ? await notice.textContent() : null;
-  await capture("b2-stale.png");
+  await capture("stepping-stale.png");
 
   const oldStop = await selectStop(page, 6);
   const oldControl = await controlState(page);
@@ -228,7 +228,7 @@ async function runStaleRecovery(page, enter, gate, capture) {
   await settlePreview(page);
   const recovered = await readStepState(page);
   const recoveredControl = await controlState(page);
-  const recoveredFrame = await previewFrame(page, { compareTo: "b2-live-section" });
+  const recoveredFrame = await previewFrame(page, { compareTo: "stepping-live-section" });
   const recoveredDrag = await probeControlDrag(page, async (_svg, x, y) => {
     await page.mouse.move(x + 24, y, { steps: 3 });
     await page.waitForFunction(base => {
@@ -237,7 +237,7 @@ async function runStaleRecovery(page, enter, gate, capture) {
     }, recovered.revision);
   });
 
-  gate("b2-stale-recovery", {
+  gate("stepping-stale-recovery", {
     original, editable, originalFrame, afterRejectedFile, stale, readonly, staleFrame, attempt, afterAttempt,
     attemptedControl, readonlyReason, oldStop, oldControl, recovered, recoveredControl, recoveredFrame, recoveredDrag,
   }, equal(afterRejectedFile, original) && !original.stale && original.displayedRevision === original.revision && editable.editable && editable.visible &&
@@ -260,7 +260,7 @@ async function runStaleRecovery(page, enter, gate, capture) {
     recoveredFrame.comparison?.sameSize && recoveredFrame.comparison.changedPixels === 0);
 }
 
-export async function runB2Scenarios(page, enter, gate, capture) {
+export async function runSteppingScenarios(page, enter, gate, capture) {
   await runStepViews(page, enter, gate, capture);
   await runGuideComparison(page, enter, gate, capture);
   await runStaleRecovery(page, enter, gate, capture);
