@@ -16,7 +16,7 @@ const CURRENT_DSL_GUIDE = [
   "- Units: lengths `mm`, `cm`, `m`; angles `deg`; speed `m / 1s` (e.g. `8m / 1s`).",
   "- 2D & 3D geometry inside `blade { ... }` / `grip { ... }`:",
   "  - `let section = path2(x, y).cubicTo(control1 = (x, y), control2 = (x, y), end = (x, y)).lineTo(x, y).close()`",
-  "  - `section.extrude(length, endScale = 0.01..1.0)` (extrudes from Z=0 toward +Z)",
+  "  - `section.extrude(700mm, endScale = 0.15)` extrudes from Z=0 toward +Z.",
   "  - `box(x, y, z)`, `cylinder(radius, length)` (centered at local origin, Z along blade)",
   "  - `.move(x = ..., y = ..., z = ...)`, `.material(mat)`, `.color(#RRGGBB | context.playerColor | name)`, `.emission(0..8)`, `delete <name>`",
   "- Surfaces & materials:",
@@ -26,7 +26,12 @@ const CURRENT_DSL_GUIDE = [
   "  - `matcap().color(#RRGGBB).light(angle = ...deg, tilt = ...deg, intensity = 0..8, color = #RRGGBB, width = ...deg)` (max 2 lights)",
   "- Dynamic blocks:",
   "  - `trail {}` (standard Beat Saber trail)",
-  "  - `on frame { let t = (saber.speed / (8m / 1s)).clamp(0, 1); <block>.<mesh>.color(mix(colorA, colorB, t)) }`",
+  "  - For a named mesh `blade.body` and existing colors `bodyRest` and `bodyFast`:",
+  "",
+  "        on frame {",
+  "            let t = (saber.speed / (8m / 1s)).clamp(0, 1)",
+  "            blade.body.color(mix(bodyRest, bodyFast, t))",
+  "        }",
 ].join("\n");
 
 export function buildAiPrompt(options: AiPromptOptions): string {
@@ -43,7 +48,7 @@ export function buildAiPrompt(options: AiPromptOptions): string {
         "## Required Reply Format (Studio Logical Commands)",
         `- Return **only** ScriptSaber Studio logical commands (one command per line, plain text or inside a single fenced code block). Current base revision is \`${options.currentRevision}\`.`,
         "- Supported commands:",
-        `  - \`replace-text ${options.currentRevision} [{"start":<utf8_byte_start>,"end":<utf8_byte_end>,"text":"..."}]\` (each text change advances revision by 1)`,
+        `  - \`replace-text ${options.currentRevision} [{"start":<utf8_byte_start>,"end":<utf8_byte_end>,"text":"..."}]\` (group independent edits in one array and use offsets in the original UTF-8 bytes, including BOM and line endings)`,
         `  - \`paste-source ${options.currentRevision} "<json_escaped_full_source>"\``,
         "  - `step <stop_number>`",
         "  - `frame on` / `frame off`",
@@ -106,10 +111,11 @@ export function extractPastedCommands(input: string): string {
     }
   }
 
-  if (openFenceLen === 0 && blocks.length === 1) {
-    return blocks[0].trim();
-  }
-  return normalized.trim();
+  if (openFenceLen !== 0) throw new Error("The pasted command block is missing a closing fence.");
+  if (blocks.length > 1) throw new Error("Paste a single command block. The reply contains multiple command blocks.");
+  const commands = (blocks[0] ?? normalized).trimEnd();
+  if (!commands) throw new Error("Paste at least one logical command.");
+  return commands;
 }
 
 export function isSessionTomlFile(name: string): boolean {

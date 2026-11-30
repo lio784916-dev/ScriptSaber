@@ -60,13 +60,14 @@ export class SharingPanel {
   private readonly tomlRestoreInput = el<HTMLTextAreaElement>("toml-restore-input");
   private readonly restoreTomlButton = el<HTMLButtonElement>("restore-toml");
 
-  private activeTab: SharingTab = "ai";
   private cachedAi: AiContextSnapshot | null = null;
+  private aiPrompt = "";
   private cachedToml: TomlSnapshot | null = null;
   private busy = false;
 
   constructor(private readonly callbacks: SharingPanelCallbacks) {
     this.bindEvents();
+    this.setButtonsDisabled(false);
   }
 
   async open(tab: SharingTab = "ai") {
@@ -86,7 +87,11 @@ export class SharingPanel {
   private bindEvents() {
     this.closeButton.addEventListener("click", () => this.close());
     this.dialog.addEventListener("click", (event) => {
-      if (event.target === this.dialog) this.close();
+      if (event.target === this.dialog && !this.busy) this.close();
+    });
+
+    this.dialog.addEventListener("cancel", (event) => {
+      if (this.busy) event.preventDefault();
     });
 
     for (const tab of ["ai", "paste", "toml"] as const) {
@@ -99,11 +104,11 @@ export class SharingPanel {
     this.aiRequest.addEventListener("input", rebuildPrompt);
     this.aiReplyFormat.addEventListener("change", rebuildPrompt);
     this.refreshAiButton.addEventListener("click", () => void this.refreshAiPrompt());
-    this.copyAiButton.addEventListener("click", () => void this.copyText(this.aiPromptOutput.value, "AI prompt copied to clipboard."));
+    this.copyAiButton.addEventListener("click", () => void this.copyText(this.aiPrompt, "AI prompt copied to clipboard."));
     this.downloadAiButton.addEventListener("click", () => {
-      if (!this.aiPromptOutput.value) return;
+      if (!this.aiPrompt) return;
       const name = defaultExportFilename(this.cachedAi?.documentName ?? "scriptsaber-studio", ".md");
-      downloadTextFile(name, this.aiPromptOutput.value, "text/markdown;charset=utf-8");
+      downloadTextFile(name, this.aiPrompt, "text/markdown;charset=utf-8");
       this.showNotice("success", `Downloaded ${name}.`);
     });
 
@@ -114,18 +119,17 @@ export class SharingPanel {
     });
     this.applyPasteButton.addEventListener("click", () => void this.handleApplyPaste());
 
-    this.copyTomlButton.addEventListener("click", () => void this.copyText(this.tomlExportOutput.value, "Session TOML copied to clipboard."));
+    this.copyTomlButton.addEventListener("click", () => void this.copyText(this.cachedToml?.toml ?? "", "Session TOML copied to clipboard."));
     this.downloadTomlButton.addEventListener("click", () => {
-      if (!this.tomlExportOutput.value) return;
-      const name = defaultExportFilename(this.cachedToml?.documentName ?? "scriptsaber-studio", ".toml");
-      downloadTextFile(name, this.tomlExportOutput.value, "application/toml;charset=utf-8");
+      if (!this.cachedToml) return;
+      const name = defaultExportFilename(this.cachedToml.documentName, ".toml");
+      downloadTextFile(name, this.cachedToml.toml, "application/toml;charset=utf-8");
       this.showNotice("success", `Downloaded ${name}.`);
     });
     this.restoreTomlButton.addEventListener("click", () => void this.handleRestoreToml());
   }
 
   private selectTab(tab: SharingTab, loadData: boolean) {
-    this.activeTab = tab;
     this.clearNotice();
     for (const key of ["ai", "paste", "toml"] as const) {
       const selected = key === tab;
@@ -140,6 +144,8 @@ export class SharingPanel {
 
   private async refreshAiPrompt() {
     await this.withBusy(async () => {
+      this.cachedAi = null;
+      this.updateAiPromptPreview();
       this.cachedAi = await this.callbacks.onLoadAiContext();
       this.updateAiPromptPreview();
     }, "Could not prepare AI prompt");
@@ -147,21 +153,26 @@ export class SharingPanel {
 
   private updateAiPromptPreview() {
     if (!this.cachedAi) {
+      this.aiPrompt = "";
       this.aiPromptOutput.value = "";
       return;
     }
     const format: AiReplyFormat = this.aiReplyFormat.value === "commands" ? "commands" : "source";
-    this.aiPromptOutput.value = buildAiPrompt({
+    // A textarea normalizes line endings. Export the original Engine context bytes.
+    this.aiPrompt = buildAiPrompt({
       aiContext: this.cachedAi.aiContext,
       request: this.aiRequest.value,
       replyFormat: format,
       currentRevision: this.cachedAi.currentRevision,
       documentName: this.cachedAi.documentName,
     });
+    this.aiPromptOutput.value = this.aiPrompt;
   }
 
   private async refreshToml() {
     await this.withBusy(async () => {
+      this.cachedToml = null;
+      this.tomlExportOutput.value = "";
       this.cachedToml = await this.callbacks.onLoadToml();
       this.tomlExportOutput.value = this.cachedToml.toml;
     }, "Could not export session TOML");
@@ -177,7 +188,7 @@ export class SharingPanel {
     await this.withBusy(async () => {
       if (mode === "source") {
         await this.callbacks.onApplySource(raw);
-        this.callbacks.onAppliedNotice("Applied pasted source (1 Undo reverts it).");
+        this.callbacks.onAppliedNotice("Applied pasted source.");
       } else {
         const commands = extractPastedCommands(raw);
         await this.callbacks.onApplyCommands(commands);
@@ -231,12 +242,18 @@ export class SharingPanel {
   }
 
   private setButtonsDisabled(disabled: boolean) {
-    this.copyAiButton.disabled = disabled;
-    this.downloadAiButton.disabled = disabled;
+    this.closeButton.disabled = disabled;
+    for (const tab of Object.values(this.tabs)) tab.disabled = disabled;
+    this.clearPasteButton.disabled = disabled;
+    this.pasteMode.disabled = disabled;
+    this.pasteInput.readOnly = disabled;
+    this.tomlRestoreInput.readOnly = disabled;
+    this.copyAiButton.disabled = disabled || !this.cachedAi;
+    this.downloadAiButton.disabled = disabled || !this.cachedAi;
     this.refreshAiButton.disabled = disabled;
     this.applyPasteButton.disabled = disabled;
-    this.copyTomlButton.disabled = disabled;
-    this.downloadTomlButton.disabled = disabled;
+    this.copyTomlButton.disabled = disabled || !this.cachedToml;
+    this.downloadTomlButton.disabled = disabled || !this.cachedToml;
     this.restoreTomlButton.disabled = disabled;
   }
 

@@ -2,17 +2,17 @@
 
 Etched Saber のベジェ制御点を一つドラッグし、Undo で元に戻す操作を設計の基準にする。`.scriptsaber` の UTF-8 本文が正本であり、形状、プレビュー、操作対象はその版の本文から得る。制御点の移動では対応する数値だけを書き換え、名前、式、コメント、空白、改行を保持する。利用者に提供する操作全体は [Studio の完成像](studio-vision.md) にまとめる。
 
-現在の CLI は、範囲置換、制御点編集、貼り付けを同じ履歴で扱う。書きかけの本文の診断・補完と部分評価、旧版プレビューの保持、左右の表示と実行入力、シーン出力、セッション共有を使える。現在の Web 版は同じ Engine を WASM で使い、本文の編集・診断・補完と、停止位置ごとのメッシュ・断面の表示、制御点編集、旧版の閲覧を提供する。[Studio CLI の使い方](studio-cli.md) · [Studio Web の使い方](studio-web.md)
+現在の CLI は、範囲置換、制御点編集、貼り付けを同じ履歴で扱う。書きかけの本文の診断・補完と部分評価、旧版プレビューの保持、左右の表示と実行入力、シーン出力、セッション共有を使える。現在の Web 版は同じ Engine を WASM で使い、本文の編集・診断・補完と、停止位置ごとのメッシュ・断面の表示、制御点編集、旧版の閲覧、AI 相談と回答の貼り付け、セッション TOML の入出力を提供する。[Studio CLI の使い方](studio-cli.md) · [Studio Web の使い方](studio-web.md)
 
 ## 配布とアダプターの構成
 
 OS とファイルシステムから独立した `studio-engine` に、編集・表示・実行の状態と論理コマンドを集約する。Engine は `scriptsaber-core` で解析と評価を行い、`serde_json` と `toml` を使って状態や応答をテキストへ変換する。内蔵作例、編集履歴、復元、AI 相談と貼り付けも扱う。`scriptsaber-core` は外部クレート依存ゼロで、OS、Unity、Beat Saber の API から独立している。`studio-wasm` が Engine とコアを `wasm32-unknown-unknown` の成果物に組み込む。[WASM と Web 版のビルド手順](studio-web.md#準備とビルド)
 
-Web 版を先に公開して実用水準に仕上げ、同じ Web UI を Windows ローカル版に組み込む。現在の共通 UI は Vite でビルドする TypeScript、CodeMirror 6、WebGL2 のメッシュ表示、SVG の XY 断面ビューで構成する。各配布形態は次の接続を持つ。
+Web 版の実用機能と公開ワークフローを整備した。公開後に同じ Web UI を Windows ローカル版に組み込む。現在の共通 UI は Vite でビルドする TypeScript、CodeMirror 6、WebGL2 のメッシュ表示、SVG の XY 断面ビューで構成する。各配布形態は次の接続を持つ。
 
 | 配布形態 | Engine との接続 | ファイルの受け渡し |
 | --- | --- | --- |
-| Web 版 | 本番用の静的成果物を配信し、ブラウザー内の `studio-wasm` に接続する。GitHub Pages からの公開を次の節目とする。 | ドラッグ＆ドロップの `File` とブラウザー経由のダウンロードを使う。 |
+| Web 版 | 本番用の静的成果物を配信し、ブラウザー内の `studio-wasm` に接続する。GitHub Actions で GitHub Pages に配置できる。 | ドラッグ＆ドロップの `File` とブラウザー経由のダウンロードを使う。 |
 | Windows ローカル版 | 単体 exe の専用ウィンドウに UI を埋め込み、ネイティブの Engine にインプロセス IPC で接続する。ウィンドウの実装候補は WebView2 や Tauri とする。 | OS のアダプターがローカルの `.scriptsaber` を直接読み込み、上書き保存する。 |
 | 単体 CLI | `scriptsaber-studio` の `open`、`restore`、`example` からネイティブの Engine を使う。 | 実ファイルの読み書き、標準入出力 REPL、CPU 描画の PNG 保存を CLI 層が扱う。 |
 
@@ -23,6 +23,8 @@ Web 版を先に公開して実用水準に仕上げ、同じ Web UI を Windows
 ## 共通 Web UI と WebHarness
 
 `StudioHost` は論理コマンドの実行、ファイルの読み込みと書き出し、セッション破棄を非同期のインターフェースとして提供する。`WasmHost` はブラウザーの WebAssembly API で `studio-wasm` の素の `extern "C"` ABI を呼び、操作を順に処理する。ドロップした `File` の元のバイト列を現在のセッションで開き、書き出しには `show` が返す UTF-8 をブラウザーのダウンロードに渡す。Vite はこれらを相対アセット参照の静的 `dist/` にまとめる。[StudioHost の実装](../tools/Studio/web/src/host.ts)
+
+`StudioHost.restoreSession(toml: string): Promise<void>` は、Engine が TOML を検証して返した新しいセッションに切り替え、従来のハンドルを解放する。無効な TOML で復元に失敗した場合は既存のセッションを保持する。
 
 WebHarness は `dist/` を `/ScriptSaber/` で一時配信する開発用 CLI。Playwright のブラウザーコンテキストに計測を取り付け、入力、リクエスト、描画、PNG を外側から観測する。製品 UI の接続点は安定した `data-testid` と版や描画の状態を表す最小限の DOM 属性とする。WebHarness の計測・シナリオは開発用ディレクトリに置く。結果と成果物は `runId` の単位で照合し、定量合格後に同じ試行の PNG を確認する。[WebHarness の運用](studio-web.md#webharness-で検証する)
 
@@ -46,6 +48,7 @@ WASM インスタンスはセッションと入出力バッファを所有し、
 | `studio_session_example_v1(name)` | 内蔵作例名を入力バッファで渡し、新しいセッションを作る。 |
 | `studio_session_new_v1(name, source)` | ファイル名と本文をそれぞれ入力バッファで渡し、新しいセッションを作る。本文は BOM や CRLF を含め、そのまま保持する。構文が書きかけの本文も開き、`diagnostics` で診断できる。 |
 | `studio_session_open_v1(session, name, source)` | 既存セッションでファイルを開く。作例の切り替えと同様に表示設定を引き継ぎ、新しい文書には新しい版番号を割り当てる。 |
+| `studio_session_restore_v1(toml)` | 入力バッファの UTF-8 セッション TOML を復元し、新しいセッションハンドルを応答バッファで返す。 |
 | `studio_execute_v1(session, command)` | セッションに `replace-text 1 [{"start":0,"end":0,"text":"// コメント\n"}]` のような論理コマンドを UTF-8 で 1 件渡す。`examples` で一覧を取得し、`example NAME` で同じセッション内の文書を切り替える。`show` は現在の本文をバイト単位で返す。`scene`、`diagnostics`、`complete` などの JSON は Engine の出力を渡す。 |
 | `studio_session_drop_v1(session)` | セッションを破棄する。 |
 
@@ -70,7 +73,7 @@ WASM インスタンスはセッションと入出力バッファを所有し、
 
 ## Studio Engine の状態と操作
 
-CLI と Web UI はセッションにコマンドを順に渡す。Web UI は画面上の編集、診断、ファイル操作を `StudioHost` 経由で行う。AI とやり取りする論理コマンド列の貼り付けは、共通 Engine で実装済みの操作を次のマイルストーンで共通 UI につなぐ。
+CLI と Web UI はセッションにコマンドを順に渡す。Web UI は画面上の編集、診断、ファイル操作を `StudioHost` 経由で行う。`Session::status()` の `canUndo` と `canRedo` を履歴操作の可否に使い、未確定入力と処理中の状態も考慮してボタンを更新する。
 
 | 状態 | 更新の単位 |
 | --- | --- |
@@ -145,9 +148,9 @@ Web UI は受理された本文の版に診断と描画シーンを対応させ�
 
 ## AI 相談と貼り付け
 
-Engine は `dump` の復元用 TOML と、`ai-context` の相談用テキストを出力する。相談用テキストには確定本文、診断一覧、カーソル、停止位置、カメラ、左右姿勢、外部入力とイベントの状態、復元用 TOML を含める。ドラッグ中は、本文と診断を同じ版にそろえるため確定または取消を求める。共通 UI ではボタン一つでクリップボードにコピーするかファイルとしてダウンロードできるようにする。
+Engine は `dump` の復元用 TOML と、`ai-context` の相談用テキストを出力する。相談用テキストには確定本文、診断一覧、カーソル、停止位置、カメラ、左右姿勢、外部入力とイベントの状態、復元用 TOML を含める。ドラッグ中は、本文と診断を同じ版にそろえるため確定または取消を求める。共有モーダルは `ai-context` の前に依頼、返答形式と現行 DSL の規則を加え、コピーと Markdown ファイルの保存を提供する。
 
-`paste-source` はプレーンテキストや Markdown のコードブロックから `.scriptsaber` 本文を取り込み、一回の編集として履歴に積む。`paste-commands` は Engine の論理コマンドを順に適用し、最初のエラーの行を返す。成功した範囲の本文変更も同じ文書の一件の履歴にまとめる。明示的な Undo・Redo と文書の切り替えは履歴の区切りになる。カメラ、姿勢、速度、フレーム設定は本文の履歴から独立している。[AI 相談と貼り付けの手順](studio-cli.md#ai-に状態を渡し回答を貼り付ける)
+`paste-source` はプレーンテキストや Markdown のコードブロックから `.scriptsaber` 本文を取り込み、一回の編集として履歴に積む。`paste-commands` は Engine の論理コマンドを順に適用し、最初のエラーの行を返す。成功した範囲の本文変更も同じ文書の一件の履歴にまとめる。明示的な Undo・Redo と文書の切り替えは履歴の区切りになる。カメラ、姿勢、速度、フレーム設定は本文の履歴から独立している。Web UI は部分失敗でも結果を読み直し、本文・プレビュー・履歴ボタンに反映して失敗行を表示する。[Web UI の共有手順](studio-web.md#ai-に相談して回答を適用する) · [CLI の手順](studio-cli.md#ai-に状態を渡し回答を貼り付ける)
 
 ## Etched Saber で確認する
 

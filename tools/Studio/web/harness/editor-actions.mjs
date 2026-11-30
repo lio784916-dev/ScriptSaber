@@ -84,23 +84,27 @@ function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export async function downloadSource(page, name, source) {
+export async function downloadBytes(page, buttonId) {
   const [download] = await Promise.all([
-    page.waitForEvent("download"), page.getByTestId("download-source").click(),
+    page.waitForEvent("download"), page.getByTestId(buttonId).click(),
   ]);
   const stream = await download.createReadStream();
   const chunks = [];
   for await (const chunk of stream) chunks.push(chunk);
-  const actual = Buffer.concat(chunks);
+  return { filename: download.suggestedFilename(), bytes: Buffer.concat(chunks) };
+}
+
+export async function downloadSource(page, name, source) {
+  const { filename, bytes: actual } = await downloadBytes(page, "download-source");
   const expected = Buffer.from(source, "utf8");
   return {
-    name: download.suggestedFilename(),
+    name: filename,
     expectedName: name,
     bytes: actual.length,
     expectedBytes: expected.length,
     sha256: digest(actual),
     expectedSha256: digest(expected),
-    identical: download.suggestedFilename() === name && actual.equals(expected),
+    identical: filename === name && actual.equals(expected),
   };
 }
 

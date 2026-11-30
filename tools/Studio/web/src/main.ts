@@ -16,6 +16,7 @@ import {
   formatStepCommand,
   type BeginDragResponse,
   type CommitEditResponse,
+  type PasteCommandsResponse,
   type PreviewDragResponse,
   type RenderScene,
   type SectionControl,
@@ -128,27 +129,19 @@ class Studio {
       onLoadAiContext: async () => {
         await this.section2d.cancelActiveDrag();
         await this.simulation.whenIdle();
-        let aiContext = "";
-        await this.editor.updatePreview(async () => {
-          aiContext = await executeText(this.host, "ai-context");
-        });
-        return {
-          aiContext,
+        return this.editor.readSharingSnapshot(async () => ({
+          aiContext: await executeText(this.host, "ai-context"),
           currentRevision: this.editor.getRevision(),
           documentName: this.snapshot?.name ?? "scriptsaber-studio",
-        };
+        }));
       },
       onLoadToml: async () => {
         await this.section2d.cancelActiveDrag();
         await this.simulation.whenIdle();
-        let toml = "";
-        await this.editor.updatePreview(async () => {
-          toml = await executeText(this.host, "dump");
-        });
-        return {
-          toml,
+        return this.editor.readSharingSnapshot(async () => ({
+          toml: await executeText(this.host, "dump"),
           documentName: this.snapshot?.name ?? "scriptsaber-studio",
-        };
+        }));
       },
       onApplySource: async (text) => {
         await this.section2d.cancelActiveDrag();
@@ -163,7 +156,7 @@ class Studio {
         const previousName = this.snapshot?.name;
         try {
           await this.editor.syncAfterEngineCommand(async () => {
-            await executeJson(this.host, formatPasteCommandsCommand(commands));
+            await executeJson<PasteCommandsResponse>(this.host, formatPasteCommandsCommand(commands));
           });
         } finally {
           if (this.snapshot?.name !== previousName) {
@@ -236,7 +229,7 @@ class Studio {
       const files = event.dataTransfer?.files;
       const file = files?.item(0);
       if (files?.length !== 1 || !file) {
-        showNotice("error", "Drop one .scriptsaber file at a time.");
+        showNotice("error", "Drop one .scriptsaber or .toml file at a time.");
         return;
       }
       if (!this.snapshot || this.action) {
@@ -246,7 +239,12 @@ class Studio {
       if (isSessionTomlFile(file.name)) {
         void this.runAction(`Restoring ${file.name}…`, "The session could not be restored", async () => {
           const bytes = new Uint8Array(await file.arrayBuffer());
-          const toml = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+          let toml: string;
+          try {
+            toml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+          } catch {
+            throw new Error("The session TOML file must contain valid UTF-8 text.");
+          }
           await this.restoreSession(toml);
           showNotice("success", `Restored session from ${file.name}.`);
         });
@@ -275,7 +273,10 @@ class Studio {
       await this.host.restoreSession(toml);
       this.initializeStopOnNextSnapshot = false;
       this.stepControls.setUserViewMode("auto");
-      this.preview.resetView();
+      this.section2d.clearSelection();
+      this.editor.setProvenanceHighlight([]);
+      // Restored sessions may reuse the previous revision and stop for a different mesh.
+      this.preview.clear();
     });
     this.activeExample = null;
     this.updateExample();

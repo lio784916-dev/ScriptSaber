@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { b2DragGates, b2DragScreenshots, runB2DragScenarios } from "./b2-drag-scenarios.mjs";
 import { b2Gates, b2Screenshots, runB2Scenarios } from "./b2-scenarios.mjs";
+import { b3Gates, b3Screenshots, runB3Scenarios, runMobileSharingScenario } from "./b3-sharing-scenarios.mjs";
 import { baselineGates, measureBaseline, measurePreviewFraming, measureWebGlStatus } from "./baseline.mjs";
 import { installBrowserProbe, readBrowserProbe } from "./browser-probe.mjs";
 import { editorGates, editorScreenshots, runEditContextScenario, runEditorScenarios } from "./editor-scenarios.mjs";
@@ -27,6 +28,7 @@ const screenshotTargets = {
   ...previewScreenshots,
   ...b2Screenshots,
   ...b2DragScreenshots,
+  ...b3Screenshots,
 };
 const requiredGates = {
   startup: "Serve dist and navigate to it using Chromium within 30 seconds",
@@ -36,6 +38,7 @@ const requiredGates = {
   ...previewGates,
   ...b2Gates,
   ...b2DragGates,
+  ...b3Gates,
   "webgl2-errors": "gl.getError() returns 0 and no WebGL2 errors were observed",
   screenshots: "All required scenario PNGs, with 1440 × 900 full-page images and non-empty preview canvas images",
   "page-errors": "0 uncaught page errors or crashes",
@@ -294,6 +297,12 @@ async function run() {
       await runB2Scenarios(stepping, enter, gate, captureB2);
       await runB2DragScenarios(stepping, enter, gate, captureB2);
 
+      enter("b3-start");
+      const sharing = await newPage();
+      await before(runDeadline, timeout => sharing.goto(http.url.href, { waitUntil: "load", timeout }));
+      await waitForStudio(sharing, runDeadline);
+      await runB3Scenarios(sharing, enter, gate, name => capture(name, sharing));
+
       enter("edit-context-surrogates");
       // CodeMirror activates the browser EditContext on the Android Chromium profile.
       const android = await newPage({
@@ -304,17 +313,20 @@ async function run() {
       await waitForStudio(android, runDeadline);
       await runEditContextScenario(android, gate, name => capture(name, android));
       await runMobileDrawerScenario(android, enter, gate, name => capture(name, android));
+      await runMobileSharingScenario(android, enter, gate, name => capture(name, android));
 
       enter("check-webgl2-errors");
       const gl = (await readBrowserProbe(page))?.gl;
       const steppingGl = (await readBrowserProbe(stepping))?.gl;
+      const sharingGl = (await readBrowserProbe(sharing))?.gl;
       const androidGl = (await readBrowserProbe(android))?.gl;
       measureWebGlStatus(gl, gate);
       gate("webgl2-errors", {
         lastError: gl?.error ?? null, observedErrors: gl?.errors ?? null,
         stepping: { lastError: steppingGl?.error ?? null, observedErrors: steppingGl?.errors ?? null },
+        sharing: { lastError: sharingGl?.error ?? null, observedErrors: sharingGl?.errors ?? null },
         android: { lastError: androidGl?.error ?? null, observedErrors: androidGl?.errors ?? null },
-      }, [gl, steppingGl, androidGl].every(context => context?.error === 0 && context.errors.length === 0));
+      }, [gl, steppingGl, sharingGl, androidGl].every(context => context?.error === 0 && context.errors.length === 0));
     });
   } catch (error) {
     controller.abort();

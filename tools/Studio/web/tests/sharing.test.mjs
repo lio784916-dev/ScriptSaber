@@ -52,6 +52,9 @@ test("extracts logical commands from plain text or a single fenced block", () =>
     extractPastedCommands("Here are the commands:\n```text\r\nframe on\r\nstep 13\r\n```\r\n"),
     "frame on\nstep 13",
   );
+  assert.equal(extractPastedCommands("\nframe on\n"), "\nframe on");
+  assert.throws(() => extractPastedCommands("frame on\n```text\nstep 13"), /missing a closing fence/);
+  assert.throws(() => extractPastedCommands("```text\nstep 13\n```\n```text\nstep 14\n```"), /multiple command blocks/);
   assert.equal(isSessionTomlFile("session.TOML"), true);
   assert.equal(isSessionTomlFile("saber.scriptsaber"), false);
   assert.equal(defaultExportFilename("etched-saber.scriptsaber", ".md"), "etched-saber-ai-prompt.md");

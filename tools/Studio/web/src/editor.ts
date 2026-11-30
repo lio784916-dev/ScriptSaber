@@ -53,8 +53,8 @@ interface EngineStatus {
   revision: number;
   dirty: boolean;
   cursor: { line: number; column: number };
-  canUndo?: boolean;
-  canRedo?: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 interface EngineCompletion {
@@ -121,9 +121,6 @@ export class StudioEditor {
   private source = new EditorText("");
   private documentName = "";
   private revision = 0;
-  // Mirrors Engine availability from status (with local fallback counters).
-  private undoCount = 0;
-  private redoCount = 0;
   private canUndo = false;
   private canRedo = false;
   private pending = ChangeSet.empty(0);
@@ -184,8 +181,6 @@ export class StudioEditor {
         executeText(this.options.host, "show"),
         this.status(),
       ]);
-      this.undoCount = 0;
-      this.redoCount = 0;
       this.loadSource(source, status);
       this.view.scrollDOM.scrollTo(0, 0);
       await this.publish(status);
@@ -195,6 +190,13 @@ export class StudioEditor {
   updatePreview<T>(update: () => Promise<T>): Promise<T> {
     // A scene read and its view commands must observe one source revision.
     return this.enqueue(update);
+  }
+
+  readSharingSnapshot<T>(read: () => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      await this.syncCursor();
+      return read();
+    });
   }
 
   undo(): Promise<void> { return this.history("undo"); }
@@ -266,15 +268,10 @@ export class StudioEditor {
   applyExternalEdit(operation: () => Promise<{ committed: boolean }>): Promise<void> {
     return this.exclusive(async () => {
       this.requireDocument();
-      const previousRevision = this.revision;
       const selectionHead = this.view.state.selection.main.head;
       const { committed } = await operation();
       if (!committed) return;
       const [source, status] = await Promise.all([executeText(this.options.host, "show"), this.status()]);
-      if (status.revision > previousRevision) {
-        this.undoCount++;
-        this.redoCount = 0;
-      }
       this.loadSource(source, status, true, selectionHead);
       await this.publish(status);
     });
@@ -283,30 +280,22 @@ export class StudioEditor {
   syncAfterEngineCommand(operation: () => Promise<void>): Promise<void> {
     return this.exclusive(async () => {
       this.requireDocument();
-      const previousRevision = this.revision;
-      const previousName = this.documentName;
-      const selectionHead = this.view.state.selection.main.head;
-      let caught: unknown = undefined;
-      let failed = false;
+      await this.syncCursor();
       try {
         await operation();
-      } catch (error) {
-        caught = error;
-        failed = true;
-      }
-      const [source, status] = await Promise.all([executeText(this.options.host, "show"), this.status()]);
-      if (status.revision !== previousRevision || status.name !== previousName || source !== this.source.source) {
-        if (status.name !== previousName) {
-          this.undoCount = 0;
-          this.redoCount = 0;
-        } else if (status.revision > previousRevision) {
-          this.undoCount++;
-          this.redoCount = 0;
+      } finally {
+        // A command batch can fail after applying its first edits.
+        const [source, status] = await Promise.all([executeText(this.options.host, "show"), this.status()]);
+        if (status.revision !== this.revision || status.name !== this.documentName || source !== this.source.source) {
+          this.loadSource(source, status);
+        } else {
+          const anchor = cursorPosition(this.view.state.doc, status.cursor);
+          if (anchor !== this.view.state.selection.main.head) {
+            this.view.dispatch({ selection: { anchor }, scrollIntoView: true, annotations: appliedByHost.of(true) });
+          }
         }
-        this.loadSource(source, status, status.name === previousName, selectionHead);
+        await this.publish(status);
       }
-      await this.publish(status);
-      if (failed) throw caught;
     });
   }
 
@@ -493,10 +482,6 @@ export class StudioEditor {
     );
     this.revision = stop.currentRevision ?? stop.revision;
     this.source = next.source;
-    if (this.revision > previous) {
-      this.undoCount++;
-      this.redoCount = 0;
-    }
   }
 
   private historyInput(direction: "undo" | "redo"): boolean {
@@ -505,19 +490,21 @@ export class StudioEditor {
     return true;
   }
 
+  private async syncCursor(): Promise<void> {
+    const position = this.view.state.selection.main.head;
+    const line = this.view.state.doc.lineAt(position);
+    const prefix = line.text.slice(0, position - line.from);
+    const column = Array.from(line.number === 1 ? prefix.replace(/^\ufeff/, "") : prefix).length + 1;
+    await this.options.host.execute(`cursor ${line.number} ${column}`);
+  }
+
   private history(direction: "undo" | "redo"): Promise<void> {
     return this.exclusive(async () => {
       this.requireDocument();
       if (direction === "undo" ? !this.canUndo : !this.canRedo) return;
-      const position = this.view.state.selection.main.head;
-      const line = this.view.state.doc.lineAt(position);
-      const prefix = line.text.slice(0, position - line.from);
-      const column = Array.from(line.number === 1 ? prefix.replace(/^\ufeff/, "") : prefix).length + 1;
-      await this.options.host.execute(`cursor ${line.number} ${column}`);
+      await this.syncCursor();
       await executeJson(this.options.host, `${direction} ${this.revision}`);
       this.revision = 0;
-      this.undoCount = Math.max(0, this.undoCount + (direction === "undo" ? -1 : 1));
-      this.redoCount = Math.max(0, this.redoCount + (direction === "undo" ? 1 : -1));
       const [source, status] = await Promise.all([executeText(this.options.host, "show"), this.status()]);
       this.loadSource(source, status);
       await this.publish(status);
@@ -535,15 +522,8 @@ export class StudioEditor {
     this.query = null;
     this.diagnostics = [];
     const doc = this.view.state.toText(this.source.editor);
-    let anchor: number;
-    if (preserveSelection && previousHead !== undefined) {
-      anchor = Math.min(previousHead, doc.length);
-    } else {
-      const line = doc.line(status.cursor.line);
-      const bom = line.number === 1 && line.text.startsWith("\ufeff") ? 1 : 0;
-      const column = Array.from(line.text.slice(bom)).slice(0, status.cursor.column - 1).join("").length + bom;
-      anchor = line.from + column;
-    }
+    const anchor = preserveSelection && previousHead !== undefined
+      ? Math.min(previousHead, doc.length) : cursorPosition(doc, status.cursor);
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: doc },
       selection: { anchor },
@@ -574,8 +554,8 @@ export class StudioEditor {
     this.unpublished = false;
     const marks = this.diagnostics.flatMap(diagnostic => this.diagnosticMark(diagnostic) ?? []);
     this.view.dispatch(setDiagnostics(this.view.state, marks));
-    this.canUndo = status.canUndo ?? this.undoCount > 0;
-    this.canRedo = status.canRedo ?? this.redoCount > 0;
+    this.canUndo = status.canUndo;
+    this.canRedo = status.canRedo;
     await this.options.onState({ name: status.name, revision: status.revision, dirty: status.dirty,
       source: this.source.source, diagnostics: this.diagnostics, canUndo: this.canUndo, canRedo: this.canRedo });
   }
@@ -651,6 +631,13 @@ export class StudioEditor {
     const result = await executeJson<EngineCompletion>(this.options.host, `complete ${byte}`);
     return result.revision === revision && result.offset === byte && this.matches(doc, position) ? result : null;
   }
+}
+
+function cursorPosition(doc: Text, cursor: EngineStatus["cursor"]): number {
+  const line = doc.line(cursor.line);
+  const bom = line.number === 1 && line.text.startsWith("\ufeff") ? 1 : 0;
+  const prefix = Array.from(line.text.slice(bom)).slice(0, cursor.column - 1).join("");
+  return line.from + bom + prefix.length;
 }
 
 function editable(enabled: boolean) {

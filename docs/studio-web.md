@@ -1,6 +1,6 @@
 # ScriptSaber Studio Web
 
-Studio Web はブラウザーで `.scriptsaber` を編集し、左右の形状を WebGL2 で確認する制作ツールです。初回は内蔵の Etched Saber が開きます。GitHub Pages に向けた静的ビルドと、実ブラウザーで検証する WebHarness をリポジトリで利用できます。[配布と今後の実装順序](development-roadmap.md#公式-studio-の配布と実装順序)
+Studio Web はブラウザーで `.scriptsaber` を編集し、左右の形状を WebGL2 で確認する制作ツールです。初回は内蔵の Etched Saber が開きます。**AI / Share** では AI に渡すプロンプトの生成、回答の適用、セッションの共有ができます。ローカルの静的ビルドで利用でき、GitHub Pages への公開ワークフローも用意しています。
 
 ## 準備とビルド
 
@@ -47,7 +47,7 @@ npm exec -- vite preview --base /ScriptSaber/ --host 127.0.0.1 --port 4173 --str
 2. **Source** で本文を編集します。Etched Saber の `let body =` の右辺を `section.` まで書くと `extrude` が候補に出ます。`section.extrude(700mm, endScale = 0.15).material(` まで書くと、`etchedSteel` など現在のスコープから参照できる材質を選べます。エディター下端に示す引数ヒントは、入力中の引数を強調します。
 3. **Diagnostics** で診断の行・列と理由を確認します。行を選ぶとソースの該当箇所に移動します。評価が途中で止まった場合、3D プレビューはその版で評価できた形と停止位置を示します。先頭の操作から評価できないときは、バナーに表示中の版と停止番号が出ます。
 4. **Undo**／**Redo** またはエディター内の `Ctrl+Z`／`Ctrl+Shift+Z`（macOS は `⌘+Z`／`⌘+Shift+Z`）で、本文とプレビューを戻したり進めたりできます。IME の変換候補はエディター内に留まり、入力を確定した時点で Engine の履歴に入ります。
-5. **Download source** で、現在の UTF-8 本文を `.scriptsaber` としてブラウザー経由でダウンロードします。手元のファイルを開くには、作業領域へ UTF-8 の `.scriptsaber` を一つドロップします。拡張子が違う場合や UTF-8 として読めない場合はステータス欄に理由が出て、開いていた本文が残ります。診断のある `.scriptsaber` も開いて修正できます。
+5. **Download source** で、現在の UTF-8 本文を `.scriptsaber` としてブラウザー経由でダウンロードします。手元のファイルを開くには、作業領域へ UTF-8 の `.scriptsaber` を一つドロップします。対応していない拡張子の場合や UTF-8 として読めない場合はステータス欄に理由が出て、開いていた本文が残ります。診断のある `.scriptsaber` も開いて修正できます。
 
 **Preview** の 3D 表示は縦長です。初期表示では左右のセイバーが対応する側に同じ高さで並び、刃先が上、柄が下を向きます。画面幅が狭い場合は、ソースと診断の下にプレビューを表示します。
 
@@ -75,9 +75,29 @@ Etched Saber を開き、**Preview** の下にある停止一覧か前後の矢�
 1. **Preview** の 3D 表示で横にドラッグすると、左右それぞれのセイバーが長手軸まわりに回ります。縦にドラッグすると、画面の水平軸まわりに両方を傾けられます。柄の縞や刃の光の向きを確かめたいときは、キャンバス上でホイールを回して拡大できます。
 2. 初回の Etched Saber は **on frame** がオンで、左が 0 m/s（濃い青）、右が 8 m/s（明るい水色）です。右の速度をゆっくり 0 m/s に下げると、右の刃全体が左と同じ濃い青に戻ります。左右とも 0〜12 m/s で操作でき、この作例の色は 8 m/s で上限に達します。**on frame** をオフにすると両方が静止時の色に戻ります。
 3. **Controls** を開くと、片手ずつ表示、位置（m）、回転（度）を変えられます。各手の **Reset** はその手の表示・位置・回転を初期値に戻し、速度は引き継ぎます。
-4. 別の作例を選ぶか、別のファイルをドロップします。ドラッグした角度、拡大率、画面の中心と実寸の縮尺、左右の姿勢・速度とフレーム設定を引き継ぎます。同じ構図なら長い刃は長く、小さい鍔は小さく映ります。新しいセイバー全体を収めたいときはプレビュー上部の **Reset** を押します。
+4. 別の作例を選ぶか、別の `.scriptsaber` ファイルをドロップします。ドラッグした角度、拡大率、画面の中心と実寸の縮尺、左右の姿勢・速度とフレーム設定を引き継ぎます。同じ構図なら長い刃は長く、小さい鍔は小さく映ります。新しいセイバー全体を収めたいときはプレビュー上部の **Reset** を押します。
 
 Etched Saber の柄の縞は UV 座標に従い、3D ノイズの模様はセイバーに固定されます。視点に対する面の向きが変わると二灯の MatCap の反射が移動します。Compact Prism Core では左右の基本色と面の明暗を確認できます。
+
+## AI に相談して回答を適用する
+
+1. **AI / Share** の **AI Prompt** で、**Request to AI** に依頼を書きます。**Expected AI reply format** で `.scriptsaber` 全文か論理コマンド列を選ぶと、依頼と返答形式がプレビューに反映されます。
+2. **Copy AI prompt** でチャットに貼り付けるか、**Download .md** で保存します。返答の指示と DSL の規則に続いて、本文、診断、カーソル、停止位置、版番号、復元用 TOML が入ります。編集後はモーダルを開き直すか **Refresh** を押すと更新されます。コピーに失敗した場合は表示されたテキストを選択してコピーできます。
+3. **Apply Reply** で返答の種類を選び、貼り付けて **Apply to Studio** を押します。全文には生の本文か、単一の `scriptsaber` コードブロックを含む Markdown を使えます。論理コマンドは1行に1件とし、素のテキストか単一のコードブロックを使います。
+
+全文の貼り付けは **Undo** 1回で元の本文とプレビューに戻り、**Redo** 1回で再適用できます。候補が複数あって特定できない場合は入力欄に回答が残り、理由が表示されます。論理コマンド列の途中で失敗すると、モーダルに失敗行が出ます。成功した行までの変更が本文とプレビューに反映され、同じ文書への連続した本文編集は1回の **Undo** で戻せます。[論理コマンドの例](studio-cli.md#ai-に状態を渡し回答を貼り付ける)
+
+## セッション TOML を共有する
+
+**AI / Share** の **Session TOML** で **Copy TOML** または **Download .toml** を選びます。復元先では同じタブの入力欄に貼り付けて **Restore session** を押すか、UTF-8 の `.toml` ファイルを作業領域にドロップします。
+
+TOML には保存時と編集中の本文、カーソル、要求した停止と実際の表示位置、表示中の旧版が入り、元の `.scriptsaber` ファイルなしで復元できます。左右の表示・姿勢・速度と **on frame** も復元します。Web のドラッグ角・ズーム・中心・縮尺は復元先のプレビューが保持します。表示モードは自動に戻り、新しいセッションで編集履歴が始まります。TOML の内容や UTF-8 が不正な場合は理由が表示され、元の文書で作業を続けられます。
+
+## GitHub Pages に公開する
+
+1. GitHub リポジトリの **Settings → Pages → Build and deployment** で **Source** に **GitHub Actions** を選びます。
+2. Studio に関係する変更を `main` に push するか、**Actions** で **Deploy ScriptSaber Studio to GitHub Pages** を選び、`main` を指定して **Run workflow** を実行します。WASM と Web UI のビルド・検証後、`tools/Studio/web/dist/` が公開されます。[公開ワークフロー](../.github/workflows/deploy-studio-pages.yml)
+3. 初回デプロイ成功後、公開先で Etched Saber を開き、編集した本文を **Download source** で取得します。[デプロイ後の Studio URL](https://lio784916-dev.github.io/ScriptSaber/)
 
 ## WebHarness で検証する
 
@@ -102,6 +122,7 @@ WebHarness は `dist/` を `127.0.0.1` の一時ポートの `/ScriptSaber/` 以
 | 編集 | `section.` と `.material(` の候補表示・選択、引数ヒント、コメント後の独立診断と波線、診断から移動した箇所が引数ヒントの表示後も見えること、修正後の診断 0 件、ツールバーとキーボードでの履歴移動。本文が変わらない操作で履歴を増やさず、既存の Redo を保持すること。 |
 | 文字入力 | 日本語の変換文字列を二段階で更新しても Engine の版と描画が維持され、確定の一回だけが履歴に積まれること。Android プロファイルで `EditContext` を有効にし、UTF-16 のいずれか一方のサロゲートを共有する絵文字間の置換も確認する。 |
 | ファイル | ドロップ中の案内、正しい UTF-8 の読み込み、拡張子と不正 UTF-8 の拒否、拒否時の本文・画素の維持、ダウンロードのファイル名と本文バイトの一致。BOM・CRLF・複数バイト文字を含む入力を編集して未変更部分の保存も確認する。 |
+| 共有 | AI プロンプトのコピー・保存・最新状態、貼り付けの Undo／Redo と途中失敗時の同期、TOML の貼り付け・ドロップ後の本文と画素、無効な入力での状態維持、390×844 の共有モーダルを照合する。 |
 
 IME の自動シナリオは Chromium DevTools Protocol から合成を指示し、Chromium 自身が発生させる composition イベントと編集結果を観測します。Android プロファイルもヘッドレス Chromium 内の設定です。OS の日本語入力ソフトや実機の入力操作は別の確認範囲です。
 
@@ -121,10 +142,11 @@ CLI の終了コードは合格が `0`、不合格が `1` です。標準出力�
 | --- | --- |
 | [`tools/Studio/web/`](../tools/Studio/web) | Vite でビルドする Vanilla TypeScript の共通 UI。エディターは CodeMirror 6。 |
 | [`src/host.ts`](../tools/Studio/web/src/host.ts) | `StudioHost` の論理コマンド・ファイル入出力の契約と、ブラウザー用 `WasmHost`。 |
+| [共有モーダル](../tools/Studio/web/src/sharing-panel.ts) と [共有テキストの整形](../tools/Studio/web/src/sharing-format.ts) | AI プロンプトの生成、回答の貼り付け、セッション TOML の共有・復元。 |
 | [`src/editor.ts`](../tools/Studio/web/src/editor.ts) と [`src/editor-text.ts`](../tools/Studio/web/src/editor-text.ts) | エディターと Engine の同期、IME と履歴、UTF-8 バイト範囲と UTF-16 位置の相互変換。 |
 | [`src/preview.ts`](../tools/Studio/web/src/preview.ts) と [`src/surface-shader.ts`](../tools/Studio/web/src/surface-shader.ts) | 部品ごとの WebGL2 描画と、PC Mod に沿った表面シェーダー。 |
 | [`src/step-controls.ts`](../tools/Studio/web/src/step-controls.ts) と [`src/section2d.ts`](../tools/Studio/web/src/section2d.ts) | 停止選択、表示モード、SVG 断面と制御点の操作。 |
 | [`tools/Studio/wasm/`](../tools/Studio/wasm) と [`tools/Studio/engine/`](../tools/Studio/engine) | 生の WASM ABI と、CLI と共有する Engine。 |
 | [`tools/Studio/web/harness/`](../tools/Studio/web/harness) | 本番静的成果物を使う開発用の自動検証 CLI。 |
 
-B3 では AI 相談・貼り付け、TOML 共有、GitHub Pages での公開を進めます。Bloom は表面描画の後続課題です。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
+Windows 専用ウィンドウと CLI のライブ連携は Web 版公開後に進めます。Bloom は表面描画の後続課題です。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
