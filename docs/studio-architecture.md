@@ -8,15 +8,15 @@ Etched Saber のベジェ制御点を一つドラッグし、Undo で元に戻�
 
 OS とファイルシステムから独立した `studio-engine` に、編集・表示・実行の状態と論理コマンドを集約する。Engine は `scriptsaber-core` で解析と評価を行い、`serde_json` と `toml` を使って状態や応答をテキストへ変換する。内蔵作例、編集履歴、復元、AI 相談と貼り付けも扱う。`scriptsaber-core` は外部クレート依存ゼロで、OS、Unity、Beat Saber の API から独立している。`studio-wasm` が Engine とコアを `wasm32-unknown-unknown` の成果物に組み込む。[WASM と Web 版のビルド手順](studio-web.md#準備とビルド)
 
-Web 版の実用機能と公開ワークフローを整備した。公開後に同じ Web UI を Windows ローカル版に組み込む。現在の共通 UI は Vite でビルドする TypeScript、CodeMirror 6、WebGL2 のメッシュ表示、SVG の XY 断面ビューで構成する。各配布形態は次の接続を持つ。
+Web 版の実用機能と公開ワークフローを整備した。現在の共通 UI は Vite でビルドする TypeScript、CodeMirror 6、WebGL2 のメッシュ表示、SVG の XY 断面ビューで構成する。Windows ローカル版では同じ Web UI を使う。各配布形態は次の接続を持つ。 [開発の順序](development-roadmap.md#公式-studio-の配布と実装順序)
 
 | 配布形態 | Engine との接続 | ファイルの受け渡し |
 | --- | --- | --- |
 | Web 版 | 本番用の静的成果物を配信し、ブラウザー内の `studio-wasm` に接続する。GitHub Actions で GitHub Pages に配置できる。 | ドラッグ＆ドロップの `File` とブラウザー経由のダウンロードを使う。 |
-| Windows ローカル版 | 単体 exe の専用ウィンドウに UI を埋め込み、ネイティブの Engine にインプロセス IPC で接続する。ウィンドウの実装候補は WebView2 や Tauri とする。 | OS のアダプターがローカルの `.scriptsaber` を直接読み込み、上書き保存する。 |
+| Windows ローカル版（予定） | 単体 exe に UI の静的アセットを埋め込み、WebView2 の専用ウィンドウからネイティブの Engine にインプロセス IPC で接続する。 | OS のアダプターがローカルの `.scriptsaber` を直接読み込み、上書き保存する。 |
 | 単体 CLI | `scriptsaber-studio` の `open`、`restore`、`example` からネイティブの Engine を使う。 | 実ファイルの読み書き、標準入出力 REPL、CPU 描画の PNG 保存を CLI 層が扱う。 |
 
-ローカル版では、ローカル HTTP / WebSocket サーバーの起動とブラウザータブでの操作を採用しない。Codex などのローカル CLI エージェントは標準入出力や名前付きパイプなどを経由し、専用ウィンドウと同じライブセッションに論理コマンドを渡す。Engine の結果は専用ウィンドウにリアルタイムに反映する。
+ローカル版の UI のアセットは実行ファイルに埋め込み、ホスト内で WebView2 へ提供する。ローカル HTTP / WebSocket サーバーと外部ブラウザータブは使用しない。C1 で専用ウィンドウと直接ファイル入出力を実装し、検証・レビュー・コミット後に C2 に進む。C2 では CLI が名前付きパイプ経由で同じセッションに論理コマンドを渡し、結果を専用ウィンドウに反映する。
 
 論理機能は CLI で先行実装できる。パス、画面、入出力の処理をアダプターが担い、同じ Engine の論理コマンドを WASM・ネイティブのどちらからも使える構成で機能の一致を担保する。`examples/` の公式作例を Engine に同梱し、CLI の一覧取得と名前指定で開く操作を共通化している。Web 版の初回利用は、同梱作例を開き、編集して `.scriptsaber` をダウンロードするまで外部ファイルを用意せずに進められる。
 
@@ -140,11 +140,11 @@ Web UI は受理された本文の版に診断と描画シーンを対応させ�
 `studio-engine` の `Session::render_scene` が型付きの描画シーンを返す。シーンは左右それぞれのメッシュの頂点・法線・UV・インデックス、基本色・発光と `on frame` 適用後の色、表面材質設定、カメラ、左右の姿勢を持つ。2D 断面と制御点、描画要素の由来と強調表示、編集可能なソース範囲も含める。左右の `saber.speed`（m/s）とフレームイベントの適用状態を Engine に渡し、表示中の版・停止位置に対応する色更新を共通コアで左右独立に評価する。CLI の `scene` と CPU 描画は同じシーンを使う。[シーン JSON と PNG の座標・色](studio-cli.md#シーン-json-と-png-の座標色)
 
 - **Web UI。** 部品ごとに VAO、頂点・インデックスバッファを持ち、形状のキャッシュキーが変わったときに GPU バッファを更新する。視点、左右の姿勢・速度、`on frame` による色の変更は同じバッファで再描画する。Web のドラッグ角とズームはプレビューが保持し、左右の姿勢と速度には Engine の値を使う。正投影の中心と縮尺は初回の形状表示と明示的な視点リセットで決める。作例・ファイルを切り替えたときはこの構図を引き継ぎ、GPU には中心からの相対位置を渡す。[WebGL2 レンダラー](../tools/Studio/web/src/preview.ts)
-- **Web の表面描画。** sRGB の基本色を Linear に戻して発光倍率を掛ける。UV 縞は画素幅にわたって積分し、シード付きの 3D ノイズは部品のローカル座標で評価する。摂動した法線を Unity の視点空間（+Z が手前）へ移して二灯 MatCap を適用し、出力時に sRGB に戻す。表面効果を持たない部品は基本照明と発光倍率で描く。[WebGL2 の表面シェーダー](../tools/Studio/web/src/surface-shader.ts) · [PC Mod の `Surface.shader`](../src/Shaders/Surface.shader)
+- **Web の表面描画。** sRGB の基本色を線形色に変換し、UV 縞、部品に固定した 3D ノイズ、法線摂動と二灯 MatCap を評価する。フレーム色のない `playerColor` 部品の Bloom を線形色で合成し、出力を sRGB に変換する。 [WebGL2 の表面シェーダー](../tools/Studio/web/src/surface-shader.ts) · [Bloom の実装](../tools/Studio/web/src/bloom.ts)
 - **2D と Split。** SVG は Engine が返す断面の点列、開閉状態、接線、制御点を XY 平面に表示する。Split は両方のビューに同じシーンを渡す。断面を編集中の停止4ではガイドが描かれ、刃の押し出しは停止7で現れる。ドラッグの開始時に確定版・表示版・停止を照合し、ポインターの移動をフレーム単位でまとめてドラフトに反映する。[断面操作](studio-web.md#停止位置を選んで断面を編集する)
 - **CLI。** CPU ラスタライザーがカメラの正投影、左右のメッシュと配置、`on frame` 適用後を含む基本色、XY 断面を PNG に反映する。
 
-セイバー座標では XY が断面、+Z が刃先方向になる。メッシュはセイバー座標の m で渡し、姿勢の回転と移動は描画時に適用する。MatCap の灯方向は視点座標で扱うので、レンダラーは法線を視点座標にそろえる。[公式 Studio の配布と実装順序](development-roadmap.md#公式-studio-の配布と実装順序)
+セイバー座標では XY が断面、+Z が刃先方向になる。メッシュはセイバー座標の m で渡し、姿勢の回転と移動は描画時に適用する。形状、材質、発光の計算と各レンダラーが再現する範囲は再現契約にまとめる。 [描画・形状の再現契約](rendering-contract.md)
 
 ## AI 相談と貼り付け
 

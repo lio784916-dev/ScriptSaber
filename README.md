@@ -13,6 +13,27 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 - **再利用できる Rust コア。** `scriptsaber-core` が構文の解釈、メッシュ生成、フレーム評価を担当します。C# の PC Mod は Windows DLL を呼び出し、結果を Unity の描画に反映します。
 - **外観の差し替え。** 当たり判定やスコア計算、コントローラー追跡は Beat Saber が担当します。
 
+## 公開製品・再利用部品
+
+| 構成 | 役割 |
+| --- | --- |
+| [`scriptsaber-core`](src/lib.rs) | PC Mod と Studio が共通で使う Rust の言語処理系。 |
+| [PC 版 Mod](src/BeatSaberMod) | Windows x64 の Beat Saber 1.40.8 のソロプレイでセイバーの外観を置き換える。 [ビルドと導入](docs/pc-mod.md) |
+| [公式 Studio](tools/Studio) | 共通の `studio-engine` を使う制作ツール。Web 版と単体 CLI を利用でき、Windows 専用ウィンドウは今後の開発対象。 [Web 版](docs/studio-web.md) · [CLI](docs/studio-cli.md) |
+| [仕様・文書](docs) と [公式作例](examples) | 使い方とビルド手順を案内し、現行の形状・表面・色・発光を再現する規則を記録する。 [描画・形状の再現契約](docs/rendering-contract.md) |
+
+## 開発・検証・ビルド補助ツール
+
+| 構成 | 役割 |
+| --- | --- |
+| [TestHarness](tools/TestHarness) | Beat Saber の FPFC ソロプレイで PC Mod を計測し、ゲーム画面を取得する。 [検証手順](docs/test-harness.md) |
+| [WebHarness](tools/Studio/web/harness) | Studio Web の本番用静的ビルドを実ブラウザーで操作・計測する。 [検証手順](docs/studio-web.md#webharness-で検証する) |
+| [InteropSmoke](tests/InteropSmoke) | Windows のネイティブ DLL と C# の接続を検証する。 [検証手順](docs/windows-interop.md) |
+| Rust テスト | コアの言語処理と Studio の編集・セッション・描画シーンを検証する。 [コアの統合テスト](tests) · [Studio のテスト手順](docs/studio-cli.md#テスト) |
+| [シェーダービルド用ツール](tools/BuildSurfaceShader.ps1) | Unity Editor で PC Mod が使うシェーダーをビルドする。 [ビルド手順](docs/pc-mod.md) |
+
+[公開・配布と互換性保証の範囲](docs/development-roadmap.md#公開製品と開発検証用コードの境界)
+
 ## 動作する記述例
 
 左右のセイバーを緑色の角柱にする、現行実装の作例です。[サンプルファイル](examples/green-prism.scriptsaber)
@@ -45,7 +66,7 @@ blade {
 
 ## 今後の予定
 
-Studio Web の実用版と GitHub Pages への公開ワークフローを整備しました。公開後は共通 UI を Windows 専用ウィンドウに組み込み、CLI からのライブ操作に対応する予定です。Studio の言語処理には Mod と同じ `scriptsaber-core` を使い、第三者向けの API は両製品の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
+Studio Web の発光のにじみ（Bloom）と描画・形状の再現契約を整備しました。次は共通 UI を Windows 専用ウィンドウに組み込み、ローカルファイルの直接保存に対応します。その後、名前付きパイプで CLI のライブ操作を実装します。GitHub Pages の公開先での動作確認は初回デプロイ後に行います。第三者向け API は PC Mod と Studio の仕様が定まってから整備します。[開発ロードマップとコア設計方針](docs/development-roadmap.md)
 
 ## ライセンス
 

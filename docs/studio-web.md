@@ -150,4 +150,4 @@ CLI の終了コードは合格が `0`、不合格が `1` です。標準出力�
 | [`tools/Studio/wasm/`](../tools/Studio/wasm) と [`tools/Studio/engine/`](../tools/Studio/engine) | 生の WASM ABI と、CLI と共有する Engine。 |
 | [`tools/Studio/web/harness/`](../tools/Studio/web/harness) | 本番静的成果物を使う開発用の自動検証 CLI。 |
 
-Windows 専用ウィンドウと CLI のライブ連携は Web 版公開後に進めます。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
+Windows 専用ウィンドウとローカルファイルの直接保存を実装した後、名前付きパイプで CLI からのライブ操作に対応する予定です。Windows 版の開発は GitHub Pages の初回デプロイとは独立して進めます。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)

@@ -24,6 +24,8 @@ dotnet build .\src\BeatSaberMod\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$
 
 通常の外観確認は、検証専用インスタンスで FPFC のソロプレイを実行し、撮影した PC のゲーム画面と計測結果で完了とする。[TestHarness CLI](test-harness.md)
 
+使用する座標系、形状ごとの UV、表面・色・発光の計算は、Studio での再現範囲とあわせて参照できる。 [描画・形状の再現契約](rendering-contract.md)
+
 ### 角柱の色と発光
 
 左右の角柱を同じ緑にして発光倍率を 1.5 にするには、次のように書く。[サンプルファイル](../examples/green-prism.scriptsaber)

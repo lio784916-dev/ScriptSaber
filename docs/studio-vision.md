@@ -62,4 +62,4 @@ Studio Web は本番用の静的ビルドから起動できます。CodeMirror 6
 
 Web 版では停止位置を選んで形ができる順序をたどり、断面の制御点を本文と同じ履歴で編集できます。式の由来を強調し、評価が先頭で止まった場合は読み取り専用の旧版を表示します。[Web で断面を編集する](studio-web.md#停止位置を選んで断面を編集する)
 
-B3 で AI 相談・貼り付けと TOML 共有を実装し、Studio Web の実用版と GitHub Pages への公開ワークフローを整えました。Windows 専用ウィンドウと CLI のライブ連携は Web 版公開後の開発対象です。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
+B3 で AI 相談・貼り付けと TOML 共有を実装し、Studio Web の実用版と GitHub Pages への公開ワークフローを整えました。Windows 専用ウィンドウを実装し、その後に名前付きパイプで CLI のライブ操作に対応します。Windows 版の開発は GitHub Pages の初回デプロイとは独立して進めます。[開発ロードマップ](development-roadmap.md#公式-studio-の配布と実装順序)
