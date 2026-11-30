@@ -34,6 +34,7 @@ fn records_each_etched_geometry_call_in_source_order() {
             ("move", "grip.collar"),
             ("material", "grip.collar"),
             ("color", "grip.collar"),
+            ("let", "trail.standard"),
         ]
     );
     let lines: Vec<_> = source.lines().collect();
@@ -103,7 +104,10 @@ fn closes_the_evaluated_perimeter_and_tracks_movement_and_tip_scale() {
     let outline = path2(1m, 1m).lineTo(2m, 1m).lineTo(3m, 1m).lineTo(3m, 5m).lineTo(1m, 1m).close()
     let body = outline.extrude(6m, endScale = 0.5).move(z = 2m).move(x = -4m)
     let other = outline.extrude(4m)
-}";
+}
+grip {}
+trail {}
+on frame {}";
     let steps = geometry_steps(source).unwrap();
     let bounds_m = [[1.0, 1.0], [3.0, 5.0]];
     assert_eq!(
@@ -147,7 +151,7 @@ fn closes_the_evaluated_perimeter_and_tracks_movement_and_tip_scale() {
 
 #[test]
 fn locates_procedural_operations_with_a_bom_and_mixed_line_endings() {
-    let source = "\u{feff}blade { let body = box(2m, 4m, 6m).move(z = 3m) }\r// 日本語\r\ngrip {\n  let body = box(4m, 6m, 8m).move(z = -4m)\r}";
+    let source = "\u{feff}blade { let body = box(2m, 4m, 6m).move(z = 3m) }\r// 日本語\r\ngrip {\n  let body = box(4m, 6m, 8m).move(z = -4m)\r}\ntrail {}\non frame {}";
     let steps = geometry_steps(source.as_bytes()).unwrap();
     let summaries: Vec<_> = steps
         .iter()
@@ -175,7 +179,9 @@ fn locates_procedural_operations_with_a_bom_and_mixed_line_endings() {
 fn shares_a_long_qualified_target_across_a_method_chain() {
     let name = "body".repeat(4_096);
     let moves = ".move(z = 1mm)".repeat(128);
-    let source = format!("blade {{ let {name} = box(1mm, 2mm, 3mm){moves} }}");
+    let source = format!(
+        "blade {{ let {name} = box(1mm, 2mm, 3mm){moves} }}\ngrip {{}}\ntrail {{}}\non frame {{}}"
+    );
     let steps = geometry_steps(source.as_bytes()).unwrap();
     assert_eq!(steps.len(), 129);
     assert_eq!(steps[0].target.as_ref(), format!("blade.{name}"));

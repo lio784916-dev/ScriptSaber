@@ -7,11 +7,11 @@ cargo build --offline --locked --release --target x86_64-pc-windows-msvc
 dotnet run --project tests/InteropSmoke/InteropSmoke.csproj --configuration Release
 ```
 
-テストは `Open`、`BuildMeshes()`、`ReadFrameProgram()` を経由して、52 × 32 × 700 mm の角柱、刃元 Z=0 と刃先 Z=0.7 m、名前とメッシュの並び順、基本材質、表面設定、速度に応じた色更新、位置付き診断を確認する。ABI を直接呼び、容量不足時の必要サイズ、不完全な定義の拒否、失敗時の出力バッファ保護も確認する。別の場所にビルドした DLL を使う場合は、`-p:ScriptSaberNativeDll=C:\path\to\scriptsaber_core.dll` で指定できる。
+テストは `Open`、`BuildMeshes()`、`ReadTrails()`、`ReadFrameProgram()` を経由して、52 × 32 × 700 mm の角柱、刃元 Z=0 と刃先 Z=0.7 m、名前とメッシュの並び順、基本材質、表面設定、トレイル定義、速度に応じた色更新、位置付き診断を確認する。ABI を直接呼び、容量不足時の必要サイズ、不完全な定義の拒否、失敗時の出力バッファ保護も確認する。別の場所にビルドした DLL を使う場合は、`-p:ScriptSaberNativeDll=C:\path\to\scriptsaber_core.dll` で指定できる。
 
 ## 所有権
 
-`SaberDefinitionBuffer` は解析済み定義を不透明なバイト列として保持し、メッシュやフレームプログラムを取得する際にその有効範囲を渡す。Rust は名前付きメッシュ、メッシュごとの表面設定、任意のフレームプログラムを含む単一の内部形式（V8）を使う。DLL を更新した場合は元のソースから開き直す。失敗した `Open` の後も、直前に開けた定義を使える。
+`SaberDefinitionBuffer` は解析済み定義を不透明なバイト列として保持し、メッシュやフレームプログラムを取得する際にその有効範囲を渡す。Rust は名前付きメッシュ、メッシュごとの表面設定、トレイル定義、任意のフレームプログラムを含む単一の内部形式（V9）を使う。DLL を更新した場合は元のソースから開き直す。失敗した `Open` の後も、直前に開けた定義を使える。
 
 C# が定義・診断・メッシュ・フレーム処理の出力バッファを確保する。配列を固定する期間は各 DLL 呼び出し中に限る。Rust は呼び出し内の一時メモリを管理し、渡されたアドレスを呼び出しの終了時に手放す。
 
@@ -31,7 +31,7 @@ C# ラッパーは同じ定義への操作を直列化する。`BuildMeshes()` �
 | 3 | `InvalidDefinition` | 定義またはフレームプログラムが不正、あるいはフレームの計算結果を表現できない |
 | 4 | `InvalidArgument` | ポインター、範囲、またはフレームの速度が不正 |
 | 5 | `InternalError` | Rust コアで内部エラーが発生 |
-| 6 | `PartMissing` | 指定されたメッシュ、表面設定、またはフレームプログラムが定義にない |
+| 6 | `PartMissing` | 指定されたメッシュ、トレイル、表面設定、またはフレームプログラムが定義にない |
 
 ### 名前付きメッシュ
 
@@ -71,6 +71,21 @@ Etched Saber の全体作例を `scriptsaber_open_v1` で開いた `definition` 
 | `uint32` × 9 | `flags`、縞の軸、繰り返し数、縞の色 A、縞の色 B、色ノイズのシード、法線ノイズのシード、MatCap のベース色、灯の数（0〜2） |
 | `float32` × 5 | 色ノイズの格子間隔、色倍率の下限、色倍率の上限、法線ノイズの格子間隔、法線ノイズの高さ |
 | 24 バイト × 2 | 灯のレコード。方向 XYZ、角度幅の余弦、強度の順で `float32` を 5 個、最後に灯の色を `uint32` で格納する。 |
+
+### トレイル定義
+
+`scriptsaber_trail_info_v1` は定義のバイト列とその有効バイト数、0 始まりのトレイルインデックス（`uint32`）、名前の出力ポインター（`uint8*`）、バイト容量、結果レコードへのポインターを受け取る。インデックスは `SaberDefinition::trails()` と同じく、ソースで束縛され、削除されずに残ったトレイルの順序を表す。列挙では 0 から順に呼び、`PartMissing` で終了する。
+
+| フィールド順 | 型 |
+| --- | --- |
+| `name_bytes` | ポインター幅の符号なし整数 |
+| `kind` | `uint32`。`stock` が 0、`plane` が 1、`line` が 2 |
+| `color_srgb` | `uint32`。`0x01000000` がプレイヤー色、`0x00RRGGBB` が固定 sRGB |
+| `emission`、`duration`、`opacity`、`bottom`、`top`、`z`、`width` | `float32` |
+
+結果レコードは Windows x64 で 48 バイト。`bottom`・`top` は `plane` の刃元からの Z、`z`・`width` は `line` の追跡点と太さ、`duration` は履歴時間（秒）。使わない値は 0、既定値は `duration = 0.15`、`opacity = 1`、`color = 0x01000000`、`emission = 1`。名前は終端 NUL を付けずに `name_bytes` バイトの UTF-8 として書き込み、容量不足時は `BufferTooSmall` と必要バイト数を返す。範囲外のインデックスには `PartMissing` を返し、データバッファへ書き込むのは `Ok` のときだけ。
+
+C# の `SaberDefinitionBuffer.ReadTrails()` は定義ロック中に列挙し、名前・種類・パラメーター・色・発光を `TrailDefinition` にまとめる。
 
 ### フレームプログラム
 

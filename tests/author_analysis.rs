@@ -265,7 +265,7 @@ fn does_not_assume_a_dedented_number_belongs_to_an_unclosed_block() {
 
 #[test]
 fn supports_keyword_spellings_as_names_when_they_do_not_start_statements() {
-    let source = "let let = 4mm\nlet amount =\nlet\n + 1mm\nblade {\n let delete = cylinder(1mm, 2mm)\n delete delete\n let keep = cylinder(1mm, 3mm)\n}\n";
+    let source = "let let = 4mm\nlet amount =\nlet\n + 1mm\nblade {\n let delete = cylinder(1mm, 2mm)\n delete delete\n let keep = cylinder(1mm, 3mm)\n}\ngrip {}\ntrail {}\non frame {}\n";
     assert!(scriptsaber_core::open(source.as_bytes()).is_ok());
     let analysis = analyze(source);
     assert!(analysis.diagnostics().is_empty());

@@ -78,7 +78,7 @@ fn etched_render_applies_frame_color_to_each_saber_independently() {
     let studio = Studio::new();
     studio.success(
         &["example", "etched-saber"],
-        "step 21\nrender base.png\n\
+        "step 22\nrender base.png\n\
          speed left 0\nspeed right 8\nframe on\nrender right-frame.png\n\
          speed left 8\nspeed right 0\nrender left-frame.png\ndump frame.toml\n\
          frame off\nrender frame-off.png\n",

@@ -195,6 +195,10 @@ impl<'a, 's> Infer<'a, 's> {
             return self.call(op, depth + 1, None);
         }
 
+        if token.text == "stock" && self.scope == Scope::Trail {
+            return Ok(Value::typed(ValueType::Trail));
+        }
+
         let namespace = match token.text {
             "texture" => {
                 let member = self.tokens.get(self.index + 1).map(|token| token.text);

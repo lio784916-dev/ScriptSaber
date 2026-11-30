@@ -36,7 +36,9 @@ grip {
         .color(#C7A67A)
 }
 
-trail {}
+trail {
+    let standard = stock
+}
 
 on frame {
     let t = (saber.speed / (8m / 1s)).clamp(0, 1)

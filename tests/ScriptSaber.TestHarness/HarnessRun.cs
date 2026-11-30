@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using Newtonsoft.Json.Linq;
+using ScriptSaber.Interop;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Zenject;
@@ -186,6 +187,10 @@ namespace ScriptSaber.TestHarness
             using (var stream = File.OpenRead(inputPath!))
             using (var hash = SHA256.Create())
                 expectedInputSha256 = FormatHash(hash.ComputeHash(stream));
+            IReadOnlyList<TrailDefinition>? expectedTrails = null;
+            var trailDefinition = new SaberDefinitionBuffer();
+            if (trailDefinition.Open(File.ReadAllBytes(inputPath!)) == null)
+                expectedTrails = trailDefinition.ReadTrails();
 
             phase = "levelLoad";
             WriteLog($"Request accepted for case {CaseId}, expected script SHA-256 {expectedInputSha256}.");
@@ -277,7 +282,7 @@ namespace ScriptSaber.TestHarness
             WriteLog($"Using FPFC camera {camera.name} in scene {camera.gameObject.scene.name}.");
 
             using var capture = new MotionCapture(sabers, camera, effect, WriteAtomic, expectedBoundsMm, expectedMaterial,
-                expectedBladeProfile, expectedHandle, expectedEtched);
+                expectedBladeProfile, expectedHandle, expectedEtched, expectedTrails);
             var captureSteps = capture.Run(deadline);
             try
             {
@@ -339,6 +344,23 @@ namespace ScriptSaber.TestHarness
                 expectEtchedSaberStatic = expectedEtched != null,
                 expectEtchedSaberMotion = expectMotion,
                 expectEtchedSaberFull = expectFull,
+                expectedTrails = expectedTrails?.Select(trail => new
+                {
+                    name = trail.Name,
+                    kind = trail.Kind.ToString().ToLowerInvariant(),
+                    bottomMm = trail.Bottom * 1000f,
+                    topMm = trail.Top * 1000f,
+                    zMm = trail.Z * 1000f,
+                    widthMm = trail.Width * 1000f,
+                    durationMs = trail.Duration * 1000f,
+                    opacity = trail.Opacity,
+                    colorSource = trail.Material.ColorSource == BladeColorSource.PlayerColor
+                        ? "context.playerColor" : "fixedSrgb",
+                    colorRgb = trail.Material.ColorSource == BladeColorSource.PlayerColor
+                        ? null : new[] { (int)trail.Material.Red, (int)trail.Material.Green, (int)trail.Material.Blue },
+                    emission = trail.Material.Emission,
+                }),
+                stockTrailExpected = expectedTrails?.Any(trail => trail.Kind == TrailKind.Stock),
                 activeColorSpace = expectedMaterial.ColorSpace.ToString(),
                 bladeRendererCount = rendererCounts.Blade,
                 handleRendererCount = rendererCounts.Handle,

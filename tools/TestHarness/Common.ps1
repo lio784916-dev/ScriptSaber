@@ -500,6 +500,17 @@ function Assert-MotionFrames($Frames, $Observed, [double[]] $Bounds, $Material) 
             Assert-BladeObservation $blade $name $Bounds $Material.expectedBladeProfile
             $framePixels = [long] $frame.width * $frame.height
             Assert-BoxMaterial $blade $name $Material $framePixels
+            if ($blade.trails -isnot [array]) {
+                throw "The successful result is missing the observed trails at $name."
+            }
+            foreach ($trail in $blade.trails) {
+                foreach ($field in @('name', 'kind', 'rendererInstanceId', 'meshInstanceId', 'sampleCount', 'rendererShown', 'lengthMm', 'widthMm')) {
+                    if ($null -eq $trail.$field) {
+                        throw "The observed trail at $name is missing $field."
+                    }
+                }
+                Assert-ObservationVector $trail.colorRgba 4 "$name.trail.colorRgba"
+            }
             Assert-HandleObservation $blade "$Name.handle" $Material.expectedHandle $handleMeshId $framePixels -Cylinder:([bool] $Material.expectEtchedSaberStatic)
             if (-not (Test-Integer $blade.replacementRendererCount) -or $blade.replacementRendererCount -ne $expectedRendererCount) {
                 throw "The successful result does not contain the expected $expectedRendererCount replacement renderers at $name."
@@ -583,7 +594,8 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [double[]] $
         'gameBladeTracking', 'motionTrajectory', 'allFramesReplacementShown', 'allFramesMesh', 'allFramesInViewport',
         'allFramesRenderedBladeTracksGame', 'allFramesLeftMaterial', 'allFramesRightMaterial', 'requiredBladePixelsMeasured',
         'bladeRendererCounts', 'replacementRendererCounts', 'allFramesHandlePresence', 'allFramesHandleMesh', 'allFramesHandleInViewport',
-        'allFramesRenderedHandleTracksGame', 'allFramesLeftHandleMaterial', 'allFramesRightHandleMaterial', 'requiredHandlePixelsMeasured'
+        'allFramesRenderedHandleTracksGame', 'allFramesLeftHandleMaterial', 'allFramesRightHandleMaterial', 'requiredHandlePixelsMeasured',
+        'allFramesStockTrails', 'allFramesCustomTrails', 'customTrailMeasurements'
     )
     $profile = $Material.expectedBladeProfile
     if ($null -ne $profile) {
@@ -591,7 +603,7 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [double[]] $
     }
     if ($Material.expectEtchedSaberStatic) {
         $gates += @('allFramesNamedMeshPresence', 'allFramesNamedMeshGeometry', 'allFramesNamedMeshPlacement',
-            'allFramesNamedMeshMaterial', 'allFramesStockTrails')
+            'allFramesNamedMeshMaterial')
     }
     if ($Material.expectEtchedSaberMotion) {
         $gates += @('allFramesMotionRibPixels', 'motionRibVariesWithSpeed', 'motionRibDiffersBetweenHands')

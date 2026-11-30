@@ -137,7 +137,7 @@ mod tests {
     fn extracts_the_program_and_replays_independent_speed_inputs() {
         let definition = open(ETCHED).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x08");
+        assert_eq!(&encoded[..4], b"SSB\x09");
         assert_eq!(decode_definition(&encoded), Some(definition));
         let program = read_program(&encoded, 1);
         let mut left = [FrameColor::default()];
@@ -175,6 +175,7 @@ mod tests {
             let pale = #A36943
             grip { let h = box(1mm, 1mm, 1mm) }
             blade { let b = box(1mm, 1mm, 1mm) }
+            trail {}
             on frame {
                 let distance = 400cm
                 let duration = 500ms
@@ -219,7 +220,8 @@ mod tests {
         run_abi(&program, 16.0, &mut output, 3);
         assert_eq!(output[2].color_srgb, 0xA36943);
 
-        let early = b"grip { let h = box(1mm, 1mm, 1mm) } on frame { grip.h.color(#010203) }
+        let early =
+            b"grip { let h = box(1mm, 1mm, 1mm) } trail {} on frame { grip.h.color(#010203) }
             blade { let b = box(1mm, 1mm, 1mm) }";
         let definition = encode_definition(&open(early).unwrap());
         let program = read_program(&definition, 1);
@@ -333,17 +335,14 @@ mod tests {
 
     #[test]
     fn static_and_no_op_frame_sources_have_no_program() {
-        let static_encoded = encode_definition(&open(STILL).unwrap());
-        for source in [
-            STILL,
-            concat!(
-                include_str!("../../examples/etched-saber-static.scriptsaber"),
-                "\non frame { let t = saber.speed }"
-            )
-            .as_bytes(),
-        ] {
+        let static_source =
+            b"blade { let b = box(1mm, 1mm, 1mm) } grip {} trail { let s = stock } on frame {}\n";
+        let no_op_source = b"blade { let b = box(1mm, 1mm, 1mm) } grip {} trail { let s = stock } on frame { let t = saber.speed }\n";
+        let static_encoded = encode_definition(&open(static_source).unwrap());
+        let no_op_encoded = encode_definition(&open(no_op_source).unwrap());
+        assert_eq!(no_op_encoded, static_encoded);
+        for source in [static_source.as_slice(), no_op_source.as_slice(), STILL] {
             let definition = encode_definition(&open(source).unwrap());
-            assert_eq!(definition, static_encoded);
             let mut result = FrameProgramResult::default();
             // SAFETY: The input and output record are live and disjoint. The empty buffer is null.
             let status = unsafe {
@@ -367,7 +366,7 @@ mod tests {
         for (first, second, speed) in [(&tiny, &huge, f32::MAX), (&huge, &tiny, f32::from_bits(1))]
         {
             let source = format!(
-                "blade {{ let b = box(1mm, 1mm, 1mm) }} on frame {{\n\
+                "blade {{ let b = box(1mm, 1mm, 1mm) }} grip {{}} trail {{}} on frame {{\n\
                     blade.b.color(#ABCDEF)\n\
                     let t = saber.speed / (8m / 1s) / {first} / {second}\n\
                     blade.b.color(mix(#000000, #FFFFFF, t))\n\

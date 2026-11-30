@@ -10,3 +10,11 @@ blade {
 
     let body = section.extrude(700mm, endScale = 0.15).material(etchedSteel)
 }
+
+grip {}
+
+trail {
+    let standard = stock
+}
+
+on frame {}

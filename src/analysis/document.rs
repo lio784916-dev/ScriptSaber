@@ -151,7 +151,9 @@ impl Parser<'_, '_> {
                 self.document.statements.push(range.clone());
                 match self.tokens[cursor].text {
                     "let" => incomplete = self.declaration(cursor, next, range, scope, Some(owner)),
-                    "delete" if scope != Scope::Frame => self.delete(cursor, next, range, owner),
+                    "delete" if scope != Scope::Frame => {
+                        self.delete(cursor, next, range, owner, scope)
+                    }
                     "blade" | "grip" if scope == Scope::Frame => {
                         self.frame_update(cursor, next, range, owner)
                     }
@@ -267,7 +269,14 @@ impl Parser<'_, '_> {
         incomplete
     }
 
-    fn delete(&mut self, start: usize, end: usize, statement: Range<usize>, owner: usize) {
+    fn delete(
+        &mut self,
+        start: usize,
+        end: usize,
+        statement: Range<usize>,
+        owner: usize,
+        scope: Scope,
+    ) {
         let Some(name) = self
             .tokens
             .get(start + 1)
@@ -276,7 +285,7 @@ impl Parser<'_, '_> {
         else {
             self.issue(
                 statement,
-                self.missing(start + 1, end, "expected a mesh name after delete"),
+                self.missing(start + 1, end, "expected a mesh or trail name after delete"),
             );
             return;
         };
@@ -286,7 +295,10 @@ impl Parser<'_, '_> {
                 && visible(binding, Some(owner), name.range.start)
         });
         if let Some(binding) = binding
-            && matches!(binding.value_type, ValueType::Mesh | ValueType::Unknown)
+            && matches!(
+                binding.value_type,
+                ValueType::Mesh | ValueType::Trail | ValueType::Unknown
+            )
         {
             self.document.references.push(Reference {
                 range: name.range.clone(),
@@ -306,7 +318,13 @@ impl Parser<'_, '_> {
         }
         self.issue(
             statement,
-            Problem::new(name.range.clone(), format!("unknown mesh '{}'", name.text)),
+            Problem::new(
+                name.range.clone(),
+                match scope {
+                    Scope::Trail => format!("unknown trail '{}'", name.text),
+                    _ => format!("unknown mesh '{}'", name.text),
+                },
+            ),
         );
     }
 
@@ -371,7 +389,7 @@ impl Parser<'_, '_> {
             "blade" => (index + 1, Some(Scope::Blade)),
             "grip" => (index + 1, Some(Scope::Grip)),
             "on" if self.word(index + 1, "frame") => (index + 2, Some(Scope::Frame)),
-            "trail" => (index + 1, None),
+            "trail" => (index + 1, Some(Scope::Trail)),
             _ => return None,
         };
         self.symbol(brace, '{').then_some((brace, scope))
@@ -433,7 +451,7 @@ impl Parser<'_, '_> {
         let partial = at_statement_level && can_finish && (next_word || index + 1 == limit);
         match self.tokens[index].text {
             "let" => self.let_header(index, limit) || partial,
-            "delete" if matches!(scope, Scope::Blade | Scope::Grip) => {
+            "delete" if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) => {
                 (next_word && !self.let_header(index + 1, limit)) || partial
             }
             "blade" | "grip" if scope == Scope::Frame => {
@@ -514,6 +532,7 @@ fn check_bound_value(
             }
             _ => false,
         },
+        Scope::Trail => value.ty == ValueType::Trail,
         Scope::Frame => matches!(value.ty, ValueType::Number(_)),
     };
     if allowed {

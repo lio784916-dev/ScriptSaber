@@ -5,3 +5,9 @@ blade {
 grip {
     let body = box(65mm, 50mm, 150mm).move(z = -75mm).color(#C06030).emission(0.5)
 }
+
+trail {
+    let tipLine = line(z = 700mm, width = 8mm, color = #40C080)
+}
+
+on frame {}

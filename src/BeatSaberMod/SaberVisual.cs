@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using ScriptSaber.Interop;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -13,16 +14,23 @@ namespace ScriptSaber
         internal const string BladeObjectName = "ScriptSaber blade";
         internal const string HandleObjectName = "ScriptSaber handle";
         private const string ModelObjectName = "ScriptSaber model";
+        private static readonly FieldInfo? SaberTrailField = typeof(SaberModelController)
+            .GetField("_saberTrail", BindingFlags.Instance | BindingFlags.NonPublic);
 
         private readonly MeshRenderer[] standardRenderers;
         private readonly List<SaberPartVisual> parts;
+        private readonly List<SaberTrailVisual> trails = new List<SaberTrailVisual>();
+        private readonly bool keepStockTrail;
         private readonly FrameColor[]? frameColors;
         private readonly uint?[]? lastFrameColors;
         private GameObject? root;
+        private Behaviour? stockTrail;
+        private bool stockTrailWasEnabled;
         private bool replaced;
 
         internal SaberVisual(SaberModelController model, Saber saber, Vector3 bottom, Vector3 top, Color playerColor,
-            IReadOnlyList<SaberPart> meshes, FrameProgram? frameProgram, SaberSurfaceShader surfaceShader)
+            IReadOnlyList<SaberPart> meshes, IReadOnlyList<TrailDefinition> trailDefinitions,
+            FrameProgram? frameProgram, SaberSurfaceShader surfaceShader)
         {
             Model = model;
             Saber = saber;
@@ -43,9 +51,11 @@ namespace ScriptSaber
             if (!(direction.sqrMagnitude > 0.0001f))
                 throw new InvalidOperationException("The standard saber has no usable blade axis.");
 
+            int layer = standardRenderers[0].gameObject.layer;
+            keepStockTrail = trailDefinitions.Any(trail => trail.Kind == TrailKind.Stock);
             try
             {
-                root = new GameObject(ModelObjectName) { layer = standardRenderers[0].gameObject.layer };
+                root = new GameObject(ModelObjectName) { layer = layer };
                 root.SetActive(false);
                 root.transform.SetParent(model.transform, false);
                 root.transform.localPosition = origin;
@@ -66,6 +76,8 @@ namespace ScriptSaber
                 }
                 if (Renderer == null)
                     throw new InvalidOperationException("The script did not produce a blade mesh.");
+                foreach (var trail in trailDefinitions.Where(trail => trail.Kind != TrailKind.Stock))
+                    trails.Add(new SaberTrailVisual(trail, playerColor, layer));
             }
             catch
             {
@@ -80,6 +92,7 @@ namespace ScriptSaber
         internal MeshRenderer? HandleRenderer { get; }
         // Part order matches the native mesh indices.
         internal IReadOnlyList<SaberPartVisual> Parts => parts;
+        internal IReadOnlyList<SaberTrailVisual> Trails => trails;
         internal bool StandardRenderersHidden => replaced
             && standardRenderers.Any(renderer => renderer != null)
             && standardRenderers.All(renderer => renderer == null || renderer.forceRenderingOff);
@@ -181,8 +194,7 @@ namespace ScriptSaber
             }
         }
 
-        private static Color ApplyEmission(Color color, float emission, bool usePlayerColor)
-        {
+        internal static Color ApplyEmission(Color color, float emission, bool usePlayerColor)        {
             if (emission != 1f)
             {
                 // Unity converts this shader's sRGB color property to linear when uploading it in Linear mode.
@@ -195,6 +207,19 @@ namespace ScriptSaber
             return color;
         }
 
+        internal void UpdateTrails()
+        {
+            if (!replaced || root == null || !root.activeInHierarchy || trails.Count == 0)
+                return;
+
+            Camera? camera = Camera.main;
+            Vector3 bottom = Saber.saberBladeBottomPosForVisualEffects;
+            Vector3 top = Saber.saberBladeTopPosForVisualEffects;
+            float time = Time.time;
+            foreach (var trail in trails)
+                trail.Update(bottom, top, time, camera);
+        }
+
         internal void Show()
         {
             replaced = true;
@@ -205,10 +230,31 @@ namespace ScriptSaber
             }
 
             root!.SetActive(true);
+            foreach (var trail in trails)
+                trail.SetVisible(true);
+            if (!keepStockTrail)
+            {
+                stockTrail ??= SaberTrailField?.GetValue(Model) as Behaviour
+                    ?? Model.GetComponentsInChildren<MonoBehaviour>(true).FirstOrDefault(
+                        behaviour => behaviour != null && behaviour.GetType().Name == "SaberTrail");
+                if (stockTrail != null)
+                {
+                    stockTrailWasEnabled = stockTrail.enabled;
+                    stockTrail.enabled = false;
+                }
+            }
         }
 
         internal void Hide()
         {
+            foreach (var trail in trails)
+                trail.SetVisible(false);
+            if (stockTrail != null)
+            {
+                stockTrail.enabled = stockTrailWasEnabled;
+                stockTrail = null;
+            }
+
             if (root)
                 root!.SetActive(false);
 
@@ -230,6 +276,9 @@ namespace ScriptSaber
             Object.Destroy(root);
             foreach (var part in parts)
                 Object.Destroy(part.Material);
+            foreach (var trail in trails)
+                trail.Dispose();
+            trails.Clear();
             root = null;
             parts.Clear();
         }

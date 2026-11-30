@@ -182,6 +182,7 @@ fn type_name(value_type: ValueType) -> &'static str {
         ValueType::FrameMesh => "FrameMesh",
         ValueType::BladeGroup => "BladeGroup",
         ValueType::GripGroup => "GripGroup",
+        ValueType::Trail => "Trail",
     }
 }
 
@@ -203,6 +204,7 @@ fn scope_name(scope: Scope) -> &'static str {
         Scope::Global => "global",
         Scope::Blade => "blade",
         Scope::Grip => "grip",
+        Scope::Trail => "trail",
         Scope::Frame => "frame",
     }
 }

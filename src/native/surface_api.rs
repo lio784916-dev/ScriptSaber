@@ -331,7 +331,7 @@ mod tests {
     fn opens_the_full_design_with_surface_snapshots_and_motion() {
         let definition = open(FULL).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x08");
+        assert_eq!(&encoded[..4], b"SSB\x09");
         let round_trip = decode_definition(&encoded).unwrap();
         assert_eq!(round_trip, definition);
         let names: Vec<_> = definition.meshes().iter().map(|mesh| mesh.name()).collect();
@@ -446,10 +446,13 @@ mod tests {
                 let c = box(1mm, 1mm, 1mm).material(paint).material(plain)
                 let d = box(1mm, 1mm, 1mm).material(grainPaint)
             }
+            grip {}
+            trail {}
+            on frame {}
         "#;
         let definition = open(source).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x08");
+        assert_eq!(&encoded[..4], b"SSB\x09");
         let decoded = decode_definition(&encoded).unwrap();
         assert_eq!(decoded, definition);
         assert!(decoded.frame.is_none());
@@ -499,7 +502,7 @@ mod tests {
     fn rejects_malformed_surface_records_and_incomplete_sections() {
         let encoded = encode_definition(&open(FULL).unwrap());
         let mesh_length = u64::from_le_bytes(encoded[4..12].try_into().unwrap()) as usize;
-        let first = 20 + mesh_length;
+        let first = 28 + mesh_length;
         let handle = first + 2 * SURFACE_BYTES;
         let frame = first + 4 * SURFACE_BYTES;
         for damaged_len in [

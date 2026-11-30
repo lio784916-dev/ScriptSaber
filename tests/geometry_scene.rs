@@ -97,7 +97,9 @@ fn final_meshes_match_the_production_mesh_builder() {
         ETCHED.as_bytes(),
         include_bytes!("../examples/blade-and-grip.scriptsaber"),
         b"blade { let part = box(1m, 1m, 1m).move(z = 2m).move(z = 3m) }
-          grip { let part = box(1m, 1m, 1m) delete part let part = cylinder(1m, 1m) }",
+          grip { let part = box(1m, 1m, 1m) delete part let part = cylinder(1m, 1m) }
+          trail { let ribbon = plane(bottom = 0mm, top = 1m) }
+          on frame {}",
     ] {
         let stop = geometry_steps(source).unwrap().len();
         let scene = geometry_scene(source, stop).unwrap();

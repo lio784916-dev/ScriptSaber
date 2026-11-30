@@ -194,7 +194,7 @@ fn geometry_steps_show_each_call_and_the_geometry_at_that_point() {
     studio.write(SOURCE, ETCHED);
     let output = studio.success(
         &["open", SOURCE],
-        "steps\nstep 0\nstep\nstep\nstep\nstep 6\nstep\nstep 13\ncheck\nstep\nstep 21\n",
+        "steps\nstep 0\nstep\nstep\nstep\nstep 6\nstep\nstep 13\ncheck\nstep\nstep 22\n",
     );
     let results: Vec<Value> = output
         .lines()
@@ -205,7 +205,7 @@ fn geometry_steps_show_each_call_and_the_geometry_at_that_point() {
     let expected_operations = [
         "box", "move", "path2", "cubicTo", "lineTo", "close", "extrude", "material", "cylinder",
         "move", "material", "color", "emission", "delete", "cylinder", "move", "material",
-        "cylinder", "move", "material", "color",
+        "cylinder", "move", "material", "color", "let",
     ];
     assert_eq!(calls.len(), expected_operations.len());
     for (index, (call, operation)) in calls.iter().zip(expected_operations).enumerate() {
@@ -229,7 +229,7 @@ fn geometry_steps_show_each_call_and_the_geometry_at_that_point() {
 
     assert_eq!(
         results[1],
-        json!({"stop": 0, "total": 21, "call": null, "meshes": [], "sections": []})
+        json!({"stop": 0, "total": 22, "call": null, "meshes": [], "sections": []})
     );
     assert_eq!(results[2]["call"], calls[0]);
     assert_eq!(
@@ -312,7 +312,7 @@ fn geometry_step_validates_numbers_and_reports_the_end() {
     let studio = Studio::new();
     studio.write(SOURCE, ETCHED);
     for (commands, diagnostic) in [
-        ("step 22\n", "geometry stop must be from 0 through 21"),
+        ("step 23\n", "geometry stop must be from 0 through 22"),
         (
             "step -1\n",
             "step requires a nonnegative integer stop number",
@@ -320,13 +320,13 @@ fn geometry_step_validates_numbers_and_reports_the_end() {
     ] {
         studio.failure(&["open", SOURCE], commands, diagnostic);
     }
-    let end = studio.run(&["open", SOURCE], "step 21\nstep\n");
+    let end = studio.run(&["open", SOURCE], "step 22\nstep\n");
     assert_eq!(end.status.code(), Some(1));
     assert_eq!(String::from_utf8(end.stdout).unwrap().lines().count(), 1);
     assert!(
         String::from_utf8(end.stderr)
             .unwrap()
-            .contains("already at the final geometry stop (21)")
+            .contains("already at the final geometry stop (22)")
     );
 }
 

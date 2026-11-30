@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
+using ScriptSaber.Interop;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -39,6 +40,7 @@ namespace ScriptSaber.TestHarness
         private readonly BladeProfileExpectation? expectedProfile;
         private readonly HandleExpectation? expectedHandle;
         private readonly EtchedSaberExpectation? expectedEtched;
+        private readonly IReadOnlyList<TrailDefinition>? expectedTrails;
         private readonly List<MotionFrame> frames = new List<MotionFrame>(ImageNames.Count);
         private readonly List<string> warnings = new List<string>();
         private readonly List<double> frameIntervals = new List<double>();
@@ -56,7 +58,8 @@ namespace ScriptSaber.TestHarness
 
         internal MotionCapture(SaberManager sabers, Camera camera, MainEffectController effect,
             Action<string, byte[]> writeImage, Vector3 expectedBoundsMm, BladeMaterialExpectation expectedMaterial,
-            BladeProfileExpectation? expectedProfile, HandleExpectation? expectedHandle, EtchedSaberExpectation? expectedEtched)
+            BladeProfileExpectation? expectedProfile, HandleExpectation? expectedHandle, EtchedSaberExpectation? expectedEtched,
+            IReadOnlyList<TrailDefinition>? expectedTrails)
         {
             this.sabers = sabers;
             this.camera = camera;
@@ -67,6 +70,7 @@ namespace ScriptSaber.TestHarness
             this.expectedProfile = expectedProfile;
             this.expectedHandle = expectedHandle;
             this.expectedEtched = expectedEtched;
+            this.expectedTrails = expectedTrails;
             originalCamera = LocalPose(camera.transform);
             var containers = Object.FindObjectsOfType<SaberModelContainer>();
             left = new ControlledSaber(sabers.leftSaber, containers);
@@ -218,7 +222,76 @@ namespace ScriptSaber.TestHarness
                     frame.Left.ExpectedProfile == true && frame.Right.ExpectedProfile == true));
             if (expectedEtched != null)
                 AddNamedMeshAssertions(assertions, complete, expectedEtched);
+            AddTrailAssertions(assertions, complete);
             return assertions;
+        }
+
+        private void AddTrailAssertions(Dictionary<string, bool> assertions, bool complete)
+        {
+            if (expectedTrails == null)
+            {
+                assertions.Add("allFramesStockTrails", true);
+                assertions.Add("allFramesCustomTrails", true);
+                assertions.Add("customTrailMeasurements", true);
+                return;
+            }
+
+            bool expectStock = expectedTrails.Any(trail => trail.Kind == Interop.TrailKind.Stock);
+            int expectedCustom = expectedTrails.Count(trail => trail.Kind != Interop.TrailKind.Stock);
+            int? leftTrail = frames.FirstOrDefault()?.Left.StockTrailRendererId;
+            int? rightTrail = frames.FirstOrDefault()?.Right.StockTrailRendererId;
+            bool stockFrames = complete && frames.All(frame =>
+                frame.Left.StockTrailRendererId.HasValue == expectStock
+                && frame.Right.StockTrailRendererId.HasValue == expectStock)
+                && (!expectStock || (leftTrail.HasValue && rightTrail.HasValue && leftTrail != rightTrail
+                    && frames.All(frame => frame.Left.StockTrailRendererId == leftTrail
+                        && frame.Right.StockTrailRendererId == rightTrail)));
+            assertions["allFramesStockTrails"] = stockFrames;
+
+            bool customFrames = complete && frames.All(frame =>
+                HasCustomTrails(frame.Left, expectedCustom, expectedTrails)
+                && HasCustomTrails(frame.Right, expectedCustom, expectedTrails));
+            assertions["allFramesCustomTrails"] = customFrames;
+            assertions["customTrailMeasurements"] = customFrames && frames.All(frame =>
+                TrailMeasurementsMatch(frame.Left, expectedTrails)
+                && TrailMeasurementsMatch(frame.Right, expectedTrails));
+        }
+
+        private static bool HasCustomTrails(BladeObservation blade, int count, IReadOnlyList<TrailDefinition> expected)
+        {
+            if (blade.Trails == null || blade.Trails.Length != count)
+                return false;
+            return expected.Where(trail => trail.Kind != Interop.TrailKind.Stock).All(trail =>
+                blade.Trails.Any(observed => observed.Name == trail.Name
+                    && observed.Kind == trail.Kind.ToString().ToLowerInvariant()
+                    && observed.RendererInstanceId != 0 && observed.MeshInstanceId != 0
+                    && observed.RendererShown && observed.SampleCount >= 2 && observed.LengthMm > 20f));
+        }
+
+        private static bool TrailMeasurementsMatch(BladeObservation blade, IReadOnlyList<TrailDefinition> expected)
+        {
+            if (blade.Trails == null)
+                return false;
+            foreach (var trail in expected.Where(trail => trail.Kind != Interop.TrailKind.Stock))
+            {
+                TrailObservation? observed = blade.Trails.FirstOrDefault(candidate => candidate.Name == trail.Name);
+                if (observed == null)
+                    return false;
+                if (trail.Kind == Interop.TrailKind.Line
+                    && Math.Abs(observed.WidthMm - trail.Width * 1000f) > Math.Max(1f, trail.Width * 1000f * 0.25f))
+                    return false;
+                if (trail.Material.ColorSource == Interop.BladeColorSource.FixedSrgb
+                    && Math.Abs(trail.Material.Emission - 1f) < 0.000001f)
+                {
+                    float[] expectedRgb = { trail.Material.Red / 255f, trail.Material.Green / 255f, trail.Material.Blue / 255f };
+                    for (int channel = 0; channel < 3; channel++)
+                    {
+                        if (Math.Abs(observed.ColorRgba[channel] - expectedRgb[channel]) > 0.02f)
+                            return false;
+                    }
+                }
+            }
+            return true;
         }
 
         private void AddNamedMeshAssertions(Dictionary<string, bool> assertions, bool complete, EtchedSaberExpectation expected)

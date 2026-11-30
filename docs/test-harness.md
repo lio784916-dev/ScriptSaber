@@ -43,6 +43,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 `-ExpectEtchedSaberStatic` は両手の各フレームで `body`、`rib`、`handle`、`collar` の 4 部品を期待する。刃先の輪郭、各部品の位置・境界・材質、標準トレイルを実測し、削除した `guide` の描画も部品数と名前で検出する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
 
+### トレイルの構成を検証する
+
+ハーネスは検証する入力 DSL を共通コアで開き、期待するトレイル構成（名前、`stock`/`plane`/`line`、パラメーター、色、発光、標準トレイルの有効/無効）を結果 JSON の `observed.expectedTrails` に記録する。入力が不正で Mod が標準セイバーへ戻った場合は `null` になる。
+
+- `allFramesStockTrails` は、`stock` を束縛した入力で両手の標準トレイルレンダラーが有効かつ左右で異なり、束縛しない入力で両手とも無効であることを確認する。
+- `allFramesCustomTrails` は、期待した `plane`/`line` の数だけ独自トレイルのレンダラーとメッシュが存在し、スイング中に 2 サンプル以上・20 mm 以上の長さで描画されていることを確認する。
+- `customTrailMeasurements` は、`line` の実測幅が DSL の `width` と一致し、固定色の実測 RGB が指定色と一致することを確認する。
+
+各フレームの `frames[].left.trails` と `frames[].right.trails` には、名前、種類、レンダラー・メッシュのインスタンス ID、サンプル数、実測長さ・幅、色を記録する。`trail {}` が空の入力では独自トレイルと標準トレイルの両方が無効になる。
+
 ### 左右の速度で変わるリブの色を検証する
 
 ```powershell

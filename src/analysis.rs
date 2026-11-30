@@ -74,6 +74,7 @@ pub enum ValueType {
     FrameMesh,
     BladeGroup,
     GripGroup,
+    Trail,
 }
 
 impl ValueType {
@@ -98,6 +99,7 @@ impl ValueType {
             Self::Context => "color context",
             Self::FrameMesh => "frame mesh",
             Self::BladeGroup | Self::GripGroup => "mesh group",
+            Self::Trail => "trail",
         }
     }
 }
@@ -108,6 +110,7 @@ pub enum Scope {
     Global,
     Blade,
     Grip,
+    Trail,
     Frame,
 }
 

@@ -178,6 +178,7 @@ const fn positive(parameter: ParameterHint, max: Option<f64>) -> ParameterHint {
 
 const SCALAR: ValueType = Number(Dimension::Scalar);
 const LENGTH: ValueType = Number(Dimension::Length);
+const TIME: ValueType = Number(Dimension::Time);
 const ANGLE: ValueType = Number(Dimension::Angle);
 const XY: &[ParameterHint] = &[positional("x", LENGTH), positional("y", LENGTH)];
 const EMISSION: &[ParameterHint] = &[between(
@@ -186,10 +187,79 @@ const EMISSION: &[ParameterHint] = &[between(
     MAX_EMISSION as f64,
 )];
 const COLOR: &[ParameterHint] = &[positional("color", Color)];
+const DURATION: ParameterHint = ParameterHint {
+    range: Some(ValueRange {
+        min: Some(0.0),
+        max: Some(2.0),
+        min_inclusive: false,
+        max_inclusive: true,
+    }),
+    ..named("duration", TIME)
+};
+const TRAIL_PLANE: &[ParameterHint] = &[
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        ..named("bottom", LENGTH)
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        ..named("top", LENGTH)
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..DURATION
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..between(named("opacity", SCALAR), 0.0, 1.0)
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..named("color", Color)
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..between(named("emission", SCALAR), 0.0, MAX_EMISSION as f64)
+    },
+];
+const TRAIL_LINE: &[ParameterHint] = &[
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        ..named("z", LENGTH)
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        ..positive(named("width", LENGTH), Some(0.1))
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..DURATION
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..between(named("opacity", SCALAR), 0.0, 1.0)
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..named("color", Color)
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..between(named("emission", SCALAR), 0.0, MAX_EMISSION as f64)
+    },
+];
 
 use ValueType::{
     Axis, ClosedPath2, Color, ColorPair, ColorTexture, Context, FrameMesh, MatCap, Material, Mesh,
-    Noise, NormalTexture, Number, Path2, Point2, Saber, TextureNamespace,
+    Noise, NormalTexture, Number, Path2, Point2, Saber, TextureNamespace, Trail,
 };
 
 const OPERATIONS: &[Operation] = &[
@@ -215,6 +285,8 @@ const OPERATIONS: &[Operation] = &[
     ),
     call(None, "material", Material, &[]),
     call(None, "matcap", MatCap, &[]),
+    call(None, "plane", Trail, TRAIL_PLANE),
+    call(None, "line", Trail, TRAIL_LINE),
     call(
         None,
         "mix",
@@ -388,16 +460,17 @@ impl Analysis<'_> {
         if tokens.last().is_some_and(|token| token.text == ".") {
             let receiver = self.receiver_type(&tokens, tokens.len() - 1);
             self.member_candidates(scope, receiver, offset, &mut candidates);
-        } else if matches!(scope, Scope::Blade | Scope::Grip)
+        } else if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail)
             && matches!(tokens.as_slice(), [word] if word.text == "delete")
         {
+            let expected = if scope == Scope::Trail { Trail } else { Mesh };
             for declaration in self.visible_declarations(candidates.replacement.start) {
-                if declaration.scope == scope && declaration.value_type == Mesh {
+                if declaration.scope == scope && declaration.value_type == expected {
                     candidates.push(
                         &declaration.name,
                         &declaration.name,
                         CompletionKind::Binding,
-                        Mesh,
+                        expected,
                     );
                 }
             }
@@ -431,6 +504,9 @@ impl Analysis<'_> {
                     Number(Dimension::Speed),
                 );
             }
+            if scope == Scope::Trail {
+                candidates.push("stock", "stock", CompletionKind::Value, Trail);
+            }
             for declaration in self.visible_declarations(candidates.replacement.start) {
                 let valid = match scope {
                     Scope::Global => matches!(
@@ -440,6 +516,7 @@ impl Analysis<'_> {
                     Scope::Blade | Scope::Grip => {
                         matches!(declaration.value_type, Path2 | ClosedPath2 | Number(_))
                     }
+                    Scope::Trail => false,
                     Scope::Frame => {
                         declaration.scope == Scope::Frame
                             && matches!(declaration.value_type, Number(_))
@@ -628,8 +705,9 @@ impl Analysis<'_> {
             }
         }
         if expected_type == Color
-            && matches!(call.operation.receiver, Some(Material | Mesh))
-            && call.operation.name == "color"
+            && ((matches!(call.operation.receiver, Some(Material | Mesh))
+                && call.operation.name == "color")
+                || (matches!(call.operation.name, "plane" | "line") && parameter.name == "color"))
         {
             candidates.push(
                 "context.playerColor",
@@ -683,6 +761,7 @@ fn is_constructor(name: &str, scope: Scope) -> bool {
     match scope {
         Scope::Global => matches!(name, "material" | "matcap"),
         Scope::Blade | Scope::Grip => matches!(name, "path2" | "box" | "cylinder"),
+        Scope::Trail => matches!(name, "plane" | "line"),
         Scope::Frame => false,
     }
 }

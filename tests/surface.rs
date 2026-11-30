@@ -96,6 +96,9 @@ fn plain_meshes_have_no_surface_effects() {
             let b = box(1mm, 1mm, 1mm).material(striped).material(plain)
             let c = box(1mm, 1mm, 1mm)
         }
+        grip {}
+        trail {}
+        on frame {}
     "#,
     )
     .unwrap();

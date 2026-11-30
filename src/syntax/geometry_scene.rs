@@ -331,6 +331,15 @@ impl<'a> Parser<'a> {
         }
     }
 
+    pub(super) fn record_scene_trail(&mut self, meshes: &[MeshDefinition]) {
+        if let Some(capture) = &mut self.scene {
+            capture.step += 1;
+            if capture.step == capture.stop {
+                capture.capture_meshes(meshes);
+            }
+        }
+    }
+
     pub(super) fn record_scene_section(
         &mut self,
         meshes: &[MeshDefinition],

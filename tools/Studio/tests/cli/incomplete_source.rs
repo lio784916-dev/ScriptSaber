@@ -71,7 +71,7 @@ fn completes_etched_drafts_and_renders_the_current_partial_geometry() {
     studio.write(SOURCE, ETCHED);
     let baseline = replies(&studio.success(
         &["open", SOURCE],
-        "step 6\nrender closed.png\nstep 7\nrender extruded.png\nstep 21\nrender valid.png\ncheck\n",
+        "step 6\nrender closed.png\nstep 7\nrender extruded.png\nstep 22\nrender valid.png\ncheck\n",
     ));
     let section = ETCHED.replace(BODY, SECTION_DRAFT);
     let material = section
@@ -112,7 +112,7 @@ fn completes_etched_drafts_and_renders_the_current_partial_geometry() {
             "step 8\n{enter_section}cursor {draft_line} {draft_column}\ncomplete\n\
              status\nrender section-draft.png\n{enter_material}complete {material_offset}\n\
              diagnostics\nstatus\nrender material-draft.png\n{repair}status\n\
-             step 21\nrender repaired.png\ncheck\n"
+             step 22\nrender repaired.png\ncheck\n"
         ),
     );
     let output = replies(&output);

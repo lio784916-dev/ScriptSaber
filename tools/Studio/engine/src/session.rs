@@ -938,7 +938,7 @@ mod tests {
 
     #[test]
     fn a_candidate_that_breaks_the_section_cannot_be_committed() {
-        let text = "blade { let shape = path2(0mm, 0mm).lineTo(5mm, 0mm).lineTo(0mm, 5mm).close() let body = shape.extrude(50mm) }";
+        let text = "blade { let shape = path2(0mm, 0mm).lineTo(5mm, 0mm).lineTo(0mm, 5mm).close() let body = shape.extrude(50mm) }\ngrip {}\ntrail {}\non frame {}";
         let mut session = Session::new("working.scriptsaber", text).unwrap();
         session.step(Some(3), |_| Ok(())).unwrap();
         let controls = session.controls().unwrap();
@@ -983,7 +983,7 @@ mod tests {
                 "move",
             ),
         ] {
-            let text = format!("blade {{ {path} {rest} }}");
+            let text = format!("blade {{ {path} {rest} }}\ngrip {{}}\ntrail {{}}\non frame {{}}");
             let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
             session.step(Some(3), |_| Ok(())).unwrap();
             session.begin_drag(1, 1, 3, 3, "end").unwrap();
@@ -1007,7 +1007,9 @@ mod tests {
             ("edge.extrude(50mm, endScale = 0.25)", "extrude"),
             ("edge.extrude(50mm).move(y = 1mm)", "move"),
         ] {
-            let text = format!("blade {{ {path} let body = {mesh} }}");
+            let text = format!(
+                "blade {{ {path} let body = {mesh} }}\ngrip {{}}\ntrail {{}}\non frame {{}}"
+            );
             let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
             session.step(Some(3), |_| Ok(())).unwrap();
             session.begin_drag(1, 1, 3, 3, "end").unwrap();

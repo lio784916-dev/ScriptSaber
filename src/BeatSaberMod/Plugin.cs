@@ -35,6 +35,7 @@ namespace ScriptSaber
         private int? gameplaySceneHandle;
         private bool standardLevelIsSolo;
         private List<SaberPart>? builtSaber;
+        private List<TrailDefinition>? builtTrails;
         private FrameProgram? frameProgram;
         private SaberVisual? saberA;
         private SaberVisual? saberB;
@@ -104,7 +105,7 @@ namespace ScriptSaber
 
         private static void AfterSaberUpdated(Saber __instance)
         {
-            if (!(activePlugin is Plugin plugin) || !(plugin.frameProgram is FrameProgram program))
+            if (!(activePlugin is Plugin plugin))
                 return;
 
             try
@@ -112,9 +113,13 @@ namespace ScriptSaber
                 SaberVisual? visual = GetGameplayBlade(__instance);
                 if (visual == null)
                     return;
-                float speed = __instance.bladeSpeed;
-                if (FrameProgram.ValidSpeed(speed))
-                    visual.UpdateFrameColors(program, speed);
+                if (plugin.frameProgram is FrameProgram program)
+                {
+                    float speed = __instance.bladeSpeed;
+                    if (FrameProgram.ValidSpeed(speed))
+                        visual.UpdateFrameColors(program, speed);
+                }
+                visual.UpdateTrails();
             }
             catch (Exception error)
             {
@@ -146,7 +151,7 @@ namespace ScriptSaber
                 {
                     ClearSaber();
                     gameplaySceneHandle = standardGameplay.handle;
-                    builtSaber = standardLevelIsSolo ? LoadSaber(out frameProgram) : null;
+                    builtSaber = standardLevelIsSolo ? LoadSaber(out frameProgram, out builtTrails) : null;
                 }
 
                 if (builtSaber == null)
@@ -182,13 +187,15 @@ namespace ScriptSaber
 
                 bool usePlayerColor = builtSaber.Any(part => part.Material.ColorSource == BladeColorSource.PlayerColor);
                 Color playerColor = usePlayerColor ? colors.ColorForSaberType(type) : default;
-                slot = new SaberVisual(model, saber, bottom.position, top.position, playerColor, builtSaber, frameProgram, surfaceShader);
+                slot = new SaberVisual(model, saber, bottom.position, top.position, playerColor, builtSaber,
+                    builtTrails != null ? (IReadOnlyList<TrailDefinition>)builtTrails : Array.Empty<TrailDefinition>(),
+                    frameProgram, surfaceShader);
                 if (saberA == null || saberB == null)
                     return;
 
                 saberA.Show();
                 saberB.Show();
-                logger.Info($"ScriptSaber applied {builtSaber.Count} Rust meshes to both sabers: "
+                logger.Info($"ScriptSaber applied {builtSaber.Count} Rust meshes and {builtTrails?.Count ?? 0} trails to both sabers: "
                     + string.Join(", ", builtSaber.Select(part => $"{part.Name} ({part.Mesh.vertexCount} vertices)")) + ".");
             }
             catch (Exception error)
@@ -199,10 +206,11 @@ namespace ScriptSaber
             }
         }
 
-        private List<SaberPart>? LoadSaber(out FrameProgram? loadedProgram)
+        private List<SaberPart>? LoadSaber(out FrameProgram? loadedProgram, out List<TrailDefinition>? loadedTrails)
         {
             const string relativePath = "UserData/ScriptSaber/active.scriptsaber";
             loadedProgram = null;
+            loadedTrails = null;
             byte[] source;
             try
             {
@@ -237,6 +245,7 @@ namespace ScriptSaber
             }
 
             IReadOnlyList<NamedMesh> meshes = definition.BuildMeshes();
+            IReadOnlyList<TrailDefinition> trails = definition.ReadTrails();
             FrameProgram? program = definition.ReadFrameProgram();
             var frameTargets = new bool[meshes.Count];
             if (program != null)
@@ -261,6 +270,7 @@ namespace ScriptSaber
                     parts.Add(new SaberPart(mesh.Name, mesh.Kind, CreateMesh(mesh.Mesh), mesh.Material, mesh.Surface, frameTargets[index]));
                 }
                 loadedProgram = program;
+                loadedTrails = new List<TrailDefinition>(trails);
                 return parts;
             }
             catch
@@ -298,6 +308,7 @@ namespace ScriptSaber
         private void ClearSaber()
         {
             frameProgram = null;
+            builtTrails = null;
             saberA?.Dispose();
             saberB?.Dispose();
             saberA = null;

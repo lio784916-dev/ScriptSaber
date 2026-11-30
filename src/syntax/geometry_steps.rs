@@ -1,6 +1,6 @@
 use std::{ops::Range, sync::Arc};
 
-use crate::{Geometry, MeshDefinition, MeshKind, build_mesh};
+use crate::{Geometry, MeshDefinition, MeshKind, TrailKind, build_mesh};
 
 use super::{Diagnostic, Parser, SourceLocation, parser};
 
@@ -40,6 +40,14 @@ pub enum GeometryChange {
         end_scale: Option<f32>,
     },
     Delete,
+    /// A live trail binding created by `let`.
+    Trail {
+        kind: TrailKind,
+        duration_s: f32,
+        opacity: f32,
+    },
+    /// A trail binding removed by `delete`.
+    TrailDeleted,
 }
 
 /// Validates a complete source and returns its static geometry steps in source order.
@@ -114,9 +122,6 @@ impl<'a> GeometryTrace<'a> {
         (kind, name): (MeshKind, &'a str),
         change: GeometryChange,
     ) {
-        // Step offsets advance in source order, so each character is visited once.
-        self.location.advance(&source[self.offset..call_span.start]);
-        self.offset = call_span.start;
         let target = match &self.last_target {
             // Calls in a chain refer to the same name token. Compare its source
             // slice identity without scanning or copying a long name each time.
@@ -131,6 +136,37 @@ impl<'a> GeometryTrace<'a> {
                 qualified
             }
         };
+        self.push_target(source, call_span, operation, target, change);
+    }
+
+    pub(super) fn push_trail(
+        &mut self,
+        source: &str,
+        call_span: Range<usize>,
+        operation: &str,
+        name: &str,
+        change: GeometryChange,
+    ) {
+        self.push_target(
+            source,
+            call_span,
+            operation,
+            format!("trail.{name}").into(),
+            change,
+        );
+    }
+
+    fn push_target(
+        &mut self,
+        source: &str,
+        call_span: Range<usize>,
+        operation: &str,
+        target: Arc<str>,
+        change: GeometryChange,
+    ) {
+        // Step offsets advance in source order, so each character is visited once.
+        self.location.advance(&source[self.offset..call_span.start]);
+        self.offset = call_span.start;
         self.steps.push(GeometryStep {
             line: self.location.line,
             column: self.location.column,
@@ -214,6 +250,18 @@ impl<'a> Parser<'a> {
     ) {
         if let Some(trace) = &mut self.geometry_trace {
             trace.push(self.source, offset..self.offset, operation, target, change);
+        }
+    }
+
+    pub(super) fn record_trail(
+        &mut self,
+        offset: usize,
+        operation: &str,
+        name: &str,
+        change: GeometryChange,
+    ) {
+        if let Some(trace) = &mut self.geometry_trace {
+            trace.push_trail(self.source, offset..self.offset, operation, name, change);
         }
     }
 

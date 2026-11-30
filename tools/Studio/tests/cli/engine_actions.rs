@@ -119,15 +119,15 @@ fn built_in_examples_work_without_files_and_switching_detaches_the_previous_sour
         match example {
             "green-prism" => {
                 assert_eq!(output[1]["meshes"], json!(["blade.body"]));
-                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 4);
+                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 5);
             }
             "blade-and-grip" => {
                 assert_eq!(output[1]["meshes"], json!(["blade.body", "grip.body"]));
-                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 8);
+                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 9);
             }
             "compact-prism-core" => {
                 assert_eq!(output[1]["meshes"], json!(["blade.body"]));
-                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 2);
+                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 3);
             }
             _ => {}
         }

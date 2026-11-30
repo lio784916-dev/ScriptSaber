@@ -70,6 +70,7 @@ fn evaluates_meshes_and_operations_in_source_order() {
             let guide = box(1mm, 1mm, 1mm).material(paint)
         }
         trail {}
+        on frame {}
     "#;
     let definition = open(source).unwrap();
     let [grip, first, second, guide] = definition.meshes() else {
@@ -102,6 +103,9 @@ fn a_closed_path_can_be_extruded_again_and_moved_independently() {
             let first = p.extrude(10mm).move(x = -5mm, z = 1cm)
             let second = p.extrude(20mm, endScale = 0.5)
         }
+        grip {}
+        trail {}
+        on frame {}
     "#;
     let definition = open(source).unwrap();
     let [first, second] = definition.meshes() else {
@@ -113,7 +117,9 @@ fn a_closed_path_can_be_extruded_again_and_moved_independently() {
 
 #[test]
 fn cylinder_has_closed_outward_faces_and_a_wrapped_side_uv_seam() {
-    let definition = open(b"blade { let cylinder = cylinder(10mm, 30mm) }").unwrap();
+    let definition =
+        open(b"blade { let cylinder = cylinder(10mm, 30mm) } grip {} trail {} on frame {}")
+            .unwrap();
     let mesh = build(&definition);
     assert_bounds(&mesh, [[-10., -10., -15.], [10., 10., 15.]]);
     assert_eq!(mesh.positions.len(), 132);
@@ -220,7 +226,7 @@ fn rejects_invalid_references_axes_and_unrepresentable_geometry_at_the_source() 
         (
             "blade { let a = box(1mm, 1mm, 1mm) } trail { color = #FFFFFF }",
             "color",
-            "expected `}`",
+            "expected `let`",
         ),
     ] {
         let error = open(source.as_bytes()).unwrap_err();
@@ -236,11 +242,12 @@ fn mesh_limit_is_shared_across_blocks_and_deletion_releases_capacity() {
         write!(blade, "let m{mesh} = box(1mm, 1mm, 1mm) ").unwrap();
     }
     blade.push_str("let guide = box(1mm, 1mm, 1mm) delete guide } ");
-    let complete = format!("{blade}grip {{ let handle = cylinder(1mm, 1mm) }}");
+    let complete =
+        format!("{blade}grip {{ let handle = cylinder(1mm, 1mm) }} trail {{}} on frame {{}}");
     assert_eq!(open(complete.as_bytes()).unwrap().meshes().len(), 32);
 
     let overflow = format!(
-        "{blade}grip {{ let handle = cylinder(1mm, 1mm) let collar = box(1mm, 1mm, 1mm) }}"
+        "{blade}grip {{ let handle = cylinder(1mm, 1mm) let collar = box(1mm, 1mm, 1mm) }} trail {{}} on frame {{}}"
     );
     let error = open(overflow.as_bytes()).unwrap_err();
     assert!(error.message.contains("32 live meshes"), "{error}");

@@ -1,0 +1,343 @@
+use std::collections::HashMap;
+
+use crate::{
+    BladeColor, BladeMaterial, DEFAULT_TRAIL_DURATION, MAX_EMISSION, MAX_TRAILS, MeshDefinition,
+    TrailDefinition, TrailKind, analysis::Dimension,
+};
+
+use super::{
+    Diagnostic, GeometryChange, Parser,
+    number::{Number, ResolveNumber},
+    static_scene::GlobalValue,
+};
+
+/// The named trail parameters before defaults and validation are applied.
+#[derive(Default)]
+struct TrailArguments {
+    bottom: Option<f32>,
+    top: Option<f32>,
+    z: Option<f32>,
+    width: Option<f32>,
+}
+
+struct SharedArguments {
+    duration: Option<f32>,
+    opacity: Option<f32>,
+    color: Option<BladeColor>,
+    emission: Option<f32>,
+}
+
+impl Default for SharedArguments {
+    fn default() -> Self {
+        Self {
+            duration: None,
+            opacity: None,
+            color: None,
+            emission: Some(BladeMaterial::default().emission),
+        }
+    }
+}
+
+impl<'a> Parser<'a> {
+    pub(super) fn trail_block(
+        &mut self,
+        globals: &HashMap<&'a str, GlobalValue>,
+        meshes: &[MeshDefinition],
+        trails: &mut Vec<TrailDefinition>,
+    ) -> Result<(), Diagnostic> {
+        let mut live: HashMap<&'a str, TrailKind> = HashMap::new();
+        let mut has_stock = false;
+        loop {
+            self.skip_trivia();
+            if self.consume('}') {
+                return Ok(());
+            }
+            let start = self.offset;
+            self.end_operation();
+            match self.take_word() {
+                "let" => {
+                    self.begin_operation(start, "let", None);
+                    let (name, name_start) = self.identifier()?;
+                    if live.contains_key(name) {
+                        return Err(self.error(name_start, format!("duplicate name `{name}`")));
+                    }
+                    self.punctuation('=')?;
+                    let trail = self.trail_value(name, globals)?;
+                    if trail.kind() == TrailKind::Stock && has_stock {
+                        return Err(
+                            self.error(name_start, "a hand can bind only one `stock` trail")
+                        );
+                    }
+                    if trails.len() == MAX_TRAILS {
+                        return Err(self.error(
+                            name_start,
+                            format!("a saber supports at most {MAX_TRAILS} live trails"),
+                        ));
+                    }
+                    has_stock |= trail.kind() == TrailKind::Stock;
+                    self.record_trail(
+                        start,
+                        "let",
+                        name,
+                        GeometryChange::Trail {
+                            kind: trail.kind(),
+                            duration_s: trail.duration_s(),
+                            opacity: trail.opacity(),
+                        },
+                    );
+                    self.record_scene_trail(meshes);
+                    live.insert(name, trail.kind());
+                    trails.push(trail);
+                    self.end_operation();
+                }
+                "delete" => {
+                    self.begin_operation(start, "delete", None);
+                    let (name, name_start) = self.identifier()?;
+                    let Some(kind) = live.remove(name) else {
+                        return Err(self.error(name_start, format!("unknown trail `{name}`")));
+                    };
+                    has_stock &= kind != TrailKind::Stock;
+                    let index = trails
+                        .iter()
+                        .position(|trail| trail.name() == name)
+                        .expect("live trail binding refers to a live trail");
+                    trails.remove(index);
+                    self.record_trail(start, "delete", name, GeometryChange::TrailDeleted);
+                    self.record_scene_trail(meshes);
+                    self.end_operation();
+                }
+                _ => return Err(self.error(start, "expected `let`, `delete`, or `}`")),
+            }
+        }
+    }
+
+    fn trail_value(
+        &mut self,
+        name: &'a str,
+        globals: &HashMap<&'a str, GlobalValue>,
+    ) -> Result<TrailDefinition, Diagnostic> {
+        let start = self.offset;
+        let constructor = self.identifier()?;
+        self.skip_trivia();
+        if constructor.0 == "stock" {
+            if self.rest().starts_with('.') {
+                return Err(self.error(start, "`stock` is a constant and cannot be chained"));
+            }
+            if self.rest().starts_with('(') {
+                return Err(self.error(start, "`stock` takes no arguments"));
+            }
+            return Ok(TrailDefinition {
+                name: name.into(),
+                kind: TrailKind::Stock,
+                bottom: 0.0,
+                top: 0.0,
+                z: 0.0,
+                width: 0.0,
+                duration: DEFAULT_TRAIL_DURATION,
+                opacity: 1.0,
+                color: BladeColor::PlayerColor,
+                emission: 1.0,
+            });
+        }
+        let resolve = |name: &str| match globals.get(name) {
+            Some(GlobalValue::Number(binding)) => Some(binding),
+            _ => None,
+        };
+        if !self.rest().starts_with('(') {
+            return Err(self.error(start, "expected `stock`, `plane(...)`, or `line(...)`"));
+        }
+        match constructor.0 {
+            "plane" => {
+                let (arguments, shared) =
+                    self.trail_arguments(TrailKind::Plane, &resolve, globals)?;
+                let bottom = arguments.bottom.expect("plane validation requires bottom");
+                let top = arguments.top.expect("plane validation requires top");
+                if top <= bottom || !top.is_finite() {
+                    return Err(self.error(start, "`plane` requires `top > bottom`"));
+                }
+                Ok(TrailDefinition {
+                    name: name.into(),
+                    kind: TrailKind::Plane,
+                    bottom,
+                    top,
+                    z: 0.0,
+                    width: 0.0,
+                    duration: shared.duration.unwrap_or(DEFAULT_TRAIL_DURATION),
+                    opacity: shared.opacity.unwrap_or(1.0),
+                    color: shared.color.unwrap_or(BladeColor::PlayerColor),
+                    emission: shared.emission.unwrap_or(1.0),
+                })
+            }
+            "line" => {
+                let (arguments, shared) =
+                    self.trail_arguments(TrailKind::Line, &resolve, globals)?;
+                let z = arguments.z.expect("line validation requires z");
+                let width = arguments.width.expect("line validation requires width");
+                if width <= 0.0 || width > 0.1 {
+                    return Err(self.error(
+                        start,
+                        "`line` requires a width greater than 0 and at most 100mm",
+                    ));
+                }
+                Ok(TrailDefinition {
+                    name: name.into(),
+                    kind: TrailKind::Line,
+                    bottom: 0.0,
+                    top: 0.0,
+                    z,
+                    width,
+                    duration: shared.duration.unwrap_or(DEFAULT_TRAIL_DURATION),
+                    opacity: shared.opacity.unwrap_or(1.0),
+                    color: shared.color.unwrap_or(BladeColor::PlayerColor),
+                    emission: shared.emission.unwrap_or(1.0),
+                })
+            }
+            _ => Err(self.error(start, "expected `stock`, `plane(...)`, or `line(...)`")),
+        }
+    }
+
+    fn trail_arguments(
+        &mut self,
+        kind: TrailKind,
+        resolve: &ResolveNumber<'_>,
+        globals: &HashMap<&'a str, GlobalValue>,
+    ) -> Result<(TrailArguments, SharedArguments), Diagnostic> {
+        let mut arguments = TrailArguments::default();
+        let mut shared = SharedArguments::default();
+        let mut seen: Vec<&'a str> = Vec::new();
+        self.punctuation('(')?;
+        self.skip_trivia();
+        if self.consume(')') {
+            return Err(self.error(self.offset, "missing required trail arguments"));
+        }
+        loop {
+            let (argument, start) = self.identifier()?;
+            if seen.contains(&argument) {
+                return Err(self.error(start, format!("duplicate argument `{argument}`")));
+            }
+            seen.push(argument);
+            self.punctuation('=')?;
+            self.skip_trivia();
+            let value_start = self.offset;
+            if argument == "color" {
+                self.offset = value_start;
+                shared.color = Some(self.named_color(globals, |_| false)?);
+            } else {
+                let number = self.number_expression(resolve)?.number;
+                match argument {
+                    "bottom" if kind == TrailKind::Plane => {
+                        let bottom = self.trail_length(number, value_start, "bottom")?;
+                        if bottom < 0.0 {
+                            return Err(self.error(value_start, "`bottom` must be at least 0"));
+                        }
+                        arguments.bottom = Some(bottom);
+                    }
+                    "top" if kind == TrailKind::Plane => {
+                        arguments.top = Some(self.trail_length(number, value_start, "top")?)
+                    }
+                    "z" if kind == TrailKind::Line => {
+                        let z = self.trail_length(number, value_start, "z")?;
+                        if z < 0.0 {
+                            return Err(self.error(value_start, "`z` must be at least 0"));
+                        }
+                        arguments.z = Some(z);
+                    }
+                    "width" if kind == TrailKind::Line => {
+                        let width = self.trail_length(number, value_start, "width")?;
+                        if width <= 0.0 || width > 0.1 {
+                            return Err(self.error(
+                                value_start,
+                                "`width` must be greater than 0 and at most 100mm",
+                            ));
+                        }
+                        arguments.width = Some(width);
+                    }
+                    "duration" => {
+                        let duration =
+                            self.trail_scalar(number, value_start, "duration", Dimension::Time)?;
+                        if !(duration > 0.0 && duration <= 2.0) {
+                            return Err(self.error(
+                                value_start,
+                                "`duration` must be greater than 0 and at most 2s",
+                            ));
+                        }
+                        shared.duration = Some(duration);
+                    }
+                    "opacity" => {
+                        let opacity =
+                            self.trail_scalar(number, value_start, "opacity", Dimension::Scalar)?;
+                        if !(0.0..=1.0).contains(&opacity) {
+                            return Err(
+                                self.error(value_start, "`opacity` must be between 0 and 1")
+                            );
+                        }
+                        shared.opacity = Some(opacity);
+                    }
+                    "emission" => {
+                        let emission =
+                            self.trail_scalar(number, value_start, "emission", Dimension::Scalar)?;
+                        if !(0.0..=MAX_EMISSION as f32).contains(&emission) {
+                            return Err(self.error(
+                                value_start,
+                                format!("`emission` must be between 0 and {MAX_EMISSION}"),
+                            ));
+                        }
+                        shared.emission = Some(emission);
+                    }
+                    _ => {
+                        return Err(self.error(
+                            start,
+                            format!("unknown or unsupported trail argument `{argument}`"),
+                        ));
+                    }
+                }
+            }
+            self.skip_trivia();
+            if self.consume(',') {
+                self.skip_trivia();
+                continue;
+            }
+            self.punctuation(')')?;
+            break;
+        }
+        match kind {
+            TrailKind::Plane => {
+                if arguments.bottom.is_none() || arguments.top.is_none() {
+                    return Err(self.error(self.offset, "`plane` requires `bottom` and `top`"));
+                }
+            }
+            TrailKind::Line => {
+                if arguments.z.is_none() || arguments.width.is_none() {
+                    return Err(self.error(self.offset, "`line` requires `z` and `width`"));
+                }
+            }
+            TrailKind::Stock => {}
+        }
+        Ok((arguments, shared))
+    }
+
+    fn trail_length(&self, number: Number, start: usize, name: &str) -> Result<f32, Diagnostic> {
+        let value = self.trail_scalar(number, start, name, Dimension::Length)?;
+        if !value.is_finite() || (value == 0.0 && number.value != 0.0) {
+            return Err(self.error(start, format!("`{name}` must be representable in meters")));
+        }
+        Ok(value)
+    }
+
+    fn trail_scalar(
+        &self,
+        number: Number,
+        start: usize,
+        name: &str,
+        dimension: Dimension,
+    ) -> Result<f32, Diagnostic> {
+        if number.dimension != dimension {
+            return Err(self.error(start, format!("`{name}` requires a {}", dimension.label())));
+        }
+        let value = number.value as f32;
+        if !value.is_finite() || (value == 0.0 && number.value != 0.0) {
+            return Err(self.error(start, format!("`{name}` is unrepresentable")));
+        }
+        Ok(value)
+    }
+}

@@ -1,6 +1,6 @@
 export const DSL_REFERENCE = [
   "### Structure and scope",
-  "- A UTF-8 file has exactly one `blade { ... }` with at least one surviving mesh. The other top-level forms are `let name = value` and optional single `grip { ... }`, `trail {}`, and `on frame { ... }` blocks. Start directly with the source, with no version header.",
+  "- A UTF-8 file has exactly one `blade { ... }` with at least one surviving mesh and exactly one each of `grip { ... }`, `trail { ... }`, and `on frame { ... }`. All four blocks are required, at most once, in any order. Top-level `let name = value` declarations are optional. Start directly with the source, with no version header.",
   "- Use ASCII names matching `[A-Za-z_][A-Za-z0-9_]*`. `//` comments run to the end of the line. ASCII whitespace can separate tokens, including arguments, arithmetic operators, and calls in a method chain. A chain can continue on the next line with `.move(...)`. Newlines do not end statements. Keep each signed number and unit together (e.g. `-75mm`), and keep identifiers and colors such as `#40C080` intact. Splitting `52` from `mm` with a newline fails. Omit semicolons and trailing commas.",
   "- Global `let` can define numbers, fixed color literals, materials, MatCaps, and texture patterns. Declare values before use. Inside `blade` or `grip`, `let` can define numbers, closed paths, and meshes. A local name can shadow a global name, and locals belong to their own block. Bindings are immutable. Every surviving mesh binding renders automatically. `delete name` removes a live mesh from that block and frees its name and budget for reuse.",
   "",
@@ -21,7 +21,8 @@ export const DSL_REFERENCE = [
   "- Define a global `matcap()` with optional `.color(fixedColor)` (default white) and up to two `.light(angle = a, tilt = t, intensity = i, color = fixedColor, width = w)` calls. Use decimal `deg` literals for angle (0–360deg), tilt (0–90deg), and width (`0 < w <= 90deg`, with cosine representable below 1). Intensity is a decimal from 0 through 8. Named surface arguments follow the indicated order.",
   "",
   "### Trail and frame updates",
-  "- `trail {}` uses the game's standard trail and has an empty body. Inside `on frame`, use numeric `let` bindings and `blade.name.color(...)` or `grip.name.color(...)` to update a mesh that has already survived its geometry block. Frame numbers can read earlier frame-local numbers and `saber.speed` (each hand's speed in m/s). The name `saber` is reserved in this block. Frame literals can be unitless or use `mm`, `cm`, `m`, `ms`, or `s`. Write a speed constant as a length over a time, such as `8m / 1s`.",
+  "- Inside `trail`, bind `let name = stock`, `plane(...)`, or `line(...)`, or remove a live binding with `delete name`. At most 32 trail bindings may survive. `stock` is the game's standard trail, takes no arguments, cannot be chained, and may be bound once per hand. `plane(bottom = length, top = length, ...)` is a swing-plane ribbon with `bottom >= 0` and `top > bottom`. `line(z = length, width = length, ...)` tracks a point with `z >= 0` and `0 < width <= 100mm`. Optional named arguments in any order are `duration` (default `150ms`, greater than 0 and at most `2s`), `opacity` (0–1, default 1), `color` (default `context.playerColor`), and `emission` (0–8, default 1). An empty `trail {}` disables the game's standard trail and draws no custom trail.",
+  "- Inside `on frame`, use numeric `let` bindings and `blade.name.color(...)` or `grip.name.color(...)` to update a mesh that has already survived its geometry block. Frame numbers can read earlier frame-local numbers and `saber.speed` (each hand's speed in m/s). The name `saber` is reserved in this block. Trail color updates are not available yet; the frame block references only blade and grip meshes. Frame literals can be unitless or use `mm`, `cm`, `m`, `ms`, or `s`. Write a speed constant as a length over a time, such as `8m / 1s`.",
   "- Frame numbers support parentheses, division by a positive constant of compatible dimension, and `.clamp(min, max)` on a unitless value with ordered unitless constant bounds. For color, supply a fixed color or `mix(fixedA, fixedB, amount)` with a scalar amount clamped to 0–1 during evaluation. Fixed colors can be global, while frame numerical bindings are local. Frame limits are 128 statement/expression steps and 16 nesting levels.",
   "",
   "### Unsupported features",
@@ -44,6 +45,12 @@ grip {
     // Z spans -150mm to 0mm.
     let sleeve = cylinder(19mm, 150mm).move(z = -75mm).material(wrap)
 }
+
+trail {
+    let ribbon = plane(bottom = 0mm, top = 700mm, color = #AEBED4)
+}
+
+on frame {}
 `,
   },
   {
@@ -66,7 +73,11 @@ blade {
     let body = outline.extrude(780mm, endScale = 0.12).material(steel)
 }
 
-trail {}
+grip {}
+
+trail {
+    let standard = stock
+}
 
 on frame {
     let t = (saber.speed / (8m / 1s)).clamp(0, 1)
@@ -86,6 +97,12 @@ blade {
 grip {
     let wrap = cylinder(18mm, 160mm).move(z = -80mm).material(wrapFinish)
 }
+
+trail {
+    let tipLine = line(z = 720mm, width = 8mm, color = #E0D2B9)
+}
+
+on frame {}
 `,
   },
 ] as const;

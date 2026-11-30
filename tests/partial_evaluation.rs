@@ -16,7 +16,11 @@ fn complete_geometry_uses_the_strict_steps_and_selected_scenes() {
         assert!(result.halt.is_none());
         for step in result.steps {
             assert_eq!(&ETCHED[step.name_span.clone()], step.operation);
-            assert!(ETCHED[step.call_span].ends_with(')') || step.operation == "delete");
+            assert!(
+                ETCHED[step.call_span].ends_with(')')
+                    || step.operation == "delete"
+                    || step.operation == "let"
+            );
         }
     }
 }

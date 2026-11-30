@@ -6,7 +6,7 @@ import { VERIFIED_EXAMPLES } from "../src/dsl-reference.ts";
 import { createStudioHost, executeJson, executeText, NativeHost, StudioHostError, WasmHost } from "../src/host.ts";
 
 const wasm = await readFile(new URL("../generated/studio_wasm.wasm", import.meta.url));
-const source = "\ufeff// 日本語と😀\r\nblade { let core = box(52mm, 32mm, 700mm) }\r\n";
+const source = "\ufeff// 日本語と😀\r\nblade { let core = box(52mm, 32mm, 700mm) }\r\ngrip {}\r\ntrail {}\r\non frame {}\r\n";
 
 function checkError(code) {
   return error => error instanceof StudioHostError && error.code === code;
@@ -20,7 +20,7 @@ test("loads the released WASM and runs Studio commands", async t => {
   assert.equal(examples.examples.length, 7);
   assert.ok(examples.examples.includes("etched-saber"));
   const { steps } = await executeJson(host, "steps");
-  assert.equal(steps.length, 21);
+  assert.equal(steps.length, 22);
   await executeJson(host, `step ${steps.length}`);
   const { hands } = await executeJson(host, "scene");
   assert.equal(hands.left.meshes.length, 4);

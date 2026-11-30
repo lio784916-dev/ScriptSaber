@@ -117,6 +117,7 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
                 meshes.push(mesh);
             }
             GeometryChange::Delete => unreachable!("deleted geometry is removed from the view"),
+            GeometryChange::Trail { .. } | GeometryChange::TrailDeleted => {}
         }
     }
 

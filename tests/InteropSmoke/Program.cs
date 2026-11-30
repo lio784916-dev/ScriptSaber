@@ -16,6 +16,7 @@ internal static class Program
         CheckBladeMaterials(sample);
         CheckBladeAndGrip(sample);
         CheckNamedMeshes();
+        CheckTrails(sample);
         CheckFrameProgram(sample);
         CheckMeshSurfaces(sample);
         CheckNativeBufferContract(sample);
@@ -47,7 +48,7 @@ internal static class Program
         Near(rootCorner.V, 1, "root UV.y");
 
         var other = new SaberDefinitionBuffer();
-        byte[] otherSource = Encoding.UTF8.GetBytes("blade { let body = box(40mm, 30mm, 500mm).move(z = 250mm) }");
+        byte[] otherSource = Encoding.UTF8.GetBytes("blade { let body = box(40mm, 30mm, 500mm).move(z = 250mm) } grip {} trail {} on frame {}");
         Require(other.Open(otherSource) is null, "Open rejected the second definition.");
         Array.Clear(otherSource, 0, otherSource.Length);
         var otherMesh = other.BuildMeshes().Single().Mesh;
@@ -78,7 +79,7 @@ internal static class Program
         Near(material.Emission, 1f, "default emission");
 
         const string prefix = "blade { let body = box(52mm, 32mm, 700mm).move(z = 350mm)";
-        byte[] source = Encoding.UTF8.GetBytes(prefix + ".color(#1256FF).emission(1.5) }");
+        byte[] source = Encoding.UTF8.GetBytes(prefix + ".color(#1256FF).emission(1.5) } grip {} trail {} on frame {}");
         Require(definition.Open(source) is null, "Open rejected the fixed material.");
         Array.Clear(source, 0, source.Length);
         NamedMesh named = definition.BuildMeshes().Single();
@@ -144,7 +145,8 @@ internal static class Program
             + "  delete guide\n"
             + "}\n"
             + "grip { let handle = cylinder(20mm, 150mm).move(z = -75mm) }\n"
-            + "trail {}");
+            + "trail {}\n"
+            + "on frame {}");
         Require(definition.Open(source) is null, "Open rejected the named multi-mesh definition.");
         var meshes = definition.BuildMeshes();
         Require(meshes.Select(mesh => mesh.Name).SequenceEqual(new[] { "rib", "secondBlade", "handle" }),
@@ -176,6 +178,74 @@ internal static class Program
         }
     }
 
+    private static unsafe void CheckTrails(byte[] sample)
+    {
+        var definition = new SaberDefinitionBuffer();
+        Require(definition.Open(sample) is null, "Open rejected the trail sample.");
+        var trails = definition.ReadTrails();
+        Require(trails.Count == 1, "The compact sample did not expose exactly one trail.");
+        TrailDefinition ribbon = trails[0];
+        Require(ribbon.Name == "ribbon" && ribbon.Kind == TrailKind.Plane
+            && ribbon.Material.ColorSource == BladeColorSource.PlayerColor,
+            "TrailInfo did not round-trip the plane name, kind, or default color.");
+        Near(ribbon.Bottom, 0f, "plane bottom");
+        Near(ribbon.Top, 0.7f, "plane top");
+        Near(ribbon.Duration, 0.15f, "plane default duration");
+        Near(ribbon.Opacity, 1f, "plane default opacity");
+        Near(ribbon.Material.Emission, 1f, "plane default emission");
+
+        byte[] source = Encoding.UTF8.GetBytes(
+            "blade { let body = box(52mm, 32mm, 700mm) }\n"
+            + "grip {}\n"
+            + "trail {\n"
+            + "  let standard = stock\n"
+            + "  let sheet = plane(bottom = 10mm, top = 600mm, duration = 200ms, opacity = 0.5, color = #1256FF, emission = 2)\n"
+            + "  let edge = line(z = 650mm, width = 12mm)\n"
+            + "  delete sheet\n"
+            + "}\n"
+            + "on frame {}");
+        var named = new SaberDefinitionBuffer();
+        Require(named.Open(source) is null, "Open rejected the stock and line trails.");
+        var surviving = named.ReadTrails();
+        Require(surviving.Select(trail => (trail.Name, trail.Kind)).SequenceEqual(
+            new[] { ("standard", TrailKind.Stock), ("edge", TrailKind.Line) }),
+            "TrailInfo did not preserve the surviving trail order or kinds.");
+        Near(surviving[1].Z, 0.65f, "line z");
+        Near(surviving[1].Width, 0.012f, "line width");
+
+        Require(Marshal.SizeOf<NativeMethods.TrailInfoResult>() == 48,
+            "The trail info result has the wrong managed layout.");
+        NativeMethods.OpenResult open;
+        fixed (byte* input = source)
+            NativeMethods.Open(input, Size(source.Length), null, UIntPtr.Zero, null, UIntPtr.Zero, out open);
+        int length = NativeMethods.Length(open.DefinitionBytes);
+        byte[] bytes = new byte[length];
+        fixed (byte* input = source)
+        fixed (byte* output = bytes)
+        {
+            Require(NativeMethods.Open(input, Size(source.Length), output, Size(length), null, UIntPtr.Zero, out open)
+                == NativeMethods.Status.Ok, "Open failed for the trail ABI check.");
+            byte[] name = { 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5 };
+            fixed (byte* nameBuffer = name)
+            {
+                var status = NativeMethods.TrailInfo(output, Size(length), 0, nameBuffer, Size(1), out var info);
+                Require(status == NativeMethods.Status.BufferTooSmall && info.NameBytes == Size(8)
+                    && name.All(value => value == 0xA5),
+                    "TrailInfo did not report the name capacity without writing.");
+                status = NativeMethods.TrailInfo(output, Size(length), 0, nameBuffer, Size(name.Length), out info);
+                Require(status == NativeMethods.Status.Ok && info.Kind == TrailKind.Stock
+                    && Encoding.UTF8.GetString(name, 0, 8) == "standard" && name[8] == 0xA5,
+                    "TrailInfo returned the wrong stock record or name.");
+                status = NativeMethods.TrailInfo(output, Size(length), 1, nameBuffer, Size(name.Length), out info);
+                Require(status == NativeMethods.Status.Ok && info.Kind == TrailKind.Line && info.Width == 0.012f,
+                    "TrailInfo returned the wrong line record.");
+                status = NativeMethods.TrailInfo(output, Size(length), 2, nameBuffer, Size(name.Length), out info);
+                Require(status == NativeMethods.Status.PartMissing && info.NameBytes == UIntPtr.Zero,
+                    "TrailInfo did not report the end of the trails.");
+            }
+        }
+    }
+
     private static void CheckFrameProgram(byte[] staticSample)
     {
         var definition = new SaberDefinitionBuffer();
@@ -188,6 +258,8 @@ internal static class Program
             + "  let rib = cylinder(1.5mm, 680mm).color(ribRest).emission(1.5)\n"
             + "  let body = box(40mm, 12mm, 700mm)\n"
             + "}\n"
+            + "grip {}\n"
+            + "trail {}\n"
             + "on frame {\n"
             + "  let amount = (saber.speed / (8m / 1s)).clamp(0, 1)\n"
             + "  blade.body.color(#112233)\n"
@@ -249,7 +321,9 @@ internal static class Program
             + "let stripes = texture.stripes(along = v, repeat = 12, colors = (#FFFFFF, #808080))\n"
             + "let wrap = material().color(#465369).texture(stripes)\n"
             + "blade { let body = box(40mm, 12mm, 700mm).material(steel) }\n"
-            + "grip { let handle = cylinder(20mm, 150mm).material(wrap) }");
+            + "grip { let handle = cylinder(20mm, 150mm).material(wrap) }\n"
+            + "trail {}\n"
+            + "on frame {}");
         Require(definition.Open(script) is null, "Open rejected the surface appearance definition.");
         var meshes = definition.BuildMeshes();
         MeshSurface body = meshes[0].Surface ?? throw new InvalidOperationException("The body has no surface effects.");
@@ -338,7 +412,9 @@ internal static class Program
 
     private static byte[] WithGrip(int gripLengthMm) => Encoding.UTF8.GetBytes(
         $"grip {{ let body = box(28mm, 24mm, {gripLengthMm}mm).move(z = -90mm).color(#A1530B).emission(0.5) }}\n"
-        + "blade { let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#1256FF).emission(1.5) }");
+        + "blade { let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#1256FF).emission(1.5) }\n"
+        + "trail {}\n"
+        + "on frame {}");
 
     private static void CheckConcurrentCalls(byte[] sample)
     {
@@ -347,7 +423,7 @@ internal static class Program
         byte[] badMaterial = Encoding.UTF8.GetBytes("blade { let body = box(52mm, 32mm, 700mm).material(missing) }");
         byte[] badWidth = Encoding.UTF8.GetBytes("blade { let body = box(-52mm, 32mm, 700mm) }");
         byte[] fixedColor = Encoding.UTF8.GetBytes(
-            "blade { let body = box(52mm, 32mm, 500mm).move(z = 250mm).color(#1256FF).emission(1.5) }");
+            "blade { let body = box(52mm, 32mm, 500mm).move(z = 250mm).color(#1256FF).emission(1.5) } grip {} trail {} on frame {}");
 
         Parallel.For(0, 64, iteration =>
         {

@@ -1,6 +1,6 @@
 use std::{mem::size_of, panic::catch_unwind, ptr, slice};
 
-use crate::{BladeColor, build_mesh, open};
+use crate::{BladeColor, TrailKind, build_mesh, open};
 
 mod definition;
 mod frame_api;
@@ -45,6 +45,21 @@ struct MeshInfoResult {
     kind: u32,
     color_srgb: u32,
     emission: f32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct TrailInfoResult {
+    name_bytes: usize,
+    kind: u32,
+    color_srgb: u32,
+    emission: f32,
+    duration: f32,
+    opacity: f32,
+    bottom: f32,
+    top: f32,
+    z: f32,
+    width: f32,
 }
 
 fn color_code(color: BladeColor) -> u32 {
@@ -266,6 +281,71 @@ unsafe extern "C" fn scriptsaber_mesh_info_v1(
     Status::Ok
 }
 
+/// Reads a trail's name, kind, and parameters at the selected index.
+/// The name is written as UTF-8 bytes without a terminator on success.
+///
+/// # Safety
+///
+/// Nonempty ranges must be live for the duration of the call and inside a
+/// single allocation. Definition bytes must be initialized. Ranges must be
+/// disjoint, and both outputs must be exclusively writable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_trail_info_v1(
+    definition: *const u8,
+    definition_len: usize,
+    index: u32,
+    name: *mut u8,
+    name_capacity: usize,
+    result: *mut TrailInfoResult,
+) -> Status {
+    if !valid_buffer(result, 1) {
+        return Status::InvalidArgument;
+    }
+    // SAFETY: The caller provides a writable result record.
+    unsafe { result.write(TrailInfoResult::default()) };
+    if !valid_buffer(definition, definition_len) || !valid_buffer(name, name_capacity) {
+        return Status::InvalidArgument;
+    }
+
+    // SAFETY: The definition range has been checked and the caller guarantees its contents.
+    let bytes = unsafe { input_bytes(definition, definition_len) };
+    let value = match catch_unwind(|| decode_definition(bytes)) {
+        Ok(Some(value)) => value,
+        Ok(None) => return Status::InvalidDefinition,
+        Err(_) => return Status::InternalError,
+    };
+    let Some(trail) = value.trails().get(index as usize) else {
+        return Status::PartMissing;
+    };
+    let trail_name = trail.name().as_bytes();
+    let kind = match trail.kind() {
+        TrailKind::Stock => 0,
+        TrailKind::Plane => 1,
+        TrailKind::Line => 2,
+    };
+    // SAFETY: The caller provides a writable result record.
+    unsafe {
+        result.write(TrailInfoResult {
+            name_bytes: trail_name.len(),
+            kind,
+            color_srgb: color_code(trail.color()),
+            emission: trail.emission(),
+            duration: trail.duration_s(),
+            opacity: trail.opacity(),
+            bottom: trail.bottom_m(),
+            top: trail.top_m(),
+            z: trail.z_m(),
+            width: trail.width_m(),
+        });
+    }
+    if name_capacity < trail_name.len() {
+        return Status::BufferTooSmall;
+    }
+    // SAFETY: Validated trail names are nonempty and the caller provides disjoint space.
+    unsafe { ptr::copy_nonoverlapping(trail_name.as_ptr(), name, trail_name.len()) };
+    Status::Ok
+}
+
 fn valid_buffer<T>(pointer: *const T, count: usize) -> bool {
     count == 0
         || (!pointer.is_null()
@@ -286,10 +366,10 @@ mod tests {
     use std::fmt::Write;
 
     use super::*;
-    use definition::DEFINITION_V8_HEADER;
+    use definition::DEFINITION_HEADER;
 
-    const HEADER_BYTES: usize = DEFINITION_V8_HEADER.len();
-    const MESH_COUNT: usize = HEADER_BYTES + 2 * size_of::<u64>();
+    const HEADER_BYTES: usize = DEFINITION_HEADER.len();
+    const MESH_COUNT: usize = HEADER_BYTES + 3 * size_of::<u64>();
     const FIRST_MESH: usize = MESH_COUNT + size_of::<u32>();
     const NAME_IN_RECORD: usize = 2 * size_of::<u32>() + 3 * size_of::<f32>() + size_of::<u64>();
 
@@ -301,7 +381,7 @@ mod tests {
         ] {
             let definition = open(source).unwrap();
             let bytes = encode_definition(&definition);
-            assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V8_HEADER);
+            assert_eq!(bytes[..HEADER_BYTES], DEFINITION_HEADER);
             assert_eq!(decode_definition(&bytes), Some(definition));
         }
     }
@@ -360,7 +440,7 @@ mod tests {
             )
         };
         assert!(matches!(status, Status::Ok));
-        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V8_HEADER);
+        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_HEADER);
         assert_eq!(decode_definition(&bytes).as_ref(), Some(&definition));
 
         let mut info = MeshInfoResult::default();
@@ -484,7 +564,7 @@ mod tests {
     #[test]
     fn named_definition_rejects_incomplete_and_inconsistent_records() {
         let definition =
-            open(b"blade { let a = box(2mm, 3mm, 4mm) let b = box(5mm, 6mm, 7mm) }").unwrap();
+            open(b"blade { let a = box(2mm, 3mm, 4mm) let b = box(5mm, 6mm, 7mm) } grip {} trail {} on frame {}").unwrap();
         let bytes = encode_definition(&definition);
         for truncated in 0..bytes.len() {
             assert!(
@@ -534,7 +614,7 @@ mod tests {
         for i in 0..6 {
             write!(source, " let mesh{i} = path.extrude(1mm)").unwrap();
         }
-        let valid_source = format!("{source} }}");
+        let valid_source = format!("{source} }} grip {{}} trail {{}} on frame {{}}");
         let mut valid = open(valid_source.as_bytes()).unwrap();
         assert_eq!(valid.meshes().len(), 6);
         assert_eq!(valid.meshes()[0].geometry.vertex_count(), 3000);
@@ -542,15 +622,19 @@ mod tests {
             decode_definition(&encode_definition(&valid)).as_ref(),
             Some(&valid)
         );
-        let replace = format!("{source} delete mesh0 let mesh6 = path.extrude(1mm) }}");
+        let replace = format!(
+            "{source} delete mesh0 let mesh6 = path.extrude(1mm) }} grip {{}} trail {{}} on frame {{}}"
+        );
         assert_eq!(open(replace.as_bytes()).unwrap().meshes().len(), 6);
 
-        let overflow = format!("{source} let mesh6 = path.extrude(1mm) }}");
+        let overflow =
+            format!("{source} let mesh6 = path.extrude(1mm) }} grip {{}} trail {{}} on frame {{}}");
         let error = open(overflow.as_bytes()).unwrap_err();
         assert!(error.message.contains("20000 live vertices"), "{error}");
         assert_eq!(error.byte_offset, overflow.rfind("path.extrude").unwrap());
 
-        let single = format!("{path} let mesh6 = path.extrude(1mm) }}");
+        let single =
+            format!("{path} let mesh6 = path.extrude(1mm) }} grip {{}} trail {{}} on frame {{}}");
         let mut single = open(single.as_bytes()).unwrap();
         valid.meshes.push(single.meshes.pop().unwrap());
         assert!(decode_definition(&encode_definition(&valid)).is_none());

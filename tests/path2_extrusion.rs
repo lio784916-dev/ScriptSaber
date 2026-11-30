@@ -141,7 +141,9 @@ fn resolves_named_values_in_source_order() {
 }
 
 fn blade(path: &str, scale_argument: &str) -> String {
-    format!("blade {{ let section = {path}\nlet body = section.extrude(700mm{scale_argument}) }}")
+    format!(
+        "blade {{ let section = {path}\nlet body = section.extrude(700mm{scale_argument}) }}\ngrip {{}}\ntrail {{}}\non frame {{}}"
+    )
 }
 
 fn ring_bounds(mesh: &Mesh, depth: f32) -> [[f32; 2]; 2] {

@@ -178,7 +178,8 @@ test("reads a coherent prompt snapshot through WASM when the visible mesh is fro
   assert.equal(current.commandContext.view.frameEnabled, true);
   assert.equal(current.commandContext.view.right.speedMps, 7.5);
 
-  const repairedSource = source.replace("delete missing", "let body = box(52mm, 32mm, 700mm)");
+  const repairedSource = source.replace("delete missing", "let body = box(52mm, 32mm, 700mm)")
+    + "grip {}\r\ntrail {}\r\non frame {}\r\n";
   await executeJson(host, formatPasteSourceCommand(current.currentRevision, repairedSource));
   const refreshed = await executeJson(host, "ai-prompt-snapshot");
   assert.equal(refreshed.currentRevision, current.currentRevision + 1);

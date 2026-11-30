@@ -189,7 +189,7 @@ New-Item -ItemType Directory -Force $work | Out-Null
 Push-Location $work
 try {
     $reply = @(
-        'step 21'
+        'step 22'
         'camera set 15 25 6 1.1 0 0 0.32'
         'pose left set true 0 0.12 0 0 0 0'
         'pose right set true 0 -0.12 0 0 0 8'
@@ -217,7 +217,7 @@ try {
 }
 ```
 
-停止 21 の `blade.rib` は左が `39,93,136`、右が `128,232,242` になります。作業フォルダーの `scene.json` と `etched.png` で確認できます。`etched.toml` から作例ファイルを使わずに復元し、`restored.png` と最初の画像の SHA-256 を照合します。
+停止 22 の `blade.rib` は左が `39,93,136`、右が `128,232,242` になります。作業フォルダーの `scene.json` と `etched.png` で確認できます。`etched.toml` から作例ファイルを使わずに復元し、`restored.png` と最初の画像の SHA-256 を照合します。
 
 ## 断面の制御点を動かして戻す
 

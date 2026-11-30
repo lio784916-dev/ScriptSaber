@@ -94,6 +94,31 @@ namespace ScriptSaber.Interop
             }
         }
 
+        internal IReadOnlyList<TrailDefinition> ReadTrails()
+        {
+            lock (gate)
+            {
+                EnsureDefinitionLocked();
+                var trails = new List<TrailDefinition>();
+                byte[] name = Array.Empty<byte>();
+                for (uint index = 0; ReadTrailInfoLocked(index, ref name, out var info); index++)
+                {
+                    if ((uint)info.Kind > (uint)TrailKind.Line
+                        || !Finite(info.Bottom) || !Finite(info.Top) || !Finite(info.Z)
+                        || !Finite(info.Width) || !Finite(info.Duration) || !Finite(info.Opacity)
+                        || !(info.Duration > 0f && info.Duration <= 2f)
+                        || !(info.Opacity >= 0f && info.Opacity <= 1f))
+                        throw new InvalidOperationException("Native TrailInfo returned invalid parameters.");
+                    trails.Add(new TrailDefinition(
+                        MeshNameEncoding.GetString(name, 0, NativeMethods.Length(info.NameBytes)),
+                        (TrailKind)info.Kind,
+                        info.Bottom, info.Top, info.Z, info.Width, info.Duration, info.Opacity,
+                        DecodeMaterial(info.ColorSrgb, info.Emission)));
+                }
+                return trails;
+            }
+        }
+
         private unsafe MeshSurface? ReadSurfaceLocked(uint index)
         {
             NativeMethods.Status status;
@@ -144,8 +169,7 @@ namespace ScriptSaber.Interop
             }
         }
 
-        private unsafe bool ReadMeshInfoLocked(uint index, ref byte[] name, out NativeMethods.MeshInfoResult result)
-        {
+        private unsafe bool ReadMeshInfoLocked(uint index, ref byte[] name, out NativeMethods.MeshInfoResult result)        {
             while (true)
             {
                 NativeMethods.Status status;
@@ -169,6 +193,30 @@ namespace ScriptSaber.Interop
             }
         }
 
+        private unsafe bool ReadTrailInfoLocked(uint index, ref byte[] name, out NativeMethods.TrailInfoResult result)
+        {
+            while (true)
+            {
+                NativeMethods.Status status;
+                fixed (byte* definitionPtr = definition)
+                fixed (byte* namePtr = name)
+                {
+                    status = NativeMethods.TrailInfo(definitionPtr, new UIntPtr((uint)definitionLength), index,
+                        namePtr, new UIntPtr((uint)name.Length), out result);
+                }
+
+                if (status == NativeMethods.Status.PartMissing)
+                    return false;
+                int required = NativeMethods.Length(result.NameBytes);
+                if (status == NativeMethods.Status.Ok && required > 0 && required <= name.Length)
+                    return true;
+                if (status != NativeMethods.Status.BufferTooSmall || required <= name.Length)
+                    throw new InvalidOperationException($"Native TrailInfo returned an unexpected result: {status}.");
+
+                name = new byte[required];
+            }
+        }
+
         private void EnsureDefinitionLocked()
         {
             if (definitionLength == 0)
@@ -181,6 +229,42 @@ namespace ScriptSaber.Interop
             (byte)((colorSrgb >> 8) & 0xFF),
             (byte)(colorSrgb & 0xFF),
             emission);
+
+        private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+    }
+
+    internal enum TrailKind : uint
+    {
+        Stock = 0,
+        Plane = 1,
+        Line = 2,
+    }
+
+    internal readonly struct TrailDefinition
+    {
+        internal TrailDefinition(string name, TrailKind kind, float bottom, float top, float z, float width,
+            float duration, float opacity, BladeMaterial material)
+        {
+            Name = name;
+            Kind = kind;
+            Bottom = bottom;
+            Top = top;
+            Z = z;
+            Width = width;
+            Duration = duration;
+            Opacity = opacity;
+            Material = material;
+        }
+
+        internal string Name { get; }
+        internal TrailKind Kind { get; }
+        internal float Bottom { get; }
+        internal float Top { get; }
+        internal float Z { get; }
+        internal float Width { get; }
+        internal float Duration { get; }
+        internal float Opacity { get; }
+        internal BladeMaterial Material { get; }
     }
 
     internal enum MeshKind : uint
@@ -454,6 +538,21 @@ namespace ScriptSaber.Interop
             internal UIntPtr MaxUpdates;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct TrailInfoResult
+        {
+            internal UIntPtr NameBytes;
+            internal TrailKind Kind;
+            internal uint ColorSrgb;
+            internal float Emission;
+            internal float Duration;
+            internal float Opacity;
+            internal float Bottom;
+            internal float Top;
+            internal float Z;
+            internal float Width;
+        }
+
         internal static int Length(UIntPtr count) => checked((int)count.ToUInt64());
 
         [DllImport(Library, EntryPoint = "scriptsaber_open_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
@@ -467,6 +566,11 @@ namespace ScriptSaber.Interop
         internal static extern Status MeshInfo(
             byte* definition, UIntPtr definitionLength, uint meshIndex,
             byte* name, UIntPtr nameCapacity, out MeshInfoResult result);
+
+        [DllImport(Library, EntryPoint = "scriptsaber_trail_info_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern Status TrailInfo(
+            byte* definition, UIntPtr definitionLength, uint trailIndex,
+            byte* name, UIntPtr nameCapacity, out TrailInfoResult result);
 
         [DllImport(Library, EntryPoint = "scriptsaber_build_mesh_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status BuildMesh(

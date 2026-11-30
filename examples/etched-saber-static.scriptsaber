@@ -35,4 +35,8 @@ grip {
         .color(#C7A67A)
 }
 
-trail {}
+trail {
+    let standard = stock
+}
+
+on frame {}

@@ -19,6 +19,7 @@ namespace ScriptSaber.TestHarness
         public HandleObservation? Handle { get; private set; }
         public int ReplacementRendererCount { get; private set; }
         public NamedMeshObservation[]? NamedMeshes { get; private set; }
+        public TrailObservation[]? Trails { get; private set; }
         public int? StockTrailRendererId { get; private set; }
         public BladePixelMeasurement? BladePixels => DisplayPixels;
         public float[]? GameBladeBaseWorld { get; private set; }
@@ -66,8 +67,7 @@ namespace ScriptSaber.TestHarness
                 observation.StandardRenderersShown = renderers.Any(renderer => !SaberVisual.IsReplacementRenderer(renderer)
                     && renderer.GetComponent<MeshFilter>()?.sharedMesh != null
                     && Shown(renderer, camera));
-                if (expectedEtched != null)
-                    observation.StockTrailRendererId = GetStockTrailRendererId(model);
+                observation.StockTrailRendererId = GetStockTrailRendererId(model);
             }
 
             if (visual?.HandleRenderer is MeshRenderer handle && handle != null)
@@ -83,6 +83,7 @@ namespace ScriptSaber.TestHarness
             }
 
             observation.StandardRenderersHidden = visual.StandardRenderersHidden;
+            observation.Trails = visual.Trails.Select(trail => new TrailObservation(trail)).ToArray();
             if (expectedEtched != null)
             {
                 observation.NamedMeshes = visual.Parts.Select(part =>

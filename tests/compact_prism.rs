@@ -66,7 +66,7 @@ fn assert_prism_faces(mesh: &Mesh, center: [f32; 3]) {
 
 #[test]
 fn units_and_text_line_endings_do_not_change_the_mesh() {
-    let source = "\u{feff}// 混在する改行\r\nblade {\rlet body = box(5.2cm, 0.032m, 70cm)\n    .move(z = 35cm) }";
+    let source = "\u{feff}// 混在する改行\r\nblade {\rlet body = box(5.2cm, 0.032m, 70cm)\n    .move(z = 35cm) }\ngrip {}\ntrail {}\non frame {}";
     assert_eq!(
         build(&open(source.as_bytes()).unwrap()),
         build(&open(SAMPLE).unwrap()),
@@ -121,7 +121,7 @@ fn diagnoses_missing_delimiters_and_trailing_content() {
     let mut trailing = SAMPLE.to_vec();
     trailing.extend(b"unexpected {}");
     let diagnostic = open(&trailing).unwrap_err();
-    assert!(diagnostic.message.contains("end of the definition"));
+    assert!(diagnostic.message.contains("expected `let`"));
     assert_eq!(diagnostic.byte_offset, SAMPLE.len());
 }
 
@@ -173,8 +173,9 @@ fn material_defaults_to_the_player_color_and_unit_emission() {
     };
     assert_eq!(open(SAMPLE).unwrap().material(), default);
     for methods in ["", ".color(context.playerColor)", ".emission(1)"] {
-        let source =
-            format!("blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm){methods} }}");
+        let source = format!(
+            "blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm){methods} }}\ngrip {{}}\ntrail {{}}\non frame {{}}"
+        );
         assert_eq!(open(source.as_bytes()).unwrap().material(), default);
     }
 }
@@ -184,7 +185,7 @@ fn material_accepts_srgb_channels_and_bounded_emission_without_changing_the_mesh
     let mesh = build(&open(SAMPLE).unwrap());
     for (text, expected) in [("0", 0.0), ("1.5", 1.5), ("8.000", 8.0)] {
         let source = format!(
-            "blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm).emission({text}// test comment\n    ).color(#00fF2A)\n}}"
+            "blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm).emission({text}// test comment\n    ).color(#00fF2A)\n}}\ngrip {{}}\ntrail {{}}\non frame {{}}"
         );
         let definition = open(source.as_bytes()).unwrap();
         assert_eq!(

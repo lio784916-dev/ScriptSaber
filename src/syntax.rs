@@ -7,13 +7,13 @@ use crate::{
     frame::FrameProgram,
     valid_dimension,
 };
-
 mod frame;
 mod geometry_scene;
 mod geometry_steps;
 mod number;
 mod static_scene;
 mod surface;
+mod trail;
 pub use geometry_scene::{
     CoordinateProvenance, CoordinateReference, EditableCoordinate, GeometryHalt, GeometryScene,
     PartialGeometry, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, evaluate_geometry,
@@ -128,9 +128,11 @@ impl<'a> Parser<'a> {
         let mut has_blade = false;
         let mut has_grip = false;
         let mut has_trail = false;
+        let mut has_frame = false;
         let mut frame = None;
         let mut globals = HashMap::new();
         let mut meshes = Vec::new();
+        let mut trails = Vec::new();
         let mut budget = MeshBudget::default();
         self.skip_trivia();
         while !self.rest().is_empty() {
@@ -167,17 +169,18 @@ impl<'a> Parser<'a> {
                 }
                 "trail" if !has_trail => {
                     self.punctuation('{')?;
-                    self.punctuation('}')?;
+                    self.trail_block(&globals, &meshes, &mut trails)?;
                     has_trail = true;
                 }
                 "on" => {
                     self.word("frame")?;
-                    if frame.is_some() {
+                    if has_frame {
                         return Err(self.error(start, "duplicate `on frame` block"));
                     }
                     let instructions = self.frame_block(&meshes, &globals)?;
                     self.record_scene_frame(&meshes, &instructions);
                     frame = Some(instructions);
+                    has_frame = true;
                 }
                 name @ ("blade" | "grip" | "trail") => {
                     return Err(self.error(start, format!("duplicate `{name}` block")));
@@ -188,13 +191,27 @@ impl<'a> Parser<'a> {
                         "expected `let`, `blade`, `grip`, `trail`, or `on frame`",
                     ));
                 }
-                _ => return Err(self.error(start, "expected the end of the definition")),
+                _ => {
+                    return Err(self.error(
+                        start,
+                        "expected `let`, `blade`, `grip`, `trail`, or `on frame`",
+                    ));
+                }
             }
             self.end_operation();
             self.skip_trivia();
         }
         if !has_blade {
             return Err(self.error(self.offset, "expected `blade`"));
+        }
+        if !has_grip {
+            return Err(self.error(self.offset, "expected `grip`"));
+        }
+        if !has_trail {
+            return Err(self.error(self.offset, "expected `trail`"));
+        }
+        if !has_frame {
+            return Err(self.error(self.offset, "expected `on frame`"));
         }
         let frame = frame
             .filter(|instructions| {
@@ -203,7 +220,11 @@ impl<'a> Parser<'a> {
                     .any(|op| matches!(op, crate::frame::Instruction::Color { .. }))
             })
             .map(|instructions| FrameProgram::compile(meshes.len(), &instructions));
-        Ok(SaberDefinition { meshes, frame })
+        Ok(SaberDefinition {
+            meshes,
+            trails,
+            frame,
+        })
     }
 
     fn section_path(
