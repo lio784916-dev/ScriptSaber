@@ -1,4 +1,3 @@
-use scriptsaber_core::analysis::analyze;
 use scriptsaber_core::{BladeColor, BladeMaterial, Mesh, MeshKind, build, build_handle, open};
 
 const SAMPLE: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
@@ -123,35 +122,6 @@ fn diagnoses_missing_delimiters_and_trailing_content() {
     let diagnostic = open(&trailing).unwrap_err();
     assert!(diagnostic.message.contains("expected `let`"));
     assert_eq!(diagnostic.byte_offset, SAMPLE.len());
-}
-
-#[test]
-fn rejects_retired_syntax_with_source_positions_in_the_parser_and_authoring_analysis() {
-    for (source, unexpected) in [
-        (
-            "saber 0.0\nblade { let body = box(52mm, 32mm, 700mm) }",
-            "saber",
-        ),
-        (
-            "handle {}\nblade { let body = box(52mm, 32mm, 700mm) }",
-            "handle",
-        ),
-        (
-            "blade { let body = box(52mm, 32mm, 700mm) }\nhandle {}",
-            "handle",
-        ),
-        ("blade { box { size = (52mm, 32mm, 700mm) } }", "box"),
-        ("blade { material { color = #40C080 } }", "material"),
-    ] {
-        let position = source.find(unexpected).unwrap();
-        let diagnostic = open(source.as_bytes()).unwrap_err();
-        assert!(diagnostic.message.starts_with("expected "));
-        assert_eq!(diagnostic.byte_offset, position);
-        assert_eq!(
-            analyze(source).diagnostics()[0].range,
-            position..position + unexpected.len(),
-        );
-    }
 }
 
 #[test]

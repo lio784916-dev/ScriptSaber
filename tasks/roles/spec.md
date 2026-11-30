@@ -5,7 +5,7 @@
 ## 始めに読むもの
 
 1. `AGENTS.md`、`tasks/README.md`、`tasks/HANDOFF.md`。
-2. 起動文で指定された受け箱（`.inbox/`）の文書。指定がなければ、未対応の文書（`対応済み/` 以外）の一覧だけを人に示す。
+2. 起動文で指定された受け箱（`.inbox/`）の文書。指定がなければ、受け箱にある文書の一覧だけを人に示す。
 3. タスクに関係する `docs/` の文書とコード。
 
 `.local-notes/引き継ぎ.md` は過去の経緯の控え。必要な事実を検索するときだけ使い、全体は読まない。更新もしない。
@@ -18,9 +18,11 @@
 4. 承認されたら次を行う。
    1. 統合ブランチ（`tasks/README.md` に記載）の最新から `task/<ID>-<slug>` を切る。
    2. 切った時点の HEAD を、SPEC の「基点コミット」に書く。
-   3. `tasks/active/<ID>-<slug>/` に SPEC、PLAN、テンプレートのままの PROGRESS・DECISIONS・BLOCKED・REPORT・ACCEPT を置く。
-   4. 1 コミットにする（`<ID>: Add spec and plan`）。
-5. 元にした受け箱の文書は `.inbox/対応済み/` へ移す。ただし、文書の残りを別のタスクにする場合は受け箱に残し、HANDOFF.md の「次のタスク候補」に残りの範囲を書く。HANDOFF.md の該当項目を更新する。
+   3. 元にした受け箱の文書が Git 管理外なら、原本だけを 1 コミットにして履歴に残す（`<ID>: Add source document`）。SPEC の「元の文書」には、原本が履歴に残るコミットを書く。
+   4. `tasks/active/<ID>-<slug>/` に SPEC、PLAN、テンプレートのままの PROGRESS・DECISIONS・BLOCKED・REPORT・ACCEPT を置く。
+   5. 元にした受け箱の文書を `.inbox/` から削除し、手順 4 と合わせて 1 コミットにする（`<ID>: Add spec and plan`）。
+   6. 文書の残りを別のタスクにする場合は、原本を削除せずに受け箱へ残す。HANDOFF.md の「次のタスク候補」に、残りの範囲を書く。
+5. HANDOFF.md の該当項目を更新する。
 6. 人に実装セッションの起動定型文（`tasks/PROMPTS.md`）を示して終了する。
 
 ## SPEC の書き方

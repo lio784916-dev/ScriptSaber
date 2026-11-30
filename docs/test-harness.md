@@ -71,14 +71,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 `-ExpectEtchedSaberFull` は各手の実測速度から刃本体とリブの期待色を求め、各フレームの Unity 材質色と照合する。刃本体は 0 m/s で濃い青、8 m/s 以上で明るい水色になる。各部品のシェーダー設定と、両手の柄に実際に描画された縞の明暗も照合する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
 
-鋼材の画素を比較するには、同一セッションで全体作例を 2 回実行し、さらに濃淡ノイズ、法線ノイズ、1 灯目、2 灯目を 1 つずつ無効にした入力を実行する。ノイズは材質チェーンの対応する呼び出しを外し、灯は `intensity = 0.0` にする。各対照はシェーダー設定の項目で不合格になる。次のコマンドは各試行の JSON を照合し、撮り直しによる差と効果による鍔の明度差を比較する。
-
-```powershell
-& .\tools\TestHarness\Test-EtchedSurface.ps1 -BaselineRunId $baseline -RepeatRunId $repeat `
-    -NoColorNoiseRunId $noColorNoise -NoNormalNoiseRunId $noNormalNoise `
-    -NoLight0RunId $noLight0 -NoLight1RunId $noLight1
-```
-
 ## 同一プロセスでの再読み込み
 
 `Start.ps1` はビルド・配置して待機中のゲームを起動し、`sessionId` と `processId` を返す。`RunCase.ps1` は毎回新しい `runId` を割り当て、入力のバイト列をその試行の `input.scriptsaber` に保存してから検証用コピーの `active.scriptsaber` を差し替える。製品 Mod が実際に読み込んだソースの SHA-256 を結果に記録する。ゲームはケースを終えるとメニューに戻り、次のケースを待つ。DSL のアサーション不合格後も同じセッションで続けられる。`Stop.ps1` は開始時の PID・起動時刻・実行ファイルを照合し、そのプロセスの終了を確認する。DLL の変更を検証する場合は `Stop.ps1` が終了を確認してから `Start.ps1` を実行する。
@@ -131,14 +123,6 @@ try {
 ```
 
 全6枚の左右について `frames[].left` と `frames[].right` の `materialRgba` を期待値と照合する。`-RequireBladePixels` は、ゲームのポストエフェクトを通った画面から刃の面内の画素を採取できたことも合格条件に加える。同じ固定色で倍率だけを変え、同じ視点・位相・手の `bladePixels.meanRgb` と `meanLuma` を比較する。`meanLuma` は PNG の RGB コード値から求める 0〜1 の明るさ指標。`whitePixelCount` は全チャンネルが 255 に達したサンプル数で、`sampleCount` と併せて読む。
-
-固定緑の画面上の回帰テストでは、同じセッションで `#40C080` の角柱を倍率 0、1、1.5 で順に撮影する。各回で DSL の `emission` と CLI の `-ExpectedEmission` をそろえ、`-ExpectedColor '#40C080' -RequireBladePixels` を指定する。3 回の `runId` を次のコマンドに渡す。
-
-```powershell
-& .\tools\TestHarness\Test-GreenPrism.ps1 -DarkRunId $darkId -BaseRunId $baseId -BrightRunId $brightId
-```
-
-両手 × 6 枚すべてで倍率順に画面が明るくなり、倍率 1 と 1.5 で緑成分が最大かつ白画素数が 0 なら終了コード 0。受け入れ条件を満たさない場合は 2、完了した同条件の 3 試行を照合できない場合は 1 を返す。
 
 ### 刃と柄を同時に検証する
 
