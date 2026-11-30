@@ -1,7 +1,7 @@
 use scriptsaber_core::analysis::completion::{
     CompletionKind, ParameterForm, ParameterHint, SignatureHelp,
 };
-use scriptsaber_core::analysis::{Dimension, Scope, ValueType, analyze};
+use scriptsaber_core::analysis::{Analysis, Dimension, Scope, ValueType, analyze};
 use scriptsaber_core::{MeshKind, open};
 use serde_json::{Value, json};
 
@@ -35,19 +35,7 @@ impl Session {
     pub fn diagnostics(&self) -> Value {
         let (source, revision) = self.editing_text();
         let analysis = analyze(source);
-        let diagnostics: Vec<_> = analysis
-            .diagnostics()
-            .iter()
-            .map(|diagnostic| {
-                json!({
-                    "start": diagnostic.range.start,
-                    "end": diagnostic.range.end,
-                    "line": diagnostic.line,
-                    "column": diagnostic.column,
-                    "message": diagnostic.message,
-                })
-            })
-            .collect();
+        let diagnostics = diagnostic_values(&analysis);
         let declarations: Vec<_> = analysis
             .declarations()
             .iter()
@@ -115,6 +103,22 @@ impl Session {
             "signature": completion.signature.map(signature),
         }))
     }
+}
+
+pub(super) fn diagnostic_values(analysis: &Analysis<'_>) -> Vec<Value> {
+    analysis
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| {
+            json!({
+                "start": diagnostic.range.start,
+                "end": diagnostic.range.end,
+                "line": diagnostic.line,
+                "column": diagnostic.column,
+                "message": diagnostic.message,
+            })
+        })
+        .collect()
 }
 
 fn signature(signature: SignatureHelp) -> Value {

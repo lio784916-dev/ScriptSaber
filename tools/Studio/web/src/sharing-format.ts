@@ -1,55 +1,50 @@
+import { DSL_REFERENCE, VERIFIED_EXAMPLES } from "./dsl-reference.ts";
+import type { StudioDiagnostic } from "./editor";
+import { normalizeEditorText } from "./editor-text.ts";
+import type { SaberPose } from "./protocol";
+
 export type AiReplyFormat = "source" | "commands";
 
+export interface AiPromptSnapshot {
+  documentName: string;
+  source: string;
+  currentRevision: number;
+  diagnostics: readonly StudioDiagnostic[];
+  commandContext: {
+    cursor: { line: number; column: number };
+    stop: number;
+    displayedRevision: number;
+    view: { frameEnabled: boolean; left: SaberPose; right: SaberPose };
+  };
+}
+
 export interface AiPromptOptions {
-  aiContext: string;
+  snapshot: AiPromptSnapshot;
   request: string;
   replyFormat: AiReplyFormat;
-  currentRevision: number;
-  documentName: string;
 }
 
 const REQUEST_PLACEHOLDER = "[ここにやりたい変更や相談内容を記入してください / Describe your request here]";
 
-const CURRENT_DSL_GUIDE = [
-  "## Current ScriptSaber DSL Rules",
-  "- Use only `let`, `blade {}`, `grip {}`, `trail {}`, and `on frame {}` at the top level, with no version header. Do NOT invent unsupported syntax such as `meta {}`, `param`, `context.swingSpeed`, or user-defined functions.",
-  "- Units: lengths `mm`, `cm`, `m`; angles `deg`; speed `m / 1s` (e.g. `8m / 1s`).",
-  "- 2D & 3D geometry inside `blade { ... }` / `grip { ... }`:",
-  "  - `let section = path2(x, y).cubicTo(control1 = (x, y), control2 = (x, y), end = (x, y)).lineTo(x, y).close()`",
-  "  - `section.extrude(700mm, endScale = 0.15)` extrudes from Z=0 toward +Z.",
-  "  - `box(x, y, z)`, `cylinder(radius, length)` (centered at local origin, Z along blade)",
-  "  - `.move(x = ..., y = ..., z = ...)`, `.material(mat)`, `.color(#RRGGBB | context.playerColor | name)`, `.emission(0..8)`, `delete <name>`",
-  "- Surfaces & materials:",
-  "  - `material().color(...).emission(...).matcap(cap).texture(tex).normalMap(noise.toNormal(height = ...))`",
-  "  - `texture.stripes(along = u|v, repeat = 1..256, colors = (#RRGGBB, #RRGGBB))`",
-  "  - `texture.noise(scale = ..., seed = <uint>)` with `.range(min, max)` and `.toNormal(height = ...)`",
-  "  - `matcap().color(#RRGGBB).light(angle = ...deg, tilt = ...deg, intensity = 0..8, color = #RRGGBB, width = ...deg)` (max 2 lights)",
-  "- Dynamic blocks:",
-  "  - `trail {}` (standard Beat Saber trail)",
-  "  - For a named mesh `blade.body` and existing colors `bodyRest` and `bodyFast`:",
-  "",
-  "        on frame {",
-  "            let t = (saber.speed / (8m / 1s)).clamp(0, 1)",
-  "            blade.body.color(mix(bodyRest, bodyFast, t))",
-  "        }",
-].join("\n");
-
-export function buildAiPrompt(options: AiPromptOptions): string {
-  const request = options.request.trim() || REQUEST_PLACEHOLDER;
-  const formatInstructions = options.replyFormat === "source"
+export function buildAiPrompt({ snapshot, request, replyFormat }: AiPromptOptions): string {
+  const { documentName, currentRevision, source, diagnostics, commandContext } = snapshot;
+  const formatInstructions = replyFormat === "source"
     ? [
         "## Required Reply Format (Updated .scriptsaber)",
+        "",
         "- Return **exactly one** fenced Markdown code block labeled `scriptsaber` containing the **complete** updated `.scriptsaber` file so I can paste your reply directly into ScriptSaber Studio.",
         "- Do **not** omit unchanged parts with `...` or placeholder comments, and do **not** include any other `scriptsaber` code block.",
         "- Preserve existing comments and unrelated sections unless my request asks to change them.",
-        "- Keep any brief explanation outside the code block.",
+        "- Return no text outside the code block.",
       ]
     : [
         "## Required Reply Format (Studio Logical Commands)",
-        `- Return **only** ScriptSaber Studio logical commands (one command per line, plain text or inside a single fenced code block). Current base revision is \`${options.currentRevision}\`.`,
-        "- Supported commands:",
-        `  - \`replace-text ${options.currentRevision} [{"start":<utf8_byte_start>,"end":<utf8_byte_end>,"text":"..."}]\` (group independent edits in one array and use offsets in the original UTF-8 bytes, including BOM and line endings)`,
-        `  - \`paste-source ${options.currentRevision} "<json_escaped_full_source>"\``,
+        "",
+        `- Return **only** ScriptSaber Studio logical commands (one command per line, plain text or inside a single fenced code block). Current base revision is \`${currentRevision}\`.`,
+        "- Use `sourceByteLength` as the exact end-of-file offset in the original UTF-8 bytes, including any BOM and existing line endings. If the file has no final line ending, the source block adds a separator LF before the closing Markdown fence. Exclude that LF from byte offsets.",
+        "- Use these commands.",
+        `  - \`replace-text ${currentRevision} [{"start":<utf8_byte_start>,"end":<utf8_byte_end>,"text":"..."}]\` (group independent edits in one array and use offsets in the original UTF-8 bytes, including BOM and line endings)`,
+        `  - \`paste-source ${currentRevision} "<json_escaped_full_source>"\``,
         "  - `step <stop_number>`",
         "  - `frame on` / `frame off`",
         "  - `speed left <m/s>` / `speed right <m/s>`",
@@ -57,21 +52,60 @@ export function buildAiPrompt(options: AiPromptOptions): string {
         "- Do **not** include explanations inside the command block or invent undocumented commands.",
       ];
 
-  return [
-    `You are assisting with editing the ScriptSaber file \`${options.documentName}\` in ScriptSaber Studio.`,
-    "",
+  const sections = [
+    `You are assisting with editing the ScriptSaber file ${inlineCode(documentName)} in ScriptSaber Studio.`,
     "## Request",
-    request,
-    "",
-    ...formatInstructions,
-    "",
-    CURRENT_DSL_GUIDE,
-    "",
-    "---",
-    "",
-    options.aiContext.trimEnd(),
-    "",
-  ].join("\n");
+    request.trim() || REQUEST_PLACEHOLDER,
+    formatInstructions.join("\n"),
+  ];
+  if (diagnostics.length > 0) {
+    sections.push("## Current Diagnostics", fencedCode("text", formatDiagnostics(source, diagnostics)));
+  }
+  sections.push("## ScriptSaber DSL Reference", DSL_REFERENCE, "## Verified Examples");
+  const current = comparableSource(source);
+  const examples = VERIFIED_EXAMPLES.filter((example) => comparableSource(example.source) !== current).slice(0, 2);
+  for (const example of examples) {
+    sections.push(`### ${example.title}`, fencedCode("scriptsaber", example.source));
+  }
+  if (replyFormat === "commands") {
+    const sourceByteLength = new TextEncoder().encode(source).byteLength;
+    const state = JSON.stringify({ currentRevision, sourceByteLength, ...commandContext }, null, 2);
+    sections.push("## Studio Command Context", fencedCode("json", state));
+  }
+  sections.push("## Current Source", fencedCode("scriptsaber", source));
+  return sections.join("\n\n") + "\n";
+}
+
+function comparableSource(source: string): string {
+  return normalizeEditorText(source).replace(/^\ufeff/, "").trimEnd();
+}
+
+function formatDiagnostics(source: string, diagnostics: readonly StudioDiagnostic[]): string {
+  const lines = source.replace(/^\ufeff/, "").split(/\r\n|\r|\n/);
+  return diagnostics.map(({ line, column, message }) => {
+    const summary = `Line ${line}, column ${column}: ${message}`;
+    const excerpt = lines[line - 1];
+    return excerpt === undefined ? summary : `${summary}\n  ${line} | ${excerpt}`;
+  }).join("\n\n");
+}
+
+function inlineCode(text: string): string {
+  const label = text.replace(/[\r\n]+/g, " ");
+  const fence = backtickFence(label, 1);
+  const body = fence.length === 1 ? label : ` ${label} `;
+  return `${fence}${body}${fence}`;
+}
+
+function fencedCode(language: string, body: string): string {
+  const fence = backtickFence(body, 3);
+  const newline = body.length > 0 && !body.endsWith("\r") && !body.endsWith("\n") ? "\n" : "";
+  return `${fence}${language}\n${body}${newline}${fence}`;
+}
+
+function backtickFence(text: string, minimum: number): string {
+  let length = minimum;
+  for (const [run] of text.matchAll(/`+/g)) length = Math.max(length, run.length + 1);
+  return "`".repeat(length);
 }
 
 /**

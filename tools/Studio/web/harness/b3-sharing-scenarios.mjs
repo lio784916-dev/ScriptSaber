@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { DSL_REFERENCE, VERIFIED_EXAMPLES } from "../src/dsl-reference.ts";
 import { readStepState, selectStop } from "./b2-scenarios.mjs";
 import { downloadBytes, downloadSource, dragFile, openExample, replaceInLine, selectionState, sourceEditor, waitForEdit } from "./editor-actions.mjs";
 import { previewFrame, settlePreview } from "./preview-actions.mjs";
@@ -12,7 +13,7 @@ export const b3Screenshots = {
 };
 
 export const b3Gates = {
-  "b3-ai-prompt": "Requests, reply formats and the latest session appear in the copied and downloaded prompt",
+  "b3-ai-prompt": "Both reply formats share verified examples and one current source, with editing context only for logical commands",
   "b3-paste-source": "A fenced source changes the exact document and 3D pixels, with one Undo and Redo. An ambiguous reply preserves source, preview and input",
   "b3-paste-commands": "Fenced and plain commands group edits into one Undo. A line error leaves the successful prefix in the editor and 3D preview",
   "b3-session-roundtrip": "A downloaded session restores source, stop 13, stale display, controls and pixels by paste and file drop",
@@ -23,6 +24,8 @@ export const b3Gates = {
 const sourceFile = new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url);
 const sourceName = "etched-saber.scriptsaber";
 const request = "Shorten the blade and retain the etched material.";
+const sourceReplyHeading = "Required Reply Format (Updated .scriptsaber)";
+const commandReplyHeading = "Required Reply Format (Studio Logical Commands)";
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const samePixels = frame => frame.comparison?.sameSize && frame.comparison.changedPixels === 0;
 const changedPixels = frame => frame.comparison?.sameSize && frame.comparison.changedPixels >= 250;
@@ -40,25 +43,90 @@ async function waitForShareNotice(page, state, pattern) {
   return notice.textContent();
 }
 
-function readPrompt(prompt, source) {
-  const context = prompt.split("\n# ScriptSaber Studio session\n")[1] ?? "";
-  const status = context.match(/\n```json\n([\s\S]*?)\n```/);
+const normalizeLineEndings = text => text.replace(/\r\n?/g, "\n");
+const sourceBlocks = text => Array.from(text.matchAll(/^(`{3,})scriptsaber\n([\s\S]*?)^\1$/gm), match => match[2]);
+
+function readPrompt(prompt, source, replyFormat, withDiagnostics = false) {
+  const text = normalizeLineEndings(prompt);
+  const normalizedSource = normalizeLineEndings(source);
+  const fencedSource = normalizedSource.endsWith("\n") ? normalizedSource : normalizedSource + "\n";
+  const headings = Array.from(text.matchAll(/^## (.+)$/gm));
+  const sections = new Map(headings.map((heading, index) => [
+    heading[1], text.slice(heading.index + heading[0].length + 1, headings[index + 1]?.index).trim(),
+  ]));
+  const requiredReply = replyFormat === "source" ? sourceReplyHeading : commandReplyHeading;
+  const expectedHeadings = [
+    "Request", requiredReply,
+    ...(withDiagnostics ? ["Current Diagnostics"] : []),
+    "ScriptSaber DSL Reference", "Verified Examples",
+    ...(replyFormat === "commands" ? ["Studio Command Context"] : []),
+    "Current Source",
+  ];
+  const reference = sections.get("ScriptSaber DSL Reference") ?? "";
+  const examples = sections.get("Verified Examples") ?? "";
+  const exampleSources = sourceBlocks(examples);
+  const currentSource = sourceBlocks(sections.get("Current Source") ?? "");
+  const reply = sections.get(requiredReply) ?? "";
+  const context = sections.get("Studio Command Context")?.match(/^```json\n([\s\S]*)\n```$/)?.[1];
+  let commandContext = null;
+  if (context) {
+    try {
+      commandContext = JSON.parse(context);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
   return {
-    instructionFirst: prompt.startsWith("You are assisting with editing the ScriptSaber file") &&
-      prompt.indexOf("## Current ScriptSaber DSL Rules") < prompt.indexOf("\n# ScriptSaber Studio session"),
-    request: prompt.includes("## Request\n" + request),
-    dsl: prompt.includes("## Current ScriptSaber DSL Rules") && prompt.includes("path2("),
-    source: context.includes("## Current source\n\n" + fence("scriptsaber", source)),
-    status: status ? JSON.parse(status[1]) : null,
-    toml: /## Restore session\n\n```toml\nformat = "scriptsaber-studio-state"\nversion = \d+/.test(context),
+    instructionFirst: text.startsWith("You are assisting with editing the ScriptSaber file") &&
+      text.slice(0, headings[0]?.index).includes(sourceName),
+    sections: headings.map(heading => heading[1]),
+    sectionOrder: equal(headings.map(heading => heading[1]), expectedHeadings),
+    request: sections.get("Request") === request,
+    reply: replyFormat === "source"
+      ? reply.includes("exactly one") && reply.includes("`scriptsaber`") && reply.includes("complete")
+      : reply.includes("one command per line") && reply.includes("Current base revision is `" + commandContext?.currentRevision + "`") &&
+        reply.includes("`sourceByteLength`"),
+    reference: reference === DSL_REFERENCE &&
+      ["XY", "Z = 0", "−Z", ".rotate(...)", "saber.speed", "20,000", "512"].every(term => reference.includes(term)),
+    exampleCount: exampleSources.length,
+    examples: equal(exampleSources, VERIFIED_EXAMPLES.slice(0, 2).map(example => example.source)),
+    source: equal(currentSource, [fencedSource]) && text.split(normalizedSource).length === 2,
+    rawSource: prompt.includes(source),
+    noSessionDump: !text.includes("## Restore session") && !text.includes("scriptsaber-studio-state"),
+    sourceByteLength: Buffer.byteLength(source),
+    commandContext,
+    diagnosticText: sections.get("Current Diagnostics") ?? "",
   };
+}
+
+function promptIsComplete(prompt) {
+  return prompt.instructionFirst && prompt.sectionOrder && prompt.request && prompt.reply &&
+    prompt.reference && prompt.examples && prompt.source && prompt.noSessionDump;
+}
+
+function matchesCommandContext({ commandContext: context, sourceByteLength }, step, controls) {
+  const view = context?.view;
+  return equal(Object.keys(context ?? {}).sort(), ["currentRevision", "cursor", "displayedRevision", "sourceByteLength", "stop", "view"]) &&
+    context.sourceByteLength === sourceByteLength &&
+    context.currentRevision === step.revision && context.displayedRevision === step.displayedRevision &&
+    context.stop === step.stop && equal(Object.keys(view ?? {}).sort(), ["frameEnabled", "left", "right"]) &&
+    view.frameEnabled === controls.frame && ["left", "right"].every((side, index) => {
+      const hand = view[side];
+      const [visible, x, y, z, rx, ry, rz] = controls.poses[index];
+      return equal(Object.keys(hand ?? {}).sort(), ["positionM", "rotationDeg", "speedMps", "visible"]) &&
+        hand.speedMps === controls.speeds[index] && hand.visible === visible &&
+        equal(hand.positionM, [x, y, z]) && equal(hand.rotationDeg, [rx, ry, rz]);
+    });
 }
 
 async function runPrompt(page, capture, source) {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  const windowsSource = source.replace(/\r?\n/g, "\r\n");
+  const windowsSource = "\ufeff// Keep the Markdown delimiter ``` in this comment.\r\n" +
+    normalizeLineEndings(source).replace(/\n$/, "").replaceAll("\n", "\r\n");
   await dragFile(page, sourceName, Buffer.from(windowsSource));
   await page.getByTestId("file-notice").filter({ hasText: "Opened " + sourceName }).waitFor();
+  const step = await readStepState(page);
+  const controls = await previewControls(page);
   await openShare(page, "ai");
   await page.getByTestId("ai-request-input").fill(request);
   const output = page.getByTestId("ai-prompt-output");
@@ -66,7 +134,11 @@ async function runPrompt(page, capture, source) {
   await copy.click();
   const copied = await waitForShareNotice(page, "success", /copied to clipboard/i);
   const sourcePrompt = await output.inputValue();
-  const clipboardMatches = (await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n") === sourcePrompt;
+  const clipboardMatches = normalizeLineEndings(await page.evaluate(() => navigator.clipboard.readText())) === sourcePrompt;
+  const sourceExport = await downloadBytes(page, "download-ai-prompt");
+  const sourceExportText = sourceExport.bytes.toString("utf8");
+  const sourceResult = readPrompt(sourceExportText, windowsSource, "source");
+  await capture("b3-ai-prompt.png");
   await page.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {
     configurable: true,
     value: () => Promise.reject(new Error("Harness clipboard refusal")),
@@ -80,18 +152,14 @@ async function runPrompt(page, capture, source) {
   }
   await page.getByTestId("ai-reply-format").selectOption("commands");
   const commandPrompt = await output.inputValue();
-  const download = await downloadBytes(page, "download-ai-prompt");
-  const exported = download.bytes.toString("utf8");
-  const initial = readPrompt(exported, windowsSource);
-  await capture("b3-ai-prompt.png");
+  const commandExport = await downloadBytes(page, "download-ai-prompt");
+  const commandExportText = commandExport.bytes.toString("utf8");
+  const commandResult = readPrompt(commandExportText, windowsSource, "commands");
   await page.getByTestId("share-close").click();
   return {
-    initial, clipboardMatches, copied, copyError,
-    sourceFormat: sourcePrompt.includes("## Required Reply Format (Updated .scriptsaber)") &&
-      sourcePrompt.includes("exactly one") && sourcePrompt.includes(request),
-    commandFormat: commandPrompt.includes("## Required Reply Format (Studio Logical Commands)") &&
-      commandPrompt.includes("Current base revision is `" + initial.status?.revision + "`"),
-    download: { filename: download.filename, identical: exported.replaceAll("\r\n", "\n") === commandPrompt },
+    step, controls, clipboardMatches, copied, copyError, sourceResult, commandResult,
+    sourceDownload: { filename: sourceExport.filename, identical: normalizeLineEndings(sourceExportText) === sourcePrompt },
+    commandDownload: { filename: commandExport.filename, identical: normalizeLineEndings(commandExportText) === commandPrompt },
   };
 }
 
@@ -256,23 +324,29 @@ async function runToml(page, enter, gate, capture, source, prompt) {
   await editor.press("End");
   const expectedCursor = { line: 2, column: Array.from(draft.split("\n")[1]).length + 1 };
   const original = await sessionState(page, draft, { saveAs: "b3-toml" });
-  const diagnostic = (await page.getByTestId("diagnostic-row").first().textContent()).replace(/^\d+:\d+\s+/, "");
+  const diagnostic = (await page.getByTestId("diagnostic-row").first().textContent()).match(/^(\d+):(\d+)\s+(.+)$/);
 
   await openShare(page, "ai");
   await page.getByTestId("copy-ai-prompt").and(page.locator(":enabled")).waitFor({ state: "visible" });
-  const reopenedText = await page.getByTestId("ai-prompt-output").inputValue();
-  const reopened = readPrompt(reopenedText, draft);
-  const currentRevision = reopenedText.includes("Current base revision is `" + original.step.revision + "`");
-  const { initial } = prompt;
-  gate("b3-ai-prompt", { ...prompt, reopened, currentRevision, diagnostic },
-    initial.instructionFirst && initial.request && initial.dsl && initial.source && initial.toml &&
-    initial.status?.diagnostics?.length === 0 && prompt.sourceFormat && prompt.commandFormat &&
-    prompt.clipboardMatches && prompt.download.filename === "etched-saber-ai-prompt.md" && prompt.download.identical &&
-    reopened.source && reopened.status?.cursor?.line === expectedCursor.line &&
-    reopened.status.cursor.column === expectedCursor.column && reopened.status.stop === 13 &&
-    reopened.status.revision === original.step.revision &&
-    reopened.status?.diagnostics?.some(entry => entry.message === diagnostic) && currentRevision &&
-    reopened.status.revision > initial.status.revision);
+  const output = page.getByTestId("ai-prompt-output");
+  const reopened = readPrompt(await output.inputValue(), draft, "commands", true);
+  await page.getByTestId("ai-reply-format").selectOption("source");
+  const reopenedSource = readPrompt(await output.inputValue(), draft, "source", true);
+  const diagnosticMatches = diagnostic != null &&
+    reopened.diagnosticText.includes(`Line ${diagnostic[1]}, column ${diagnostic[2]}: ${diagnostic[3]}`) &&
+    reopened.diagnosticText.includes(draft.split("\n")[Number(diagnostic[1]) - 1]) &&
+    reopenedSource.diagnosticText === reopened.diagnosticText;
+  const downloadMatches = download => download.filename === "etched-saber-ai-prompt.md" && download.identical;
+  gate("b3-ai-prompt", { ...prompt, reopened, reopenedSource, diagnostic: diagnostic?.[0], diagnosticMatches },
+    promptIsComplete(prompt.sourceResult) && prompt.sourceResult.rawSource &&
+    prompt.sourceResult.commandContext == null && promptIsComplete(prompt.commandResult) &&
+    prompt.commandResult.rawSource && matchesCommandContext(prompt.commandResult, prompt.step, prompt.controls) &&
+    prompt.clipboardMatches && downloadMatches(prompt.sourceDownload) && downloadMatches(prompt.commandDownload) &&
+    promptIsComplete(reopenedSource) && promptIsComplete(reopened) &&
+    matchesCommandContext(reopened, original.step, original.controls) &&
+    reopened.commandContext.cursor?.line === expectedCursor.line &&
+    reopened.commandContext.cursor.column === expectedCursor.column && reopened.commandContext.stop === 13 &&
+    reopened.commandContext.currentRevision > prompt.commandResult.commandContext.currentRevision && diagnosticMatches);
 
   await page.getByTestId("share-tab-toml").click();
   const download = await downloadBytes(page, "download-toml");

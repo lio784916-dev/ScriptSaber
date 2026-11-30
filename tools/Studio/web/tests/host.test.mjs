@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
+import { VERIFIED_EXAMPLES } from "../src/dsl-reference.ts";
 import { createStudioHost, executeJson, executeText, NativeHost, StudioHostError, WasmHost } from "../src/host.ts";
 
 const wasm = await readFile(new URL("../generated/studio_wasm.wasm", import.meta.url));
@@ -61,6 +62,35 @@ test("opens exact file bytes and preserves the active file after an invalid drop
   );
   assert.equal((await executeJson(host, "status")).name, file.name);
   assert.equal(await executeText(host, "show"), source);
+});
+
+test("compiles and renders the exact AI prompt examples", async t => {
+  const host = await WasmHost.fromBytes(wasm);
+  t.after(() => host.dispose());
+
+  for (const [index, example] of VERIFIED_EXAMPLES.entries()) {
+    await t.test(example.title, async () => {
+      await host.openFile(new File([example.source], `prompt-example-${index + 1}.scriptsaber`));
+      assert.equal(await executeText(host, "show"), example.source);
+      const { meshes } = await executeJson(host, "check");
+      assert.ok(meshes.some(name => name.startsWith("blade.")));
+      assert.deepEqual((await executeJson(host, "diagnostics")).diagnostics, []);
+
+      const { steps } = await executeJson(host, "steps");
+      await executeJson(host, `step ${steps.length}`);
+      const scene = await executeJson(host, "scene");
+      assert.equal(scene.evaluationStopped, null);
+      for (const { meshes: rendered } of [scene.hands.left, scene.hands.right]) {
+        assert.deepEqual(rendered.map(mesh => mesh.name), meshes);
+        for (const mesh of rendered) {
+          assert.ok(mesh.positionsM.length > 0);
+          assert.ok(mesh.indices.length > 0);
+          assert.equal(mesh.indices.length % 3, 0);
+          assert.ok(mesh.indices.every(i => Number.isSafeInteger(i) && i >= 0 && i < mesh.positionsM.length));
+        }
+      }
+    });
+  }
 });
 
 test("keeps simulation across examples and same-name file opens with fresh revisions", async t => {

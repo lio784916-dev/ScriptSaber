@@ -63,6 +63,7 @@ impl Session {
                     | "examples"
                     | "scene"
                     | "ai-context"
+                    | "ai-prompt-snapshot"
             )
         {
             return Err(format!("unexpected argument for {command}").into());
@@ -167,6 +168,7 @@ impl Session {
                 publish(CommandOutput::Text(&self.ai_context()?))?;
                 return Ok(true);
             }
+            "ai-prompt-snapshot" => self.ai_prompt_snapshot()?,
             "paste-source" => {
                 let mut input = arg.trim_start();
                 let mut base = self.revision;

@@ -178,13 +178,24 @@ fn separate_cli_updates_the_same_visible_session_and_saves_source() {
     });
     assert!(edit["code"].as_str().unwrap().contains("#36DF5F"));
     assert_eq!(edit["glError"], 0);
-    assert!(read("ai-context").contains(&edited_source));
-    desktop.wait_for(&observation, "AI / Share prompt", |ui| {
+    let cli_context = read("ai-context");
+    assert!(cli_context.contains(&edited_source));
+    assert!(cli_context.contains("## Restore session"));
+    let sharing = desktop.wait_for(&observation, "AI / Share prompt", |ui| {
         ui["shareOpen"] == true
             && ui["sharePrompt"]
                 .as_str()
                 .is_some_and(|prompt| prompt.contains("#36DF5F"))
     });
+    let prompt = sharing["sharePrompt"].as_str().unwrap();
+    assert!(prompt.contains("## ScriptSaber DSL Reference"));
+    assert!(prompt.contains("## Verified Examples"));
+    assert!(!prompt.contains("## Restore session"));
+    assert!(!prompt.contains("## Current Diagnostics"));
+    let source_in_textarea = edited_source.replace("\r\n", "\n");
+    assert!(prompt.ends_with(&format!(
+        "## Current Source\n\n```scriptsaber\n{source_in_textarea}```\n"
+    )));
     assert_eq!(status()["revision"], 2);
     let frame_before_share = read("frame get");
     assert_error(&run("frame off"), "Studio is busy");

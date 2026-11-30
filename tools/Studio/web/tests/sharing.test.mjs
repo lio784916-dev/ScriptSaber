@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
+import { DSL_REFERENCE, VERIFIED_EXAMPLES } from "../src/dsl-reference.ts";
 import { executeJson, executeText, StudioHostError, WasmHost } from "../src/host.ts";
 import {
   formatFrameCommand,
@@ -19,31 +20,138 @@ import {
 
 const wasm = await readFile(new URL("../generated/studio_wasm.wasm", import.meta.url));
 
-test("builds instruction-first AI prompts for source and command replies", () => {
-  const aiContext = "# ScriptSaber Studio session\n\n## Current source\n```scriptsaber\nblade {}\n```\n";
+const pose = { visible: true, speedMps: 0, positionM: [0, 0, 0], rotationDeg: [0, 0, 0] };
+const snapshot = {
+  documentName: "etched-saber.scriptsaber",
+  source: "\uFEFF// 刃 source fixture\r\nblade { let body = box(12mm, 2mm, 4mm) }\r\n",
+  currentRevision: 5,
+  diagnostics: [],
+  commandContext: {
+    cursor: { line: 1, column: 3 },
+    stop: 4,
+    displayedRevision: 5,
+    view: { frameEnabled: true, left: pose, right: { ...pose, speedMps: 7.5 } },
+  },
+};
 
+test("builds an instruction-first source prompt with verified examples and one exact source block", () => {
   const sourcePrompt = buildAiPrompt({
-    aiContext,
+    snapshot,
     request: "Make the tip narrower.",
     replyFormat: "source",
-    currentRevision: 3,
-    documentName: "etched-saber.scriptsaber",
   });
-  assert.match(sourcePrompt, /Make the tip narrower\./);
+  assert.match(sourcePrompt, /^You are assisting.*`etched-saber\.scriptsaber`/);
+  assert.deepEqual(sourcePrompt.match(/^## .+$/gm), [
+    "## Request",
+    "## Required Reply Format (Updated .scriptsaber)",
+    "## ScriptSaber DSL Reference",
+    "## Verified Examples",
+    "## Current Source",
+  ]);
+  assert.match(sourcePrompt, /## Request\n\nMake the tip narrower\./);
   assert.match(sourcePrompt, /exactly one.*`scriptsaber`/i);
-  assert.match(sourcePrompt, /Do NOT invent unsupported syntax/);
-  assert.match(sourcePrompt, /# ScriptSaber Studio session/);
+  assert.match(sourcePrompt, /Return no text outside the code block\./);
+  assert.ok(sourcePrompt.includes(`## ScriptSaber DSL Reference\n\n${DSL_REFERENCE}`));
+  for (const { title, source } of VERIFIED_EXAMPLES.slice(0, 2)) {
+    assert.ok(sourcePrompt.includes(`### ${title}\n\n\`\`\`scriptsaber\n${source}\`\`\``));
+  }
+  assert.ok(sourcePrompt.endsWith(`## Current Source\n\n\`\`\`scriptsaber\n${snapshot.source}\`\`\`\n`));
+  assert.equal(sourcePrompt.split(snapshot.source).length, 2);
+  assert.doesNotMatch(sourcePrompt, /Restore session|canUndo|canRedo|yawDeg|currentRevision|sourceByteLength|speedMps|```toml/);
+});
 
-  const commandPrompt = buildAiPrompt({
-    aiContext,
-    request: "",
-    replyFormat: "commands",
-    currentRevision: 5,
-    documentName: "etched-saber.scriptsaber",
-  });
+test("selects other verified examples when the current source matches one", () => {
+  for (const fixture of VERIFIED_EXAMPLES.slice(0, 2)) {
+    const source = `\uFEFF${fixture.source.replaceAll("\n", "\r\n")}`;
+    const prompt = buildAiPrompt({ snapshot: { ...snapshot, source }, request: "", replyFormat: "source" });
+    const exampleBodies = prompt.slice(prompt.indexOf("## Verified Examples"), prompt.indexOf("## Current Source"));
+    assert.equal(exampleBodies.match(/^### /gm).length, 2);
+    assert.ok(!exampleBodies.includes(fixture.source));
+    for (const other of VERIFIED_EXAMPLES.filter(example => example !== fixture)) {
+      assert.ok(exampleBodies.includes(other.source));
+    }
+    assert.ok(prompt.endsWith(`## Current Source\n\n\`\`\`scriptsaber\n${source}\`\`\`\n`));
+  }
+});
+
+test("keeps only the live command context in the logical-command prompt", () => {
+  const commandPrompt = buildAiPrompt({ snapshot, request: "", replyFormat: "commands" });
   assert.match(commandPrompt, /Current base revision is `5`/);
   assert.match(commandPrompt, /replace-text 5/);
   assert.match(commandPrompt, /\[ここにやりたい変更や相談内容を記入してください/);
+  const state = commandPrompt.match(/## Studio Command Context\n\n```json\n([\s\S]+?)\n```/);
+  assert.deepEqual(JSON.parse(state[1]), {
+    currentRevision: 5,
+    sourceByteLength: Buffer.byteLength(snapshot.source, "utf8"),
+    ...snapshot.commandContext,
+  });
+  assert.equal(commandPrompt.split(snapshot.source).length, 2);
+  assert.doesNotMatch(commandPrompt, /Restore session|canUndo|canRedo|yawDeg|```toml/);
+});
+
+test("reports different UTF-8 EOF offsets when fenced sources differ only in the final LF", () => {
+  const withoutFinalLf = "\uFEFF// 刃😀\r\nblade { let body = box(12mm, 2mm, 4mm) }";
+  const sources = [withoutFinalLf, `${withoutFinalLf}\n`];
+  const prompts = sources.map(source =>
+    buildAiPrompt({ snapshot: { ...snapshot, source }, request: "Add a comment.", replyFormat: "commands" }));
+  for (const [index, prompt] of prompts.entries()) {
+    assert.match(prompt, /Exclude that LF from byte offsets\./);
+    assert.match(prompt, new RegExp(`"sourceByteLength": ${Buffer.byteLength(sources[index], "utf8")},`));
+    assert.ok(prompt.endsWith(`## Current Source\n\n\`\`\`scriptsaber\n${withoutFinalLf}\n\`\`\`\n`));
+  }
+});
+
+test("formats diagnostic locations and excerpts from the same source with safe Markdown fences", () => {
+  const source = "\uFEFFunknown ``````\r\n// 刃😀\r  missing";
+  const diagnostics = [
+    { line: 1, column: 1, message: "unexpected top-level statement" },
+    { line: 3, column: 3, message: "unknown name" },
+  ];
+  const prompt = buildAiPrompt({
+    snapshot: { ...snapshot, documentName: "file `` name.scriptsaber", source, diagnostics },
+    request: "Keep the finish.",
+    replyFormat: "source",
+  });
+  assert.match(prompt, /file ``` file `` name\.scriptsaber ``` in ScriptSaber Studio/);
+  assert.deepEqual(prompt.match(/^## .+$/gm), [
+    "## Request",
+    "## Required Reply Format (Updated .scriptsaber)",
+    "## Current Diagnostics",
+    "## ScriptSaber DSL Reference",
+    "## Verified Examples",
+    "## Current Source",
+  ]);
+  assert.match(prompt, /## Request\n\nKeep the finish\./);
+  assert.match(prompt, /## Current Diagnostics\n\n```````text\nLine 1, column 1: unexpected top-level statement\n  1 \| unknown ``````\n\nLine 3, column 3: unknown name\n  3 \|   missing\n```````/);
+  assert.ok(prompt.endsWith(`## Current Source\n\n\`\`\`\`\`\`\`scriptsaber\n${source}\n\`\`\`\`\`\`\`\n`));
+});
+
+test("reads a coherent prompt snapshot through WASM when the visible mesh is from an older revision", async t => {
+  const host = await WasmHost.fromBytes(wasm, "etched-saber");
+  t.after(() => host.dispose());
+  await executeJson(host, "step 4");
+  const { editId } = await executeJson(host, "begin-drag 1 1 4 4 control1");
+  await assert.rejects(executeJson(host, "ai-prompt-snapshot"), /commit or cancel the active edit/);
+  await executeJson(host, `cancel-edit ${editId}`);
+
+  const source = "\uFEFF// 刃😀\r\nblade {\r\n    delete missing\r\n}\r\n";
+  await executeJson(host, formatPasteSourceCommand(1, source));
+  assert.equal((await host.execute("cursor 1 4")).kind, "empty");
+  await executeJson(host, "frame on");
+  await executeJson(host, "speed right 7.5");
+  const current = await executeJson(host, "ai-prompt-snapshot");
+  const diagnostics = await executeJson(host, "diagnostics");
+  assert.equal(current.documentName, "etched-saber.scriptsaber");
+  assert.equal(current.source, source);
+  assert.equal(current.currentRevision, 2);
+  assert.equal(current.currentRevision, diagnostics.revision);
+  assert.deepEqual(current.diagnostics, diagnostics.diagnostics);
+  assert.match(current.diagnostics[0].message, /unknown mesh `missing`/);
+  assert.equal(current.commandContext.displayedRevision, 1);
+  assert.equal(current.commandContext.stop, 4);
+  assert.deepEqual(current.commandContext.cursor, { line: 1, column: 4 });
+  assert.equal(current.commandContext.view.frameEnabled, true);
+  assert.equal(current.commandContext.view.right.speedMps, 7.5);
 });
 
 test("extracts logical commands from plain text or a single fenced block", () => {

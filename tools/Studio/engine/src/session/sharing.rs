@@ -1,12 +1,39 @@
 use std::fmt::Write;
 
+use scriptsaber_core::analysis::analyze;
 use serde_json::{Value, json};
 
 use crate::Result;
 
-use super::{CommandOutput, Session, document_lines};
+use super::{CommandOutput, Session, authoring::diagnostic_values, document_lines};
 
 impl Session {
+    pub(super) fn ai_prompt_snapshot(&self) -> Result<Value> {
+        if self.drag.is_some() {
+            return Err("commit or cancel the active edit before preparing an AI prompt".into());
+        }
+        let source = self.current();
+        let diagnostics = diagnostic_values(&analyze(source));
+        let displayed = &self.preview.displayed;
+        let view = self.view_settings();
+        Ok(json!({
+            "documentName": self.name(),
+            "source": source,
+            "currentRevision": self.revision,
+            "diagnostics": diagnostics,
+            "commandContext": {
+                "cursor": {"line": self.line, "column": self.column},
+                "stop": displayed.stop(),
+                "displayedRevision": displayed.revision,
+                "view": {
+                    "frameEnabled": view.frame_enabled,
+                    "left": view.left.json(),
+                    "right": view.right.json(),
+                },
+            },
+        }))
+    }
+
     pub fn ai_context(&self) -> Result<String> {
         let snapshot = self.snapshot()?;
         let mut state = self.status();

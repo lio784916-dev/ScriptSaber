@@ -24,7 +24,7 @@ import {
   type StepsResponse,
 } from "./protocol";
 import { Section2dView } from "./section2d";
-import { isSessionTomlFile } from "./sharing-format";
+import { isSessionTomlFile, type AiPromptSnapshot } from "./sharing-format";
 import { SharingPanel } from "./sharing-panel";
 import { StepControls } from "./step-controls";
 import "./style.css";
@@ -136,14 +136,10 @@ class Studio {
       onError: (error) => showNotice("error", errorMessage("Preview control could not be applied", error)),
     });
     this.sharing = new SharingPanel({
-      onLoadAiContext: async () => {
+      onLoadAiPromptSnapshot: async () => {
         await this.section2d.cancelActiveDrag();
         await this.simulation.whenIdle();
-        return this.editor.readSharingSnapshot(async () => ({
-          aiContext: await executeText(this.host, "ai-context"),
-          currentRevision: this.editor.getRevision(),
-          documentName: this.snapshot?.name ?? "scriptsaber-studio",
-        }));
+        return this.editor.readSharingSnapshot(() => executeJson<AiPromptSnapshot>(this.host, "ai-prompt-snapshot"));
       },
       onLoadToml: async () => {
         await this.section2d.cancelActiveDrag();

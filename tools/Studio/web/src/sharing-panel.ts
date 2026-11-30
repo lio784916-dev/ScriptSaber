@@ -2,16 +2,11 @@ import {
   buildAiPrompt,
   defaultExportFilename,
   extractPastedCommands,
+  type AiPromptSnapshot,
   type AiReplyFormat,
 } from "./sharing-format";
 
 export type SharingTab = "ai" | "paste" | "toml";
-
-export interface AiContextSnapshot {
-  aiContext: string;
-  currentRevision: number;
-  documentName: string;
-}
 
 export interface TomlSnapshot {
   toml: string;
@@ -19,7 +14,7 @@ export interface TomlSnapshot {
 }
 
 export interface SharingPanelCallbacks {
-  onLoadAiContext(): Promise<AiContextSnapshot>;
+  onLoadAiPromptSnapshot(): Promise<AiPromptSnapshot>;
   onLoadToml(): Promise<TomlSnapshot>;
   onExportToml?(name: string): Promise<boolean>;
   onApplySource(text: string): Promise<void>;
@@ -61,7 +56,7 @@ export class SharingPanel {
   private readonly tomlRestoreInput = el<HTMLTextAreaElement>("toml-restore-input");
   private readonly restoreTomlButton = el<HTMLButtonElement>("restore-toml");
 
-  private cachedAi: AiContextSnapshot | null = null;
+  private cachedAi: AiPromptSnapshot | null = null;
   private aiPrompt = "";
   private cachedToml: TomlSnapshot | null = null;
   private busy = false;
@@ -147,7 +142,7 @@ export class SharingPanel {
     await this.withBusy(async () => {
       this.cachedAi = null;
       this.updateAiPromptPreview();
-      this.cachedAi = await this.callbacks.onLoadAiContext();
+      this.cachedAi = await this.callbacks.onLoadAiPromptSnapshot();
       this.updateAiPromptPreview();
     }, "Could not prepare AI prompt");
   }
@@ -159,13 +154,11 @@ export class SharingPanel {
       return;
     }
     const format: AiReplyFormat = this.aiReplyFormat.value === "commands" ? "commands" : "source";
-    // A textarea normalizes line endings. Export the original Engine context bytes.
+    // A textarea normalizes line endings. Keep the prompt built from the exact Engine source for export.
     this.aiPrompt = buildAiPrompt({
-      aiContext: this.cachedAi.aiContext,
+      snapshot: this.cachedAi,
       request: this.aiRequest.value,
       replyFormat: format,
-      currentRevision: this.cachedAi.currentRevision,
-      documentName: this.cachedAi.documentName,
     });
     this.aiPromptOutput.value = this.aiPrompt;
   }
