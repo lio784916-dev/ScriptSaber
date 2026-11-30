@@ -27,7 +27,7 @@ function assertClose(actual, expected, epsilon = 1e-6) {
   assert.ok(Math.abs(actual - expected) <= epsilon, `expected ${actual} ≈ ${expected}`);
 }
 
-test("formats B2 step and drag commands cleanly", () => {
+test("formats step and drag commands cleanly", () => {
   assert.equal(formatStepCommand(0), "step 0");
   assert.equal(formatStepCommand(4), "step 4");
   assert.throws(() => formatStepCommand(-1), RangeError);
@@ -114,7 +114,7 @@ test("evaluates control editability, provenance ranges, and readonly description
   assert.match(describeControlReadonlyReason(mixedControl, true), /older revision/i);
 });
 
-test("executes B2 step, 2D control drag, commit, and single-step undo/redo via WASM", async t => {
+test("executes step, 2D control drag, commit, and single-step undo/redo via WASM", async t => {
   const host = await WasmHost.fromBytes(wasm, "etched-saber");
   t.after(() => host.dispose());
 

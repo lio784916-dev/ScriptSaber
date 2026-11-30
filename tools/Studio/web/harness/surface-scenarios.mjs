@@ -7,10 +7,10 @@ import {
 const examples = new URL("../../../../examples/", import.meta.url);
 
 export const surfaceScreenshots = {
-  "b1-surface.png": "preview-canvas",
-  "b1-surface-no-stripes.png": "preview-canvas",
-  "b1-matcap-light-one.png": "preview-canvas",
-  "b1-matcap-light-two.png": "preview-canvas",
+  "surface.png": "preview-canvas",
+  "surface-no-stripes.png": "preview-canvas",
+  "surface-matcap-light-one.png": "preview-canvas",
+  "surface-matcap-light-two.png": "preview-canvas",
 };
 
 export const surfaceGates = {
@@ -60,11 +60,11 @@ export async function runSurfaceScenarios(page, enter, gate, capture) {
     left: fractionRegion(etchedFrame, 0.85, 0.98, 0),
     right: fractionRegion(etchedFrame, 0.85, 0.98, 1),
   };
-  await capture("b1-surface.png");
+  await capture("surface.png");
   // Keep the stripe shader active and equalize its two colors for the control.
   const uniformWrap = replaceOnce(etched, "#FFFFFF, #808080", "#FFFFFF, #FFFFFF");
   const unstriped = await compareSource("surface-uniform-wrap", uniformWrap, "surface-etched", grips, "surface-uniform-wrap");
-  await capture("b1-surface-no-stripes.png");
+  await capture("surface-no-stripes.png");
   await openEtched();
   const striped = (await previewFrame(page, { compareTo: "surface-uniform-wrap", regions: grips })).comparison;
   gate("surface-uv-stripes", { mode, unstriped, striped }, mode === "WebGL2 · Surface" &&
@@ -90,7 +90,7 @@ export async function runSurfaceScenarios(page, enter, gate, capture) {
     await dragPreview(page, 0, drag);
     const saveAs = `surface-light-${name}`;
     const angled = await nextPreviewFrame(page, before, { saveAs });
-    await capture(`b1-matcap-light-${name}.png`);
+    await capture(`surface-matcap-light-${name}.png`);
     const control = replaceOnce(etched, light, "");
     const regions = { full: [0, 0, angled.width, angled.height] };
     const comparison = await compareSource(`surface-no-light-${name}`, control, saveAs, regions);

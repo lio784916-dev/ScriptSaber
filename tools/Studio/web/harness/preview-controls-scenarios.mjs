@@ -5,17 +5,17 @@ import {
 } from "./preview-actions.mjs";
 
 export const previewScreenshots = {
-  "b1-horizontal-drag.png": "preview-canvas",
-  "b1-vertical-drag.png": "preview-canvas",
-  "b1-wheel-zoom.png": "preview-canvas",
-  "b1-camera-reset.png": "preview-canvas",
-  "b1-right-speed.png": "preview-canvas",
-  "b1-left-speed.png": "preview-canvas",
-  "b1-left-hidden.png": "preview-canvas",
-  "b1-left-pose.png": "preview-canvas",
-  "b1-switch-file.png": "preview-canvas",
-  "b1-switch-refit.png": "preview-canvas",
-  "b1-mobile-drawer.png": "preview-pane",
+  "preview-horizontal-drag.png": "preview-canvas",
+  "preview-vertical-drag.png": "preview-canvas",
+  "preview-wheel-zoom.png": "preview-canvas",
+  "preview-camera-reset.png": "preview-canvas",
+  "preview-right-speed.png": "preview-canvas",
+  "preview-left-speed.png": "preview-canvas",
+  "preview-left-hidden.png": "preview-canvas",
+  "preview-left-pose.png": "preview-canvas",
+  "preview-switch-file.png": "preview-canvas",
+  "preview-switch-refit.png": "preview-canvas",
+  "preview-mobile-drawer.png": "preview-pane",
 };
 
 export const previewGates = {
@@ -90,7 +90,7 @@ async function runCamera(page, enter, gate, capture) {
   const released = await canvas.evaluate(element => ({
     captured: element.hasPointerCapture(1), dragging: element.dataset.dragging ?? null,
   }));
-  await capture("b1-horizontal-drag.png");
+  await capture("preview-horizontal-drag.png");
   const initialModels = initial.projection?.models ?? [];
   const horizontalModels = horizontal.projection?.models ?? [];
   gate("preview-horizontal-drag", { during, released, initial, horizontal },
@@ -102,7 +102,7 @@ async function runCamera(page, enter, gate, capture) {
   enter("preview-vertical-drag");
   await dragPreview(page, 0, 66);
   const vertical = await nextPreviewFrame(page, horizontal, { ...projection, saveAs: "camera-vertical", compareTo: "camera-horizontal" });
-  await capture("b1-vertical-drag.png");
+  await capture("preview-vertical-drag.png");
   const verticalModels = vertical.projection?.models ?? [];
   gate("preview-vertical-drag", vertical,
     changed(vertical) && verticalModels.length === horizontalModels.length && verticalModels.length === 2 &&
@@ -113,7 +113,7 @@ async function runCamera(page, enter, gate, capture) {
   const scrollBefore = await wheelPreview(page, -160);
   const zoomed = await nextPreviewFrame(page, vertical, { ...projection, compareTo: "camera-vertical" });
   const scrollAfter = await scrollPositions(page);
-  await capture("b1-wheel-zoom.png");
+  await capture("preview-wheel-zoom.png");
   gate("preview-wheel-zoom", { zoomed, scrollBefore, scrollAfter },
     changed(zoomed) && zoomed.foregroundPixels > vertical.foregroundPixels * 1.08 &&
     zoomed.projection?.zoom > vertical.projection?.zoom && equal(scrollBefore, scrollAfter));
@@ -121,7 +121,7 @@ async function runCamera(page, enter, gate, capture) {
   enter("preview-camera-reset");
   await reset.click();
   const resetFrame = await nextPreviewFrame(page, zoomed, { ...projection, compareTo: "camera-initial" });
-  await capture("b1-camera-reset.png");
+  await capture("preview-camera-reset.png");
   gate("preview-camera-reset", resetFrame, restored(resetFrame) && equal(resetFrame.projection, initial.projection));
   return Object.fromEntries(Object.entries({ initial, horizontal, vertical, zoomed, resetFrame })
     .map(([name, frame]) => [`camera-${name}`, frame.uploads]));
@@ -209,11 +209,11 @@ export async function runInitialSpeedScenario(page, enter, gate, capture) {
   const midpointSpeeds = await speeds(page);
   await inputSpeedBurst(page, 0, 8);
   const right = await nextPreviewFrame(page, midpoint, { ...staticComparison, saveAs: "speed-right" });
-  await capture("b1-right-speed.png");
+  await capture("preview-right-speed.png");
   const rightSpeed = await speeds(page);
   await inputSpeedBurst(page, 8, 0);
   const left = await nextPreviewFrame(page, right, { ...staticComparison, saveAs: "speed-left" });
-  await capture("b1-left-speed.png");
+  await capture("preview-left-speed.png");
   const leftSpeed = await speeds(page);
   await inputSpeedBurst(page, 8, 8);
   const both = await nextPreviewFrame(page, left, staticComparison);
@@ -349,7 +349,7 @@ async function runPoses(page, enter, gate, capture) {
   const options = { compareTo: "pose-initial", regions, measureProjection: true };
   await visible.uncheck();
   const hidden = await nextPreviewFrame(page, initial, options);
-  await capture("b1-left-hidden.png");
+  await capture("preview-left-hidden.png");
   gate("preview-pose-visibility", { closed, opened, initialControls, hidden },
     closed && opened && changed(hidden) && hidden.comparison?.regions?.left.foreground === 0 &&
     hidden.comparison.regions.left.referenceForeground >= 250 && hidden.comparison.regions.right.changedPixels === 0);
@@ -362,7 +362,7 @@ async function runPoses(page, enter, gate, capture) {
   await poseInput(page, "pose-left-rot-x", -14);
   const rotated = await nextPreviewFrame(page, positioned, { ...options, compareTo: "pose-positioned" });
   const rotatedControls = await controlValues(page);
-  await capture("b1-left-pose.png");
+  await capture("preview-left-pose.png");
   const [startModel] = initial.projection?.models ?? [];
   const [translatedModel] = positioned.projection?.models ?? [];
   const [rotatedModel] = rotated.projection?.models ?? [];
@@ -416,16 +416,16 @@ async function runDocumentSwitches(page, enter, gate, capture) {
   const shortEtched = source.replace("section.extrude(700mm", "section.extrude(525mm")
     .replace("cylinder(1.5mm, 680mm)", "cylinder(1.5mm, 505mm)")
     .replace(".move(y = 7mm, z = 350mm)", ".move(y = 7mm, z = 262.5mm)");
-  await dropPreviewSource(page, "b1-short-etched.scriptsaber", shortEtched);
+  await dropPreviewSource(page, "short-etched.scriptsaber", shortEtched);
   const imported = await nextPreviewFrame(page, example, { ...projection, saveAs: "short-active" });
   const fileControls = await controlValues(page);
-  await capture("b1-switch-file.png");
+  await capture("preview-switch-file.png");
   await frame.uncheck();
   const inactive = await nextPreviewFrame(page, imported, { compareTo: "short-active", saveAs: "short-inactive" });
   await openExample(page, "compact-prism-core");
   const inactiveExample = await nextPreviewFrame(page, inactive, projection);
   const inactiveExampleControls = await controlValues(page);
-  await dropPreviewSource(page, "b1-short-etched.scriptsaber", shortEtched);
+  await dropPreviewSource(page, "short-etched.scriptsaber", shortEtched);
   const inactiveFile = await nextPreviewFrame(page, inactiveExample, { ...projection, compareTo: "short-inactive" });
   const inactiveFileControls = await controlValues(page);
   await frame.check();
@@ -459,7 +459,7 @@ async function runDocumentSwitches(page, enter, gate, capture) {
   const refit = await nextPreviewFrame(page, active, { ...projection, compareTo: "short-active" });
   const refitFraming = zoomedProjection(refit);
   const refitControls = await controlValues(page);
-  await capture("b1-switch-refit.png");
+  await capture("preview-switch-refit.png");
   gate("preview-explicit-refit", { refit, refitFraming, refitControls },
     fileFraming && refitFraming && changed(refit) &&
     refitFraming.zoom === 1 && !equal(refitFraming.centersRelativeToHands, fileFraming.centersRelativeToHands) &&
@@ -543,7 +543,7 @@ export async function runMobileDrawerScenario(page, enter, gate, capture) {
     const field = element.getBoundingClientRect();
     return document.activeElement === element && field.bottom <= drawer.bottom && field.top >= drawer.top;
   });
-  await capture("b1-mobile-drawer.png");
+  await capture("preview-mobile-drawer.png");
   await toggle.click();
   const closedAgain = await drawerLayout(page);
   const noOverflow = layout => Object.values(layout.widths).every(({ scroll, client }) => scroll <= client + 1);
