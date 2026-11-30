@@ -329,29 +329,6 @@ fn fatal_process_failure(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> Option<&'sta
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_browser_or_main_renderer_exit_is_fatal() {
-        for kind in [
-            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
-        ] {
-            assert!(fatal_process_failure(kind).is_some());
-        }
-        for kind in [
-            COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
-            COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED,
-            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
-            COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
-        ] {
-            assert_eq!(fatal_process_failure(kind), None);
-        }
-    }
-}
-
 fn dropped_path(argument: &ICoreWebView2WebMessageReceivedEventArgs) -> Result<Option<PathBuf>> {
     unsafe {
         let argument = argument.cast::<ICoreWebView2WebMessageReceivedEventArgs2>()?;
@@ -394,4 +371,27 @@ pub(super) fn navigate(core: &ICoreWebView2) -> Result<()> {
 
 pub(super) fn reply(core: &ICoreWebView2, json: &str) -> Result<()> {
     unsafe { core.PostWebMessageAsJson(PCWSTR(wide(json).as_ptr())) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_browser_or_main_renderer_exit_is_fatal() {
+        for kind in [
+            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        ] {
+            assert!(fatal_process_failure(kind).is_some());
+        }
+        for kind in [
+            COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+        ] {
+            assert_eq!(fatal_process_failure(kind), None);
+        }
+    }
 }
