@@ -25,6 +25,7 @@ export function installBrowserProbe() {
       observations.set(gl, {
         links: [], errors: [], draws: 0, frames: 0, frame: null, scheduled: false,
         uploads: { vertex: 0, index: 0 }, models: [], modelLocation: null,
+        geometryProgram: null, sceneFramebuffer: null,
       });
     }
     return gl;
@@ -56,11 +57,23 @@ export function installBrowserProbe() {
     };
   }
 
+  const framebufferTexture2D = glPrototype.framebufferTexture2D;
+  glPrototype.framebufferTexture2D = function (target, attachment, ...args) {
+    framebufferTexture2D.call(this, target, attachment, ...args);
+    const observation = observations.get(this);
+    if (observation && attachment === this.COLOR_ATTACHMENT1) {
+      observation.sceneFramebuffer = this.getParameter(this.DRAW_FRAMEBUFFER_BINDING);
+    }
+  };
+
   const getUniformLocation = glPrototype.getUniformLocation;
   glPrototype.getUniformLocation = function (program, name) {
     const location = getUniformLocation.call(this, program, name);
     const observation = observations.get(this);
-    if (observation && name === "uModelToView") observation.modelLocation = location;
+    if (observation && name === "uModelToView") {
+      observation.modelLocation = location;
+      observation.geometryProgram = program;
+    }
     return location;
   };
 
@@ -99,6 +112,88 @@ export function installBrowserProbe() {
       metrics: { width, height, clear, foregroundPixels, hash: (hash >>> 0).toString(16).padStart(8, "0") },
       pixels: new Uint32Array(pixels.buffer),
     };
+  }
+
+  function measureBloom(gl, frame, sceneFramebuffer) {
+    if (!frame || !sceneFramebuffer) return null;
+    const { width, height, clear } = frame.metrics;
+    const previous = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneFramebuffer);
+    let scene;
+    let hdr;
+    try {
+      hdr = gl.getFramebufferAttachmentParameter(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+        gl.FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE) === gl.FLOAT;
+      scene = hdr ? new Float32Array(width * height * 4) : new Uint8Array(width * height * 4);
+      // Attachment 0 stores coverage. The final canvas alpha also includes the halo.
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.readPixels(0, 0, width, height, gl.RGBA, hdr ? gl.FLOAT : gl.UNSIGNED_BYTE, scene);
+    } finally {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previous);
+    }
+
+    const output = new Uint8Array(frame.pixels.buffer);
+    const opaqueCoverage = hdr ? 1 : 255;
+    const middle = Math.floor(width / 2);
+    let outsidePixels = 0;
+    let maxOutsideDelta = 0;
+    const hands = [[0, middle], [middle, width]].map(([start, end]) => {
+      let silhouettePixels = 0;
+      let fullyCoveredPixels = 0;
+      let opaquePixels = 0;
+      let nearPixels = 0;
+      let brighterNearPixels = 0;
+      let maxNearIncrease = 0;
+      let maxFaceColorDelta = 0;
+      for (let y = 0; y < height; y++) {
+        const rowOffset = y * width * 4;
+        let left = end;
+        let right = start - 1;
+        for (let x = start; x < end; x++) {
+          const i = rowOffset + x * 4;
+          if (scene[i + 3] > 0) {
+            silhouettePixels += 1;
+            if (scene[i + 3] >= opaqueCoverage) {
+              fullyCoveredPixels += 1;
+              opaquePixels += Number(output[i + 3] === 255);
+              for (let channel = 0; channel < 3; channel++) {
+                const color = scene[i + channel];
+                const expected = hdr ? linearToSrgbByte(color) : color;
+                const delta = Math.abs(output[i + channel] - expected);
+                maxFaceColorDelta = Math.max(maxFaceColorDelta, delta);
+              }
+            }
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+          } else {
+            outsidePixels += 1;
+            for (let channel = 0; channel < 4; channel++) {
+              maxOutsideDelta = Math.max(maxOutsideDelta, Math.abs(output[i + channel] - clear[channel]));
+            }
+          }
+        }
+        if (left > right) continue;
+        // Ignore the pixel right on the edge and measure up to six pixels into the background.
+        for (const [from, to] of [[left - 6, left - 1], [right + 2, right + 7]]) {
+          for (let x = Math.max(start, from); x < Math.min(end, to); x++) {
+            const i = rowOffset + x * 4;
+            const increase = Math.max(output[i] - clear[0], output[i + 1] - clear[1], output[i + 2] - clear[2]);
+            nearPixels += 1;
+            brighterNearPixels += Number(increase >= 4);
+            maxNearIncrease = Math.max(maxNearIncrease, increase);
+          }
+        }
+      }
+      return { silhouettePixels, fullyCoveredPixels, opaquePixels, nearPixels, brighterNearPixels,
+        maxNearIncrease, maxFaceColorDelta };
+    });
+    return { format: hdr ? "rgba16f" : "rgba8", clear, outsidePixels, maxOutsideDelta, hands };
+  }
+
+  function linearToSrgbByte(color) {
+    const linear = Math.min(color, 1);
+    const srgb = linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055;
+    return Math.round(srgb * 255);
   }
 
   function measureSilhouette(frame, start, end) {
@@ -251,11 +346,12 @@ export function installBrowserProbe() {
 
   Object.defineProperty(globalThis, Symbol.for("ScriptSaber.WebHarness"), {
     value: {
-      read(canvas, { saveAs, compareTo, measureSilhouettes, measureProjection, regions, measureBladeColor } = {}) {
+      read(canvas, { saveAs, compareTo, measureSilhouettes, measureProjection, regions, measureBladeColor,
+        measureBloom: inspectBloom } = {}) {
         const gl = canvasContexts.get(canvas);
         if (!gl) return { wasmInstances, gl: null };
 
-        const { links, errors, draws, frames, frame, uploads, models } = observations.get(gl);
+        const { links, errors, draws, frames, frame, uploads, models, geometryProgram, sceneFramebuffer } = observations.get(gl);
         const version = gl.getParameter(gl.VERSION);
         const lost = gl.isContextLost();
         const error = gl.getError();
@@ -267,7 +363,7 @@ export function installBrowserProbe() {
         const silhouettes = measureSilhouettes && frame ? [
           measureSilhouette(frame, 0, middle), measureSilhouette(frame, middle, width),
         ] : null;
-        const program = measureProjection && gl.getParameter(gl.CURRENT_PROGRAM);
+        const program = measureProjection && models.length > 0 && geometryProgram;
         function uniform(name) {
           const location = getUniformLocation.call(gl, program, name);
           const value = location && gl.getUniform(program, location);
@@ -279,7 +375,7 @@ export function installBrowserProbe() {
         return {
           wasmInstances, silhouettes,
           gl: { version, lost, error, errors, links, draws, frames, frame: frame?.metrics ?? null,
-            comparison, uploads, projection },
+            comparison, uploads, projection, bloom: inspectBloom ? measureBloom(gl, frame, sceneFramebuffer) : null },
         };
       },
     },

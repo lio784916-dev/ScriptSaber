@@ -1,4 +1,4 @@
-import type { MeshSurface, RgbSrgb } from "./protocol";
+import type { MeshSurface, RgbSrgb, SceneMesh } from "./protocol";
 
 export interface SurfaceUniformPack {
   baseColorSrgb: readonly [number, number, number];
@@ -40,6 +40,15 @@ export function applyEmissionLinear(
 ): [number, number, number] {
   const [r, g, b] = srgbToLinearRgb(srgb);
   return [r * emission, g * emission, b * emission];
+}
+
+export function bloomAlpha(
+  baseColorSource: SceneMesh["baseColorSource"],
+  frameColorSrgb: RgbSrgb | null,
+  emission: number,
+): number {
+  return baseColorSource === "playerColor" && frameColorSrgb === null
+    ? Math.min(1, Math.max(0, emission)) : 0;
 }
 
 export function unpackSeed16(seed: number): [number, number] {
@@ -151,6 +160,25 @@ void main() {
   vUv = aUv;
 }`;
 
+export const LINEAR_TO_SRGB_GLSL = `
+vec3 linearToSrgb(vec3 linearRgb) {
+  vec3 rgb = max(linearRgb, vec3(0.0));
+  return mix(
+    1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055,
+    12.92 * rgb,
+    lessThanEqual(rgb, vec3(0.0031308))
+  );
+}`;
+
+export const SRGB_TO_LINEAR_GLSL = `
+vec3 srgbToLinear(vec3 rgb) {
+  return mix(
+    pow((rgb + 0.055) / 1.055, vec3(2.4)),
+    rgb / 12.92,
+    lessThanEqual(rgb, vec3(0.04045))
+  );
+}`;
+
 // Keep the surface branch in sync with src/Shaders/Surface.shader.
 export const SURFACE_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
@@ -164,6 +192,8 @@ uniform mat3 uNormalToUnityView;
 uniform vec3 uBaseColorLinear;
 uniform vec3 uBaseColorSrgb;
 uniform float uEmission;
+uniform float uBloomAlpha;
+uniform bool uPackedSrgb;
 uniform bool uHasSurface;
 uniform vec4 uStripeParams;
 uniform vec3 uStripeColorA;
@@ -180,24 +210,11 @@ uniform vec4 uMatCapLight1;
 uniform vec3 uMatCapLight1Color;
 uniform vec4 uMatCapLightIntensities;
 
-out vec4 fragment;
+layout(location = 0) out vec4 sceneColor;
+layout(location = 1) out vec4 bloomColor;
 
-vec3 linearToSrgb(vec3 linearRgb) {
-  vec3 rgb = max(linearRgb, vec3(0.0));
-  return mix(
-    1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055,
-    12.92 * rgb,
-    lessThanEqual(rgb, vec3(0.0031308))
-  );
-}
-
-vec3 srgbToLinear(vec3 rgb) {
-  return mix(
-    pow((rgb + 0.055) / 1.055, vec3(2.4)),
-    rgb / 12.92,
-    lessThanEqual(rgb, vec3(0.04045))
-  );
-}
+${LINEAR_TO_SRGB_GLSL}
+${SRGB_TO_LINEAR_GLSL}
 
 // Integral of the second stripe's coverage over a unit-period square wave.
 float stripeIntegral(float phase) {
@@ -313,7 +330,7 @@ vec3 shadeSurface() {
     lighting += uMatCapLight1Color * (uMatCapLightIntensities.y * angularLight(viewNormal, uMatCapLight1));
     rgb *= lighting;
   }
-  return linearToSrgb(rgb);
+  return rgb;
 }
 
 vec3 shadePlain() {
@@ -324,10 +341,12 @@ vec3 shadePlain() {
   float fill = max(dot(viewNormal, fillDirection), 0.0);
   float light = 0.40 + 0.61 * key + 0.22 * fill;
   vec3 litSrgb = clamp(uBaseColorSrgb * light + vec3(0.05 * pow(key, 6.0)), 0.0, 1.0);
-  return uEmission == 1.0 ? litSrgb : linearToSrgb(srgbToLinear(litSrgb) * uEmission);
+  return srgbToLinear(litSrgb) * uEmission;
 }
 
 void main() {
   vec3 rgb = uHasSurface ? shadeSurface() : shadePlain();
-  fragment = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+  // In RGBA8, encode only the scene color to retain precision at low intensities.
+  sceneColor = vec4(uPackedSrgb ? linearToSrgb(rgb) : rgb, 1.0);
+  bloomColor = vec4(rgb * uBloomAlpha, 1.0);
 }`;

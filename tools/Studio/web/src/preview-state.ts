@@ -23,7 +23,7 @@ export interface PreviewViewState {
 export interface HandDynamicState {
   pose: SaberPose;
   /** Keyed by SceneMesh.creationStop. */
-  partColorsSrgb: ReadonlyMap<number, RgbSrgb>;
+  frameColorsSrgb: ReadonlyMap<number, RgbSrgb>;
   /** Reserved per-part local transform overrides (column-major 4x4) for future animated/jiggle parts. */
   partTransforms?: ReadonlyMap<number, Mat4>;
 }
@@ -115,13 +115,13 @@ export function geometryCacheKey(scene: RenderScene): string {
 }
 
 function extractHandDynamicState(hand: RenderHand): HandDynamicState {
-  const partColorsSrgb = new Map<number, RgbSrgb>();
+  const frameColorsSrgb = new Map<number, RgbSrgb>();
   for (const mesh of hand.meshes) {
-    partColorsSrgb.set(mesh.creationStop, mesh.colorSrgb);
+    if (mesh.frameColorSrgb !== null) frameColorsSrgb.set(mesh.creationStop, mesh.frameColorSrgb);
   }
   return {
     pose: hand.pose,
-    partColorsSrgb,
+    frameColorsSrgb,
   };
 }
 

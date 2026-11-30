@@ -1,3 +1,4 @@
+import { BloomPipeline } from "./bloom";
 import type { RenderHand, RenderScene, RgbSrgb, SceneMesh, Vector3 } from "./protocol";
 import {
   applyDragDelta,
@@ -24,9 +25,11 @@ import {
   SURFACE_FRAGMENT_SHADER,
   SURFACE_VERTEX_SHADER,
   applyEmissionLinear,
+  bloomAlpha,
   packSurfaceUniforms,
   type SurfaceUniformPack,
 } from "./surface-shader";
+import { createProgram, uniformLocation } from "./webgl-program";
 
 export type { RenderScene } from "./protocol";
 
@@ -41,6 +44,7 @@ interface StaticGpuMesh {
   creationStop: number;
   positionsM: readonly Vector3[];
   localBounds: LocalBounds;
+  baseColorSource: SceneMesh["baseColorSource"];
   material: SurfaceUniformPack;
 }
 
@@ -54,6 +58,8 @@ interface UniformLocations {
   baseColorLinear: WebGLUniformLocation;
   baseColorSrgb: WebGLUniformLocation;
   emission: WebGLUniformLocation;
+  bloomAlpha: WebGLUniformLocation;
+  packedSrgb: WebGLUniformLocation;
   hasSurface: WebGLUniformLocation;
   stripeParams: WebGLUniformLocation;
   stripeColorALinear: WebGLUniformLocation;
@@ -75,6 +81,7 @@ export class WebGlPreview {
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
   private readonly uniforms: UniformLocations;
+  private readonly bloom: BloomPipeline;
   private readonly resizeObserver: ResizeObserver;
   private readonly inputListeners = new AbortController();
 
@@ -88,6 +95,7 @@ export class WebGlPreview {
   private view: PreviewViewState = createDefaultPreviewView();
   private drag: { pointerId: number; x: number; y: number } | null = null;
   private drawRequest: number | null = null;
+  private disposed = false;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2");
@@ -96,6 +104,7 @@ export class WebGlPreview {
     const program = createProgram(gl, SURFACE_VERTEX_SHADER, SURFACE_FRAGMENT_SHADER);
     try {
       this.uniforms = resolveUniforms(gl, program);
+      this.bloom = new BloomPipeline(gl);
     } catch (error) {
       gl.deleteProgram(program);
       throw error;
@@ -103,15 +112,16 @@ export class WebGlPreview {
 
     this.gl = gl;
     this.program = program;
-    gl.enable(gl.DEPTH_TEST);
     gl.clearColor(0, 0, 0, 0);
 
     this.resizeObserver = new ResizeObserver(() => this.requestDraw());
     this.resizeObserver.observe(canvas);
     this.bindCanvasInput();
+    canvas.addEventListener("webglcontextlost", () => this.dispose(), { signal: this.inputListeners.signal });
   }
 
   setScene(scene: RenderScene): PreviewStats {
+    if (this.disposed) return { sabers: 0, meshes: 0, triangles: 0 };
     const key = geometryCacheKey(scene);
     if (key !== this.cachedKey) {
       const next: typeof this.staticHands = { left: [], right: [] };
@@ -165,11 +175,15 @@ export class WebGlPreview {
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.resizeObserver.disconnect();
     this.inputListeners.abort();
     this.endDrag();
     this.cancelDrawRequest();
-    this.releaseStaticMeshes(this.staticHands);
+    this.clear();
+    this.gl.useProgram(null);
+    this.bloom.dispose();
     this.gl.deleteProgram(this.program);
   }
 
@@ -213,6 +227,7 @@ export class WebGlPreview {
   }
 
   private requestDraw() {
+    if (this.disposed) return;
     this.drawRequest ??= requestAnimationFrame(() => {
       this.drawRequest = null;
       this.draw();
@@ -292,6 +307,7 @@ export class WebGlPreview {
       creationStop: mesh.creationStop,
       positionsM: mesh.positionsM,
       localBounds: { min, max },
+      baseColorSource: mesh.baseColorSource,
       material: packSurfaceUniforms(mesh.baseColorSrgb, mesh.emission, mesh.surface),
     };
   }
@@ -366,30 +382,28 @@ export class WebGlPreview {
   private draw() {
     this.cancelDrawRequest();
     const { gl, canvas } = this;
-    if (gl.isContextLost()) return;
+    if (this.disposed || gl.isContextLost()) return;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const cssWidth = canvas.clientWidth;
     const cssHeight = canvas.clientHeight;
-    const width = Math.max(1, Math.round(cssWidth * ratio));
-    const height = Math.max(1, Math.round(cssHeight * ratio));
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
-    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const canvasWidth = Math.max(1, Math.round(cssWidth * ratio));
+    const canvasHeight = Math.max(1, Math.round(cssHeight * ratio));
+    if (canvas.width !== canvasWidth) canvas.width = canvasWidth;
+    if (canvas.height !== canvasHeight) canvas.height = canvasHeight;
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    this.bloom.resize(width, height);
 
     const frame = this.dynamicFrame;
-    if (!frame || cssWidth === 0 || cssHeight === 0) {
-      canvas.dataset.renderState = "empty";
-      return;
-    }
-
     const visibleHands = hands.flatMap((side) => {
-      const hand = frame.hands[side];
+      const hand = frame?.hands[side];
       const meshes = this.staticHands[side];
-      if (!hand.pose.visible || meshes.length === 0) return [];
+      if (!hand?.pose.visible || meshes.length === 0) return [];
       return [{ meshes, hand }];
     });
-    if (visibleHands.length === 0) {
+    if (!frame || cssWidth === 0 || cssHeight === 0 || visibleHands.length === 0) {
+      gl.viewport(0, 0, width, height);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       canvas.dataset.renderState = "empty";
       return;
     }
@@ -418,29 +432,35 @@ export class WebGlPreview {
       }
     }
 
+    const targets = this.bloom.beginScene(width, height);
     gl.useProgram(this.program);
+    gl.uniform1i(this.uniforms.packedSrgb, Number(targets.format === "rgba8"));
     gl.uniform1f(this.uniforms.frameScale, bounds.scale);
     gl.uniform2f(this.uniforms.fit, (2 * pixelsPerUnit) / width, (2 * pixelsPerUnit) / height);
     gl.uniform1f(this.uniforms.zoom, this.view.zoom);
 
+    let hasBloom = false;
     for (const { meshes, hand, modelToView, normalToUnityView } of projectedHands) {
       gl.uniformMatrix4fv(this.uniforms.modelToView, false, modelToView);
       gl.uniformMatrix3fv(this.uniforms.normalToUnityView, false, normalToUnityView);
       gl.uniform4fv(this.uniforms.depthToClip, depthToClip(modelToView, near, far));
 
       for (const mesh of meshes) {
-        const color = hand.partColorsSrgb.get(mesh.creationStop);
+        const color = hand.frameColorsSrgb.get(mesh.creationStop) ?? null;
+        const alpha = bloomAlpha(mesh.baseColorSource, color, mesh.material.emission);
+        gl.uniform1f(this.uniforms.bloomAlpha, alpha);
+        hasBloom ||= alpha > 0;
         this.setMaterialUniforms(mesh.material, color);
         gl.bindVertexArray(mesh.vao);
         gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
       }
     }
 
-    gl.bindVertexArray(null);
+    this.bloom.finishScene(targets, hasBloom);
     canvas.dataset.renderState = "drawn";
   }
 
-  private setMaterialUniforms(material: SurfaceUniformPack, color: RgbSrgb | undefined) {
+  private setMaterialUniforms(material: SurfaceUniformPack, color: RgbSrgb | null) {
     const { gl, uniforms } = this;
     gl.uniform1i(uniforms.hasSurface, Number(material.hasSurface));
     if (!material.hasSurface) {
@@ -472,13 +492,7 @@ export class WebGlPreview {
 }
 
 function resolveUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): UniformLocations {
-  const get = (name: string): WebGLUniformLocation => {
-    const location = gl.getUniformLocation(program, name);
-    if (!location) {
-      throw new Error(`WebGL2 could not locate uniform ${name}.`);
-    }
-    return location;
-  };
+  const get = (name: string) => uniformLocation(gl, program, name);
   return {
     modelToView: get("uModelToView"),
     normalToUnityView: get("uNormalToUnityView"),
@@ -489,6 +503,8 @@ function resolveUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Uni
     baseColorLinear: get("uBaseColorLinear"),
     baseColorSrgb: get("uBaseColorSrgb"),
     emission: get("uEmission"),
+    bloomAlpha: get("uBloomAlpha"),
+    packedSrgb: get("uPackedSrgb"),
     hasSurface: get("uHasSurface"),
     stripeParams: get("uStripeParams"),
     stripeColorALinear: get("uStripeColorA"),
@@ -505,39 +521,4 @@ function resolveUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Uni
     matcapLight1ColorLinear: get("uMatCapLight1Color"),
     matcapLightIntensities: get("uMatCapLightIntensities"),
   };
-}
-
-function createProgram(
-  gl: WebGL2RenderingContext,
-  vertexSource: string,
-  fragmentSource: string,
-): WebGLProgram {
-  const program = gl.createProgram();
-  if (!program) throw new Error("WebGL2 could not create a shader program.");
-  try {
-    for (const [kind, source] of [
-      [gl.VERTEX_SHADER, vertexSource],
-      [gl.FRAGMENT_SHADER, fragmentSource],
-    ] as const) {
-      const shader = gl.createShader(kind);
-      if (!shader) throw new Error("WebGL2 could not create a preview shader.");
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        const detail = gl.getShaderInfoLog(shader);
-        gl.deleteShader(shader);
-        throw new Error(`Preview shader compilation failed. ${detail ?? ""}`);
-      }
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(`Preview shader linking failed. ${gl.getProgramInfoLog(program) ?? ""}`);
-    }
-    return program;
-  } catch (error) {
-    gl.deleteProgram(program);
-    throw error;
-  }
 }

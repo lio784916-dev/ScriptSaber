@@ -6,6 +6,7 @@ import { b2DragGates, b2DragScreenshots, runB2DragScenarios } from "./b2-drag-sc
 import { b2Gates, b2Screenshots, runB2Scenarios } from "./b2-scenarios.mjs";
 import { b3Gates, b3Screenshots, runB3Scenarios, runMobileSharingScenario } from "./b3-sharing-scenarios.mjs";
 import { baselineGates, measureBaseline, measurePreviewFraming, measureWebGlStatus } from "./baseline.mjs";
+import { bloomGates, bloomScreenshots, runBloomScenarios } from "./bloom-scenarios.mjs";
 import { installBrowserProbe, readBrowserProbe } from "./browser-probe.mjs";
 import { editorGates, editorScreenshots, runEditContextScenario, runEditorScenarios } from "./editor-scenarios.mjs";
 import {
@@ -25,6 +26,7 @@ const screenshotTargets = {
   "preview-canvas.png": "preview-canvas",
   ...editorScreenshots,
   ...surfaceScreenshots,
+  ...bloomScreenshots,
   ...previewScreenshots,
   ...b2Screenshots,
   ...b2DragScreenshots,
@@ -35,6 +37,7 @@ const requiredGates = {
   ...baselineGates,
   ...editorGates,
   ...surfaceGates,
+  ...bloomGates,
   ...previewGates,
   ...b2Gates,
   ...b2DragGates,
@@ -287,6 +290,7 @@ async function run() {
       await measurePreviewFraming(page, gate);
       await runEditorScenarios(page, enter, gate, capture);
       await runSurfaceScenarios(page, enter, gate, capture);
+      await runBloomScenarios(page, enter, gate, capture);
       await runPreviewControlsScenarios(page, enter, gate, capture, speedUploads);
 
       enter("b2-start");
