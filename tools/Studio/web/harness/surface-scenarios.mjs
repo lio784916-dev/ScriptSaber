@@ -134,9 +134,9 @@ export async function runSurfaceScenarios(page, enter, gate, capture) {
   await settlePreview(page);
   const lit = await previewFrame(page, { saveAs: "surface-green-lit" });
   const full = { full: [0, 0, lit.width, lit.height] };
-  const unit = await compareSource("basic-unit-emission", replaceOnce(green, "emission = 1.5", "emission = 1"),
+  const unit = await compareSource("basic-unit-emission", replaceOnce(green, ".emission(1.5)", ".emission(1)"),
     "surface-green-lit", full);
-  const zero = await compareSource("basic-zero-emission", replaceOnce(green, "emission = 1.5", "emission = 0"),
+  const zero = await compareSource("basic-zero-emission", replaceOnce(green, ".emission(1.5)", ".emission(0)"),
     "surface-green-lit", full);
   const unitRegion = unit?.regions?.full;
   const zeroRegion = zero?.regions?.full;

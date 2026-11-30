@@ -18,7 +18,7 @@ dotnet build .\src\BeatSaberMod\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$
 | `src/BeatSaberMod/bin/Release/net472/scriptsaber_core.dll` | `Libs/Native/scriptsaber_core.dll` |
 | `examples/compact-prism-core.scriptsaber` | `UserData/ScriptSaber/active.scriptsaber` |
 
-既存の `active.scriptsaber` がある場合は控えを取る。元のファイルを使うときは Rust コアの構文に合わせる。ゲーム内の構文サンプルは、検証 CLI で使う `saber 0.0` の角柱と同じ。
+既存の `active.scriptsaber` がある場合は控えを取る。元のファイルを使うときは Rust コアの構文に合わせる。検証 CLI の既定入力は、プレイヤー色を使う角柱の作例。
 
 ## ソロプレイでの確認
 
@@ -31,18 +31,12 @@ dotnet build .\src\BeatSaberMod\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$
 左右の角柱を同じ緑にして発光倍率を 1.5 にするには、次のように書く。[サンプルファイル](../examples/green-prism.scriptsaber)
 
 ```text
-saber 0.0
-
 blade {
-    box { size = (52mm, 32mm, 700mm) }
-    material {
-        color = #40C080
-        emission = 1.5
-    }
+    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)
 }
 ```
 
-`color` を省略するか `context.playerColor` を指定すると、それぞれの手のゲーム設定色を使う。固定色は不透明な sRGB の6桁の16進数で指定する。`material` 全体を省略したファイルもこれまでどおり使える。
+`color` を省略するか `context.playerColor` を指定すると、それぞれの手のゲーム設定色を使う。固定色は不透明な sRGB の6桁の16進数で指定する。
 
 `emission` はゲームの描画色空間で刃の表面の RGB にかける一定倍率。0〜8 の整数または小数を指定でき、省略時は 1。0 では面が黒くなり、1 より大きくすると明るくなる。最終的な画面の明るさや光のにじみは、ゲームのポストエフェクトにも依存する。トレイルにはゲーム側の色が使われる。
 
@@ -50,14 +44,13 @@ blade {
 
 ### 刃と柄を組み合わせる
 
-`blade` と同じ階層に `handle` を書くと、左右それぞれに刃と柄が表示される。両部品は刃元（Z = 0）で接し、`box` の第3寸法だけ刃は +Z、柄は −Z に伸びる。各部品の `material` で色と発光倍率を個別に指定する。材質を省略した部品には、その手のプレイヤー色と倍率 1 が適用される。
+`blade` と同じ階層に `grip` を書くと、左右それぞれに刃と柄が表示される。`box` の中心は原点なので、刃を長さの半分だけ +Z に、柄を長さの半分だけ −Z に移すと刃元（Z = 0）で接する。各メッシュの色と発光倍率を個別に指定できる。材質を省略した部品には、その手のプレイヤー色と倍率 1 が適用される。
 
-たとえば緑の刃に次のブロックを加えると、長さ 150 mm の橙色の柄が付く。柄を省略すると刃だけを表示する。[刃と柄を含むサンプル](../examples/blade-and-handle.scriptsaber)
+たとえば緑の刃に次のブロックを加えると、長さ 150 mm の橙色の柄が付く。柄を省略すると刃だけを表示する。[刃と柄を含むサンプル](../examples/blade-and-grip.scriptsaber)
 
 ```text
-handle {
-    box { size = (65mm, 50mm, 150mm) }
-    material { color = #C06030 emission = 0.5 }
+grip {
+    let body = box(65mm, 50mm, 150mm).move(z = -75mm).color(#C06030).emission(0.5)
 }
 ```
 

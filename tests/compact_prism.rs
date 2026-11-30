@@ -1,6 +1,9 @@
-use scriptsaber_core::{BladeColor, BladeMaterial, Mesh, build, build_handle, open};
+use scriptsaber_core::analysis::analyze;
+use scriptsaber_core::{BladeColor, BladeMaterial, Mesh, MeshKind, build, build_handle, open};
 
 const SAMPLE: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
+const GREEN: &[u8] = include_bytes!("../examples/green-prism.scriptsaber");
+const BLADE_AND_GRIP: &[u8] = include_bytes!("../examples/blade-and-grip.scriptsaber");
 
 #[test]
 fn sample_builds_the_expected_bounds_and_owns_its_data() {
@@ -63,8 +66,7 @@ fn assert_prism_faces(mesh: &Mesh, center: [f32; 3]) {
 
 #[test]
 fn units_and_text_line_endings_do_not_change_the_mesh() {
-    let source =
-        "\u{feff}saber 0.0\r\n// 混在する改行\rblade {\nbox { size = (5.2cm, 0.032m, 70cm) } }";
+    let source = "\u{feff}// 混在する改行\r\nblade {\rlet body = box(5.2cm, 0.032m, 70cm)\n    .move(z = 35cm) }";
     assert_eq!(
         build(&open(source.as_bytes()).unwrap()),
         build(&open(SAMPLE).unwrap()),
@@ -73,55 +75,47 @@ fn units_and_text_line_endings_do_not_change_the_mesh() {
 
 #[test]
 fn reports_an_unknown_unit_at_its_source_location() {
-    let source = "\u{feff}saber 0.0\r\n// 角柱\rblade {\n  box { size = (52px, 32mm, 700mm) }\n}";
+    let source = "\u{feff}// 角柱\r\nblade {\r\n  let body = box(52px, 32mm, 700mm)\n}";
     let diagnostic = open(source.as_bytes()).unwrap_err();
     assert!(diagnostic.message.contains("length unit"));
-    assert_eq!((diagnostic.line, diagnostic.column), (4, 19));
+    assert_eq!((diagnostic.line, diagnostic.column), (3, 20));
     assert_eq!(diagnostic.byte_offset, source.find("px").unwrap());
 }
 
 #[test]
 fn rejects_nonpositive_and_unrepresentable_dimensions() {
-    let prefix = "saber 0.0\nblade { box { size = (";
+    let prefix = "blade {\n  let body = box(";
     let overflow = format!("1{}m", "0".repeat(39));
     let underflow = format!("0.{}1m", "0".repeat(50));
     for dimension in ["0mm", "-52mm", overflow.as_str(), underflow.as_str()] {
-        let source = format!("{prefix}{dimension}, 32mm, 700mm) }} }}");
+        let source = format!("{prefix}{dimension}, 32mm, 700mm) }}");
         let diagnostic = open(source.as_bytes()).unwrap_err();
         assert!(diagnostic.message.contains("positive"));
-        assert_eq!((diagnostic.line, diagnostic.column), (2, 23));
+        assert_eq!((diagnostic.line, diagnostic.column), (2, 18));
         assert_eq!(diagnostic.byte_offset, prefix.len());
     }
 }
 
 #[test]
-fn validates_half_extents_only_for_the_centered_axes() {
+fn centered_boxes_require_representable_half_extents_on_all_axes() {
     let tiny = format!("0.{}1m", "0".repeat(44));
     for (axis, size) in [
         ('X', format!("{tiny}, 32mm, 700mm")),
         ('Y', format!("52mm, {tiny}, 700mm")),
+        ('Z', format!("52mm, 32mm, {tiny}")),
     ] {
-        let source = format!("saber 0.0\nblade {{ box {{ size = ({size}) }} }}");
+        let source = format!("blade {{ let body = box({size}) }}");
         let diagnostic = open(source.as_bytes()).unwrap_err();
         assert!(diagnostic.message.starts_with(axis));
         assert_eq!(diagnostic.byte_offset, source.find(&tiny).unwrap());
     }
-
-    let source = format!("saber 0.0\nblade {{ box {{ size = (52mm, 32mm, {tiny}) }} }}");
-    let mesh = build(&open(source.as_bytes()).unwrap());
-    assert!(mesh.positions.iter().any(|position| position[2] == 0.0));
-    assert!(
-        mesh.positions
-            .iter()
-            .any(|position| position[2] == f32::from_bits(1))
-    );
 }
 
 #[test]
 fn diagnoses_missing_delimiters_and_trailing_content() {
-    let missing = b"saber 0.0\nblade { box { size = (52mm, 32mm, 700mm) }";
+    let missing = b"blade { let body = box(52mm, 32mm, 700mm)";
     let diagnostic = open(missing).unwrap_err();
-    assert!(diagnostic.message.contains("expected `}`"));
+    assert!(diagnostic.message.contains("`}`"));
     assert_eq!(diagnostic.byte_offset, missing.len());
 
     let mut trailing = SAMPLE.to_vec();
@@ -132,21 +126,37 @@ fn diagnoses_missing_delimiters_and_trailing_content() {
 }
 
 #[test]
-fn rejects_the_poc_syntax_and_other_versions() {
-    for source in [
-        b"saber \"Compact Prism\" version 0.1 { part blade {} }".as_slice(),
-        b"saber 1.0\nblade { box { size = (52mm, 32mm, 700mm) } }",
+fn rejects_retired_syntax_with_source_positions_in_the_parser_and_authoring_analysis() {
+    for (source, unexpected) in [
+        (
+            "saber 0.0\nblade { let body = box(52mm, 32mm, 700mm) }",
+            "saber",
+        ),
+        (
+            "handle {}\nblade { let body = box(52mm, 32mm, 700mm) }",
+            "handle",
+        ),
+        (
+            "blade { let body = box(52mm, 32mm, 700mm) }\nhandle {}",
+            "handle",
+        ),
+        ("blade { box { size = (52mm, 32mm, 700mm) } }", "box"),
+        ("blade { material { color = #40C080 } }", "material"),
     ] {
-        let diagnostic = open(source).unwrap_err();
-        assert!(diagnostic.message.contains("language version"));
-        assert_eq!((diagnostic.line, diagnostic.column), (1, 7));
-        assert_eq!(diagnostic.byte_offset, 6);
+        let position = source.find(unexpected).unwrap();
+        let diagnostic = open(source.as_bytes()).unwrap_err();
+        assert!(diagnostic.message.starts_with("expected "));
+        assert_eq!(diagnostic.byte_offset, position);
+        assert_eq!(
+            analyze(source).diagnostics()[0].range,
+            position..position + unexpected.len(),
+        );
     }
 }
 
 #[test]
 fn reports_invalid_utf8_using_byte_and_character_positions() {
-    let prefix = "\u{feff}saber 0.0\r\n// 刃";
+    let prefix = "\u{feff}blade {\r\n// 刃";
     let mut source = prefix.as_bytes().to_vec();
     source.push(0xff);
     let diagnostic = open(&source).unwrap_err();
@@ -162,10 +172,9 @@ fn material_defaults_to_the_player_color_and_unit_emission() {
         emission: 1.0,
     };
     assert_eq!(open(SAMPLE).unwrap().material(), default);
-    for properties in ["", "color = context.playerColor", "emission = 1"] {
-        let source = format!(
-            "saber 0.0\nblade {{ material {{ {properties} }} box {{ size = (52mm, 32mm, 700mm) }} }}"
-        );
+    for methods in ["", ".color(context.playerColor)", ".emission(1)"] {
+        let source =
+            format!("blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm){methods} }}");
         assert_eq!(open(source.as_bytes()).unwrap().material(), default);
     }
 }
@@ -175,7 +184,7 @@ fn material_accepts_srgb_channels_and_bounded_emission_without_changing_the_mesh
     let mesh = build(&open(SAMPLE).unwrap());
     for (text, expected) in [("0", 0.0), ("1.5", 1.5), ("8.000", 8.0)] {
         let source = format!(
-            "saber 0.0\nblade {{ box {{ size = (52mm, 32mm, 700mm) }}\n  material {{ emission = {text}// test comment\n    color = #00fF2A }}\n}}"
+            "blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm).emission({text}// test comment\n    ).color(#00fF2A)\n}}"
         );
         let definition = open(source.as_bytes()).unwrap();
         assert_eq!(
@@ -208,11 +217,10 @@ fn material_rejects_invalid_color_and_emission_at_the_literal() {
             "emission must be between 0 and 8",
         ),
     ] {
-        let prefix = format!(
-            "saber 0.0\r\n// 刃\r\nblade {{ box {{ size = (52mm, 32mm, 700mm) }}\r\n  material {{\r\n    {property} = "
-        );
+        let prefix =
+            format!("// 刃\r\nblade {{\r\n  let body = box(52mm, 32mm, 700mm)\r\n    .{property}(");
         for value in values {
-            let source = format!("{prefix}{value}\r\n  }}\r\n}}");
+            let source = format!("{prefix}{value})\r\n}}");
             let diagnostic = open(source.as_bytes()).unwrap_err();
             assert!(
                 diagnostic.message.contains(message),
@@ -221,99 +229,66 @@ fn material_rejects_invalid_color_and_emission_at_the_literal() {
             assert_eq!(diagnostic.byte_offset, prefix.len());
             assert_eq!(
                 (diagnostic.line, diagnostic.column),
-                (5, property.len() + 8)
+                (4, property.len() + 7)
             );
         }
     }
 }
 
 #[test]
-fn blade_requires_one_box_and_rejects_duplicate_material_blocks_and_properties() {
-    for (body, message) in [
-        ("material {}", "expected `box`"),
-        (
-            "box { size = (1mm, 1mm, 1mm) } box {}",
-            "duplicate blade block `box`",
-        ),
-        (
-            "material {} material {}",
-            "duplicate blade block `material`",
-        ),
-        (
-            "material { color = #000000 color = #FFFFFF }",
-            "duplicate material property `color`",
-        ),
-        (
-            "material { emission = 1 emission = 2 }",
-            "duplicate material property `emission`",
-        ),
+fn prism_examples_keep_their_meshes_and_materials() {
+    let compact = open(SAMPLE).unwrap();
+    let green = open(GREEN).unwrap();
+    let combined = open(BLADE_AND_GRIP).unwrap();
+    let green_material = BladeMaterial {
+        color: BladeColor::FixedSrgb([0x40, 0xC0, 0x80]),
+        emission: 1.5,
+    };
+    let grip_material = BladeMaterial {
+        color: BladeColor::FixedSrgb([0xC0, 0x60, 0x30]),
+        emission: 0.5,
+    };
+    let blade = build(&compact);
+    for (definition, material, grip) in [
+        (&compact, BladeMaterial::default(), None),
+        (&green, green_material, None),
+        (&combined, green_material, Some(grip_material)),
     ] {
-        let diagnostic = open(format!("saber 0.0\nblade {{ {body} }}").as_bytes()).unwrap_err();
-        assert!(diagnostic.message.contains(message), "{diagnostic}");
+        assert_eq!(build(definition), blade);
+        assert_eq!(definition.material(), material);
+        assert_eq!(definition.handle_material(), grip);
+        assert!(definition.frame_program().is_none());
+        let expected = [(MeshKind::Blade, material)]
+            .into_iter()
+            .chain(grip.map(|material| (MeshKind::Grip, material)));
+        assert_eq!(definition.meshes().len(), 1 + usize::from(grip.is_some()));
+        for (mesh, (kind, material)) in definition.meshes().iter().zip(expected) {
+            assert_eq!(
+                (mesh.name(), mesh.kind(), mesh.material()),
+                ("body", kind, material)
+            );
+            assert!(mesh.surface().is_none());
+        }
     }
-}
 
-#[test]
-fn build_handle_and_blade_keep_distinct_materials_and_meet_at_zero() {
-    let blade =
-        "blade { box { size = (52mm, 32mm, 700mm) } material { color = #40C080 emission = 1.5 } }";
-    let handle =
-        "handle { material { color = #A1530B emission = 0.5 } box { size = (28mm, 24mm, 180mm) } }";
-    let blade_only = open(SAMPLE).unwrap();
-    assert!(build_handle(&blade_only).is_none());
-    assert_eq!(blade_only.handle_material(), None);
-    for body in [format!("{blade}\n{handle}"), format!("{handle}\n{blade}")] {
-        let definition = open(format!("saber 0.0\n{body}").as_bytes()).unwrap();
-        assert_eq!(build(&definition), build(&blade_only));
-        assert_eq!(
-            definition.material().color,
-            BladeColor::FixedSrgb([0x40, 0xC0, 0x80])
-        );
-        assert_eq!(definition.material().emission, 1.5);
-        assert_eq!(
-            definition.handle_material(),
-            Some(BladeMaterial {
-                color: BladeColor::FixedSrgb([0xA1, 0x53, 0x0B]),
-                emission: 0.5,
-            })
-        );
-
-        let mesh = build_handle(&definition).unwrap();
-        assert_eq!(
-            bounds(&mesh),
-            ([-0.014, -0.012, -0.18], [0.014, 0.012, 0.0])
-        );
-        assert_prism_faces(&mesh, [0.0, 0.0, -0.09]);
-    }
-}
-
-#[test]
-fn handle_uses_material_defaults_and_top_level_blocks_are_unique() {
-    let blade = "blade { box { size = (52mm, 32mm, 700mm) } }";
-    let handle = "handle { box { size = (28mm, 24mm, 180mm) } }";
-    let source = format!("saber 0.0\n{blade}\n{handle}");
+    assert!(build_handle(&compact).is_none());
+    assert!(build_handle(&green).is_none());
+    let grip = build_handle(&combined).unwrap();
     assert_eq!(
-        open(source.as_bytes()).unwrap().handle_material(),
-        Some(BladeMaterial::default())
+        bounds(&grip),
+        ([-0.0325, -0.025, -0.15], [0.0325, 0.025, 0.0])
     );
+    assert_prism_faces(&grip, [0.0, 0.0, -0.075]);
+}
+
+#[test]
+fn requires_a_blade_and_rejects_duplicate_blade_and_grip_blocks() {
+    let blade = "blade { let body = box(52mm, 32mm, 700mm) }";
+    let grip = "grip { let body = box(28mm, 24mm, 180mm) }";
     for (prefix, invalid, message) in [
-        (
-            format!("saber 0.0\n{blade}\n"),
-            blade,
-            "duplicate `blade` block",
-        ),
-        (format!("{source}\n"), handle, "duplicate `handle` block"),
-        (format!("saber 0.0\n{handle}"), "", "expected `blade`"),
-        (
-            format!("saber 0.0\n{blade}\nhandle {{ box {{ size = ("),
-            "0mm, 24mm, 180mm) } }",
-            "X dimension must be positive",
-        ),
-        (
-            format!("{source}\n"),
-            "unexpected {}",
-            "expected the end of the definition",
-        ),
+        (format!("{blade}\n"), blade, "duplicate `blade` block"),
+        (format!("{blade}\n{grip}\n"), grip, "duplicate `grip` block"),
+        (grip.to_string(), "", "expected `blade`"),
     ] {
         let diagnostic = open(format!("{prefix}{invalid}").as_bytes()).unwrap_err();
         assert!(diagnostic.message.contains(message), "{diagnostic}");

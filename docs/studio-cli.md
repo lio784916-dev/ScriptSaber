@@ -47,7 +47,7 @@ $studio = '.\target\studio-windows-x64\scriptsaber-studio.exe'
 & $studio example green-prism
 ```
 
-`examples` は `green-prism`、`blade-and-handle`、`etched-saber` など七つの作例の名前を JSON で返します。セッション内の `example NAME` は新しい文書を開き、表示設定を引き継ぎます。前の文書の保存先と編集履歴はそこで終了します。
+`examples` は `green-prism`、`blade-and-grip`、`etched-saber` など七つの作例の名前を JSON で返します。セッション内の `example NAME` は新しい文書を開き、表示設定を引き継ぎます。前の文書の保存先と編集履歴はそこで終了します。
 
 内蔵作例から作ったセイバーを保存するときは、まずセッションで `dump target\my-saber.toml` を実行して終了します。次のように新しい `.scriptsaber` を保存先に指定して復元します。編集済みの本文が `save` でそのファイルに書き出されます。
 
@@ -69,7 +69,7 @@ Copy-Item examples\green-prism.scriptsaber target\studio-working.scriptsaber
 起動後は標準入力で 1 行ずつコマンドを実行します。`replace` には現在の本文として取り込むファイルを指定します。コマンドの後ろ全体をパスとして読むので、空白を含むパスもそのまま入力できます。
 
 ```text
-replace examples\blade-and-handle.scriptsaber
+replace examples\blade-and-grip.scriptsaber
 cursor 2 1
 status
 dump target\studio-session.toml
@@ -279,11 +279,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the original source' }
     $answer = @'
 ```scriptsaber
-saber 0.0
 // 緑の直方体に変更
 blade {
-    box { size = (52mm, 32mm, 700mm) }
-    material { color = #40C080 }
+    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080)
 }
 ```
 '@
@@ -301,7 +299,7 @@ blade {
 }
 ````
 
-`ai-context.md` をチャットに貼り付けて相談できます。ここでは回答例のコードブロックを貼り付けると、`check` が `blade.blade` を返し、一回の Undo で Etched Saber の本文に戻ります。
+`ai-context.md` をチャットに貼り付けて相談できます。ここでは回答例のコードブロックを貼り付けると、`check` が `blade.body` を返し、一回の Undo で Etched Saber の本文に戻ります。
 
 複数の論理コマンドを渡す場合も、PowerShell で JSON 文字列に変換します。
 

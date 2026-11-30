@@ -213,7 +213,7 @@ mod tests {
         prepared.close().unwrap();
         drop(original);
 
-        let edited = "\u{feff}saber 0.0\r\n// 刃\r\n";
+        let edited = "\u{feff}// 刃\r\nblade {\r\n    let body = box(1mm, 1mm, 1mm)\r\n}\r\n";
         // Allow the write-access check but block replacement at the final move.
         let lock = OpenOptions::new()
             .read(true)

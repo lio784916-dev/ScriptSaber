@@ -111,9 +111,6 @@ fn plain_meshes_have_no_surface_effects() {
     ));
     assert!(replaced.surface().is_none());
     assert!(bare.surface().is_none());
-
-    let legacy = open(include_bytes!("../examples/compact-prism-core.scriptsaber")).unwrap();
-    assert!(legacy.meshes()[0].surface().is_none());
 }
 
 #[test]

@@ -1,7 +1,7 @@
-use std::{collections::HashMap, error::Error, fmt, ops::Range, str};
+use std::{collections::HashMap, error::Error, fmt, str};
 
 use crate::{
-    BladeColor, BladeMaterial, Geometry, MAX_EMISSION, MeshDefinition, MeshKind, SaberDefinition,
+    BladeColor, MAX_EMISSION, MeshDefinition, MeshKind, SaberDefinition,
     analysis::Dimension,
     extrusion::{CUBIC_STEPS, MAX_SECTION_POINTS, Section, SectionPoint, append_cubic},
     frame::FrameProgram,
@@ -24,8 +24,6 @@ use geometry_steps::{Bounds, GeometryTrace};
 pub use geometry_steps::{GeometryChange, GeometryOperation, GeometryStep, geometry_steps};
 use number::ResolveNumber;
 use static_scene::{GlobalValue, MeshBudget};
-
-const PROVISIONAL_VERSION: &str = "0.0";
 
 /// The first error found when reading a definition.
 #[derive(Debug, PartialEq, Eq)]
@@ -127,26 +125,6 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     fn definition(&mut self) -> Result<SaberDefinition, Diagnostic> {
-        self.skip_trivia();
-        let start = self.offset;
-        let has_version = self.take_word() == "saber";
-        if has_version {
-            self.begin_operation(start, "saber", None);
-            self.skip_trivia();
-            let version_start = self.offset;
-            let version =
-                self.take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_'));
-            if version != PROVISIONAL_VERSION {
-                return Err(self.error(
-                    version_start,
-                    format!("expected the provisional language version `{PROVISIONAL_VERSION}`"),
-                ));
-            }
-            self.end_operation();
-        } else {
-            self.offset = start;
-        }
-
         let mut has_blade = false;
         let mut has_grip = false;
         let mut has_trail = false;
@@ -175,37 +153,12 @@ impl<'a> Parser<'a> {
                     self.punctuation('{')?;
                     self.skip_trivia();
                     let body_start = self.offset;
-                    let named = matches!(self.take_word(), "let" | "delete")
-                        || self.source[body_start..].starts_with('}');
-                    self.offset = body_start;
-                    if named {
-                        let before_blade = meshes.len();
-                        self.named_block(MeshKind::Blade, &globals, &mut budget, &mut meshes)?;
-                        if meshes.len() == before_blade {
-                            return Err(self.error(body_start, "blade must contain a visible mesh"));
-                        }
-                    } else {
-                        if !has_version {
-                            return Err(
-                                self.error(start, "expected `saber 0.0` before a box blade")
-                            );
-                        }
-                        let (mesh, span) = self.box_part("blade", MeshKind::Blade)?;
-                        self.reserve_mesh(&mut budget, start, mesh.geometry.vertex_count())?;
-                        self.record_new_mesh(span, "box", "blade", &mesh);
-                        meshes.push(mesh);
-                        self.record_scene_meshes(&meshes, None);
+                    let before_blade = meshes.len();
+                    self.named_block(MeshKind::Blade, &globals, &mut budget, &mut meshes)?;
+                    if meshes.len() == before_blade {
+                        return Err(self.error(body_start, "blade must contain a visible mesh"));
                     }
                     has_blade = true;
-                }
-                "handle" if !has_grip => {
-                    self.punctuation('{')?;
-                    let (mesh, span) = self.box_part("handle", MeshKind::Grip)?;
-                    self.reserve_mesh(&mut budget, start, mesh.geometry.vertex_count())?;
-                    self.record_new_mesh(span, "box", "handle", &mesh);
-                    meshes.push(mesh);
-                    self.record_scene_meshes(&meshes, None);
-                    has_grip = true;
                 }
                 "grip" if !has_grip => {
                     self.punctuation('{')?;
@@ -226,13 +179,13 @@ impl<'a> Parser<'a> {
                     self.record_scene_frame(&meshes, &instructions);
                     frame = Some(instructions);
                 }
-                name @ ("blade" | "handle" | "grip" | "trail") => {
+                name @ ("blade" | "grip" | "trail") => {
                     return Err(self.error(start, format!("duplicate `{name}` block")));
                 }
                 _ if !has_blade => {
                     return Err(self.error(
                         start,
-                        "expected `let`, `blade`, `handle`, `grip`, `trail`, or `on frame`",
+                        "expected `let`, `blade`, `grip`, `trail`, or `on frame`",
                     ));
                 }
                 _ => return Err(self.error(start, "expected the end of the definition")),
@@ -251,50 +204,6 @@ impl<'a> Parser<'a> {
             })
             .map(|instructions| FrameProgram::compile(meshes.len(), &instructions));
         Ok(SaberDefinition { meshes, frame })
-    }
-
-    fn box_part(
-        &mut self,
-        part_name: &'a str,
-        kind: MeshKind,
-    ) -> Result<(MeshDefinition, Range<usize>), Diagnostic> {
-        let mut size_meters = None;
-        let mut material = None;
-        let (size_meters, box_span) = loop {
-            self.skip_trivia();
-            let start = self.offset;
-            if self.consume('}') {
-                break size_meters.ok_or_else(|| self.error(start, "expected `box`"))?;
-            }
-            let statement = self.take_word();
-            if !statement.is_empty() {
-                self.begin_operation(start, statement, Some((kind, part_name)));
-            }
-            match statement {
-                "box" if size_meters.is_none() => {
-                    size_meters = Some((self.box_size()?, start..self.offset));
-                }
-                "material" if material.is_none() => {
-                    material = Some(self.material()?);
-                }
-                name @ ("box" | "material") => {
-                    return Err(self.error(start, format!("duplicate {part_name} block `{name}`")));
-                }
-                _ if size_meters.is_none() => {
-                    return Err(self.error(start, "expected `box` or `material`"));
-                }
-                _ => return Err(self.error(start, "expected `}` or `material`")),
-            }
-            self.end_operation();
-        };
-        let mesh = MeshDefinition::new(
-            part_name,
-            kind,
-            Geometry::LegacyBox(size_meters),
-            material.unwrap_or_default(),
-        );
-        self.begin_operation(box_span.start, "box", Some((kind, part_name)));
-        Ok((mesh, box_span))
     }
 
     fn section_path(
@@ -477,53 +386,6 @@ impl<'a> Parser<'a> {
         Ok(scale)
     }
 
-    fn box_size(&mut self) -> Result<[f32; 3], Diagnostic> {
-        self.punctuation('{')?;
-        self.word("size")?;
-        self.punctuation('=')?;
-        self.punctuation('(')?;
-        let width = self.length('X')?;
-        self.punctuation(',')?;
-        let depth = self.length('Y')?;
-        self.punctuation(',')?;
-        let length = self.length('Z')?;
-        self.punctuation(')')?;
-        self.punctuation('}')?;
-        Ok([width, depth, length])
-    }
-
-    fn material(&mut self) -> Result<BladeMaterial, Diagnostic> {
-        self.punctuation('{')?;
-        let mut color = None;
-        let mut emission = None;
-        loop {
-            self.skip_trivia();
-            if self.consume('}') {
-                break;
-            }
-            let start = self.offset;
-            match self.take_word() {
-                "color" if color.is_none() => {
-                    self.punctuation('=')?;
-                    color = Some(self.color()?);
-                }
-                "emission" if emission.is_none() => {
-                    self.punctuation('=')?;
-                    emission = Some(self.emission('}')?);
-                }
-                name @ ("color" | "emission") => {
-                    return Err(self.error(start, format!("duplicate material property `{name}`")));
-                }
-                _ => return Err(self.error(start, "expected `color`, `emission`, or `}`")),
-            }
-        }
-        let default = BladeMaterial::default();
-        Ok(BladeMaterial {
-            color: color.unwrap_or(default.color),
-            emission: emission.unwrap_or(default.emission),
-        })
-    }
-
     fn color(&mut self) -> Result<BladeColor, Diagnostic> {
         self.skip_trivia();
         let start = self.offset;
@@ -546,7 +408,7 @@ impl<'a> Parser<'a> {
         Ok(BladeColor::PlayerColor)
     }
 
-    fn emission(&mut self, end: char) -> Result<f32, Diagnostic> {
+    fn emission(&mut self) -> Result<f32, Diagnostic> {
         self.skip_trivia();
         let start = self.offset;
         let expected = "expected a nonnegative decimal emission multiplier";
@@ -558,7 +420,7 @@ impl<'a> Parser<'a> {
             && rest
                 .chars()
                 .next()
-                .is_some_and(|ch| ch != end && !ch.is_ascii_whitespace())
+                .is_some_and(|ch| ch != ')' && !ch.is_ascii_whitespace())
         {
             return Err(self.error(start, expected));
         }

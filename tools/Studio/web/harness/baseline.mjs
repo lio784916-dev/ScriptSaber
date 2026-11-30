@@ -1,7 +1,7 @@
 import { readBrowserProbe } from "./browser-probe.mjs";
 
 const exampleIds = [
-  "green-prism", "blade-and-handle", "etched-saber",
+  "green-prism", "blade-and-grip", "etched-saber",
   "compact-prism-core", "etched-blade", "etched-saber-motion", "etched-saber-static",
 ];
 
@@ -94,12 +94,14 @@ export async function measureBaseline(page, successfulWasmResponses, gate) {
       activeExample: app?.dataset.example ?? null,
       status: status?.textContent ?? null,
       options: select instanceof HTMLSelectElement ? Array.from(select.options, option => option.value) : null,
+      gripLabel: select?.querySelector('option[value="blade-and-grip"]')?.textContent ?? null,
       selected: select instanceof HTMLSelectElement ? select.value : null,
     };
   });
   gate("studio-ready", { ready: startup.ready, status: startup.status }, startup.ready === "true");
   gate("built-in-examples", startup, startup.selected === "etched-saber" &&
-    startup.activeExample === "etched-saber" && startup.options?.length === exampleIds.length &&
+    startup.activeExample === "etched-saber" && startup.gripLabel === "Blade and Grip" &&
+    startup.options?.length === exampleIds.length &&
     exampleIds.every(id => startup.options.includes(id)));
 
   const probe = await readBrowserProbe(page);

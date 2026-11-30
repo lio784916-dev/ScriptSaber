@@ -42,7 +42,7 @@ Studio の両レンダラーは Engine が返す構造化されたシーンを�
 ## 現在の実装と残っている整理
 
 - **PC Mod と Studio。** PC Mod は外部クレート依存のない Rust コアを Windows DLL として呼び、C# がゲームとの接続と Unity への反映を担う。Etched Saber の全体作例は、先細りの刃、名前付き部品、速度に応じた色の更新、標準のトレイル、UV 縞、3D ノイズと二灯 MatCap を組み合わせている。Studio の CLI は同じコアで停止位置をたどり、左右の部品を任意の構図・速度で PNG にできる。範囲置換、制御点の編集、AI 回答の貼り付けは同じ Undo・Redo 履歴を使う。`dump` / `restore` で保存済み・編集中・表示中の本文、停止状態とカメラ・左右姿勢・速度・フレーム設定を共有する。 [PC Mod](pc-mod.md) · [Etched Saber の作例](../examples/design/etched-saber.scriptsaber) · [Studio CLI](studio-cli.md)
-- **構文。** Etched Saber では `let`、`blade` / `grip`、`on frame` と `saber.speed` を使い、冒頭の暫定宣言 `saber 0.0` は省略できる。箱だけを指定する簡易な `blade` 記法では暫定宣言が必要で、簡易記法の柄には `handle` を使える。初期構想にある必須の `saber 1.0` や `context.swingSpeed` は当時の仮文法で、正式文法は今後確定する。 [現行パーサー](../src/syntax.rs) · [初期構想](concept.md)
+- **構文。** 全作例で手続き的な記法を使う。トップレベルには `let`、`blade`、`grip`、`trail`、`on frame` を書ける。刃と柄のメッシュはそれぞれのブロックで名前を付けて宣言する。 [現行パーサー](../src/syntax.rs) · [初期構想](concept.md)
 - **公開インターフェース。** Rust の公開 API からは `open()`、メッシュ生成、基本材質と表面設定の取得、フレーム評価を利用できる。`MeshDefinition::surface()` で部品ごとの UV 縞、3D ノイズの色と法線への適用設定、MatCap と各灯の評価済み設定を読み取れる。`SaberDefinition::frame_program()` で色更新を持つプログラムを取得し、片手の速度からメッシュごとの色更新を記述順に求める。Windows の接続文書には名前付きメッシュ、表面設定、フレーム処理の契約を記載している。 [Rust API](../src/lib.rs) · [メッシュ ABI](../src/native.rs) · [Windows DLL と C# の接続](windows-interop.md#名前付きメッシュ)
 - **解析と診断。** Mod の読み込みと Studio の `check` は `open()` で UTF-8 ソース全体を検証し、失敗時は最初の診断を返す。Studio の `diagnostics` と `complete` は `analysis::analyze` を使い、複数診断、型・次元、宣言と参照範囲、位置に応じた補完や引数ヒントを返す。`evaluate_geometry` は評価済みの操作と停止理由を返し、`steps`、`step`、`render` はその結果を表示する。 [共通コアの解析](../src/analysis.rs) · [形状の部分評価](../src/syntax/geometry_scene.rs)
 

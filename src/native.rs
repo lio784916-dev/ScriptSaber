@@ -286,9 +286,9 @@ mod tests {
     use std::fmt::Write;
 
     use super::*;
-    use definition::DEFINITION_V7_HEADER;
+    use definition::DEFINITION_V8_HEADER;
 
-    const HEADER_BYTES: usize = DEFINITION_V7_HEADER.len();
+    const HEADER_BYTES: usize = DEFINITION_V8_HEADER.len();
     const MESH_COUNT: usize = HEADER_BYTES + 2 * size_of::<u64>();
     const FIRST_MESH: usize = MESH_COUNT + size_of::<u32>();
     const NAME_IN_RECORD: usize = 2 * size_of::<u32>() + 3 * size_of::<f32>() + size_of::<u64>();
@@ -297,11 +297,11 @@ mod tests {
     fn static_boxes_round_trip_with_and_without_a_grip() {
         for source in [
             include_bytes!("../examples/compact-prism-core.scriptsaber").as_slice(),
-            include_bytes!("../examples/blade-and-handle.scriptsaber").as_slice(),
+            include_bytes!("../examples/blade-and-grip.scriptsaber").as_slice(),
         ] {
             let definition = open(source).unwrap();
             let bytes = encode_definition(&definition);
-            assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V7_HEADER);
+            assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V8_HEADER);
             assert_eq!(decode_definition(&bytes), Some(definition));
         }
     }
@@ -311,7 +311,8 @@ mod tests {
         let definition =
             open(include_bytes!("../examples/compact-prism-core.scriptsaber")).unwrap();
         let mut bytes = encode_definition(&definition);
-        let color_offset = FIRST_MESH + NAME_IN_RECORD + b"blade".len() + 3 * size_of::<f32>();
+        let name_bytes = definition.meshes()[0].name().len();
+        let color_offset = FIRST_MESH + NAME_IN_RECORD + name_bytes + 3 * size_of::<f32>();
         let emission_offset = color_offset + size_of::<u32>();
         for color in [0x0100_FF00u32, 0x0200_0000, u32::MAX] {
             bytes[color_offset..emission_offset].copy_from_slice(&color.to_le_bytes());
@@ -359,7 +360,7 @@ mod tests {
             )
         };
         assert!(matches!(status, Status::Ok));
-        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V7_HEADER);
+        assert_eq!(bytes[..HEADER_BYTES], DEFINITION_V8_HEADER);
         assert_eq!(decode_definition(&bytes).as_ref(), Some(&definition));
 
         let mut info = MeshInfoResult::default();
@@ -504,6 +505,7 @@ mod tests {
             NAME + NAME_IN_RECORD + 1 + 3 * size_of::<f32>() + size_of::<u32>() + size_of::<f32>();
         for (offset, value) in [
             (0, b"BAD".as_slice()),
+            (3, &[7]),
             (MESH_COUNT, 33u32.to_le_bytes().as_slice()),
             (KIND, 2u32.to_le_bytes().as_slice()),
             (TAG, 9u32.to_le_bytes().as_slice()),

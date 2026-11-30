@@ -21,7 +21,7 @@ macro_rules! example {
 pub fn builtin_examples() -> &'static [Example] {
     &[
         example!("green-prism", "green-prism"),
-        example!("blade-and-handle", "blade-and-handle"),
+        example!("blade-and-grip", "blade-and-grip"),
         example!("etched-saber", "design/etched-saber"),
         example!("compact-prism-core", "compact-prism-core"),
         example!("etched-blade", "etched-blade"),

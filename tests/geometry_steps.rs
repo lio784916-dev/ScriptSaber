@@ -146,35 +146,27 @@ fn closes_the_evaluated_perimeter_and_tracks_movement_and_tip_scale() {
 }
 
 #[test]
-fn locates_legacy_boxes_with_a_bom_and_mixed_line_endings() {
-    let source = "\u{feff}saber 0.0 blade { box { size = (2m, 4m, 6m) } material { color = #ABCCBA } }\r// 日本語\r\nhandle {\n  box { size = (4m, 6m, 8m) }\r}";
+fn locates_procedural_operations_with_a_bom_and_mixed_line_endings() {
+    let source = "\u{feff}blade { let body = box(2m, 4m, 6m).move(z = 3m) }\r// 日本語\r\ngrip {\n  let body = box(4m, 6m, 8m).move(z = -4m)\r}";
     let steps = geometry_steps(source.as_bytes()).unwrap();
-    assert_eq!(steps.len(), 2);
     let summaries: Vec<_> = steps
         .iter()
-        .map(|step| (step.line, step.column, step.target.as_ref(), &step.change))
+        .map(|step| {
+            (
+                step.line,
+                step.column,
+                step.operation.as_str(),
+                step.target.as_ref(),
+            )
+        })
         .collect();
     assert_eq!(
         summaries,
         [
-            (
-                1,
-                19,
-                "blade.blade",
-                &GeometryChange::Mesh {
-                    bounds_m: [[-1.0, -2.0, 0.0], [1.0, 2.0, 6.0]],
-                    end_scale: None,
-                },
-            ),
-            (
-                4,
-                3,
-                "grip.handle",
-                &GeometryChange::Mesh {
-                    bounds_m: [[-2.0, -3.0, -8.0], [2.0, 3.0, 0.0]],
-                    end_scale: None,
-                },
-            ),
+            (1, 20, "box", "blade.body"),
+            (1, 36, "move", "blade.body"),
+            (4, 14, "box", "grip.body"),
+            (4, 30, "move", "grip.body"),
         ]
     );
 }

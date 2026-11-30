@@ -817,7 +817,9 @@ function errorMessage(context: string, error: unknown): string {
 }
 
 function exampleTitle(example: string): string {
-  return example.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+  return example.split("-").map((word, index) =>
+    index > 0 && word === "and" ? word : word.charAt(0).toUpperCase() + word.slice(1),
+  ).join(" ");
 }
 
 function quantity(amount: number, unit: string, plural = `${unit}s`): string {

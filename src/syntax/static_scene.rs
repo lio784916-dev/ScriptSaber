@@ -259,7 +259,7 @@ impl<'a> Parser<'a> {
             .map(|extrusion| (Geometry::Extrusion(extrusion), "extrude", operation_start))
     }
 
-    pub(super) fn reserve_mesh(
+    fn reserve_mesh(
         &mut self,
         budget: &mut MeshBudget,
         start: usize,
@@ -357,7 +357,7 @@ impl<'a> Parser<'a> {
                     mesh.material.base.color =
                         self.named_color(globals, |name| locals.contains_key(name))?;
                 }
-                "emission" => mesh.material.base.emission = self.emission(')')?,
+                "emission" => mesh.material.base.emission = self.emission()?,
                 _ => {
                     return Err(
                         self.error(start, "expected `move`, `material`, `color`, or `emission`")

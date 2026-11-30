@@ -834,8 +834,9 @@ mod tests {
         let text = include_str!("../../../../examples/green-prism.scriptsaber");
         let mut session = Session::new("working.scriptsaber", text).unwrap();
         let mut out = Vec::new();
-        session.step(None, record(&mut out)).unwrap();
-        session.move_cursor(3, 2).unwrap();
+        let final_stop = session.steps().steps.len();
+        session.step(Some(final_stop), record(&mut out)).unwrap();
+        session.move_cursor(2, 2).unwrap();
         let selected = session.snapshot().unwrap();
         let original_output = out.clone();
         assert!(session.step(None, record(&mut out)).is_err());
@@ -849,18 +850,21 @@ mod tests {
         assert_eq!(out, original_output);
 
         session.replace(text).unwrap();
-        assert_eq!(session.preview.displayed.stop(), 1);
+        assert_eq!(session.preview.displayed.stop(), final_stop);
         assert_eq!((session.line, session.column), (1, 1));
 
         session.replace("blade {\n    delete missing\n}\n").unwrap();
-        assert_eq!(session.preview.displayed.stop(), 1);
+        assert_eq!(session.preview.displayed.stop(), final_stop);
         assert!(session.preview.is_stale());
         assert!(session.step(None, record(&mut out)).is_err());
         assert_eq!(out, original_output);
         session.step(Some(0), record(&mut out)).unwrap();
         assert_eq!(session.status()["displayedStop"]["revision"], 1);
         assert_eq!(session.status()["displayedStop"]["stop"], 0);
-        assert_eq!(session.status()["displayedStop"]["requestedStop"], 1);
+        assert_eq!(
+            session.status()["displayedStop"]["requestedStop"],
+            final_stop
+        );
     }
 
     #[test]

@@ -18,7 +18,8 @@ mod render;
 
 const SOURCE: &str = "my saber.scriptsaber";
 const REPLACEMENT: &str = "new buffer.scriptsaber";
-const ORIGINAL: &str = "\u{feff}saber 0.0\r\n// 開いた内容 \"引用\"\r\n";
+const ORIGINAL: &str =
+    "\u{feff}blade {\r\n    // 開いた内容 \"引用\"\r\n    let body = box(1mm, 1mm, 1mm)\r\n}\r\n";
 const EDITED: &str = "刀😀\r\n// \"\"\" ''' \\ \t\u{7f}\r最後\n";
 const ETCHED: &str = include_str!("../../../examples/design/etched-saber.scriptsaber");
 
@@ -110,7 +111,7 @@ fn unsaved_state_round_trips_in_a_new_process() {
         &format!("replace {REPLACEMENT}\ncursor 1 3\ndump\n"),
     );
     let state = table(&dump);
-    assert!(dump.contains("source_1 = \"\"\"\n\u{feff}saber 0.0\\r\n// "));
+    assert!(dump.contains("source_1 = \"\"\"\n\u{feff}blade {\\r\n    // "));
     assert_eq!(state["format"].as_str(), Some("scriptsaber-studio-state"));
     assert_eq!(state["version"].as_integer(), Some(4));
     assert_eq!(state["document"]["name"].as_str(), Some(SOURCE));

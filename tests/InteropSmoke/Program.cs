@@ -14,7 +14,7 @@ internal static class Program
         byte[] sample = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "compact-prism-core.scriptsaber"));
         CheckPrismAndDiagnostics(sample);
         CheckBladeMaterials(sample);
-        CheckBladeAndHandle(sample);
+        CheckBladeAndGrip(sample);
         CheckNamedMeshes();
         CheckFrameProgram(sample);
         CheckMeshSurfaces(sample);
@@ -47,19 +47,21 @@ internal static class Program
         Near(rootCorner.V, 1, "root UV.y");
 
         var other = new SaberDefinitionBuffer();
-        byte[] otherSource = Encoding.UTF8.GetBytes("saber 0.0\nblade { box { size = (40mm, 30mm, 500mm) } }");
+        byte[] otherSource = Encoding.UTF8.GetBytes("blade { let body = box(40mm, 30mm, 500mm).move(z = 250mm) }");
         Require(other.Open(otherSource) is null, "Open rejected the second definition.");
         Array.Clear(otherSource, 0, otherSource.Length);
         var otherMesh = other.BuildMeshes().Single().Mesh;
         Near(otherMesh.Vertices.Max(vertex => vertex.Z), 0.5f, "second tip Z");
         Near(mesh.Vertices.Max(vertex => vertex.Z), 0.7f, "first mesh after building a second definition");
 
-        const string invalidPrefix = "saber 0.0\r\n// 刃\r\nblade { box { size = (52";
-        byte[] invalid = Encoding.UTF8.GetBytes(invalidPrefix + "px, 32mm, 700mm) } }");
+        const string invalidLinePrefix = "    let body = box(52";
+        const string invalidPrefix = "// 刃\r\nblade {\r\n" + invalidLinePrefix;
+        byte[] invalid = Encoding.UTF8.GetBytes(invalidPrefix + "px, 32mm, 700mm)\r\n}");
         SourceDiagnostic? diagnostic = definition.Open(invalid);
         Require(diagnostic.HasValue, "Open accepted an invalid unit.");
         SourceDiagnostic error = diagnostic.GetValueOrDefault();
-        Require(error.Line == 3 && error.Column == 25, "Unexpected diagnostic line or column.");
+        Require(error.Line == 3 && error.Column == (ulong)invalidLinePrefix.Length + 1,
+            "Unexpected diagnostic line or column.");
         Require(error.ByteOffset == (ulong)Encoding.UTF8.GetByteCount(invalidPrefix), "Unexpected diagnostic byte offset.");
         Require(error.Message.Contains("length unit"), "Unexpected diagnostic message.");
 
@@ -75,15 +77,15 @@ internal static class Program
         Require(material.ColorSource == BladeColorSource.PlayerColor, "Unexpected default color source.");
         Near(material.Emission, 1f, "default emission");
 
-        const string prefix = "saber 0.0\nblade { box { size = (52mm, 32mm, 700mm) } material { ";
-        byte[] source = Encoding.UTF8.GetBytes(prefix + "color = #1256FF emission = 1.5 } }");
+        const string prefix = "blade { let body = box(52mm, 32mm, 700mm).move(z = 350mm)";
+        byte[] source = Encoding.UTF8.GetBytes(prefix + ".color(#1256FF).emission(1.5) }");
         Require(definition.Open(source) is null, "Open rejected the fixed material.");
         Array.Clear(source, 0, source.Length);
         NamedMesh named = definition.BuildMeshes().Single();
         CheckFixedMaterial(named.Material);
         Near(named.Mesh.Vertices.Max(vertex => vertex.Z), 0.7f, "fixed material tip Z");
 
-        SourceDiagnostic? diagnostic = definition.Open(Encoding.UTF8.GetBytes(prefix + "emission = 9 } }"));
+        SourceDiagnostic? diagnostic = definition.Open(Encoding.UTF8.GetBytes(prefix + ".emission(9) }"));
         Require(diagnostic.HasValue && diagnostic.Value.Message.Contains("emission must be between 0 and 8"),
             "Open accepted out-of-range emission or returned the wrong diagnostic.");
         CheckFixedMaterial(definition.BuildMeshes().Single().Material);
@@ -96,38 +98,38 @@ internal static class Program
         Near(material.Emission, 1.5f, "fixed material emission");
     }
 
-    private static void CheckBladeAndHandle(byte[] sample)
+    private static void CheckBladeAndGrip(byte[] sample)
     {
         var definition = new SaberDefinitionBuffer();
-        Require(definition.Open(WithHandle(700, 180)) is null, "Open rejected the handle definition.");
+        Require(definition.Open(WithGrip(180)) is null, "Open rejected the grip definition.");
         var meshes = definition.BuildMeshes();
-        Require(meshes.Select(mesh => mesh.Name).SequenceEqual(new[] { "handle", "blade" })
+        Require(meshes.Select(mesh => mesh.Name).SequenceEqual(new[] { "body", "body" })
             && meshes.Select(mesh => mesh.Kind).SequenceEqual(new[] { MeshKind.Grip, MeshKind.Blade }),
             "MeshInfo did not preserve the order or kind of the box meshes.");
-        MeshBuffer handle = meshes[0].Mesh;
+        MeshBuffer grip = meshes[0].Mesh;
         MeshBuffer blade = meshes[1].Mesh;
         CheckFixedMaterial(meshes[1].Material);
         BladeMaterial appearance = meshes[0].Material;
         Require(appearance.ColorSource == BladeColorSource.FixedSrgb && appearance.Red == 0xA1
             && appearance.Green == 0x53 && appearance.Blue == 0x0B && appearance.Emission == 0.5f,
-            "The handle material did not round-trip.");
+            "The grip material did not round-trip.");
         Require(blade.Vertices.Count == 24 && blade.Indices.Count == 36, "Unexpected blade mesh size.");
-        Require(handle.Vertices.Count == 24 && handle.Indices.Count == 36, "Unexpected handle mesh size.");
-        Near(blade.Vertices.Min(vertex => vertex.Z), 0f, "blade root Z with a handle");
-        Near(blade.Vertices.Max(vertex => vertex.Z), 0.7f, "blade tip Z with a handle");
-        Near(handle.Vertices.Min(vertex => vertex.Z), -0.18f, "handle bottom Z");
-        Near(handle.Vertices.Max(vertex => vertex.Z), 0f, "handle top Z");
-        Near(handle.Vertices.Min(vertex => vertex.X), -0.014f, "handle minimum X");
-        Near(handle.Vertices.Max(vertex => vertex.Y), 0.012f, "handle maximum Y");
+        Require(grip.Vertices.Count == 24 && grip.Indices.Count == 36, "Unexpected grip mesh size.");
+        Near(blade.Vertices.Min(vertex => vertex.Z), 0f, "blade root Z with a grip");
+        Near(blade.Vertices.Max(vertex => vertex.Z), 0.7f, "blade tip Z with a grip");
+        Near(grip.Vertices.Min(vertex => vertex.Z), -0.18f, "grip bottom Z");
+        Near(grip.Vertices.Max(vertex => vertex.Z), 0f, "grip top Z");
+        Near(grip.Vertices.Min(vertex => vertex.X), -0.014f, "grip minimum X");
+        Near(grip.Vertices.Max(vertex => vertex.Y), 0.012f, "grip maximum Y");
 
-        SourceDiagnostic? diagnostic = definition.Open(WithHandle(700, 0));
+        SourceDiagnostic? diagnostic = definition.Open(WithGrip(0));
         Require(diagnostic.HasValue && diagnostic.Value.Message.Contains("Z dimension must be positive"),
-            "Open accepted a zero-length handle.");
-        Require(definition.BuildMeshes().Count == 2, "The prior handle was lost after a failed Open.");
+            "Open accepted a zero-length grip.");
+        Require(definition.BuildMeshes().Count == 2, "The prior grip was lost after a failed Open.");
 
         Require(definition.Open(sample) is null, "Could not reopen the blade-only definition.");
         Require(definition.BuildMeshes().Single().Kind == MeshKind.Blade,
-            "The definition retained a handle after reopening a blade-only source.");
+            "The definition retained a grip after reopening a blade-only source.");
     }
 
     private static void CheckNamedMeshes()
@@ -287,7 +289,7 @@ internal static class Program
         int definitionSize = NativeMethods.Length(open.DefinitionBytes);
         byte[] definition = new byte[definitionSize + 1];
         definition[definitionSize] = sentinel;
-        byte[] meshName = { sentinel, sentinel, sentinel, sentinel, sentinel, sentinel };
+        byte[] meshName = { sentinel, sentinel, sentinel, sentinel, sentinel };
         var vertices = new MeshVertex[24];
         var indices = new uint[1];
         Require(Marshal.SizeOf<NativeMethods.MeshInfoResult>() == 24, "Unexpected mesh info result size.");
@@ -317,13 +319,13 @@ internal static class Program
             Require(vertices[0].X == 123 && indices[0] == 123, "A rejected mesh build changed the outputs.");
 
             status = NativeMethods.MeshInfo(bytes, Size(definitionSize), 0, nameBuffer, Size(1), out var info);
-            Require(status == NativeMethods.Status.BufferTooSmall && info.NameBytes == Size(5),
+            Require(status == NativeMethods.Status.BufferTooSmall && info.NameBytes == Size(4),
                 "MeshInfo did not report the required UTF-8 length.");
             Require(meshName.All(value => value == sentinel), "MeshInfo partially wrote an undersized name buffer.");
             status = NativeMethods.MeshInfo(bytes, Size(definitionSize), 0, nameBuffer, Size(meshName.Length), out info);
-            Require(status == NativeMethods.Status.Ok && info.NameBytes == Size(5) && info.Kind == MeshKind.Blade
+            Require(status == NativeMethods.Status.Ok && info.NameBytes == Size(4) && info.Kind == MeshKind.Blade
                 && info.ColorSrgb == 0x01000000 && info.Emission == 1f, "MeshInfo returned the wrong blade metadata.");
-            Require(Encoding.UTF8.GetString(meshName, 0, 5) == "blade" && meshName[5] == sentinel,
+            Require(Encoding.UTF8.GetString(meshName, 0, 4) == "body" && meshName[4] == sentinel,
                 "MeshInfo did not return exactly the name bytes.");
             status = NativeMethods.MeshInfo(bytes, Size(definitionSize), 1, nameBuffer, Size(meshName.Length), out info);
             Require(status == NativeMethods.Status.PartMissing && info.NameBytes == UIntPtr.Zero,
@@ -334,26 +336,26 @@ internal static class Program
         }
     }
 
-    private static byte[] WithHandle(int bladeLengthMm, int handleLengthMm) => Encoding.UTF8.GetBytes(
-        $"saber 0.0\nhandle {{ box {{ size = (28mm, 24mm, {handleLengthMm}mm) }} material {{ color = #A1530B emission = 0.5 }} }}\n"
-        + $"blade {{ box {{ size = (52mm, 32mm, {bladeLengthMm}mm) }} material {{ color = #1256FF emission = 1.5 }} }}");
+    private static byte[] WithGrip(int gripLengthMm) => Encoding.UTF8.GetBytes(
+        $"grip {{ let body = box(28mm, 24mm, {gripLengthMm}mm).move(z = -90mm).color(#A1530B).emission(0.5) }}\n"
+        + "blade { let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#1256FF).emission(1.5) }");
 
     private static void CheckConcurrentCalls(byte[] sample)
     {
         var definition = new SaberDefinitionBuffer();
         Require(definition.Open(sample) is null, "Open rejected the concurrent test sample.");
-        byte[] badVersion = Encoding.UTF8.GetBytes("saber 1.0");
-        byte[] badWidth = Encoding.UTF8.GetBytes("saber 0.0\nblade { box { size = (-52mm, 32mm, 700mm) } }");
+        byte[] badMaterial = Encoding.UTF8.GetBytes("blade { let body = box(52mm, 32mm, 700mm).material(missing) }");
+        byte[] badWidth = Encoding.UTF8.GetBytes("blade { let body = box(-52mm, 32mm, 700mm) }");
         byte[] fixedColor = Encoding.UTF8.GetBytes(
-            "saber 0.0\nblade { box { size = (52mm, 32mm, 500mm) } material { color = #1256FF emission = 1.5 } }");
+            "blade { let body = box(52mm, 32mm, 500mm).move(z = 250mm).color(#1256FF).emission(1.5) }");
 
         Parallel.For(0, 64, iteration =>
         {
             int choice = iteration % 4;
             if (choice == 0)
             {
-                var error = definition.Open(badVersion);
-                Require(error.HasValue && error.Value.Message.Contains("language version"), "Incorrect version diagnostic.");
+                var error = definition.Open(badMaterial);
+                Require(error.HasValue && error.Value.Message.Contains("unknown material `missing`"), "Incorrect material diagnostic.");
             }
             else if (choice == 1)
             {

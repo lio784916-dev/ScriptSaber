@@ -109,20 +109,12 @@ fn rejects_sections_and_scales_that_cannot_produce_the_requested_solid() {
 }
 
 #[test]
-fn resolves_named_values_in_source_order_and_accepts_a_box_handle() {
+fn resolves_named_values_in_source_order() {
     let source = SAMPLE
         .replace("let section", "let outline")
         .replace("section.extrude", "outline.extrude");
-    let prefixed =
-        format!("saber 0.0\n{source}\nhandle {{ box {{ size = (25mm, 20mm, 150mm) }} }}");
-    let definition = open(prefixed.as_bytes()).unwrap();
+    let definition = open(source.as_bytes()).unwrap();
     assert_eq!(build(&definition), build(&open(SAMPLE.as_bytes()).unwrap()));
-    assert_eq!(definition.handle_material(), Some(BladeMaterial::default()));
-    let handle = build_handle(&definition).unwrap();
-    assert_eq!(
-        ring_bounds(&handle, -0.15),
-        [[-0.0125, -0.01], [0.0125, 0.01]]
-    );
 
     let (material, blade) = SAMPLE.split_once("blade {").unwrap();
     for (source, message) in [

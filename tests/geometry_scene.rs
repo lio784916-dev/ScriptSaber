@@ -95,7 +95,7 @@ fn sources_each_coordinate_from_the_original_signed_literal() {
 fn final_meshes_match_the_production_mesh_builder() {
     for source in [
         ETCHED.as_bytes(),
-        b"saber 0.0 blade { box { size = (2m, 4m, 6m) } } handle { box { size = (4m, 6m, 8m) } }",
+        include_bytes!("../examples/blade-and-grip.scriptsaber"),
         b"blade { let part = box(1m, 1m, 1m).move(z = 2m).move(z = 3m) }
           grip { let part = box(1m, 1m, 1m) delete part let part = cylinder(1m, 1m) }",
     ] {

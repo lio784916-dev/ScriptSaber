@@ -13,15 +13,14 @@ use super::{
     surface_api::{SURFACE_BYTES, decode_surface, encode_surface},
 };
 
-pub(super) const DEFINITION_V7_HEADER: [u8; 4] = *b"SSB\x07";
+pub(super) const DEFINITION_V8_HEADER: [u8; 4] = *b"SSB\x08";
 const DIMENSION_BYTES: usize = 3 * size_of::<f32>();
 const MATERIAL_BYTES: usize = 2 * size_of::<u32>();
 const POINT_BYTES: usize = 2 * size_of::<f32>() + size_of::<u32>();
 
-const LEGACY_BOX: u32 = 0;
-const BOX: u32 = 1;
-const CYLINDER: u32 = 2;
-const EXTRUSION: u32 = 3;
+const BOX: u32 = 0;
+const CYLINDER: u32 = 1;
+const EXTRUSION: u32 = 2;
 const MIN_MESH_BYTES: usize = 2 * size_of::<u32>()
     + DIMENSION_BYTES
     + size_of::<u64>()
@@ -35,7 +34,7 @@ pub(super) fn encode_definition(definition: &SaberDefinition) -> Vec<u8> {
         .frame_program()
         .map(FrameProgram::bytes)
         .unwrap_or_default();
-    let mut bytes = DEFINITION_V7_HEADER.to_vec();
+    let mut bytes = DEFINITION_V8_HEADER.to_vec();
     bytes.extend((meshes.len() as u64).to_le_bytes());
     bytes.extend((frame.len() as u64).to_le_bytes());
     bytes.extend(meshes);
@@ -52,7 +51,6 @@ fn encode_meshes(definition: &SaberDefinition) -> Vec<u8> {
     bytes.extend(count.to_le_bytes());
     for mesh in definition.meshes() {
         let geometry = match &mesh.geometry {
-            Geometry::LegacyBox(_) => LEGACY_BOX,
             Geometry::Box(_) => BOX,
             Geometry::Cylinder { .. } => CYLINDER,
             Geometry::Extrusion(_) => EXTRUSION,
@@ -69,8 +67,9 @@ fn encode_meshes(definition: &SaberDefinition) -> Vec<u8> {
 
 fn encode_geometry(bytes: &mut Vec<u8>, mesh: &MeshDefinition) {
     match &mesh.geometry {
-        Geometry::LegacyBox(dimensions) | Geometry::Box(dimensions) => {
-            encode_box(bytes, *dimensions, mesh.material());
+        Geometry::Box(dimensions) => {
+            encode_floats(bytes, *dimensions);
+            encode_material(bytes, mesh.material());
         }
         Geometry::Cylinder { radius, length } => {
             encode_floats(bytes, [*radius, *length]);
@@ -78,11 +77,6 @@ fn encode_geometry(bytes: &mut Vec<u8>, mesh: &MeshDefinition) {
         }
         Geometry::Extrusion(extrusion) => encode_extrusion(bytes, extrusion, mesh.material()),
     }
-}
-
-fn encode_box(bytes: &mut Vec<u8>, dimensions: [f32; 3], material: BladeMaterial) {
-    encode_floats(bytes, dimensions);
-    encode_material(bytes, material);
 }
 
 fn encode_extrusion(bytes: &mut Vec<u8>, extrusion: &Extrusion, material: BladeMaterial) {
@@ -108,7 +102,7 @@ fn encode_floats<const N: usize>(bytes: &mut Vec<u8>, values: [f32; N]) {
 
 pub(super) fn decode_definition(bytes: &[u8]) -> Option<SaberDefinition> {
     let mut reader = Reader {
-        bytes: bytes.strip_prefix(&DEFINITION_V7_HEADER)?,
+        bytes: bytes.strip_prefix(&DEFINITION_V8_HEADER)?,
     };
     let mesh_length = reader.length()?;
     let frame_length = reader.length()?;
@@ -164,7 +158,13 @@ impl<'a> Reader<'a> {
             }
 
             let (geometry, material) = match geometry_code {
-                LEGACY_BOX | BOX => (self.box_geometry(geometry_code)?, self.material()?),
+                BOX => {
+                    let dimensions = self.floats()?;
+                    if !dimensions.iter().all(|&axis| valid_dimension(axis, true)) {
+                        return None;
+                    }
+                    (Geometry::Box(dimensions), self.material()?)
+                }
                 CYLINDER => {
                     let [radius, length] = self.floats()?;
                     if !valid_dimension(radius, false) || !valid_dimension(length, true) {
@@ -185,22 +185,6 @@ impl<'a> Reader<'a> {
             has_blade |= kind == MeshKind::Blade;
         }
         (has_blade && self.bytes.is_empty()).then_some(meshes)
-    }
-
-    fn box_geometry(&mut self, geometry_code: u32) -> Option<Geometry> {
-        let dimensions = self.floats()?;
-        let [width, depth, length] = dimensions;
-        if !valid_dimension(width, true)
-            || !valid_dimension(depth, true)
-            || !valid_dimension(length, geometry_code == BOX)
-        {
-            return None;
-        }
-        Some(if geometry_code == BOX {
-            Geometry::Box(dimensions)
-        } else {
-            Geometry::LegacyBox(dimensions)
-        })
     }
 
     fn extrusion(&mut self, vertex_budget: usize) -> Option<(Geometry, BladeMaterial)> {

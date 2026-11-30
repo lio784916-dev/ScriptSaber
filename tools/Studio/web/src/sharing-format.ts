@@ -12,7 +12,7 @@ const REQUEST_PLACEHOLDER = "[ここにやりたい変更や相談内容を記�
 
 const CURRENT_DSL_GUIDE = [
   "## Current ScriptSaber DSL Rules",
-  "- Write valid procedural ScriptSaber DSL. Do NOT invent unsupported syntax such as `saber 1.0`, `meta {}`, `param`, `context.swingSpeed`, `handle {}` in procedural files, or user-defined functions.",
+  "- Use only `let`, `blade {}`, `grip {}`, `trail {}`, and `on frame {}` at the top level, with no version header. Do NOT invent unsupported syntax such as `meta {}`, `param`, `context.swingSpeed`, or user-defined functions.",
   "- Units: lengths `mm`, `cm`, `m`; angles `deg`; speed `m / 1s` (e.g. `8m / 1s`).",
   "- 2D & 3D geometry inside `blade { ... }` / `grip { ... }`:",
   "  - `let section = path2(x, y).cubicTo(control1 = (x, y), control2 = (x, y), end = (x, y)).lineTo(x, y).close()`",

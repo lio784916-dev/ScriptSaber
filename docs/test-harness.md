@@ -89,12 +89,10 @@ $invalidInput = Join-Path $inputs 'invalid-width.scriptsaber'
 $editedInput = Join-Path $inputs 'edited-size.scriptsaber'
 
 @'
-saber 0.0
-blade { box { size = (0mm, 32mm, 700mm) } }
+blade { let body = box(0mm, 32mm, 700mm).move(z = 350mm) }
 '@ | Set-Content -LiteralPath $invalidInput -Encoding ascii
 @'
-saber 0.0
-blade { box { size = (48mm, 28mm, 650mm) } }
+blade { let body = box(48mm, 28mm, 650mm).move(z = 325mm) }
 '@ | Set-Content -LiteralPath $editedInput -Encoding ascii
 
 $session = & "$harness\Start.ps1" -BeatSaberDir $harnessDir | ConvertFrom-Json
@@ -138,7 +136,7 @@ try {
 
 ```powershell
 & .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
-    -InputPath .\examples\blade-and-handle.scriptsaber `
+    -InputPath .\examples\blade-and-grip.scriptsaber `
     -ExpectedColor '#40C080' -ExpectedEmission 1.5 -RequireBladePixels `
     -ExpectedHandleBoundsMm @(65, 50, 150) `
     -ExpectedHandleColor '#C06030' -ExpectedHandleEmission 0.5 -RequireHandlePixels

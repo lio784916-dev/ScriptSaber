@@ -102,7 +102,7 @@ fn built_in_examples_work_without_files_and_switching_detaches_the_previous_sour
     let listed = replies(&studio.success(&["examples"], ""));
     let examples = [
         "green-prism",
-        "blade-and-handle",
+        "blade-and-grip",
         "etched-saber",
         "compact-prism-core",
         "etched-blade",
@@ -111,10 +111,26 @@ fn built_in_examples_work_without_files_and_switching_detaches_the_previous_sour
     ];
     assert_eq!(listed[0]["examples"], json!(examples));
     for example in examples {
-        let output = replies(&studio.success(&["example", example], "examples\ncheck\nstatus\n"));
+        let output =
+            replies(&studio.success(&["example", example], "examples\ncheck\nstatus\nsteps\n"));
         assert_eq!(output[0], listed[0]);
         assert!(!output[1]["meshes"].as_array().unwrap().is_empty());
         assert!(output[2]["source"].is_null());
+        match example {
+            "green-prism" => {
+                assert_eq!(output[1]["meshes"], json!(["blade.body"]));
+                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 4);
+            }
+            "blade-and-grip" => {
+                assert_eq!(output[1]["meshes"], json!(["blade.body", "grip.body"]));
+                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 8);
+            }
+            "compact-prism-core" => {
+                assert_eq!(output[1]["meshes"], json!(["blade.body"]));
+                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 2);
+            }
+            _ => {}
+        }
     }
     studio.write("etched-saber.scriptsaber", ORIGINAL);
     let switched = studio.run(

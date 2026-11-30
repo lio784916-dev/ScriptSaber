@@ -161,7 +161,7 @@ fn command_round_trip_and_toml_restore_keep_the_live_session_coherent() {
 fn direct_save_keeps_exact_bytes_and_failed_open_or_save_keeps_the_file_association() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("元のファイル.SCRIPTSABER");
-    let original = "\u{feff}// 刃\r\nsaber 0.0\r\n";
+    let original = "\u{feff}// 刃\r\nblade {\r\n    let body = box(1mm, 1mm, 1mm)\r\n}\r\n";
     fs::write(&path, original).unwrap();
     let mut session = NativeSession::new(Some(&path)).unwrap();
     assert_eq!(status(&mut session)["name"], "元のファイル.SCRIPTSABER");
@@ -225,7 +225,8 @@ fn direct_save_keeps_exact_bytes_and_failed_open_or_save_keeps_the_file_associat
 fn examples_and_restores_detach_source_and_save_as_uses_the_selected_path() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("original.scriptsaber");
-    fs::write(&path, "saber 0.0\n").unwrap();
+    let original = include_str!("../../../../../examples/compact-prism-core.scriptsaber");
+    fs::write(&path, original).unwrap();
     let mut session = NativeSession::new(None).unwrap();
     let cancel = Picker::default();
     let dropped = message(
@@ -307,7 +308,7 @@ fn examples_and_restores_detach_source_and_save_as_uses_the_selected_path() {
         )["error"]["code"],
         "file-error"
     );
-    assert_eq!(fs::read_to_string(&path).unwrap(), "saber 0.0\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
 
     let dropped = message(
         &mut session,
@@ -368,5 +369,5 @@ fn examples_and_restores_detach_source_and_save_as_uses_the_selected_path() {
         true
     );
     assert_eq!(fs::read_to_string(renamed).unwrap(), show(&mut session));
-    assert_eq!(fs::read_to_string(&path).unwrap(), "saber 0.0\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
 }

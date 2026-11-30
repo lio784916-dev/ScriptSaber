@@ -196,25 +196,6 @@ fn zero_and_empty_post_delete_scenes_are_available_prefix_results() {
 }
 
 #[test]
-fn legacy_box_is_captured_only_if_there_is_capacity_for_it() {
-    let mut source = String::from("saber 0.0 grip {");
-    for mesh in 0..32 {
-        source.push_str(&format!(" let m{mesh} = box(1mm, 2mm, 3mm)"));
-    }
-    source.push_str(" } blade { box { size = (1mm, 2mm, 3mm) } }");
-    let result = evaluate_geometry(source.as_bytes(), 33).unwrap();
-    assert_eq!(result.displayed_stop, 32);
-    assert_eq!(result.steps.len(), 32);
-    assert_eq!(result.scene.meshes.len(), 32);
-    let halt = result.halt.unwrap();
-    assert_eq!(halt.diagnostic, open(source.as_bytes()).unwrap_err());
-    assert!(halt.diagnostic.message.contains("32 live meshes"));
-    let operation = halt.operation.unwrap();
-    assert_eq!(&source[operation.name_span], "box");
-    assert_eq!(operation.target.as_deref(), Some("blade.blade"));
-}
-
-#[test]
 fn coordinate_provenance_distinguishes_literals_shared_names_and_expressions() {
     let source = format!(
         "\u{feff}let controlX = -15mm\r\n{}",

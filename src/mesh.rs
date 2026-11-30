@@ -27,13 +27,7 @@ pub fn build_handle(definition: &SaberDefinition) -> Option<Mesh> {
 /// Builds an owned copy of a named mesh in saber-local coordinates.
 pub fn build_mesh(definition: &MeshDefinition) -> Mesh {
     let mut mesh = match &definition.geometry {
-        Geometry::LegacyBox([width, depth, length]) => match definition.kind {
-            MeshKind::Blade => build_box(*width, *depth, 0.0, *length),
-            MeshKind::Grip => build_box(*width, *depth, -*length, 0.0),
-        },
-        Geometry::Box([width, depth, length]) => {
-            build_box(*width, *depth, -*length / 2.0, *length / 2.0)
-        }
+        Geometry::Box(size) => build_box(*size),
         Geometry::Cylinder { radius, length } => build_cylinder(*radius, *length),
         Geometry::Extrusion(extrusion) => extrusion.mesh(),
     };
@@ -50,7 +44,7 @@ pub fn build_mesh(definition: &MeshDefinition) -> Mesh {
 impl Geometry {
     pub fn vertex_count(&self) -> usize {
         match self {
-            Self::LegacyBox(_) | Self::Box(_) => BOX_VERTICES,
+            Self::Box(_) => BOX_VERTICES,
             Self::Cylinder { .. } => CYLINDER_VERTICES,
             Self::Extrusion(extrusion) => extrusion.section.vertex_count(),
         }
@@ -58,7 +52,6 @@ impl Geometry {
 
     pub fn valid_translation(&self, offset: [f32; 3]) -> bool {
         match self {
-            Self::LegacyBox(_) => offset == [0.0; 3],
             Self::Box(size) => size.iter().zip(offset).all(|(size, offset)| {
                 let half = *size / 2.0;
                 translated_span(-half, half, offset)
@@ -84,18 +77,17 @@ pub(crate) fn translated_span(min: f32, max: f32, offset: f32) -> bool {
     max > min && (max - min).is_finite()
 }
 
-fn build_box(width: f32, depth: f32, min_z: f32, max_z: f32) -> Mesh {
-    let x = width / 2.0;
-    let y = depth / 2.0;
+fn build_box(size: [f32; 3]) -> Mesh {
+    let [x, y, z] = size.map(|dimension| dimension / 2.0);
 
-    let a = [-x, -y, min_z];
-    let b = [x, -y, min_z];
-    let c = [x, y, min_z];
-    let d = [-x, y, min_z];
-    let e = [-x, -y, max_z];
-    let f = [x, -y, max_z];
-    let g = [x, y, max_z];
-    let h = [-x, y, max_z];
+    let a = [-x, -y, -z];
+    let b = [x, -y, -z];
+    let c = [x, y, -z];
+    let d = [-x, y, -z];
+    let e = [-x, -y, z];
+    let f = [x, -y, z];
+    let g = [x, y, z];
+    let h = [-x, y, z];
 
     // Duplicate corner vertices per face to keep normals flat.
     let faces = [

@@ -39,14 +39,8 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 左右のセイバーを緑色の角柱にする、現行実装の作例です。[サンプルファイル](examples/green-prism.scriptsaber)
 
 ```text
-saber 0.0
-
 blade {
-    box { size = (52mm, 32mm, 700mm) }
-    material {
-        color = #40C080
-        emission = 1.5
-    }
+    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)
 }
 ```
 
@@ -58,7 +52,7 @@ blade {
 - [ScriptSaber Studio Windows ローカル版のビルド・保存・検証](docs/studio-desktop.md)
 - [ScriptSaber Studio CLI の内蔵作例、シーン描画と AI 協調](docs/studio-cli.md)
 - [PC 版 Mod で角柱の色と発光を指定する](docs/pc-mod.md#角柱の色と発光)
-- [刃と柄に個別の形状・材質を指定する](docs/pc-mod.md#刃と柄を組み合わせる) · [2 部品の DSL サンプル](examples/blade-and-handle.scriptsaber)
+- [刃と柄に個別の形状・材質を指定する](docs/pc-mod.md#刃と柄を組み合わせる) · [2 部品の DSL サンプル](examples/blade-and-grip.scriptsaber)
 - [Etched Saber の先細りの刃を作る](docs/pc-mod.md#輪郭を押し出して先細りの刃を作る) · [動作する刃の作例](examples/etched-blade.scriptsaber)
 - [Etched Saber の部品を組み合わせる](docs/pc-mod.md#名前付きの部品を組み合わせる) · [動作する静的な作例](examples/etched-saber-static.scriptsaber)
 - [Etched Saber のリブの色を左右の速度で変える](docs/pc-mod.md#左右の速度でリブの色を更新する) · [動作する速度連動の作例](examples/etched-saber-motion.scriptsaber)

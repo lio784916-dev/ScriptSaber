@@ -48,7 +48,7 @@ impl<'a> Parser<'a> {
                     has_color = true;
                 }
                 "emission" if !has_emission => {
-                    material.base.emission = self.emission(')')?;
+                    material.base.emission = self.emission()?;
                     has_emission = true;
                 }
                 "matcap" if material.surface.matcap.is_none() => {

@@ -112,11 +112,7 @@ impl Parser<'_, '_> {
             self.document.statements.push(range.clone());
             if self.tokens[start].text == "let" {
                 self.declaration(start, end, range, Scope::Global, None);
-            } else if !(start == 0
-                && self.tokens[start].text == "saber"
-                && end == 2
-                && self.tokens[1].text == "0.0")
-            {
+            } else {
                 self.issue(
                     range,
                     Problem::new(
@@ -132,22 +128,16 @@ impl Parser<'_, '_> {
 
     fn block(&mut self, brace: usize, scope: Option<Scope>) -> usize {
         let start = brace + 1;
-        let compact = scope == Some(Scope::Blade)
-            && self
-                .tokens
-                .get(start)
-                .is_some_and(|token| matches!(token.text, "box" | "material"))
-            && self.symbol(start + 1, '{');
         let (end, closed) = self.block_end(start);
         let owner = self.document.blocks.len();
         self.document.blocks.push(Block {
             body: self.tokens[brace].range.end..self.position(end),
-            scope: if compact { None } else { scope },
+            scope,
             ambiguous_at: None,
         });
 
         let mut incomplete = false;
-        if let Some(scope) = scope.filter(|_| !compact) {
+        if let Some(scope) = scope {
             let mut cursor = start;
             let body_indentation = self.line_indentation(self.position(start));
             while cursor < end {
@@ -381,7 +371,7 @@ impl Parser<'_, '_> {
             "blade" => (index + 1, Some(Scope::Blade)),
             "grip" => (index + 1, Some(Scope::Grip)),
             "on" if self.word(index + 1, "frame") => (index + 2, Some(Scope::Frame)),
-            "handle" | "trail" => (index + 1, None),
+            "trail" => (index + 1, None),
             _ => return None,
         };
         self.symbol(brace, '{').then_some((brace, scope))

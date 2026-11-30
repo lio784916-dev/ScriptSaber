@@ -98,7 +98,6 @@ pub enum MeshKind {
 
 #[derive(Debug, PartialEq)]
 enum Geometry {
-    LegacyBox([f32; 3]),
     Box([f32; 3]),
     Cylinder { radius: f32, length: f32 },
     Extrusion(extrusion::Extrusion),
