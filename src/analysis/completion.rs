@@ -176,6 +176,18 @@ const fn positive(parameter: ParameterHint, max: Option<f64>) -> ParameterHint {
     }
 }
 
+const fn non_negative(parameter: ParameterHint) -> ParameterHint {
+    ParameterHint {
+        range: Some(ValueRange {
+            min: Some(0.0),
+            max: None,
+            min_inclusive: true,
+            max_inclusive: false,
+        }),
+        ..parameter
+    }
+}
+
 const SCALAR: ValueType = Number(Dimension::Scalar);
 const LENGTH: ValueType = Number(Dimension::Length);
 const TIME: ValueType = Number(Dimension::Time);
@@ -199,11 +211,11 @@ const DURATION: ParameterHint = ParameterHint {
 const TRAIL_PLANE: &[ParameterHint] = &[
     ParameterHint {
         form: ParameterForm::NamedInAnyOrder,
-        ..named("bottom", LENGTH)
+        ..non_negative(named("bottom", LENGTH))
     },
     ParameterHint {
         form: ParameterForm::NamedInAnyOrder,
-        ..named("top", LENGTH)
+        ..non_negative(named("top", LENGTH))
     },
     ParameterHint {
         form: ParameterForm::NamedInAnyOrder,
@@ -229,7 +241,7 @@ const TRAIL_PLANE: &[ParameterHint] = &[
 const TRAIL_LINE: &[ParameterHint] = &[
     ParameterHint {
         form: ParameterForm::NamedInAnyOrder,
-        ..named("z", LENGTH)
+        ..non_negative(named("z", LENGTH))
     },
     ParameterHint {
         form: ParameterForm::NamedInAnyOrder,
@@ -720,7 +732,7 @@ impl Analysis<'_> {
             let value_type = declaration.value_type;
             let allowed = !matches!(value_type, Number(_))
                 || match call.operation.name {
-                    "path2" | "lineTo" | "cubicTo" => true,
+                    "path2" | "lineTo" | "cubicTo" | "plane" | "line" => true,
                     "mix" => declaration.scope == Scope::Frame,
                     "clamp" => declaration.scope == Scope::Frame && declaration.value.is_some(),
                     _ => false,

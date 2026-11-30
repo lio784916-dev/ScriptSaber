@@ -230,9 +230,9 @@ namespace ScriptSaber.TestHarness
         {
             if (expectedTrails == null)
             {
-                assertions.Add("allFramesStockTrails", true);
-                assertions.Add("allFramesCustomTrails", true);
-                assertions.Add("customTrailMeasurements", true);
+                assertions.Add("allFramesStockTrails", false);
+                assertions.Add("allFramesCustomTrails", false);
+                assertions.Add("customTrailMeasurements", false);
                 return;
             }
 
@@ -277,19 +277,40 @@ namespace ScriptSaber.TestHarness
                 TrailObservation? observed = blade.Trails.FirstOrDefault(candidate => candidate.Name == trail.Name);
                 if (observed == null)
                     return false;
-                if (trail.Kind == Interop.TrailKind.Line
-                    && Math.Abs(observed.WidthMm - trail.Width * 1000f) > Math.Max(1f, trail.Width * 1000f * 0.25f))
+                float widthMm = trail.Kind == Interop.TrailKind.Line
+                    ? trail.Width * 1000f
+                    : (trail.Top - trail.Bottom) * 1000f;
+                if (Math.Abs(observed.WidthMm - widthMm) > Math.Max(0.1f, widthMm * 0.01f))
                     return false;
-                if (trail.Material.ColorSource == Interop.BladeColorSource.FixedSrgb
-                    && Math.Abs(trail.Material.Emission - 1f) < 0.000001f)
-                {
-                    float[] expectedRgb = { trail.Material.Red / 255f, trail.Material.Green / 255f, trail.Material.Blue / 255f };
-                    for (int channel = 0; channel < 3; channel++)
-                    {
-                        if (Math.Abs(observed.ColorRgba[channel] - expectedRgb[channel]) > 0.02f)
-                            return false;
-                    }
-                }
+                if (!TrailColorMatches(blade, trail, observed.ColorRgba))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool TrailColorMatches(BladeObservation blade, TrailDefinition trail, float[] actual)
+        {
+            bool usePlayerColor = trail.Material.ColorSource == Interop.BladeColorSource.PlayerColor;
+            Color baseColor;
+            if (usePlayerColor)
+            {
+                if (!(blade.PlayerColorRgba is float[] player) || player.Length < 3)
+                    return false;
+                baseColor = new Color(player[0], player[1], player[2]);
+            }
+            else
+            {
+                baseColor = new Color32(trail.Material.Red, trail.Material.Green, trail.Material.Blue, 255);
+            }
+            Color expected = SaberVisual.ApplyEmission(baseColor, trail.Material.Emission, usePlayerColor);
+            float[] channels = { expected.r, expected.g, expected.b, expected.a };
+            for (int index = 0; index < channels.Length; index++)
+            {
+                if (float.IsNaN(actual[index]) || float.IsInfinity(actual[index]))
+                    return false;
+                float tolerance = Math.Max(1f, Math.Abs(channels[index])) * 0.00001f;
+                if (Math.Abs(actual[index] - channels[index]) > tolerance)
+                    return false;
             }
             return true;
         }
@@ -318,10 +339,6 @@ namespace ScriptSaber.TestHarness
                 && frames.All(frame => SameNamedRenderers(firstLeft, frame.Left.NamedMeshes!)
                     && SameNamedRenderers(firstRight, frame.Right.NamedMeshes!)));
 
-            int? leftTrail = frames.FirstOrDefault()?.Left.StockTrailRendererId;
-            int? rightTrail = frames.FirstOrDefault()?.Right.StockTrailRendererId;
-            assertions.Add("allFramesStockTrails", complete && leftTrail.HasValue && rightTrail.HasValue && leftTrail != rightTrail
-                && frames.All(frame => frame.Left.StockTrailRendererId == leftTrail && frame.Right.StockTrailRendererId == rightTrail));
             if (expected.Motion)
             {
                 assertions.Add("allFramesMotionRibPixels", correctPresence && frames.All(frame =>

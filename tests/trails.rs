@@ -213,3 +213,162 @@ fn analysis_types_trail_bindings_and_completes_trail_values() {
             .any(|candidate| candidate.label == "sheet")
     );
 }
+
+const BLADE: &str = "blade { let body = box(1mm, 1mm, 1mm) }";
+const GRIP: &str = "grip {}";
+const TRAIL: &str = "trail {}";
+const FRAME: &str = "on frame {}";
+
+#[test]
+fn requires_each_top_level_block_exactly_once_in_any_order() {
+    let blocks = [BLADE, GRIP, TRAIL, FRAME];
+    for (skipped, expected) in [
+        (0, "expected `blade`"),
+        (1, "expected `grip`"),
+        (2, "expected `trail`"),
+        (3, "expected `on frame`"),
+    ] {
+        let text = blocks
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != skipped)
+            .map(|(_, block)| *block)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = open(text.as_bytes()).unwrap_err();
+        assert!(error.message.contains(expected), "{text}: {error}");
+        assert_eq!(error.byte_offset, text.len(), "{text}: {error}");
+    }
+
+    let reordered = [FRAME, TRAIL, GRIP, BLADE].join("\n");
+    assert!(open(reordered.as_bytes()).is_ok());
+
+    for (block, message) in [
+        (BLADE, "duplicate `blade` block"),
+        (GRIP, "duplicate `grip` block"),
+        (TRAIL, "duplicate `trail` block"),
+        (FRAME, "duplicate `on frame` block"),
+    ] {
+        let text = format!("{}\n{block}", blocks.join("\n"));
+        let error = open(text.as_bytes()).unwrap_err();
+        assert!(error.message.contains(message), "{text}: {error}");
+        assert_eq!(
+            error.byte_offset,
+            text.rfind(block).unwrap(),
+            "{text}: {error}"
+        );
+    }
+}
+
+#[test]
+fn rejects_trail_updates_inside_on_frame() {
+    let text = format!(
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\non frame {{ trail.a.color(#FFFFFF) }}"
+    );
+    let error = open(text.as_bytes()).unwrap_err();
+    assert!(error.message.contains("expected `let`"), "{error}");
+    assert_eq!(error.byte_offset, text.find("trail.a").unwrap(), "{error}");
+}
+
+#[test]
+fn plane_and_line_accept_player_color_and_global_numeric_bindings() {
+    let text = "\
+let low = 0mm
+let high = 600mm
+blade { let body = box(1mm, 1mm, 200mm) }
+grip {}
+trail {
+    let sheet = plane(bottom = low, top = high - 50mm, color = context.playerColor, emission = 1.5)
+    let edge = line(z = high, width = 4mm + 4mm, color = context.playerColor)
+}
+on frame {}
+";
+    let definition = open(text.as_bytes()).unwrap();
+    let [sheet, edge] = definition.trails() else {
+        panic!("expected two trails");
+    };
+    assert_eq!((sheet.bottom_m(), sheet.top_m()), (0.0, 0.55));
+    assert_eq!(sheet.color(), scriptsaber_core::BladeColor::PlayerColor);
+    assert_eq!(sheet.emission(), 1.5);
+    assert_eq!((edge.z_m(), edge.width_m()), (0.6, 0.008));
+    assert_eq!(edge.color(), scriptsaber_core::BladeColor::PlayerColor);
+
+    let analysis = analyze(text);
+    assert!(
+        analysis.diagnostics().is_empty(),
+        "{:?}",
+        analysis.diagnostics()
+    );
+    let labels = |cursor: usize| {
+        analysis
+            .complete(cursor)
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.label)
+            .collect::<Vec<_>>()
+    };
+    let bottom = text.find("bottom = ").unwrap() + "bottom = ".len();
+    assert!(labels(bottom).iter().any(|label| label == "low"));
+    let z = text.find("z = high").unwrap() + "z = ".len();
+    assert!(labels(z).iter().any(|label| label == "high"));
+    let color = text.find("color = ").unwrap() + "color = ".len();
+    assert!(
+        labels(color)
+            .iter()
+            .any(|label| label == "context.playerColor")
+    );
+}
+
+#[test]
+fn rejects_values_just_above_the_trail_limits() {
+    for (trail, fragment) in [
+        (
+            "let a = line(z = 0mm, width = 100.000001mm)",
+            "100.000001mm",
+        ),
+        (
+            "let a = line(z = 0mm, width = 1mm, duration = 2.00000001s)",
+            "2.00000001s",
+        ),
+        (
+            "let a = line(z = 0mm, width = 1mm, opacity = 1.00000001)",
+            "1.00000001",
+        ),
+        (
+            "let a = line(z = 0mm, width = 1mm, emission = 8.0000001)",
+            "8.0000001",
+        ),
+    ] {
+        let text = source(trail);
+        let error = open(text.as_bytes()).unwrap_err();
+        assert_eq!(
+            error.byte_offset,
+            text.find(fragment).unwrap(),
+            "{trail}: {error}"
+        );
+    }
+}
+
+#[test]
+fn trail_diagnostics_point_at_the_value_token() {
+    let text = source("let a =\n  plane(bottom = 5mm, top = 1mm)");
+    let error = open(text.as_bytes()).unwrap_err();
+    assert!(error.message.contains("top > bottom"), "{error}");
+    assert_eq!(error.byte_offset, text.find("plane").unwrap(), "{error}");
+
+    let text = source("let a =\n  stock.move()");
+    let error = open(text.as_bytes()).unwrap_err();
+    assert!(error.message.contains("cannot be chained"), "{error}");
+    assert_eq!(error.byte_offset, text.find("stock").unwrap(), "{error}");
+}
+
+#[test]
+fn stock_call_span_stops_before_trailing_trivia() {
+    let text = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\ntrail { let a = stock  // trailing comment\n}\non frame {}\n";
+    let steps = geometry_steps(text.as_bytes()).unwrap();
+    let step = steps
+        .iter()
+        .find(|step| step.target.as_ref() == "trail.a")
+        .unwrap();
+    assert_eq!(&text[step.call_span.clone()], "let a = stock");
+}

@@ -68,14 +68,20 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
     // name once per chain, and keep deletions as separate lifetime changes.
     let chains = prefix.chunk_by(|left, right| {
         Arc::ptr_eq(&left.target, &right.target)
-            && !matches!(left.change, GeometryChange::Delete)
-            && !matches!(right.change, GeometryChange::Delete)
+            && !matches!(
+                left.change,
+                GeometryChange::Delete | GeometryChange::TrailDeleted
+            )
+            && !matches!(
+                right.change,
+                GeometryChange::Delete | GeometryChange::TrailDeleted
+            )
     });
     for (index, chain) in chains.enumerate() {
         let step = chain.last().expect("geometry chain is nonempty");
         let name = &step.target[..];
         match &step.change {
-            GeometryChange::Delete => {
+            GeometryChange::Delete | GeometryChange::TrailDeleted => {
                 live.remove(name);
             }
             change => {

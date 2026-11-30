@@ -52,7 +52,7 @@ namespace ScriptSaber
             material.SetInt("_ZWrite", 0);
             material.SetInt("_Cull", (int)CullMode.Off);
             material.SetInt("_ZTest", (int)CompareFunction.LessEqual);
-            material.SetColor("_Color", Color.white);
+            material.SetColor("_Color", color);
             material.renderQueue = (int)RenderQueue.Transparent;
 
             mesh = new Mesh { name = $"ScriptSaber trail {trail.Name}" };
@@ -188,7 +188,7 @@ namespace ScriptSaber
         {
             float age = definition.Duration > 0f ? (sampleTime - (now - definition.Duration)) / definition.Duration : 1f;
             float intensity = Mathf.Clamp01(age) * definition.Opacity;
-            colors.Add(new Color(color.r * intensity, color.g * intensity, color.b * intensity, color.a * intensity));
+            colors.Add(new Color(intensity, intensity, intensity, intensity));
         }
 
         private static Vector3 PointAt(Sample sample, float z)

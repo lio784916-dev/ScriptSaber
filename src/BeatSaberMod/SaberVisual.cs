@@ -234,14 +234,16 @@ namespace ScriptSaber
                 trail.SetVisible(true);
             if (!keepStockTrail)
             {
-                stockTrail ??= SaberTrailField?.GetValue(Model) as Behaviour
-                    ?? Model.GetComponentsInChildren<MonoBehaviour>(true).FirstOrDefault(
-                        behaviour => behaviour != null && behaviour.GetType().Name == "SaberTrail");
-                if (stockTrail != null)
+                if (stockTrail == null)
                 {
-                    stockTrailWasEnabled = stockTrail.enabled;
-                    stockTrail.enabled = false;
+                    stockTrail = SaberTrailField?.GetValue(Model) as Behaviour
+                        ?? Model.GetComponentsInChildren<MonoBehaviour>(true).FirstOrDefault(
+                            behaviour => behaviour != null && behaviour.GetType().Name == "SaberTrail");
+                    if (stockTrail != null)
+                        stockTrailWasEnabled = stockTrail.enabled;
                 }
+                if (stockTrail != null)
+                    stockTrail.enabled = false;
             }
         }
 

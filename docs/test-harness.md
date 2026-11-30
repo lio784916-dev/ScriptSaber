@@ -45,13 +45,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 ### トレイルの構成を検証する
 
-ハーネスは検証する入力 DSL を共通コアで開き、期待するトレイル構成（名前、`stock`/`plane`/`line`、パラメーター、色、発光、標準トレイルの有効/無効）を結果 JSON の `observed.expectedTrails` に記録する。入力が不正で Mod が標準セイバーへ戻った場合は `null` になる。
+ハーネスは検証する入力 DSL を共通コアで開き、期待するトレイル構成（名前、`stock`/`plane`/`line`、パラメーター、色、発光、標準トレイルの有効/無効）を結果 JSON の `observed.expectedTrails` に記録する。入力が不正で Mod が標準セイバーへ戻った場合など期待値を得られない場合は `null` になり、トレイルの 3 項目はすべて `false` になる。
 
 - `allFramesStockTrails` は、`stock` を束縛した入力で両手の標準トレイルレンダラーが有効かつ左右で異なり、束縛しない入力で両手とも無効であることを確認する。
-- `allFramesCustomTrails` は、期待した `plane`/`line` の数だけ独自トレイルのレンダラーとメッシュが存在し、スイング中に 2 サンプル以上・20 mm 以上の長さで描画されていることを確認する。
-- `customTrailMeasurements` は、`line` の実測幅が DSL の `width` と一致し、固定色の実測 RGB が指定色と一致することを確認する。
+- `allFramesCustomTrails` は、期待した `plane`/`line` の数だけ独自トレイルのレンダラーとメッシュが存在し、スイング中に 2 サンプル以上・20 mm を超える軌跡長で描画されていることを確認する。軌跡長は AABB ではなく、履歴サンプルの追跡点（`plane` は中点、`line` は `z` 点）の隣接間距離の総和で、静止した `plane` が幅だけで通過しない。
+- `customTrailMeasurements` は、`plane` の実測幅が `(top - bottom) * 1000`、`line` の実測幅が `width * 1000` と一致し、材質の `_Color` に設定された RGB と Bloom 用アルファが `SaberVisual.ApplyEmission` の期待値（`emission != 1` の固定色とプレイヤー色を含む）と一致することを確認する。
 
-各フレームの `frames[].left.trails` と `frames[].right.trails` には、名前、種類、レンダラー・メッシュのインスタンス ID、サンプル数、実測長さ・幅、色を記録する。`trail {}` が空の入力では独自トレイルと標準トレイルの両方が無効になる。
+各フレームの `frames[].left.trails` と `frames[].right.trails` には、名前、種類、レンダラー・メッシュのインスタンス ID、サンプル数、実測した軌跡長・幅、材質色 RGBA を記録する。`trail {}` が空の入力では独自トレイルと標準トレイルの両方が無効になる。
 
 ### 左右の速度で変わるリブの色を検証する
 

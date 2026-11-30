@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::{
-    BladeColor, BladeMaterial, DEFAULT_TRAIL_DURATION, MAX_EMISSION, MAX_TRAILS, MeshDefinition,
-    TrailDefinition, TrailKind, analysis::Dimension,
+    BladeColor, DEFAULT_TRAIL_DURATION, MAX_EMISSION, MAX_TRAILS, MeshDefinition, TrailDefinition,
+    TrailKind, analysis::Dimension,
 };
 
 use super::{
@@ -20,22 +20,12 @@ struct TrailArguments {
     width: Option<f32>,
 }
 
+#[derive(Default)]
 struct SharedArguments {
     duration: Option<f32>,
     opacity: Option<f32>,
     color: Option<BladeColor>,
     emission: Option<f32>,
-}
-
-impl Default for SharedArguments {
-    fn default() -> Self {
-        Self {
-            duration: None,
-            opacity: None,
-            color: None,
-            emission: Some(BladeMaterial::default().emission),
-        }
-    }
 }
 
 impl<'a> Parser<'a> {
@@ -116,16 +106,17 @@ impl<'a> Parser<'a> {
         name: &'a str,
         globals: &HashMap<&'a str, GlobalValue>,
     ) -> Result<TrailDefinition, Diagnostic> {
-        let start = self.offset;
-        let constructor = self.identifier()?;
+        let (constructor, start) = self.identifier()?;
+        let value_end = self.offset;
         self.skip_trivia();
-        if constructor.0 == "stock" {
+        if constructor == "stock" {
             if self.rest().starts_with('.') {
                 return Err(self.error(start, "`stock` is a constant and cannot be chained"));
             }
             if self.rest().starts_with('(') {
                 return Err(self.error(start, "`stock` takes no arguments"));
             }
+            self.offset = value_end;
             return Ok(TrailDefinition {
                 name: name.into(),
                 kind: TrailKind::Stock,
@@ -146,13 +137,13 @@ impl<'a> Parser<'a> {
         if !self.rest().starts_with('(') {
             return Err(self.error(start, "expected `stock`, `plane(...)`, or `line(...)`"));
         }
-        match constructor.0 {
+        match constructor {
             "plane" => {
                 let (arguments, shared) =
                     self.trail_arguments(TrailKind::Plane, &resolve, globals)?;
                 let bottom = arguments.bottom.expect("plane validation requires bottom");
                 let top = arguments.top.expect("plane validation requires top");
-                if top <= bottom || !top.is_finite() {
+                if top <= bottom {
                     return Err(self.error(start, "`plane` requires `top > bottom`"));
                 }
                 Ok(TrailDefinition {
@@ -173,12 +164,6 @@ impl<'a> Parser<'a> {
                     self.trail_arguments(TrailKind::Line, &resolve, globals)?;
                 let z = arguments.z.expect("line validation requires z");
                 let width = arguments.width.expect("line validation requires width");
-                if width <= 0.0 || width > 0.1 {
-                    return Err(self.error(
-                        start,
-                        "`line` requires a width greater than 0 and at most 100mm",
-                    ));
-                }
                 Ok(TrailDefinition {
                     name: name.into(),
                     kind: TrailKind::Line,
@@ -220,14 +205,13 @@ impl<'a> Parser<'a> {
             self.skip_trivia();
             let value_start = self.offset;
             if argument == "color" {
-                self.offset = value_start;
                 shared.color = Some(self.named_color(globals, |_| false)?);
             } else {
                 let number = self.number_expression(resolve)?.number;
                 match argument {
                     "bottom" if kind == TrailKind::Plane => {
                         let bottom = self.trail_length(number, value_start, "bottom")?;
-                        if bottom < 0.0 {
+                        if number.value < 0.0 || bottom < 0.0 {
                             return Err(self.error(value_start, "`bottom` must be at least 0"));
                         }
                         arguments.bottom = Some(bottom);
@@ -237,14 +221,18 @@ impl<'a> Parser<'a> {
                     }
                     "z" if kind == TrailKind::Line => {
                         let z = self.trail_length(number, value_start, "z")?;
-                        if z < 0.0 {
+                        if number.value < 0.0 || z < 0.0 {
                             return Err(self.error(value_start, "`z` must be at least 0"));
                         }
                         arguments.z = Some(z);
                     }
                     "width" if kind == TrailKind::Line => {
                         let width = self.trail_length(number, value_start, "width")?;
-                        if width <= 0.0 || width > 0.1 {
+                        if !(number.value > 0.0
+                            && number.value <= 0.1
+                            && width > 0.0
+                            && width <= 0.1)
+                        {
                             return Err(self.error(
                                 value_start,
                                 "`width` must be greater than 0 and at most 100mm",
@@ -255,7 +243,11 @@ impl<'a> Parser<'a> {
                     "duration" => {
                         let duration =
                             self.trail_scalar(number, value_start, "duration", Dimension::Time)?;
-                        if !(duration > 0.0 && duration <= 2.0) {
+                        if !(number.value > 0.0
+                            && number.value <= 2.0
+                            && duration > 0.0
+                            && duration <= 2.0)
+                        {
                             return Err(self.error(
                                 value_start,
                                 "`duration` must be greater than 0 and at most 2s",
@@ -266,7 +258,7 @@ impl<'a> Parser<'a> {
                     "opacity" => {
                         let opacity =
                             self.trail_scalar(number, value_start, "opacity", Dimension::Scalar)?;
-                        if !(0.0..=1.0).contains(&opacity) {
+                        if !(0.0..=1.0).contains(&number.value) || !(0.0..=1.0).contains(&opacity) {
                             return Err(
                                 self.error(value_start, "`opacity` must be between 0 and 1")
                             );
@@ -276,7 +268,9 @@ impl<'a> Parser<'a> {
                     "emission" => {
                         let emission =
                             self.trail_scalar(number, value_start, "emission", Dimension::Scalar)?;
-                        if !(0.0..=MAX_EMISSION as f32).contains(&emission) {
+                        if !(0.0..=f64::from(MAX_EMISSION)).contains(&number.value)
+                            || !(0.0..=MAX_EMISSION as f32).contains(&emission)
+                        {
                             return Err(self.error(
                                 value_start,
                                 format!("`emission` must be between 0 and {MAX_EMISSION}"),

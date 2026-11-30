@@ -185,7 +185,10 @@ namespace ScriptSaber
                     slot = null;
                 }
 
-                bool usePlayerColor = builtSaber.Any(part => part.Material.ColorSource == BladeColorSource.PlayerColor);
+                bool usePlayerColor = builtSaber.Any(part => part.Material.ColorSource == BladeColorSource.PlayerColor)
+                    || (builtTrails != null && builtTrails.Any(trail =>
+                        trail.Kind != TrailKind.Stock
+                        && trail.Material.ColorSource == BladeColorSource.PlayerColor));
                 Color playerColor = usePlayerColor ? colors.ColorForSaberType(type) : default;
                 slot = new SaberVisual(model, saber, bottom.position, top.position, playerColor, builtSaber,
                     builtTrails != null ? (IReadOnlyList<TrailDefinition>)builtTrails : Array.Empty<TrailDefinition>(),

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -15,21 +16,16 @@ namespace ScriptSaber.TestHarness
             RendererShown = trail.Renderer != null && trail.Renderer.enabled
                 && trail.Renderer.gameObject.activeInHierarchy && trail.Renderer.sharedMaterial != null
                 && trail.Mesh != null && trail.Mesh.vertexCount > 0;
-            ColorRgba = new[] { trail.Color.r, trail.Color.g, trail.Color.b, trail.Color.a };
+            Color stored = trail.Material != null ? trail.Material.color : trail.Color;
+            ColorRgba = new[] { stored.r, stored.g, stored.b, stored.a };
 
             Vector3[] vertices = trail.Mesh != null ? trail.Mesh.vertices : Array.Empty<Vector3>();
+            bool line = trail.Definition.Kind == Interop.TrailKind.Line;
             if (vertices.Length > 0)
             {
-                Vector3 min = vertices[0];
-                Vector3 max = vertices[0];
-                foreach (Vector3 vertex in vertices)
-                {
-                    min = Vector3.Min(min, vertex);
-                    max = Vector3.Max(max, vertex);
-                }
-                LengthMm = (max - min).magnitude * 1000f;
+                LengthMm = PathLengthMm(vertices, line);
             }
-            if (trail.Definition.Kind == Interop.TrailKind.Line && vertices.Length >= 2)
+            if (line && vertices.Length >= 2)
             {
                 float total = 0f;
                 int pairs = 0;
@@ -45,6 +41,26 @@ namespace ScriptSaber.TestHarness
             {
                 WidthMm = Vector3.Distance(vertices[0], vertices[1]) * 1000f;
             }
+        }
+
+        /// <summary>
+        /// Sums the distance between the tracked points of adjacent history samples.
+        /// A plane stores two vertices per sample and a line stores a pair per sample.
+        /// </summary>
+        private static float PathLengthMm(Vector3[] vertices, bool line)
+        {
+            int stride = line ? 2 : 4;
+            var centers = new List<Vector3>();
+            for (int index = 0; index + stride <= vertices.Length; index += stride)
+            {
+                centers.Add((vertices[index] + vertices[index + 1]) * 0.5f);
+                if (!line)
+                    centers.Add((vertices[index + 2] + vertices[index + 3]) * 0.5f);
+            }
+            float total = 0f;
+            for (int index = 1; index < centers.Count; index++)
+                total += Vector3.Distance(centers[index - 1], centers[index]);
+            return total * 1000f;
         }
 
         public string Name { get; }

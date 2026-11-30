@@ -127,10 +127,10 @@ RGB = RGB * lighting
 | 表面効果・発光 | UV 縞、3D ノイズ、法線摂動、MatCap、`emission` | UV 縞、3D ノイズ、法線摂動、MatCap、`emission` | 簡易の面照明のみ |
 | 表面設定が空のとき | 既定のプレイヤー色・倍率 1・フレーム色更新対象外なら `Unlit/Color`（使えなければ `Sprites/Default`）。その他は `Hidden/Internal-Colored` | 視点法線に応じた基本照明 | 同じ簡易の面照明 |
 | Bloom | Beat Saber のポストエフェクトへアルファを渡す | 専用の半解像度ぼかしと加算合成 | なし |
-| トレイル | `stock` はゲーム標準、`plane`/`line` は履歴から独自メッシュを毎フレーム生成する。加算・裏面描画・Unlit | なし | なし |
+| トレイル | `stock` はゲーム標準、`plane`/`line` は履歴から独自メッシュを毎フレーム生成する。`_Color` に `emission` と Bloom アルファを適用した色、頂点色に `opacity` と時間フェードを持つ。加算・裏面描画・Unlit | なし | なし |
 
 CPU PNG の面照明は、投影後の三角形の外積を正規化し、その Z が正になる向きを `N` とする。sRGB の各バイトに `0.50 + 0.50 * max(0, dot(N, (-0.32,-0.45,0.82)))` を掛けて整数に丸め、画素あたり 2×2 のサンプルの RGB を平均する。[PC の配置と材質](../src/BeatSaberMod/SaberVisual.cs) · [WebGL2 のメッシュ描画](../tools/Studio/web/src/preview.ts) · [CPU の投影とラスタライズ](../tools/Studio/src/render.rs)
 
-PC の `plane` は各サンプルの刃元・刃先を結ぶ `bottom`・`top` の Z 位置を頂点にし、隣接サンプル間を四角形にする。`line` は追跡点を結び、カメラ方向との外積で一定幅の帯を作る。どちらも頂点色に `opacity` と古い側から 0 へのフェードを掛け、`Blend One One` の加算で描画する。固定色は Bloom 用アルファ 0、プレイヤー色は `clamp(emission, 0, 1)` とし、メッシュ材質と同じ規則を使う。履歴は 1 トレイルあたり 240 サンプルまで。[PC のトレイル描画](../src/BeatSaberMod/SaberTrailVisual.cs) · [PC の材質と発光](../src/BeatSaberMod/SaberVisual.cs)
+PC の `plane` は各サンプルの刃元・刃先を結ぶ `bottom`・`top` の Z 位置を頂点にし、隣接サンプル間を四角形にする。`line` は追跡点を結び、カメラ方向との外積で一定幅の帯を作る。材質の `_Color` には、メッシュ材質と同じ規則で `emission` 倍率と Bloom 用アルファを適用した色（`ApplyEmission`）を設定する。`_Color` プロパティ経由で Unity が Linear 色空間の sRGB→Linear 変換を行うため、メッシュ材質と同じ発光の見え方になる。頂点色には `opacity` と古い側から 0 への時間フェードだけを `(intensity, intensity, intensity, intensity)` として書き込み、Linear 空間で線形に掛ける。固定色は Bloom 用アルファ 0、プレイヤー色は `clamp(emission, 0, 1)` とする。描画は `Blend One One` の加算。履歴は 1 トレイルあたり 240 サンプルまで。[PC のトレイル描画](../src/BeatSaberMod/SaberTrailVisual.cs) · [PC の材質と発光](../src/BeatSaberMod/SaberVisual.cs)
 
 実機確認と Studio の操作手順は各ガイドに、各製品・ツールの開発状況は開発ロードマップに記載する。[PC Mod](pc-mod.md) · [Studio Web](studio-web.md) · [Studio CLI](studio-cli.md) · [開発ロードマップ](development-roadmap.md)

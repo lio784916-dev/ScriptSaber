@@ -501,7 +501,10 @@ impl<'a, 's> Infer<'a, 's> {
         }
         if matches!(value.ty, ValueType::Number(_))
             && self.scope != Scope::Frame
-            && !matches!(operation.name, "path2" | "lineTo" | "cubicTo")
+            && !matches!(
+                operation.name,
+                "path2" | "lineTo" | "cubicTo" | "plane" | "line"
+            )
             && !numeric_literal(tokens)
         {
             return Err(Problem::new(
@@ -632,7 +635,7 @@ fn valid_color_argument(operation: &Operation, tokens: &[&Token<'_>]) -> bool {
             matches!(
                 operation.receiver,
                 Some(ValueType::Material | ValueType::Mesh)
-            )
+            ) || (operation.receiver.is_none() && matches!(operation.name, "plane" | "line"))
         }
         [head, parenthesis, ..] => {
             operation.receiver == Some(ValueType::FrameMesh)

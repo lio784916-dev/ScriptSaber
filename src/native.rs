@@ -639,4 +639,221 @@ mod tests {
         valid.meshes.push(single.meshes.pop().unwrap());
         assert!(decode_definition(&encode_definition(&valid)).is_none());
     }
+
+    const TRAIL_COUNT: usize = HEADER_BYTES + 3 * size_of::<u64>();
+
+    fn trail_start(bytes: &[u8]) -> usize {
+        let mesh_length =
+            u64::from_le_bytes(bytes[HEADER_BYTES..HEADER_BYTES + 8].try_into().unwrap()) as usize;
+        let mesh_count =
+            u32::from_le_bytes(bytes[TRAIL_COUNT..TRAIL_COUNT + 4].try_into().unwrap()) as usize;
+        TRAIL_COUNT
+            + mesh_length
+            + mesh_count * super::surface_api::SURFACE_BYTES
+            + size_of::<u32>()
+    }
+
+    fn trail_name_len(bytes: &[u8], record: usize) -> usize {
+        u64::from_le_bytes(bytes[record + 4..record + 12].try_into().unwrap()) as usize
+    }
+
+    fn trail_params(bytes: &[u8], record: usize) -> usize {
+        record + 12 + trail_name_len(bytes, record)
+    }
+
+    fn next_trail(bytes: &[u8], record: usize) -> usize {
+        trail_params(bytes, record) + 6 * size_of::<f32>() + 2 * size_of::<u32>()
+    }
+
+    fn with_bytes(bytes: &[u8], offset: usize, value: &[u8]) -> Vec<u8> {
+        let mut corrupted = bytes.to_vec();
+        corrupted[offset..offset + value.len()].copy_from_slice(value);
+        corrupted
+    }
+
+    #[test]
+    fn trail_records_reject_invalid_ranges_kinds_and_colors() {
+        let plane = open(b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let sheet = plane(bottom = 0mm, top = 5mm) } on frame {}").unwrap();
+        let bytes = encode_definition(&plane);
+        let record = trail_start(&bytes);
+        let params = trail_params(&bytes, record);
+        const BOTTOM: usize = 0;
+        const TOP: usize = 4;
+        const DURATION: usize = 16;
+        const OPACITY: usize = 20;
+        const COLOR: usize = 24;
+        const EMISSION: usize = 28;
+
+        let mut cases = Vec::new();
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            cases.push((params + BOTTOM, value.to_le_bytes().to_vec()));
+        }
+        for value in [f32::NAN, f32::INFINITY, -1.0, 0.0] {
+            cases.push((params + TOP, value.to_le_bytes().to_vec()));
+        }
+        for value in [f32::NAN, f32::INFINITY, 0.0, 2.1] {
+            cases.push((params + DURATION, value.to_le_bytes().to_vec()));
+        }
+        for value in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
+            cases.push((params + OPACITY, value.to_le_bytes().to_vec()));
+        }
+        for value in [f32::NAN, f32::INFINITY, -0.1, 8.1] {
+            cases.push((params + EMISSION, value.to_le_bytes().to_vec()));
+        }
+        for color in [0x0100_FF00u32, 0x0200_0000, u32::MAX] {
+            cases.push((params + COLOR, color.to_le_bytes().to_vec()));
+        }
+        cases.push((record, 3u32.to_le_bytes().to_vec()));
+        for (offset, value) in cases {
+            let corrupted = with_bytes(&bytes, offset, &value);
+            assert!(decode_definition(&corrupted).is_none(), "field at {offset}");
+        }
+
+        let mut trailing = bytes.clone();
+        let trail_length = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
+        trailing[12..20].copy_from_slice(&(trail_length + 1).to_le_bytes());
+        trailing.push(0);
+        assert!(decode_definition(&trailing).is_none());
+
+        let line = open(b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let edge = line(z = 5mm, width = 1mm) } on frame {}").unwrap();
+        let bytes = encode_definition(&line);
+        let record = trail_start(&bytes);
+        let params = trail_params(&bytes, record);
+        const Z: usize = 8;
+        const WIDTH: usize = 12;
+        let mut cases = Vec::new();
+        for value in [f32::NAN, f32::INFINITY, -1.0] {
+            cases.push((params + Z, value.to_le_bytes().to_vec()));
+        }
+        for value in [f32::NAN, f32::INFINITY, -1.0, 0.0] {
+            cases.push((params + WIDTH, value.to_le_bytes().to_vec()));
+        }
+        cases.push((params + WIDTH, 0.11f32.to_le_bytes().to_vec()));
+        for (offset, value) in cases {
+            let corrupted = with_bytes(&bytes, offset, &value);
+            assert!(decode_definition(&corrupted).is_none(), "field at {offset}");
+        }
+    }
+
+    #[test]
+    fn trail_records_reject_duplicate_names_and_multiple_stock_bindings() {
+        let definition = open(b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let aa = line(z = 1mm, width = 1mm) let bb = line(z = 1mm, width = 1mm) } on frame {}").unwrap();
+        let bytes = encode_definition(&definition);
+        let second = next_trail(&bytes, trail_start(&bytes));
+        let duplicate = with_bytes(&bytes, second + 12, b"aa");
+        assert!(decode_definition(&duplicate).is_none());
+
+        let definition = open(b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let a = stock let b = line(z = 1mm, width = 1mm) } on frame {}").unwrap();
+        let bytes = encode_definition(&definition);
+        let second = next_trail(&bytes, trail_start(&bytes));
+        let params = trail_params(&bytes, second);
+        let mut stock = with_bytes(&bytes, second, &0u32.to_le_bytes());
+        stock[params + 8..params + 16].fill(0);
+        assert!(decode_definition(&stock).is_none());
+    }
+
+    #[test]
+    fn trail_info_abi_reports_records_and_rejects_invalid_input() {
+        let definition = open(b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let sheet = plane(bottom = 0mm, top = 600mm, duration = 250ms, opacity = 0.5, color = #123456, emission = 1.5) } on frame {}").unwrap();
+        let bytes = encode_definition(&definition);
+        let trail = &definition.trails()[0];
+        let mut info = TrailInfoResult::default();
+        let mut name = [0xAA; 8];
+        // SAFETY: All supplied ranges are live and disjoint.
+        let status = unsafe {
+            scriptsaber_trail_info_v1(
+                bytes.as_ptr(),
+                bytes.len(),
+                0,
+                name.as_mut_ptr(),
+                1,
+                &mut info,
+            )
+        };
+        assert!(matches!(status, Status::BufferTooSmall));
+        assert_eq!(name, [0xAA; 8]);
+        assert_eq!(info.name_bytes, trail.name().len());
+        // SAFETY: All supplied ranges are live and disjoint.
+        let status = unsafe {
+            scriptsaber_trail_info_v1(
+                bytes.as_ptr(),
+                bytes.len(),
+                0,
+                name.as_mut_ptr(),
+                name.len(),
+                &mut info,
+            )
+        };
+        assert!(matches!(status, Status::Ok));
+        assert_eq!(&name[..info.name_bytes], trail.name().as_bytes());
+        assert_eq!(name[info.name_bytes], 0xAA);
+        assert_eq!(info.kind, 1);
+        assert_eq!(info.color_srgb, 0x0012_3456);
+        for (actual, expected) in [
+            (info.emission, trail.emission()),
+            (info.duration, trail.duration_s()),
+            (info.opacity, trail.opacity()),
+            (info.bottom, trail.bottom_m()),
+            (info.top, trail.top_m()),
+            (info.z, trail.z_m()),
+            (info.width, trail.width_m()),
+        ] {
+            assert_eq!(actual, expected);
+        }
+
+        // SAFETY: All supplied ranges are live and disjoint.
+        let status = unsafe {
+            scriptsaber_trail_info_v1(
+                bytes.as_ptr(),
+                bytes.len(),
+                1,
+                name.as_mut_ptr(),
+                name.len(),
+                &mut info,
+            )
+        };
+        assert!(matches!(status, Status::PartMissing));
+        assert_eq!(info.name_bytes, 0);
+        assert_eq!(info.kind, 0);
+        assert_eq!(info.color_srgb, 0);
+        assert_eq!(
+            (info.emission, info.duration, info.opacity),
+            (0.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            (info.bottom, info.top, info.z, info.width),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+
+        let mut trailing = bytes.clone();
+        let trail_length = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
+        trailing[12..20].copy_from_slice(&(trail_length + 1).to_le_bytes());
+        trailing.push(0);
+        // SAFETY: All supplied ranges are live and disjoint.
+        let status = unsafe {
+            scriptsaber_trail_info_v1(
+                trailing.as_ptr(),
+                trailing.len(),
+                0,
+                name.as_mut_ptr(),
+                name.len(),
+                &mut info,
+            )
+        };
+        assert!(matches!(status, Status::InvalidDefinition));
+        assert_eq!(info.name_bytes, 0);
+
+        // SAFETY: All supplied ranges are live and disjoint.
+        let status = unsafe {
+            scriptsaber_trail_info_v1(
+                bytes.as_ptr(),
+                bytes.len(),
+                0,
+                name.as_mut_ptr(),
+                name.len(),
+                ptr::null_mut(),
+            )
+        };
+        assert!(matches!(status, Status::InvalidArgument));
+    }
 }

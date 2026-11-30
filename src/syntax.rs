@@ -185,12 +185,6 @@ impl<'a> Parser<'a> {
                 name @ ("blade" | "grip" | "trail") => {
                     return Err(self.error(start, format!("duplicate `{name}` block")));
                 }
-                _ if !has_blade => {
-                    return Err(self.error(
-                        start,
-                        "expected `let`, `blade`, `grip`, `trail`, or `on frame`",
-                    ));
-                }
                 _ => {
                     return Err(self.error(
                         start,
