@@ -20,7 +20,7 @@
 
 運用：
 
-- **作業モデルへの委任 CLI の残り。** `.inbox/2026-12-01-ai-worker-cli.md` のうち T006（`ai verify`）・T007（読み取り専用の `ai run`）以外を、次の順にタスクにする：`ai run --write` と運用文書の入れ替え（原本 7 節）、`ai task`。原本は全部の SPEC ができるまで受け箱に残す。
+- **作業モデルへの委任 CLI の残り。** `.inbox/2026-12-01-ai-worker-cli.md` のうち T006（`ai verify`）・T007（読み取り専用の `ai run`）・T008（`ai run --write`）以外を、タスクにする：`ai task` と運用文書の入れ替え（原本 7 節）を 1 つのタスクで行う。原本は全部の SPEC ができるまで受け箱に残す。
 
 機能：
 
@@ -38,4 +38,5 @@
 - T005（ハーネスの汎用化と C#・ビルド出力の配置整理）：第 1 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T005-generic-harness-and-layout/`）。13 ステップを 1 回の実装で完了した。TestHarness の期待値は入力からコアで導き、CLI の期待値の引数は `-RequirePixels` だけ。ゲートは 22 個。C# は `mod/`（`ScriptSaber`、`ScriptSaber.TestHarness`、`InteropSmoke`）にあり、`src/`・`tests/` は Rust だけ。ビルド出力は C# が `target/dotnet`、Cargo がルートの `target/`、WASM が `target/wasm`。
 - T006（検証コマンドを実行する `ai verify`）：第 2 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T006-ai-verify/`）。検証コマンドの定義は `tasks/commands.toml` にだけあり、実行は `target/release/ai.exe verify <ID>`（ビルドは `cargo build --release --locked --manifest-path tools/ai/Cargo.toml`）。`--base` で差分の機械検査ができる。実装は作業モデル（DeepSeek）で行った初めてのタスク。
 - T007（作業モデルに読み取り専用の仕事を渡す `ai run`）：第 3 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T007-ai-run/`）。使い方は `docs/ai-cli.md`。作業モデルは opencode の `ai-read` エージェント（`tools/ai/opencode.jsonc`、`OPENCODE_CONFIG` で子プロセスにだけ渡す）で動き、返答は `sections`・`citations`・`readonly` の 3 検査にかかる。1 回の調査は 0.001 ドル前後。作業モデルのハーネスは Pi から opencode に変えた（理由と試行の結果は受け箱の原本の 9 節）。
+- T008（作業モデルに書き込みの仕事を渡す `ai run --write`）：SPEC と PLAN を確定した。実装待ち（`tasks/active/T008-ai-run-write/`）。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
