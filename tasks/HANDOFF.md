@@ -12,6 +12,10 @@
 
 - **T005 の受け入れの軽微な指摘。** `mod/ScriptSaber.TestHarness/MotionCapture.cs`・`StripeProbe.cs`・`SurfaceObservation.cs`、`tools/BuildSurfaceShader.ps1`、`tools/Studio/web/src/surface-shader.ts`、`tools/TestHarness/Run.ps1` に付いた UTF-8 の BOM を外す。`ScriptSaber.sln` 5 行目と `tools/BuildSurfaceShader.ps1` 10 行目の二重のバックスラッシュを単一にそろえる。あわせて、入力を開けないときの `handSpeedsDiffer` を `false` にするかを決める（今は `true`。SPEC T005 に明記なし）。
 
+運用：
+
+- **作業モデルへの委任 CLI の残り。** `.inbox/2026-12-01-ai-worker-cli.md` のうち T006（`ai verify`）以外を、次の順にタスクにする：`ai run`（読み取り専用）、`ai run --write` と運用文書の入れ替え（原本 7 節）、`ai task`。原本は全部の SPEC ができるまで受け箱に残す。
+
 機能：
 
 - `on frame` でのトレイル色の更新。
@@ -26,4 +30,5 @@
 - T003（COMMANDS.md に実行環境の前提を書く）：第 1 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T003-env-prerequisites/`）。`web-test`・`web-harness` はリポジトリのルートの PowerShell から `wsl.exe --cd ... bash -lc '...'` で実行する。環境を準備してよい範囲は COMMANDS.md の「実行環境の準備」に従う。`"` を含む引数のコマンドは Git Bash か `Select-String` で実行する。
 - T004（作例を整理する）：第 2 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T004-prune-examples/`）。作例は `examples/` 直下の `compact-prism-core`、`blade-and-grip`、`etched-blade`、`etched-saber` の 4 本で、Studio の内蔵作例も同じ 4 件。
 - T005（ハーネスの汎用化と C#・ビルド出力の配置整理）：第 1 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T005-generic-harness-and-layout/`）。13 ステップを 1 回の実装で完了した。TestHarness の期待値は入力からコアで導き、CLI の期待値の引数は `-RequirePixels` だけ。ゲートは 22 個。C# は `mod/`（`ScriptSaber`、`ScriptSaber.TestHarness`、`InteropSmoke`）にあり、`src/`・`tests/` は Rust だけ。ビルド出力は C# が `target/dotnet`、Cargo がルートの `target/`、WASM が `target/wasm`。
+- T006（検証コマンドを実行する `ai verify`）：SPEC と PLAN を確定した。実装待ち（`tasks/active/T006-ai-verify/`）。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
