@@ -6,7 +6,7 @@ Etched Saber のベジェ制御点を一つドラッグし、Undo で元に戻�
 
 OS とファイルシステムから独立した `studio-engine` に、編集・表示・実行の状態と論理コマンドを集約する。Engine は `scriptsaber-core` で解析と評価を行い、`serde_json` と `toml` を使って状態や応答をテキストへ変換する。内蔵作例、編集履歴、復元、AI 相談と貼り付けも扱う。`scriptsaber-core` は外部クレート依存ゼロで、OS、Unity、Beat Saber の API から独立している。`studio-wasm` が Engine とコアを `wasm32-unknown-unknown` の成果物に組み込む。[WASM と Web 版のビルド手順](studio-web.md#準備とビルド)
 
-現在の共通 UI は Vite でビルドする TypeScript、CodeMirror 6、WebGL2 のメッシュ表示、SVG の XY 断面ビューで構成する。Windows ローカル版では同じ Web UI を使う。各配布形態は次の接続を持つ。 [開発の順序](development-roadmap.md#公式-studio-の配布と実装順序)
+現在の共通 UI は Vite でビルドする TypeScript、CodeMirror 6、WebGL2 のメッシュ表示、SVG の XY 断面ビューで構成する。Windows ローカル版では同じ Web UI を使う。各配布形態は次の接続を持つ。 [開発の順序](development-roadmap.md#公式-studio-の配布と構成)
 
 | 配布形態 | Engine との接続 | ファイルの受け渡し |
 | --- | --- | --- |

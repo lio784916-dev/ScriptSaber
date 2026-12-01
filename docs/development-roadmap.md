@@ -6,7 +6,7 @@
 
 PC 版 Mod と公式 Studio の Web 版・Windows ローカル版は、セイバーが単一の `.scriptsaber` で完結する版を初回リリースとする。資材対応の実装はこのリリースの完了後に着手する。[初回リリース後の将来構想](#初回リリース後の将来構想)
 
-Studio の完成条件に、書きかけでも補完・診断・プレビューを使い続けられることを含める。現在の Web 版と CLI は、書きかけの式から後続の宣言へ解析を続け、評価できた形を表示できる。両方で旧版のプレビューを読み取り専用で保持し、別のセッションへ共有できる。[Studio の編集・解析設計](studio-architecture.md)
+Studio の完成条件に、書きかけでも補完・診断・プレビューを使い続けられることを含める。[Studio の編集・解析設計](studio-architecture.md)
 
 両製品に必要な `scriptsaber-core` の機能と接続は、製品の開発に合わせて整える。第三者向けの API の整備は、両製品の仕様が定まってから進める。
 
@@ -14,38 +14,16 @@ Studio の完成条件に、書きかけでも補完・診断・プレビュー�
 
 当面の対象外は第三者向けの汎用 WASM パッケージ、独立した外部 Web ビューアー、WebGPU（WGSL）描画、外部エディター向けの拡張機能や LSP サーバー、Meta Quest を含む他プラットフォームの Mod、汎用 CLI ツール群、第三者のセイバー作品を配布するプラットフォームとする。公式 Studio の `wasm32` ビルドと WebGL2（GLSL）描画は開発対象に含める。別の環境へ持ち出すためのアダプターは、必要になった段階で載せられる構造を保つ。
 
-## 公式 Studio の配布と実装順序
+## 公式 Studio の配布と構成
 
-公式 Studio は共通の Web UI を二つの形態で配布する。Web 版は実用機能と GitHub Pages への公開ワークフローを整備した。公開先での確認は初回デプロイ後に行う。Windows ローカル版の開発は、初回デプロイや実チャットでの手動確認と独立して進める。
+公式 Studio は共通の Web UI を二つの形態で配布する。Windows ローカル版の開発は、初回デプロイや実チャットでの手動確認と独立して進める。
 
 - **Web 版。** GitHub Pages への配置後はリンクから導入作業なしで起動し、ブラウザー内で `studio-engine` の WASM ビルドを使う。ローカルファイルの受け渡しはドラッグ＆ドロップでの読み込みとブラウザー経由のダウンロードに統一し、File System Access API などのローカルファイルシステム API は使用しない。アプリ内で複数の公式作例を開き、そのまま編集して `.scriptsaber` をダウンロードできる。
 - **Windows ローカル版。** 同じ Web UI を埋め込んだ単体 exe で WebView2 の専用ウィンドウを起動する。ローカルの `.scriptsaber` を直接読み込み、上書き保存できる。UI のアセット提供とネイティブの `studio-engine` への IPC はホストのプロセス内で行う。[Windows ローカル版のビルドと使い方](studio-desktop.md)
 
-Web・Windows 版では、現行 DSL の規則、コンパイル検証済みの完全な作例、現在の本文をまとめて AI に渡せる。エラー時には診断と該当行、論理コマンドによる回答には操作に必要な編集状態を加える。依頼欄が空でエラーがある場合は修正を依頼する。構図や材質を見せたい場合は、現在の 3D プレビューをコピーまたは PNG 保存して添付できる。セッション復元用の TOML は専用タブで共有する。Markdown の `.scriptsaber` 全文または論理コマンド列を貼り付けて適用し、同じ文書への連続した本文編集は一回の Undo で戻せる。
-
 OS とファイルシステムに依存しない `studio-engine` を CLI、Windows ローカル版とブラウザー内の `studio-wasm` で共有する。CLI では、カメラ、左右の姿勢、外部入力と `on frame`、七つの内蔵作例、AI 相談と貼り付け、描画シーン、設定を含む TOML 共有まで、Engine の共通コマンドを使える。ローカルのファイル入出力は各ネイティブアダプターが担う。[Studio CLI](studio-cli.md)
 
-- **マイルストーン A。** WASM に接続した CodeMirror 6 のエディター、内蔵作例、診断と補完、Engine の Undo／Redo、ファイルのドロップとダウンロード、最小 WebGL2 プレビューを実装した。WebHarness は本番 `dist/` をサブパスで配信し、ヘッドレス Chromium で起動・編集・描画・通信を検証する。[Studio Web のビルドと検証](studio-web.md)
-- **B1。** PC Mod に沿った表面描画、ドラッグ回転・ズーム、左右の姿勢・速度と `on frame` を Web UI で操作できる。作例やファイルを切り替えても画面の中心と実寸の縮尺を保ち、同じ姿勢と速度で別のセイバーを比較できる。[比較の操作](studio-web.md#同じ条件でセイバーを見比べる)
-- **B2。** Web UI で停止位置をたどり、断面と同じ停止のメッシュを並べて制御点を編集できる。座標の由来を本文で確認でき、先頭の操作が評価できない間は旧版を読み取り専用で表示する。[ステップ実行と断面編集](studio-web.md#停止位置を選んで断面を編集する)
-- **B3。** AI 相談、回答の貼り付け、TOML の共有・復元と GitHub Pages 公開ワークフローを整備した。
-
-B3 に続く開発は次の順で進める。
-
-1. **Studio Web の Bloom。** PC Mod に沿った Bloom 用アルファ規則を実装した。Chromium の実描画でプレイヤー色のにじみと、固定色およびフレーム更新色の面・背景の色を検証した。 [WebHarness の検証項目](studio-web.md#webharness-で検証する)
-2. **描画・形状の再現契約。** 現行の形状生成と表面描画の規則・既定値をまとめ、PC Mod、Studio WebGL2、Studio CLI の再現範囲を記録した。 [描画・形状の再現契約](rendering-contract.md)
-3. **Windows ローカル版 C1。** WebView2 の専用ウィンドウで共通 UI を開き、インプロセス IPC、ファイルの直接開閉・上書き保存、セッション TOML の入出力を実装した。[Windows ローカル版の検証手順](studio-desktop.md#自動検証)
-4. **Windows ローカル版 C2。** 現在のユーザー専用の名前付きパイプから、起動中のウィンドウを CLI で操作できる。別プロセスからの本文編集・直接保存・停止位置やカメラの変更・TOML 復元を実ウィンドウで検証した。[ライブ操作の手順](studio-desktop.md#開いているウィンドウを-cli-から操作する)
-
 Studio の両レンダラーは Engine が返す構造化されたシーンを使う。WebGL2 は部品の表面設定と Bloom を描画する。CLI の CPU 描画はカメラ、左右のメッシュと姿勢、`on frame` 適用後を含む基本色を使い、形状・構図・色変化を PNG に出力する。 [描画と実行の構成](studio-architecture.md#描画シーンとレンダラー)
-
-## 現在の実装と残っている整理
-
-- **PC Mod と Studio。** PC Mod は外部クレート依存のない Rust コアを Windows DLL として呼び、C# がゲームとの接続と Unity への反映を担う。Etched Saber の全体作例は、先細りの刃、名前付き部品、速度に応じた色の更新、`stock` のトレイル、UV 縞、3D ノイズと二灯 MatCap を組み合わせている。Studio の CLI は同じコアで停止位置をたどり、左右の部品を任意の構図・速度で PNG にできる。範囲置換、制御点の編集、AI 回答の貼り付けは同じ Undo・Redo 履歴を使う。`dump` / `restore` で保存済み・編集中・表示中の本文、停止状態とカメラ・左右姿勢・速度・フレーム設定を共有する。 [PC Mod](pc-mod.md) · [Etched Saber の作例](../examples/design/etched-saber.scriptsaber) · [Studio CLI](studio-cli.md)
-- **構文。** 全作例で手続き的な記法を使う。トップレベルには `let`、`blade`、`grip`、`trail`、`on frame` を書ける。`blade`、`grip`、`trail`、`on frame` はすべて必須で、それぞれ高々 1 回。刃と柄のメッシュはそれぞれのブロックで名前を付けて宣言する。`trail` では `stock`、`plane`、`line` を名前付きで束縛し、`delete` で解除できる。 [現行パーサー](../src/syntax.rs)
-- **トレイル。** PC Mod は `plane` を両面の加算リボン、`line` をカメラ向きの一定幅の帯として毎フレーム描画する。履歴は `duration` の窓で最大 240 サンプル。`stock` を束縛しない場合はゲーム標準トレイルを無効化する。Studio Web と CLI PNG は今回トレイルを描画しない。`on frame` でのトレイル色更新は次の候補。 [PC のトレイル描画](../src/BeatSaberMod/SaberTrailVisual.cs) · [描画契約](rendering-contract.md#レンダラーの対応範囲)
-- **公開インターフェース。** Rust の公開 API からは `open()`、メッシュ生成、基本材質と表面設定の取得、フレーム評価を利用できる。`MeshDefinition::surface()` で部品ごとの UV 縞、3D ノイズの色と法線への適用設定、MatCap と各灯の評価済み設定を読み取れる。`SaberDefinition::frame_program()` で色更新を持つプログラムを取得し、片手の速度からメッシュごとの色更新を記述順に求める。Windows の接続文書には名前付きメッシュ、表面設定、フレーム処理の契約を記載している。 [Rust API](../src/lib.rs) · [メッシュ ABI](../src/native.rs) · [Windows DLL と C# の接続](windows-interop.md#名前付きメッシュ)
-- **解析と診断。** Mod の読み込みと Studio の `check` は `open()` で UTF-8 ソース全体を検証し、失敗時は最初の診断を返す。Studio の `diagnostics` と `complete` は `analysis::analyze` を使い、複数診断、型・次元、宣言と参照範囲、位置に応じた補完や引数ヒントを返す。`evaluate_geometry` は評価済みの操作と停止理由を返し、`steps`、`step`、`render` はその結果を表示する。 [共通コアの解析](../src/analysis.rs) · [形状の部分評価](../src/syntax/geometry_scene.rs)
 
 ## 開発中に守る設計方針
 
@@ -72,19 +50,19 @@ Studio の両レンダラーは Engine が返す構造化されたシーンを�
 
 Mod の実用化、Studio の完成、開発終了やアーカイブの前に、該当する項目を実装と照合する。
 
-- [ ] README と `docs/` から正式構文、ビルド手順、全体構成を確認できる。
-- [x] `scriptsaber-core` を Unity、Beat Saber、OS 固有 API に依存せず、単体でビルド・テストできる。リポジトリのルートで `cargo test --offline --locked` が通る。 [コアの Cargo 設定](../Cargo.toml)
-- [x] Mod と Studio が共通の `scriptsaber-core` を言語処理に使う。 [PC Mod のネイティブ接続](windows-interop.md) · [Studio Engine のコア依存](../tools/Studio/engine/Cargo.toml)
-- [x] `studio-engine` が `wasm32-unknown-unknown` で警告とエラーなしにビルドでき、共通の論理コマンドを CLI から使える。
-- [x] `studio-wasm` と共通 Web UI を静的成果物にまとめ、外部通信ゼロの実ブラウザーで、作例からの編集、WebGL2 描画、診断・補完、履歴、ファイル入出力を検証できる。[WebHarness の手順](studio-web.md#webharness-で検証する)
-- [x] Web 版と Windows ローカル版の画面から同じ論理コマンドを使える。[共通の StudioHost と専用ウィンドウの検証](studio-desktop.md#自動検証)
-- [x] Web 版で AI 相談用プロンプトの出力、回答の適用、TOML 共有ができ、GitHub Pages に配置するワークフローがある。[公開手順](studio-web.md#github-pages-に公開する)
-- [ ] 初回デプロイ後、GitHub Pages 上で作例を編集し、ダウンロードできることを確認する。
-- [x] Windows ローカル版で直接保存、CLI ライブ操作、AI 相談用プロンプトの取得と回答の適用ができる。[専用ウィンドウの検証](studio-desktop.md#自動検証)
-- [ ] Etched Saber を編集中に、`section.` と `.material(` でその場所に合う補完が出る。書きかけの式は連鎖診断を抑え、コメント中の記述を除き、同じスコープだと判断できる次の宣言から解析を続ける。評価の停止位置とプレビューの表示内容を確認でき、修正した完成ソースの評価結果が PC 版 Mod と一致する。[Etched Saber で確認する制作の流れ](studio-vision.md#etched-saber-で確認する制作の流れ)
-- [x] Mod が使う C ABI の接続文書がその時点の実装と一致する。現行の六つのエクスポートを Rust と C# の定義に照合し、InteropSmoke でメッシュ・材質・フレーム処理と出力バッファを検証した。 [Windows DLL と C# の接続](windows-interop.md)
-- [ ] 両製品の仕様が定まった後、第三者向けの公開 Rust API、C ABI の文書、C ヘッダーを実装と照合する。
-- [x] 描画契約に、別のレンダラーが形状・表面・色・発光を再現するための規則と既定値が揃っている。 [描画・形状の再現契約](rendering-contract.md)
+- README と `docs/` から正式構文、ビルド手順、全体構成を確認できる。
+- `scriptsaber-core` を Unity、Beat Saber、OS 固有 API に依存せず、単体でビルド・テストできる。 [コアの Cargo 設定](../Cargo.toml)
+- Mod と Studio が共通の `scriptsaber-core` を言語処理に使う。 [PC Mod のネイティブ接続](windows-interop.md) · [Studio Engine のコア依存](../tools/Studio/engine/Cargo.toml)
+- `studio-engine` が `wasm32-unknown-unknown` で警告とエラーなしにビルドでき、共通の論理コマンドを CLI から使える。
+- `studio-wasm` と共通 Web UI を静的成果物にまとめ、外部通信ゼロの実ブラウザーで、作例からの編集、WebGL2 描画、診断・補完、履歴、ファイル入出力を検証できる。[WebHarness の手順](studio-web.md#webharness-で検証する)
+- Web 版と Windows ローカル版の画面から同じ論理コマンドを使える。[共通の StudioHost と専用ウィンドウの検証](studio-desktop.md#自動検証)
+- Web 版で AI 相談用プロンプトの出力、回答の適用、TOML 共有ができ、GitHub Pages に配置するワークフローがある。[公開手順](studio-web.md#github-pages-に公開する)
+- 初回デプロイ後、GitHub Pages 上で作例を編集し、ダウンロードできることを確認する。
+- Windows ローカル版で直接保存、CLI ライブ操作、AI 相談用プロンプトの取得と回答の適用ができる。[専用ウィンドウの検証](studio-desktop.md#自動検証)
+- Etched Saber を編集中に、`section.` と `.material(` でその場所に合う補完が出る。書きかけの式は連鎖診断を抑え、コメント中の記述を除き、同じスコープだと判断できる次の宣言から解析を続ける。評価の停止位置とプレビューの表示内容を確認でき、修正した完成ソースの評価結果が PC 版 Mod と一致する。[Etched Saber で確認する制作の流れ](studio-vision.md#etched-saber-で確認する制作の流れ)
+- Mod が使う C ABI の接続文書がその時点の実装と一致する。 [Windows DLL と C# の接続](windows-interop.md)
+- 両製品の仕様が定まった後、第三者向けの公開 Rust API、C ABI の文書、C ヘッダーを実装と照合する。
+- 描画契約に、別のレンダラーが形状・表面・色・発光を再現するための規則と既定値が揃っている。 [描画・形状の再現契約](rendering-contract.md)
 
 ## 未実装の言語設計方針
 
