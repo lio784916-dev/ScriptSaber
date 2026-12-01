@@ -177,48 +177,6 @@ render target\without-guide.png
 - `surface` の縞は UV 軸と UV 一単位当たりの繰り返し回数、3D ノイズはセイバー座標での格子間隔 `scaleM`、`seed`、色倍率の範囲を持ちます。法線摂動の `heightM` は m です。MatCap 灯の `direction` は視点座標の単位ベクトルで、+X が右、+Y が上、+Z が視点方向です。`cosWidth` は角度幅の余弦、`intensity` は強度です。材質の色も sRGB のバイト値です。CPU PNG は形状、配置、基本色とフレーム色を確認するための描画です。縞・ノイズ・法線摂動・MatCap と発光表現の描画は WebGL2 の実装範囲です。
 - `section` はセイバー座標の XY 輪郭を m で保持し、制御点の位置、編集可能範囲、操作の由来を含みます。PNG の左は左右のメッシュを描く正投影、右は固定の XY 断面です。左では注視点がパネル中央になり、距離 1 m で 660 px/m、距離を増やすと縮小します。右の格子は 10 mm 間隔で、カメラと左右の姿勢の変更から独立しています。
 
-### Etched Saber の左右色と TOML 復元を試す
-
-PowerShell で、ビルド済みまたは配布用 exe のパスを指定して実行します。作例は exe から読み込みます。作業フォルダーを試行ごとに作るので、既存の PNG を上書きせずに繰り返せます。
-
-```powershell
-$studio = (Resolve-Path '.\target\studio-windows-x64\scriptsaber-studio.exe').Path
-$work = Join-Path (Get-Location).Path ('target\studio-view-' + [Guid]::NewGuid().ToString('N'))
-$utf8 = [Text.UTF8Encoding]::new($false)
-New-Item -ItemType Directory -Force $work | Out-Null
-Push-Location $work
-try {
-    $reply = @(
-        'step 22'
-        'camera set 15 25 6 1.1 0 0 0.32'
-        'pose left set true 0 0.12 0 0 0 0'
-        'pose right set true 0 -0.12 0 0 0 8'
-        'speed left 0'
-        'speed right 8'
-        'frame on'
-        'scene'
-        'render etched.png'
-        'dump etched.toml'
-    ) | & $studio example etched-saber
-    if ($LASTEXITCODE -ne 0) { throw 'Etched Saber commands failed' }
-    [IO.File]::WriteAllText((Join-Path $work 'scene.json'), $reply[-2], $utf8)
-    $scene = $reply[-2] | ConvertFrom-Json
-    foreach ($side in @('left', 'right')) {
-        $rib = $scene.hands.$side.meshes | Where-Object { $_.name -eq 'blade.rib' }
-        [PSCustomObject]@{ Side = $side; ColorSrgb = $rib.colorSrgb -join ',' }
-    }
-    'render restored.png' | & $studio restore etched.toml | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
-    if ((Get-FileHash etched.png).Hash -ne (Get-FileHash restored.png).Hash) {
-        throw 'Restored PNG differs'
-    }
-} finally {
-    Pop-Location
-}
-```
-
-停止 22 の `blade.rib` は左が `39,93,136`、右が `128,232,242` になります。作業フォルダーの `scene.json` と `etched.png` で確認できます。`etched.toml` から作例ファイルを使わずに復元し、`restored.png` と最初の画像の SHA-256 を照合します。
-
 ## 断面の制御点を動かして戻す
 
 PowerShell で作例を開きます。
@@ -260,90 +218,13 @@ render target\section-undo.png
 
 `paste-commands` は最初に失敗した行を 1 始まりで示し、そこで実行を止めます。先に成功した操作は適用済みです。同じ文書で確定した本文変更は一件にまとめ、通常の `undo` 一回で戻せます。バッチ内で明示的に実行する `undo`、`redo`、`example` はそこで履歴のまとまりを区切ります。本文を戻しても、カメラ・姿勢・速度・フレーム設定は保持します。`replace FILE`、`save`、`render FILE`、`dump FILE` などの CLI ファイル操作や入れ子の `paste-commands` はバッチの対象外です。
 
-### PowerShell で AI の出力と一回の Undo を試す
-
-前の Etched Saber の手順で作った `$studio`、`$work`、`$utf8` を使います。Windows PowerShell ではパイプで渡す本文と標準出力を UTF-8 として扱い、取得した AI 用のテキストを UTF-8 で保存します。
-
-````powershell
-$snapshot = Join-Path $work 'etched.toml'
-$previousInputEncoding = $OutputEncoding
-$previousOutputEncoding = [Console]::OutputEncoding
-try {
-    $OutputEncoding = $utf8
-    [Console]::OutputEncoding = $utf8
-    $context = 'ai-context' | & $studio restore $snapshot
-    if ($LASTEXITCODE -ne 0) { throw 'AI context export failed' }
-    [IO.File]::WriteAllLines((Join-Path $work 'ai-context.md'), [string[]]$context, $utf8)
-
-    $original = 'show' | & $studio restore $snapshot
-    if ($LASTEXITCODE -ne 0) { throw 'Could not read the original source' }
-    $answer = @'
-```scriptsaber
-// 緑の直方体に変更
-blade {
-    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080)
-}
-```
-'@
-    $paste = 'paste-source 1 ' + (ConvertTo-Json -InputObject $answer -Compress)
-    $reply = @($paste, 'check', 'undo 2', 'show') | & $studio restore $snapshot
-    if ($LASTEXITCODE -ne 0) { throw 'Source paste or undo failed' }
-    ($reply[1] | ConvertFrom-Json).meshes
-    $afterUndo = $reply | Select-Object -Skip 3
-    if (($afterUndo -join "`n") -cne ($original -join "`n")) {
-        throw 'Undo did not restore the source'
-    }
-} finally {
-    $OutputEncoding = $previousInputEncoding
-    [Console]::OutputEncoding = $previousOutputEncoding
-}
-````
-
-`ai-context.md` をチャットに貼り付けて相談できます。ここでは回答例のコードブロックを貼り付けると、`check` が `blade.body` を返し、一回の Undo で Etched Saber の本文に戻ります。
-
 複数の論理コマンドを渡す場合も、PowerShell で JSON 文字列に変換します。
 
 ```powershell
 $commands = "speed left 4`nframe on`nspeed left"
 $batch = 'paste-commands ' + (ConvertTo-Json -InputObject $commands -Compress)
-$batch | & $studio restore (Join-Path $work 'etched.toml')
+$batch | & $studio restore target\studio-session.toml
 ```
-
-## Etched Saber で書きかけの式を試す
-
-リポジトリのルートの PowerShell で、LF・BOM なしにそろえた作例を専用の作業フォルダーへコピーします。配布された exe を使う場合は、1 行目の実行ファイルのパスを指定し直してください。以下のバイト範囲はこの作例のための値です。別の本文では、その本文の版とバイト範囲を使います。
-
-```powershell
-$studio = (Resolve-Path '.\target\x86_64-pc-windows-msvc\release\scriptsaber-studio.exe').Path
-$etched = [IO.File]::ReadAllText((Resolve-Path examples\design\etched-saber.scriptsaber).Path)
-$work = Join-Path (Get-Location).Path ('target\studio-draft-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force $work | Out-Null
-[IO.File]::WriteAllText((Join-Path $work 'etched.scriptsaber'), $etched.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
-Push-Location $work
-& $studio open etched.scriptsaber
-```
-
-開いた直後のセッションで以下を入力します。停止 8 を選び、`body` の式をまず `section.`、次いで `.material(` までの書きかけに変えます。二回目の置換ではコメント中に偽の宣言を加え、実際の `rib` に独立した単位の誤りを入れます。
-
-```text
-step 8
-replace-text 1 [{"start":1176,"end":1237,"text":"section."}]
-cursor 35 24
-complete
-status
-render section-draft.png
-replace-text 2 [{"start":1176,"end":1184,"text":"section.extrude(700mm, endScale = 0.15).material("},{"start":1273,"end":1305,"text":"// let example = box(0s, 0s, 0s) }\n    let rib = cylinder(1.5s, 680mm)"}]
-complete 1225
-diagnostics
-status
-render material-draft.png
-replace-text 3 [{"start":1176,"end":1225,"text":"section.extrude(700mm, endScale = 0.15).material(etchedSteel)"},{"start":1314,"end":1384,"text":"let rib = cylinder(1.5mm, 680mm)"}]
-status
-check
-quit
-```
-
-最初の補完では `extrude` が出て、PNG は停止 6 の閉じた断面を表示します。二回目は `etchedSteel` と `wrappedGrip` が候補に出て、`diagnostics` は未完の材質呼び出しと `1.5s` の誤りを報告します。`declarations` には `rib` が入り、`example` はコメントとして読み飛ばされます。二枚目の PNG は停止 7 の押し出し直後です。いずれもそのときの編集中の版の結果です。式を修正すると停止 8 に復帰し、`check` は刃と柄の 4 部品を返します。終了後は PowerShell で `Pop-Location` を実行してリポジトリのルートに戻ります。
 
 ## 復元して保存する
 
@@ -367,48 +248,6 @@ quit
 `[execution]` には表示中の本文の参照 `displayed_source` と停止位置 `displayed_stop` が入ります。操作への停止要求があれば、`[execution.requested]` の `source`、`stop`、`operation`、`target` が要求の由来を記録します。`name_range` と `call_range` は、その操作の名前と呼び出しを `current` 上に対応付けた半開バイト範囲を TOML の 2 要素配列 `[start, end]` として保持します。名前の範囲は呼び出しの範囲に含まれます。`[execution.requested]` を省略すると停止要求は 0 になります。停止 0 に戻った理由を保持する場合は `reset_reason` に `missing-operation` または `ambiguous-operation` が入ります。復元時は本文ごとに対応する停止を評価し直します。
 
 カメラ・姿勢・速度・フレームがすべて既定値の場合、`[view]` は省略されます。`[view]` は `frame_enabled`、`[view.camera]` は `target_m`、`yaw_deg`、`pitch_deg`、`roll_deg`、`distance_m` を記録します。`[view.left]` と `[view.right]` の項目は `visible`、`position_m`、`rotation_deg`、`speed_mps` です。復元時は `[view]` がなければ既定値を使用し、値の単位・値域はコマンドと共通です。
-
-### 旧版の表示を別のセッションへ渡す
-
-PowerShell で先ほどの作業フォルダーへ移動し、作例を開き直します。
-
-```powershell
-Push-Location $work
-& $studio open etched.scriptsaber
-```
-
-新規セッションに以下を入力します。制御点の X を −12 mm に変更してから、最初の形状操作の箱幅を 0 mm にします。
-
-```text
-step 4
-replace-text 1 [{"start":1060,"end":1063,"text":"-12"}]
-render before-error.png
-replace-text 2 [{"start":959,"end":963,"text":"0mm"}]
-status
-controls
-render older.png
-dump older.toml
-step
-render older-next.png
-quit
-```
-
-この状態では `saved` が元の本文、`current` が箱幅 0 mm の本文、表示中の本文が箱幅 40 mm で制御点だけ変更した版です。停止 4 の `older.png` は `before-error.png` と一致します。`controls` の `readOnly` は `true` で、評価が止まった箇所は現在版の `evaluationStopped` に出ます。最後の `step` は旧版の停止 5 に進みます。
-
-PowerShell で `& $studio restore older.toml` を実行し、以下を入力します。元の `.scriptsaber` が別の環境に引き継がれていなくても、TOML だけで同じ表示と次の停止を再現できます。
-
-```text
-status
-render restored.png
-step
-render restored-next.png
-replace-text 1 [{"start":959,"end":962,"text":"40mm"}]
-status
-check
-quit
-```
-
-`restored.png` は `older.png`、`restored-next.png` は `older-next.png` と一致します。箱幅を修正すると、旧版で進んだ停止 5 から元の停止要求 4 に戻り、修正した現在版を表示します。PowerShell では `Get-FileHash` で PNG の一致を確認でき、`Pop-Location` でリポジトリのルートに戻れます。
 
 ## テスト
 
