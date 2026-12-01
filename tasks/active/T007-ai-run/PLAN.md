@@ -29,3 +29,12 @@
   - A3 のテストを書く。
   - `docs/ai-cli.md` に、検査の説明を足す。
 - 完了条件：`ai verify ai-test ai-lint doc-links`
+
+### S4 最終確認の修正（A7 の引用の認識）
+
+- 依存：S3
+- 作業：
+  - A7 の実行で、作業モデルが引用をバッククォートで囲み、`citations` が `missing-file` になった。引用の先頭のバッククォートを無視する。
+  - `prompts/run.md` で、引用をバッククォートで囲まないよう明示する。
+  - バッククォート付きの引用を受け付けるテストを足し、`docs/ai-cli.md` に扱いを書く。
+- 完了条件：`ai verify ai-test ai-lint doc-links`

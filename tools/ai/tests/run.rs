@@ -244,6 +244,18 @@ fn citations_check_normalizes_backslash_paths() {
 }
 
 #[test]
+fn citations_check_ignores_a_leading_backtick() {
+    let report = report_with_evidence("- `README.md:1` # ScriptSaber");
+    let repo = report_repo(&report, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(0));
+    let result = repo.result();
+    assert_eq!(result["checks"]["citations"], true);
+    assert_eq!(result["citations"][0]["path"], "README.md");
+    assert_eq!(result["citations"][0]["status"], "ok");
+}
+
+#[test]
 fn readonly_check_accepts_an_unchanged_checkout() {
     let repo = report_repo(VALID_REPORT, "fake");
     let output = repo.run(&["調べて"]);

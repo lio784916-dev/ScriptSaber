@@ -387,6 +387,7 @@ fn collect_citations(root: &Path, report: &str) -> Vec<Citation> {
             continue;
         }
         let item = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+        let item = item.trim_start_matches('`');
         let Some((path, start, end)) = parse_citation(item) else {
             continue;
         };
