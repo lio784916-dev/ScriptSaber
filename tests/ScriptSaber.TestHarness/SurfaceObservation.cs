@@ -1,26 +1,80 @@
 ﻿using System;
-using System.Linq;
-using ScriptSaber.Interop;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
 {
+    /// <summary>
+    /// The surface properties of one part's material, compared with the expectation derived from the
+    /// core's <see cref="Interop.MeshSurface"/>.
+    /// </summary>
+    internal sealed class SurfaceComparison
+    {
+        internal SurfaceComparison(string? shader, Material material, SurfaceExpectation expected)
+        {
+            Expected = expected;
+            if (shader == SurfaceObservation.ShaderName && AllProperties(material))
+                Observed = new SurfaceObservation(material);
+            Matches = Observed != null && MatchesExpected(Observed, expected);
+        }
+
+        public SurfaceObservation? Observed { get; }
+        public SurfaceExpectation Expected { get; }
+        public bool Matches { get; }
+
+        private static bool AllProperties(Material material)
+        {
+            foreach (string name in SurfaceObservation.PropertyNames)
+            {
+                if (!material.HasProperty(name))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool MatchesExpected(SurfaceObservation actual, SurfaceExpectation expected) =>
+            Near(actual.StripeParams, expected.StripeParams)
+            && Near(actual.StripeColorA, expected.StripeColorA)
+            && Near(actual.StripeColorB, expected.StripeColorB)
+            && Near(actual.ColorNoiseParams, expected.ColorNoiseParams)
+            && Near(actual.ColorNoiseSeed, expected.ColorNoiseSeed)
+            && Near(actual.NormalNoiseParams, expected.NormalNoiseParams)
+            && Near(actual.NormalNoiseSeed, expected.NormalNoiseSeed)
+            && Near(new[] { actual.MatCapEnabled }, new[] { expected.MatCapEnabled })
+            && Near(actual.MatCapColor, expected.MatCapColor)
+            && Near(actual.MatCapLight0, expected.MatCapLight0)
+            && Near(actual.MatCapLight0Color, expected.MatCapLight0Color)
+            && Near(actual.MatCapLight1, expected.MatCapLight1)
+            && Near(actual.MatCapLight1Color, expected.MatCapLight1Color)
+            && Near(actual.MatCapLightIntensities, expected.MatCapLightIntensities);
+
+        private static bool Near(float[]? actual, float[] expected)
+        {
+            if (actual == null || actual.Length < expected.Length)
+                return false;
+
+            for (int index = 0; index < expected.Length; index++)
+            {
+                float tolerance = Math.Max(Math.Abs(expected[index]) * 0.00001f, 0.0000001f);
+                if (!PartObservation.Finite(actual[index]) || Math.Abs(actual[index] - expected[index]) > tolerance)
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>The 14 surface properties the product mod sets on the ScriptSaber surface shader.</summary>
     internal sealed class SurfaceObservation
     {
-        private const string SurfaceShaderName = "ScriptSaber/Surface";
-        private static readonly string[] PropertyNames =
+        internal const string ShaderName = "ScriptSaber/Surface";
+        internal static readonly string[] PropertyNames =
         {
             "_StripeParams", "_StripeColorA", "_StripeColorB", "_NoiseColorParams", "_NoiseColorSeed",
             "_NoiseNormalParams", "_NoiseNormalSeed", "_MatCapEnabled", "_MatCapColor", "_MatCapLight0",
             "_MatCapLight0Color", "_MatCapLight1", "_MatCapLight1Color", "_MatCapLightIntensities",
         };
 
-        internal SurfaceObservation(Material material, bool grip)
+        internal SurfaceObservation(Material material)
         {
-            if (material.shader == null || material.shader.name != SurfaceShaderName
-                || !PropertyNames.All(material.HasProperty))
-                return;
-
             StripeParams = Values(material.GetVector("_StripeParams"));
             StripeColorA = Values(material.GetColor("_StripeColorA"));
             StripeColorB = Values(material.GetColor("_StripeColorB"));
@@ -34,71 +88,32 @@ namespace ScriptSaber.TestHarness
             MatCapLight0Color = Values(material.GetColor("_MatCapLight0Color"));
             MatCapLight1 = Values(material.GetVector("_MatCapLight1"));
             MatCapLight1Color = Values(material.GetColor("_MatCapLight1Color"));
-            MatCapIntensities = Values(material.GetVector("_MatCapLightIntensities"));
-
-            Matches = grip
-                ? Near(StripeParams, 12f, 1f, 0f, 0f) && NearColor(StripeColorA, 255, 255, 255)
-                    && NearColor(StripeColorB, 128, 128, 128) && Near(ColorNoiseParams, 0f, 1f, 1f, 0f)
-                    && Near(NormalNoiseParams, 0f, 0f, 0f, 0f) && MatCapEnabled == 0f
-                : Near(StripeParams, 0f, 0f, 0f, 0f) && Near(ColorNoiseParams, 0.0015f, 0.82f, 1f, 0f)
-                    && Near(ColorNoiseSeed, 7f, 0f, 0f, 0f)
-                    && Near(NormalNoiseParams, 0.0015f, 0.00008f, 0f, 0f) && Near(NormalNoiseSeed, 7f, 0f, 0f, 0f)
-                    && MatCapEnabled == 1f && NearColor(MatCapColor, 0xC6, 0xC6, 0xC6)
-                    && Near(MatCapLight0, Light(135d, 35d, 12d)) && NearColor(MatCapLight0Color, 255, 255, 255)
-                    && Near(MatCapLight1, Light(310d, 55d, 25d)) && NearColor(MatCapLight1Color, 0xA3, 0xCF, 0xFF)
-                    && Near(MatCapIntensities, 1f, 0.4f, 0f, 0f);
+            MatCapLightIntensities = Values(material.GetVector("_MatCapLightIntensities"));
         }
 
-        public bool Matches { get; }
-        public float[]? StripeParams { get; }
-        public float[]? StripeColorA { get; }
-        public float[]? StripeColorB { get; }
-        public float[]? ColorNoiseParams { get; }
-        public float[]? ColorNoiseSeed { get; }
-        public float[]? NormalNoiseParams { get; }
-        public float[]? NormalNoiseSeed { get; }
-        public float? MatCapEnabled { get; }
-        public float[]? MatCapColor { get; }
-        public float[]? MatCapLight0 { get; }
-        public float[]? MatCapLight0Color { get; }
-        public float[]? MatCapLight1 { get; }
-        public float[]? MatCapLight1Color { get; }
-        public float[]? MatCapIntensities { get; }
-
-        private static bool NearColor(float[]? actual, int red, int green, int blue) =>
-            Near(actual, red / 255f, green / 255f, blue / 255f, 1f);
-
-        private static bool Near(float[]? actual, params float[] expected)
-        {
-            if (actual == null)
-                return false;
-
-            for (int index = 0; index < expected.Length; index++)
-            {
-                float tolerance = Math.Max(Math.Abs(expected[index]) * 0.00001f, 0.0000001f);
-                if (!PartObservation.Finite(actual[index]) || Math.Abs(actual[index] - expected[index]) > tolerance)
-                    return false;
-            }
-            return true;
-        }
+        public float[] StripeParams { get; }
+        public float[] StripeColorA { get; }
+        public float[] StripeColorB { get; }
+        public float[] ColorNoiseParams { get; }
+        public float[] ColorNoiseSeed { get; }
+        public float[] NormalNoiseParams { get; }
+        public float[] NormalNoiseSeed { get; }
+        public float MatCapEnabled { get; }
+        public float[] MatCapColor { get; }
+        public float[] MatCapLight0 { get; }
+        public float[] MatCapLight0Color { get; }
+        public float[] MatCapLight1 { get; }
+        public float[] MatCapLight1Color { get; }
+        public float[] MatCapLightIntensities { get; }
 
         private static float[] Values(Vector4 value) => new[] { value.x, value.y, value.z, value.w };
 
-        private static float[] Light(double angle, double tilt, double width)
-        {
-            const double toRadians = Math.PI / 180;
-            return new[]
-            {
-                (float)(Math.Sin(tilt * toRadians) * Math.Cos(angle * toRadians)),
-                (float)(Math.Sin(tilt * toRadians) * Math.Sin(angle * toRadians)),
-                (float)Math.Cos(tilt * toRadians), (float)Math.Cos(width * toRadians),
-            };
-        }
+        private static float[] Values(Color value) => new[] { value.r, value.g, value.b, value.a };
     }
 
     /// <summary>
     /// The surface properties the product mod should set for one part, derived from the core's
-    /// <see cref="MeshSurface"/>. Effects that are off keep the shader's default values.
+    /// <see cref="Interop.MeshSurface"/>. Effects that are off keep the shader's default values.
     /// </summary>
     internal sealed class SurfaceExpectation
     {
@@ -117,9 +132,9 @@ namespace ScriptSaber.TestHarness
         public float[] MatCapLight1Color { get; }
         public float[] MatCapLightIntensities { get; }
 
-        internal SurfaceExpectation(MeshSurface surface)
+        internal SurfaceExpectation(Interop.MeshSurface surface)
         {
-            SurfaceEffects effects = surface.Effects;
+            Interop.SurfaceEffects effects = surface.Effects;
             StripeParams = new[] { 0f, 0f, 0f, 0f };
             StripeColorA = Color(0xFFFFFFu);
             StripeColorB = Color(0xFFFFFFu);
@@ -135,23 +150,23 @@ namespace ScriptSaber.TestHarness
             MatCapLight1Color = Color(0xFFFFFFu);
             MatCapLightIntensities = new[] { 0f, 0f, 0f, 0f };
 
-            if ((effects & SurfaceEffects.Stripes) != 0)
+            if ((effects & Interop.SurfaceEffects.Stripes) != 0)
             {
                 StripeParams = new[] { (float)surface.StripeRepeat, (float)surface.StripeAxis, 0f, 0f };
                 StripeColorA = Color(surface.StripeColorA);
                 StripeColorB = Color(surface.StripeColorB);
             }
-            if ((effects & SurfaceEffects.ColorNoise) != 0)
+            if ((effects & Interop.SurfaceEffects.ColorNoise) != 0)
             {
                 ColorNoiseParams = new[] { surface.ColorNoiseScale, surface.NoiseRangeMin, surface.NoiseRangeMax, 0f };
                 ColorNoiseSeed = Seed(surface.ColorNoiseSeed);
             }
-            if ((effects & SurfaceEffects.NormalNoise) != 0)
+            if ((effects & Interop.SurfaceEffects.NormalNoise) != 0)
             {
                 NormalNoiseParams = new[] { surface.NormalNoiseScale, surface.NormalHeight, 0f, 0f };
                 NormalNoiseSeed = Seed(surface.NormalNoiseSeed);
             }
-            if ((effects & SurfaceEffects.MatCap) != 0)
+            if ((effects & Interop.SurfaceEffects.MatCap) != 0)
             {
                 MatCapEnabled = 1f;
                 MatCapColor = Color(surface.MatCapColor);
@@ -180,7 +195,7 @@ namespace ScriptSaber.TestHarness
 
         private static float[] Seed(uint seed) => new[] { (float)(seed & 0xFFFF), (float)(seed >> 16), 0f, 0f };
 
-        private static float[] Light(SurfaceLight light) =>
+        private static float[] Light(Interop.SurfaceLight light) =>
             new[] { light.DirectionX, light.DirectionY, light.DirectionZ, light.CosWidth };
     }
 }

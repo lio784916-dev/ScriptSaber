@@ -177,6 +177,8 @@ namespace ScriptSaber.TestHarness
                 ["allFramesPartPlacement"] = complete && opened && frames.All(frame =>
                     AllPartsPlaced(frame.Left) && AllPartsPlaced(frame.Right)),
                 ["allFramesPartMaterial"] = complete && opened && PartsMatchMaterial(partCount),
+                ["allFramesPartSurface"] = complete && opened && frames.All(frame =>
+                    frame.Left.Parts.All(part => part.SurfaceMatches) && frame.Right.Parts.All(part => part.SurfaceMatches)),
                 ["handSpeedsDiffer"] = HandSpeedsDiffer(complete),
                 ["requiredPartPixelsMeasured"] = RequiredPixelsMeasured(complete),
             };

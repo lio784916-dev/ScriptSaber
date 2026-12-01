@@ -22,6 +22,11 @@ SPEC の範囲内で、実装が自分で決めたこと。追記のみ。
 - 理由：S3 で結果 JSON から `expectedColor` などの旧フィールドが消えるため、旧検査を残すと参照できない関数と死んだ分岐が残る。設計 6 の検査は S6 の作業で、そのとき `Assert-BladePixels` を再び使う。
 - 影響範囲：`Common.ps1`、`Complete-Case` の引数、`Resident.ps1` の要求 JSON。実機の実行は S7 まで行わない。
 
+## D5（S4）`parts[].surface` の形
+- 判断：表面設定のある部品の `surface` は `{ observed, expected, matches }` とし、`observed` は 14 個のプロパティ値、`expected` は設計 3 の期待値、`matches` はその照合結果にする。表面設定のない部品は `surface` を `null` にし、`materialShader` で `ScriptSaber/Surface` でないことを確かめる。
+- 理由：設計 5 は「観測値・期待値・`matches`、または `null`」とだけ定めており、PowerShell の検査（設計 6）が必要とする 3 つの情報をそのまま置ける形にするのが最小。
+- 影響範囲：`SurfaceObservation.cs`、`PartObservation.cs`。S6 の PowerShell 検査はこの形を読む。
+
 <!-- 書式
 ## D1（S2）<短い題>
 - 判断：

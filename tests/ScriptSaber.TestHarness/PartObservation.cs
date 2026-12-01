@@ -16,10 +16,12 @@ namespace ScriptSaber.TestHarness
         internal const float ScaleTolerance = 0.0001f;
         private readonly PixelRegion? pixelRegion;
         private readonly GripStripeProbe? stripeProbe;
+        private readonly SaberExpectation.PartExpectation? expected;
 
         internal PartObservation(SaberPartVisual part, SaberExpectation.PartExpectation? expected,
             MaterialExpectation? expectedMaterial, Color? playerColor, Saber saber, Camera camera)
         {
+            this.expected = expected;
             Name = part.Name;
             Kind = part.Kind == MeshKind.Blade ? "blade" : "grip";
             ExpectedColor = expectedMaterial?.ColorSource;
@@ -37,7 +39,8 @@ namespace ScriptSaber.TestHarness
                     MaterialShader = material.shader.name;
                 if (material.HasProperty("_Color"))
                     MaterialRgba = Rgba(material.color);
-                Surface = new SurfaceObservation(material, Kind == "grip");
+                if (expected != null && expected.ExpectedSurface != null)
+                    Surface = new SurfaceComparison(MaterialShader, material, expected.ExpectedSurface);
             }
 
             MeshFilter? filter = renderer.GetComponent<MeshFilter>();
@@ -97,10 +100,15 @@ namespace ScriptSaber.TestHarness
         public float? ExpectedEmission { get; }
         public float[]? ExpectedMaterialRgba { get; }
         public BladePixelMeasurement? Pixels { get; private set; }
-        public SurfaceObservation? Surface { get; }
+        public SurfaceComparison? Surface { get; }
         public GripStripeMeasurement? Stripes { get; private set; }
 
         internal bool MaterialMatches => MaterialExpectation.Matches(MaterialRgba, ExpectedMaterialRgba);
+
+        internal bool SurfaceMatches => expected != null
+            && (expected.ExpectedSurface != null
+                ? Surface?.Matches == true
+                : MaterialShader != SurfaceObservation.ShaderName);
 
         internal void MeasureDisplayPixels(Color32[] pixels, int width, int height)
         {
