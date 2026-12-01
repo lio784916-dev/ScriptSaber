@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../../mod/ScriptSaber/Interop/ScriptSaberNative.cs" Link="ScriptSaberNative.cs" />
+    <Compile Include="../ScriptSaber/Interop/ScriptSaberNative.cs" Link="ScriptSaberNative.cs" />
     <None Include="../../examples/compact-prism-core.scriptsaber" Link="compact-prism-core.scriptsaber" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber_core.dll" CopyToOutputDirectory="Always" />
   </ItemGroup>

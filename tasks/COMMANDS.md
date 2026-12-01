@@ -94,7 +94,7 @@ Windows 側では、`tools/Studio/web` で `npm ci` も `npm run` も実行し�
 | ID | コマンド |
 | --- | --- |
 | `cs-build` | `dotnet build ScriptSaber.sln -c Release "-p:BeatSaberDir=$PWD\target\harness\instance"` |
-| `interop` | `core-dll` の後に `dotnet run --project tests/InteropSmoke/InteropSmoke.csproj --configuration Release` |
+| `interop` | `core-dll` の後に `dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release` |
 
 ## 実機（Beat Saber FPFC、`device`）
 

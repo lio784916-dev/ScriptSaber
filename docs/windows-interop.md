@@ -4,7 +4,7 @@ Windows x64 の Rust MSVC ツールチェーン、Visual Studio の C++ ビル�
 
 ```powershell
 cargo build --offline --locked --release --target x86_64-pc-windows-msvc
-dotnet run --project tests/InteropSmoke/InteropSmoke.csproj --configuration Release
+dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release
 ```
 
 テストは `Open`、`BuildMeshes()`、`ReadTrails()`、`ReadFrameProgram()` を経由して、52 × 32 × 700 mm の角柱、刃元 Z=0 と刃先 Z=0.7 m、名前とメッシュの並び順、基本材質、表面設定、トレイル定義、速度に応じた色更新、位置付き診断を確認する。ABI を直接呼び、容量不足時の必要サイズ、不完全な定義の拒否、失敗時の出力バッファ保護も確認する。別の場所にビルドした DLL を使う場合は、`-p:ScriptSaberNativeDll=C:\path\to\scriptsaber_core.dll` で指定できる。

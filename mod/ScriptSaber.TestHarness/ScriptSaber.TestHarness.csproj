@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../mod/ScriptSaber/ScriptSaber.csproj" Private="false" />
+    <ProjectReference Include="../ScriptSaber/ScriptSaber.csproj" Private="false" />
     <EmbeddedResource Include="manifest.json" LogicalName="ScriptSaber.TestHarness.manifest.json" />
     <Reference Include="0Harmony" HintPath="$(BeatSaberDir)/Libs/0Harmony.dll" Private="false" />
     <Reference Include="BGLib.AppFlow" HintPath="$(ManagedDir)/BGLib.AppFlow.dll" Private="false" />

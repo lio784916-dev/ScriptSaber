@@ -1,12 +1,12 @@
-﻿Microsoft Visual Studio Solution File, Format Version 12.00
+Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ScriptSaber", "mod\\ScriptSaber\\ScriptSaber.csproj", "{B8EF134C-800A-4CAF-B650-93110DE743B8}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ScriptSaber.TestHarness", "tests\ScriptSaber.TestHarness\ScriptSaber.TestHarness.csproj", "{EDB26469-8E69-41C5-A058-E9AA1C3C061E}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ScriptSaber.TestHarness", "mod\ScriptSaber.TestHarness\ScriptSaber.TestHarness.csproj", "{EDB26469-8E69-41C5-A058-E9AA1C3C061E}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "InteropSmoke", "tests\InteropSmoke\InteropSmoke.csproj", "{09DAF688-873A-4EC8-B2C7-9861D810D884}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "InteropSmoke", "mod\InteropSmoke\InteropSmoke.csproj", "{09DAF688-873A-4EC8-B2C7-9861D810D884}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
