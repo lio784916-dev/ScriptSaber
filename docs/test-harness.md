@@ -34,15 +34,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 検証では三角形の構成と、各手・各フレームで実測した刃元と刃先の断面境界を確認する。刃元の輪郭の各辺を指定倍率で縮め、刃先の輪郭とも照合する。この作例の刃元の Y は −5〜6 mm、刃先は −0.75〜0.9 mm。結果 JSON には断面ごとの境界と、幅・高さから求めた実測倍率が入る。DSL から `endScale` を省略した入力は、CLI の期待値を `1` として同じ方法で確認できる。
 
-### Etched Saber の静的な 4 部品を検証する
-
-```powershell
-& .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
-    -InputPath .\examples\etched-saber-static.scriptsaber -ExpectEtchedSaberStatic
-```
-
-`-ExpectEtchedSaberStatic` は両手の各フレームで `body`、`rib`、`handle`、`collar` の 4 部品を期待する。刃先の輪郭、各部品の位置・境界・材質、標準トレイルを実測し、削除した `guide` の描画も部品数と名前で検出する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
-
 ### トレイルの構成を検証する
 
 ハーネスは検証する入力 DSL を共通コアで開き、期待するトレイル構成（名前、`stock`/`plane`/`line`、パラメーター、色、発光、標準トレイルの有効/無効）を結果 JSON の `observed.expectedTrails` に記録する。入力が不正で Mod が標準セイバーへ戻った場合など期待値を得られない場合は `null` になり、トレイルの 3 項目はすべて `false` になる。
@@ -53,15 +44,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 各フレームの `frames[].left.trails` と `frames[].right.trails` には、名前、種類、レンダラー・メッシュのインスタンス ID、サンプル数、実測した軌跡長・幅、材質色 RGBA を記録する。`trail {}` が空の入力では独自トレイルと標準トレイルの両方が無効になる。
 
-### 左右の速度で変わるリブの色を検証する
-
-```powershell
-& .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
-    -InputPath .\examples\etched-saber-motion.scriptsaber -ExpectEtchedSaberMotion
-```
-
-`-ExpectEtchedSaberMotion` は左右を異なる速さで動かし、各フレームのゲーム内速度から求めたリブの色を実際の材質色と照合する。リブの画素を全フレームで測定し、同じフレームに速度と色が左右で異なることも確認する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
-
 ### Etched Saber の表面表現を検証する
 
 ```powershell
@@ -69,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
     -InputPath .\examples\etched-saber.scriptsaber -ExpectEtchedSaberFull
 ```
 
-`-ExpectEtchedSaberFull` は各手の実測速度から刃本体とリブの期待色を求め、各フレームの Unity 材質色と照合する。刃本体は 0 m/s で濃い青、8 m/s 以上で明るい水色になる。各部品のシェーダー設定と、両手の柄に実際に描画された縞の明暗も照合する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
+`-ExpectEtchedSaberFull` は全体作例を検証する唯一のスイッチである。両手の各フレームで `body`、`rib`、`handle`、`collar` の 4 部品を期待し、刃先の輪郭、各部品の位置・境界・材質、標準トレイルを実測する。削除した `guide` の描画も部品数と名前で検出する。左右を異なる速さで動かし、各フレームのゲーム内速度から求めたリブと刃本体の期待色を、実際の Unity 材質色と照合する。リブの画素を全フレームで測定し、同じフレームに速度と色が左右で異なることも確認する。刃本体は 0 m/s で濃い青、8 m/s 以上で明るい水色になる。各部品のシェーダー設定と、両手の柄に実際に描画された縞の明暗も照合する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
 
 ## 同一プロセスでの再読み込み
 

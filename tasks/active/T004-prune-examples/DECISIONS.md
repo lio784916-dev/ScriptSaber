@@ -26,3 +26,9 @@ SPEC の範囲内で、実装が自分で決めたこと。追記のみ。
 - 判断：`example!` の第 2 引数を削除し、ID からファイル名を作る。
 - 理由：SPEC 設計 2 で ID とファイル名を一致させたため、パスの指定が不要になった。
 - 影響範囲：`tools/Studio/engine/src/session/examples.rs`。内蔵作例の追加は `example!("<ID>")` だけで済む。
+
+## D3（S3）Etched の期待値を 1 本化する
+
+- 判断：`New-EtchedSaberExpectation` は常に全体作例の期待値（`expectEtchedSaberFull = $true`、刃 `#2863AD`・発光 1、4 部品）を返す。C# の `EtchedSaberExpectation` は `Motion`・`Full` を持たず、`body`・`rib` とも実測速度で色を補間する。
+- 理由：SPEC 設計 4。全体スイッチは Static・Motion の検査をすべて含むため、単独経路を残すと同じ判定を二重に維持することになる。
+- 影響範囲：`-ExpectEtchedSaberFull` の判定内容は変えていない。ゲート集合は基点と同じ 12 個（`bladeProfile` と、静的な 4 部品・リブ・本体・表面・柄の縞の 11 個）で、D3 の結果 JSON ですべて `true` を確認した。`GripStripeProbe.cs` は変更していない。

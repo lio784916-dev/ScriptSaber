@@ -9,30 +9,28 @@ namespace ScriptSaber.TestHarness
     internal sealed class EtchedSaberExpectation
     {
         internal EtchedSaberExpectation(Vector3 bodyBounds, BladeMaterialExpectation bodyMaterial,
-            BladeProfileExpectation bodyProfile, bool motion, bool full)
+            BladeProfileExpectation bodyProfile)
         {
-            Motion = motion;
-            Full = full;
             Handle = new CylinderExpectation(20f, 0f, -150f, 0f);
             Parts = new[]
             {
                 new NamedMeshExpectation("body", MeshKind.Blade, bodyBounds, bodyMaterial, bodyProfile),
                 Cylinder("rib", MeshKind.Blade, new CylinderExpectation(1.5f, 7f, 10f, 690f), "#275D88", 1.5f),
                 Cylinder("handle", MeshKind.Grip, Handle, "#465369", 1f),
-                Cylinder("collar", MeshKind.Grip, new CylinderExpectation(22f, 0f, -10f, -2f), "#C7A67A", full ? 1f : 1.15f),
+                Cylinder("collar", MeshKind.Grip, new CylinderExpectation(22f, 0f, -10f, -2f), "#C7A67A", 1f),
             };
         }
 
-        internal bool Motion { get; }
-        internal bool Full { get; }
         internal CylinderExpectation Handle { get; }
         internal NamedMeshExpectation[] Parts { get; }
 
         internal BladeMaterialExpectation? MaterialAtSpeed(NamedMeshExpectation? part, float? speed)
         {
             bool isBody = part?.Name == "body";
-            if (part == null || !(isBody && Full || part.Name == "rib" && Motion))
-                return part?.Material;
+            if (part == null)
+                return null;
+            if (!isBody && part.Name != "rib")
+                return part.Material;
             if (!speed.HasValue || !(speed.Value >= 0f) || float.IsInfinity(speed.Value))
                 return null;
 

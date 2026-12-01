@@ -377,13 +377,11 @@ function Assert-EtchedSaberSurface($Part, [string] $Name, [bool] $Grip) {
     }
 }
 
-function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [string] $Name, [long] $FramePixels,
-    [switch] $Motion, [switch] $Full) {
+function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [string] $Name, [long] $FramePixels) {
     $names = @('body', 'rib', 'handle', 'collar')
     $kinds = @('blade', 'blade', 'grip', 'grip')
-    $colors = @('#A4ADB9', '#275D88', '#465369', '#C7A67A')
-    $emissions = @(1.15, 1.5, 1, 1.15)
-    if ($Full) { $emissions = @(1, 1.5, 1, 1) }
+    $colors = @('#2863AD', '#275D88', '#465369', '#C7A67A')
+    $emissions = @(1, 1.5, 1, 1)
     if ($Saber.namedMeshes -isnot [array] -or $Saber.namedMeshes.Count -ne $names.Count) {
         throw "The successful result does not identify the four surviving $Name named meshes."
     }
@@ -391,16 +389,12 @@ function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [
         $Saber.stockTrailRendererId -ne $SideReference.stockTrailRendererId) {
         throw "The successful result is missing a consistent stock trail renderer at $Name."
     }
-    if ($Motion) {
-        $speed = $Saber.gameBladeSpeedMetresPerSecond
-        if (-not (Test-FiniteNumber $speed) -or $speed -lt 0) {
-            throw "The successful motion case does not identify the measured saber speed at $Name."
-        }
-        $colors[1] = Get-EtchedSaberMotionColor $speed @(0x27, 0x5D, 0x88) @(0x80, 0xE8, 0xF2)
-        if ($Full) {
-            $colors[0] = Get-EtchedSaberMotionColor $speed @(0x28, 0x63, 0xAD) @(0x52, 0xF4, 0xFF)
-        }
+    $speed = $Saber.gameBladeSpeedMetresPerSecond
+    if (-not (Test-FiniteNumber $speed) -or $speed -lt 0) {
+        throw "The successful Etched Saber case does not identify the measured saber speed at $Name."
     }
+    $colors[1] = Get-EtchedSaberMotionColor $speed @(0x27, 0x5D, 0x88) @(0x80, 0xE8, 0xF2)
+    $colors[0] = Get-EtchedSaberMotionColor $speed @(0x28, 0x63, 0xAD) @(0x52, 0xF4, 0xFF)
     $cylinderBounds = @{
         rib = @{ size = @(3, 3, 680); min = @(-1.5, 5.5, 10); max = @(1.5, 8.5, 690) }
         handle = @{ size = @(40, 40, 150); min = @(-20, -20, -150); max = @(20, 20, 0) }
@@ -412,7 +406,7 @@ function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [
         if ($part.name -cne $names[$index] -or $part.kind -cne $kinds[$index]) {
             throw "The successful result does not identify the expected $partName."
         }
-        if (($Motion -or $null -ne $part.expectedColor) -and ($part.expectedColor -cne $colors[$index] -or
+        if ($null -ne $part.expectedColor -and ($part.expectedColor -cne $colors[$index] -or
             -not (Test-FiniteNumber $part.expectedEmission) -or [math]::Abs($part.expectedEmission - $emissions[$index]) -gt 0.000001)) {
             throw "The observed $partName material expectation disagrees with the fixture and measured speed."
         }
@@ -427,27 +421,23 @@ function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [
             -not (Test-FiniteNumber $part.directionError) -or $part.directionError -lt 0 -or $part.directionError -gt 0.1) {
             throw "The successful result is missing or contradicts $partName placement."
         }
-        if ($Full) {
-            Assert-EtchedSaberSurface $part $partName ($part.name -ceq 'handle')
-        }
+        Assert-EtchedSaberSurface $part $partName ($part.name -ceq 'handle')
         if ($index -eq 0) {
             if ($part.meshInstanceId -ne $Saber.meshInstanceId -or $part.rendererInstanceId -ne $Saber.rendererInstanceId -or
                 $part.materialInstanceId -ne $Saber.materialInstanceId) {
                 throw "The observed $partName differs from the primary blade."
             }
-            if ($Full) {
-                $rgb = @(0..2 | ForEach-Object { [Convert]::ToInt32($colors[0].Substring(1 + 2 * $_, 2), 16) / 255.0 })
-                for ($channel = 0; $channel -lt $rgb.Count; $channel++) {
-                    if ([math]::Abs($Saber.materialRgba[$channel] - $rgb[$channel]) -gt 0.00001) {
-                        throw "The measured $partName RGB differs from the fixture color at $speed m/s."
-                    }
+            $rgb = @(0..2 | ForEach-Object { [Convert]::ToInt32($colors[0].Substring(1 + 2 * $_, 2), 16) / 255.0 })
+            for ($channel = 0; $channel -lt $rgb.Count; $channel++) {
+                if ([math]::Abs($Saber.materialRgba[$channel] - $rgb[$channel]) -gt 0.00001) {
+                    throw "The measured $partName RGB differs from the fixture color at $speed m/s."
                 }
             }
             continue
         }
         $bounds = $cylinderBounds[$part.name]
         Assert-MeshObservation $part $partName $bounds.size -Cylinder -MinimumMm $bounds.min -MaximumMm $bounds.max
-        Assert-BoxMaterial $part $partName @{ expectedColor = $colors[$index]; requirePixels = $Motion -and $index -eq 1 } $FramePixels -Handle
+        Assert-BoxMaterial $part $partName @{ expectedColor = $colors[$index]; requirePixels = $index -eq 1 } $FramePixels -Handle
         if (-not (Test-FiniteNumber $part.axialLengthMm) -or [math]::Abs($part.axialLengthMm - $bounds.size[2]) -gt 0.1) {
             throw "The observed $partName length differs from the expected length."
         }
@@ -511,13 +501,12 @@ function Assert-MotionFrames($Frames, $Observed, [double[]] $Bounds, $Material) 
                 }
                 Assert-ObservationVector $trail.colorRgba 4 "$name.trail.colorRgba"
             }
-            Assert-HandleObservation $blade "$Name.handle" $Material.expectedHandle $handleMeshId $framePixels -Cylinder:([bool] $Material.expectEtchedSaberStatic)
+            Assert-HandleObservation $blade "$Name.handle" $Material.expectedHandle $handleMeshId $framePixels -Cylinder:([bool] $Material.expectEtchedSaberFull)
             if (-not (Test-Integer $blade.replacementRendererCount) -or $blade.replacementRendererCount -ne $expectedRendererCount) {
                 throw "The successful result does not contain the expected $expectedRendererCount replacement renderers at $name."
             }
-            if ($Material.expectEtchedSaberStatic) {
-                Assert-EtchedSaberObservation $blade $Observed.left $Observed.$side $name $framePixels `
-                    -Motion:([bool] $Material.expectEtchedSaberMotion) -Full:([bool] $Material.expectEtchedSaberFull)
+            if ($Material.expectEtchedSaberFull) {
+                Assert-EtchedSaberObservation $blade $Observed.left $Observed.$side $name $framePixels
             }
             if (-not (Test-Integer $blade.bladeRendererCount) -or $blade.bladeRendererCount -ne 1) {
                 throw "The successful result does not contain a single blade renderer at $Name."
@@ -556,7 +545,7 @@ function Assert-MotionFrames($Frames, $Observed, [double[]] $Bounds, $Material) 
     if ($primary.frame -ne $Observed.frame -or $primary.width -ne $Observed.width -or $primary.height -ne $Observed.height) {
         throw 'The observed frame metadata does not match frame.png.'
     }
-    if ($Material.expectEtchedSaberStatic) {
+    if ($Material.expectEtchedSaberFull) {
         $parts = @($Observed.left.namedMeshes) + @($Observed.right.namedMeshes)
         if ($Observed.left.stockTrailRendererId -eq $Observed.right.stockTrailRendererId -or
             @($Observed.left.namedMeshes.meshInstanceId | Sort-Object -Unique).Count -ne 4 -or
@@ -564,8 +553,6 @@ function Assert-MotionFrames($Frames, $Observed, [double[]] $Bounds, $Material) 
             @($parts.materialInstanceId | Sort-Object -Unique).Count -ne 8) {
             throw 'The observed Etched Saber resource identities contradict the expected per-part geometry, renderers, materials, or stock trails.'
         }
-    }
-    if ($Material.expectEtchedSaberMotion) {
         $differentHands = @($Frames | Where-Object {
             [math]::Abs($_.left.gameBladeSpeedMetresPerSecond - $_.right.gameBladeSpeedMetresPerSecond) -gt 0.1 -and
             $_.left.namedMeshes[1].expectedColor -cne $_.right.namedMeshes[1].expectedColor
@@ -601,14 +588,10 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [double[]] $
     if ($null -ne $profile) {
         $gates += 'bladeProfile'
     }
-    if ($Material.expectEtchedSaberStatic) {
+    if ($Material.expectEtchedSaberFull) {
         $gates += @('allFramesNamedMeshPresence', 'allFramesNamedMeshGeometry', 'allFramesNamedMeshPlacement',
             'allFramesNamedMeshMaterial')
-    }
-    if ($Material.expectEtchedSaberMotion) {
         $gates += @('allFramesMotionRibPixels', 'motionRibVariesWithSpeed', 'motionRibDiffersBetweenHands')
-    }
-    if ($Material.expectEtchedSaberFull) {
         $gates += @('motionBodyVariesWithSpeed', 'motionBodyDiffersBetweenHands',
             'allFramesEtchedSurfaceUniforms', 'allFramesGripStripeContrast')
     }
@@ -651,14 +634,6 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [double[]] $
         throw 'The motionFrames assertion disagrees with the frames array.'
     }
     $observed = $Result.observed
-    if ($Material.expectEtchedSaberStatic -and
-        ($observed.expectEtchedSaberStatic -isnot [bool] -or -not $observed.expectEtchedSaberStatic)) {
-        throw 'The result does not identify the requested static Etched Saber case.'
-    }
-    if ($Material.expectEtchedSaberMotion -and
-        ($observed.expectEtchedSaberMotion -isnot [bool] -or -not $observed.expectEtchedSaberMotion)) {
-        throw 'The result does not identify the requested motion Etched Saber case.'
-    }
     if ($Material.expectEtchedSaberFull -and
         ($observed.expectEtchedSaberFull -isnot [bool] -or -not $observed.expectEtchedSaberFull)) {
         throw 'The result does not identify the requested full Etched Saber case.'
@@ -930,20 +905,16 @@ function New-HandleExpectation([double[]] $Bounds, [string] $Color, [double] $Em
     }
 }
 
-function New-EtchedSaberStaticExpectation([switch] $Motion, [switch] $Full) {
-    $emission = if ($Full) { 1 } else { 1.15 }
-    $color = if ($Full) { '#2863AD' } else { '#A4ADB9' }
-    $material = New-BladeMaterialExpectation $color $emission $true
+function New-EtchedSaberExpectation() {
+    $material = New-BladeMaterialExpectation '#2863AD' 1 $true
     $material.expectedBladeProfile = New-BladeProfileExpectation @(-20, -5) 0.15
     $material.expectedHandle = New-HandleExpectation @(40, 40, 150) '#465369' 1 $true
-    $material.expectEtchedSaberStatic = $true
-    if ($Motion -or $Full) { $material.expectEtchedSaberMotion = $true }
-    if ($Full) { $material.expectEtchedSaberFull = $true }
+    $material.expectEtchedSaberFull = $true
     return $material
 }
 
 function Get-ExpectedReplacementRendererCount($Material) {
-    if ($Material.expectEtchedSaberStatic) { return 4 }
+    if ($Material.expectEtchedSaberFull) { return 4 }
     return 1 + [int] ($null -ne $Material.expectedHandle)
 }
 

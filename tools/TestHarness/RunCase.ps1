@@ -14,8 +14,6 @@ param(
     [switch] $RequireHandlePixels,
     [double[]] $ExpectedBladeBaseMinMm,
     [Nullable[double]] $ExpectedBladeEndScale,
-    [switch] $ExpectEtchedSaberStatic,
-    [switch] $ExpectEtchedSaberMotion,
     [switch] $ExpectEtchedSaberFull
 )
 
@@ -26,9 +24,9 @@ $ErrorActionPreference = 'Stop'
 $instanceLock = $null
 $process = $null
 try {
-    if ($ExpectEtchedSaberStatic -or $ExpectEtchedSaberMotion -or $ExpectEtchedSaberFull) {
+    if ($ExpectEtchedSaberFull) {
         $ExpectedBoundsMm = @(40, 11, 700)
-        $material = New-EtchedSaberStaticExpectation -Motion:$ExpectEtchedSaberMotion -Full:$ExpectEtchedSaberFull
+        $material = New-EtchedSaberExpectation
     } else {
         $material = New-BladeMaterialExpectation $ExpectedColor $ExpectedEmission ([bool] $RequireBladePixels)
         $material.expectedBladeProfile = New-BladeProfileExpectation $ExpectedBladeBaseMinMm $ExpectedBladeEndScale

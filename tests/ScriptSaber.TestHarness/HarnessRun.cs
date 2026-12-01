@@ -164,24 +164,16 @@ namespace ScriptSaber.TestHarness
                     throw new InvalidDataException("The expected handle must specify its dimensions and material.");
                 expectedHandle = new HandleExpectation(ReadBoundsMm(handle["expectedBoundsMm"], "Expected handle bounds"), handle);
             }
-            JToken? etchedRequest = request["expectEtchedSaberStatic"];
-            if (etchedRequest != null && etchedRequest.Type != JTokenType.Boolean)
-                throw new InvalidDataException("expectEtchedSaberStatic must be a Boolean.");
-            JToken? motionRequest = request["expectEtchedSaberMotion"];
-            if (motionRequest != null && motionRequest.Type != JTokenType.Boolean)
-                throw new InvalidDataException("expectEtchedSaberMotion must be a Boolean.");
             JToken? fullRequest = request["expectEtchedSaberFull"];
             if (fullRequest != null && fullRequest.Type != JTokenType.Boolean)
                 throw new InvalidDataException("expectEtchedSaberFull must be a Boolean.");
             bool expectFull = fullRequest != null && (bool)fullRequest;
-            bool expectMotion = expectFull || (motionRequest != null && (bool)motionRequest);
             EtchedSaberExpectation? expectedEtched = null;
-            if (expectMotion || (etchedRequest != null && (bool)etchedRequest))
+            if (expectFull)
             {
                 if (expectedBladeProfile == null || expectedHandle == null)
                     throw new InvalidDataException("An Etched Saber case requires a body profile and handle expectation.");
-                expectedEtched = new EtchedSaberExpectation(expectedBoundsMm, expectedMaterial, expectedBladeProfile,
-                    expectMotion, expectFull);
+                expectedEtched = new EtchedSaberExpectation(expectedBoundsMm, expectedMaterial, expectedBladeProfile);
             }
             string expectedInputSha256;
             using (var stream = File.OpenRead(inputPath!))
@@ -341,9 +333,7 @@ namespace ScriptSaber.TestHarness
                 expectedEmission = expectedMaterial.Emission,
                 requireBladePixels = expectedMaterial.RequirePixels,
                 expectedHandle,
-                expectEtchedSaberStatic = expectedEtched != null,
-                expectEtchedSaberMotion = expectMotion,
-                expectEtchedSaberFull = expectFull,
+                expectEtchedSaberFull = expectedEtched != null,
                 expectedTrails = expectedTrails?.Select(trail => new
                 {
                     name = trail.Name,

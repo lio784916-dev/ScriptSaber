@@ -339,27 +339,21 @@ namespace ScriptSaber.TestHarness
                 && frames.All(frame => SameNamedRenderers(firstLeft, frame.Left.NamedMeshes!)
                     && SameNamedRenderers(firstRight, frame.Right.NamedMeshes!)));
 
-            if (expected.Motion)
-            {
-                assertions.Add("allFramesMotionRibPixels", correctPresence && frames.All(frame =>
-                    frame.Left.NamedMeshes![1].Pixels?.SampleCount > 0 && frame.Right.NamedMeshes![1].Pixels?.SampleCount > 0));
-                assertions.Add("motionRibVariesWithSpeed", correctPresence
-                    && HasVaryingColors(frames.Select(frame => frame.Left), 1)
-                    && HasVaryingColors(frames.Select(frame => frame.Right), 1));
-                assertions.Add("motionRibDiffersBetweenHands", correctPresence && HasDifferentHandColors(1));
-            }
-            if (expected.Full)
-            {
-                assertions.Add("motionBodyVariesWithSpeed", correctPresence
-                    && HasVaryingColors(frames.Select(frame => frame.Left), 0)
-                    && HasVaryingColors(frames.Select(frame => frame.Right), 0));
-                assertions.Add("motionBodyDiffersBetweenHands", correctPresence && HasDifferentHandColors(0));
-                assertions.Add("allFramesEtchedSurfaceUniforms", correctPresence && frames.All(frame =>
-                    frame.Left.NamedMeshes!.Concat(frame.Right.NamedMeshes!).All(part => part.Surface?.Matches == true)));
-                assertions.Add("allFramesGripStripeContrast", correctPresence && frames.All(frame =>
-                    frame.Left.NamedMeshes![2].GripStripes?.Matches == true
-                    && frame.Right.NamedMeshes![2].GripStripes?.Matches == true));
-            }
+            assertions.Add("allFramesMotionRibPixels", correctPresence && frames.All(frame =>
+                frame.Left.NamedMeshes![1].Pixels?.SampleCount > 0 && frame.Right.NamedMeshes![1].Pixels?.SampleCount > 0));
+            assertions.Add("motionRibVariesWithSpeed", correctPresence
+                && HasVaryingColors(frames.Select(frame => frame.Left), 1)
+                && HasVaryingColors(frames.Select(frame => frame.Right), 1));
+            assertions.Add("motionRibDiffersBetweenHands", correctPresence && HasDifferentHandColors(1));
+            assertions.Add("motionBodyVariesWithSpeed", correctPresence
+                && HasVaryingColors(frames.Select(frame => frame.Left), 0)
+                && HasVaryingColors(frames.Select(frame => frame.Right), 0));
+            assertions.Add("motionBodyDiffersBetweenHands", correctPresence && HasDifferentHandColors(0));
+            assertions.Add("allFramesEtchedSurfaceUniforms", correctPresence && frames.All(frame =>
+                frame.Left.NamedMeshes!.Concat(frame.Right.NamedMeshes!).All(part => part.Surface?.Matches == true)));
+            assertions.Add("allFramesGripStripeContrast", correctPresence && frames.All(frame =>
+                frame.Left.NamedMeshes![2].GripStripes?.Matches == true
+                && frame.Right.NamedMeshes![2].GripStripes?.Matches == true));
         }
 
         private static bool HasVaryingColors(IEnumerable<BladeObservation> blades, int partIndex) =>
@@ -436,7 +430,7 @@ namespace ScriptSaber.TestHarness
                 phase = SamplePhases[sampleIndex];
             left.Apply(SaberPose(-1f, phase));
             // Sample the same pose between camera views while giving each hand a different velocity.
-            float rightPhase = expectedEtched?.Motion == true ? phase + 0.2f * Mathf.Sin(Mathf.PI * phase) : phase;
+            float rightPhase = expectedEtched != null ? phase + 0.2f * Mathf.Sin(Mathf.PI * phase) : phase;
             right.Apply(SaberPose(1f, rightPhase));
         }
 
