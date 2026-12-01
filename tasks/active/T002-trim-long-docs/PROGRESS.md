@@ -3,7 +3,7 @@
 このファイルは上書きで更新する。これだけ読めば、新しいセッションで再開できる状態に保つ。
 
 - 状態：作業中
-- 次にやること：R1-2（`docs/studio-architecture.md` の `[開発の順序]` を `[公式 Studio の配布と構成]` に直す）
+- 次にやること：R1-3（`full` を実行し、REPORT.md に第 2 回を追記する）
 
 | ステップ | 状態 | コミット | メモ |
 | --- | --- | --- | --- |
@@ -12,7 +12,8 @@
 | S3 | 完了 | a839657 | `doc-links` 合格。4 節を削除し、`paste-commands` の例を AI の節へ移動（`target\studio-session.toml` を使う形に変更）。リンク 2 か所を直した |
 | S4 | 完了 | b7dec1c | `doc-links` 合格。A6 は 1 件。性能目標の段落を `## 共通コアから得る解析・評価結果` の末尾へ移した |
 | S5 | 完了 | 8ca53fc | `doc-links` 合格。A3 は 0 行、A5 は 0 行。見出しを `## 公式 Studio の配布と構成` に改名し、`studio-architecture.md` のアンカーを直した |
-| R1-1 | 作業中 | — | `cargo test --offline --locked` の文を基点の文面で戻す |
+| R1-1 | 完了 | 163feb1 | `Select-String` が 1 件（54 行目）。`doc-links` 合格。基点の文「リポジトリのルートで `cargo test --offline --locked` が通る。」を戻した |
+| R1-2 | 完了 | — | `Select-String` の `[開発の順序]` の検索が 0 件。`doc-links` 合格。リンクの表示名を `[公式 Studio の配布と構成]` にした（リンク先は不変） |
 
 状態は「未着手」「作業中」「完了」「BLOCKED（B 番号）」のいずれか。
 
