@@ -3,7 +3,8 @@ mod config;
 mod diff;
 mod output;
 mod paths;
-mod run;
+mod process;
+mod verify;
 
 use std::process::ExitCode;
 
@@ -70,7 +71,7 @@ fn execute() -> Result<u8, String> {
     std::fs::create_dir_all(run_dir.join("logs"))
         .map_err(|e| format!("cannot create {}: {e}", run_dir.display()))?;
 
-    let runner = run::Runner {
+    let runner = verify::Runner {
         config: &config,
         root: &paths.root,
         original_root: &paths.original_root,
@@ -133,7 +134,7 @@ fn validate_params(
     if let Some(value) = params.get("requirePixels")
         && !value.is_empty()
     {
-        run::parse_pixels(value)?;
+        verify::parse_pixels(value)?;
     }
     Ok(())
 }

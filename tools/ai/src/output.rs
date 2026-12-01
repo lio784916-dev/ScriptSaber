@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::diff::DiffResult;
-use crate::run::CommandResult;
+use crate::verify::CommandResult;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

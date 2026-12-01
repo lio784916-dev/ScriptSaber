@@ -3,14 +3,13 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::config::Config;
+use crate::process;
 
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const DEFAULT_TIMEOUT_SECONDS: u64 = 1800;
 const OPTIONAL_PARAM: &str = "requirePixels";
 
@@ -225,63 +224,27 @@ fn run_step(args: &[String], cwd: &Path, budget: Duration, log: &mut File) -> Re
     let stderr = log
         .try_clone()
         .map_err(|e| format!("cannot duplicate the log: {e}"))?;
-    let mut child = match Command::new(&args[0])
-        .args(&args[1..])
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr))
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => {
-            let _ = writeln!(log, "error: cannot start {}: {error}", args[0]);
-            return Ok(Step {
+    let spec = process::Spec {
+        program: &args[0],
+        args: &args[1..],
+        cwd,
+        env: &[],
+        stdout: Stdio::from(stdout),
+        stderr: Stdio::from(stderr),
+    };
+    match process::execute(spec, budget) {
+        Ok(outcome) => Ok(Step {
+            exit_code: outcome.exit_code,
+            timed_out: outcome.timed_out,
+        }),
+        Err(message) => {
+            let _ = writeln!(log, "error: {message}");
+            Ok(Step {
                 exit_code: None,
                 timed_out: false,
-            });
+            })
         }
-    };
-
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                return Ok(Step {
-                    exit_code: status.code(),
-                    timed_out: false,
-                });
-            }
-            Ok(None) => {}
-            Err(error) => {
-                kill_tree(child.id());
-                let _ = child.wait();
-                let _ = writeln!(log, "error: cannot wait for {}: {error}", args[0]);
-                return Ok(Step {
-                    exit_code: None,
-                    timed_out: false,
-                });
-            }
-        }
-        if started.elapsed() >= budget {
-            kill_tree(child.id());
-            let exit_code = child.wait().ok().and_then(|status| status.code());
-            return Ok(Step {
-                exit_code,
-                timed_out: true,
-            });
-        }
-        thread::sleep(POLL_INTERVAL);
     }
-}
-
-fn kill_tree(pid: u32) {
-    let _ = Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }
 
 struct Lock {
