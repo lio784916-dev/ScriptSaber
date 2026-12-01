@@ -11,6 +11,47 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
   - PowerShell の `Select-String` などのコマンドレットで書き換える。
 - `powershell -NoProfile -Command "..."` で包まない。バッククォートや `$` も解釈され、引数が変わる。
 
+## 実行環境の準備
+
+この節は、実装セッションと受け入れセッションの両方が従う。環境の変更は、ここで許したものだけにしてよい。
+
+### 人が事前に用意するもの
+
+実装・受け入れセッションは入れない。
+
+- WSL の Ubuntu
+- WSL の Node.js（`tools/Studio/web/package.json` の `engines` を満たす版）と npm
+- WSL の Rust と `wasm32-unknown-unknown` ターゲット（`rustup target add wasm32-unknown-unknown`）
+- Playwright の Chromium が使う WSL の OS パッケージ（`node_modules/.bin/playwright install-deps chromium`）
+  - 内部で `sudo apt-get` を使い、パスワードを求める。そのため、人のいないセッションでは実行できない。
+- Windows の Rust（`x86_64-pc-windows-msvc`）、.NET SDK、Git Bash
+
+一般的な導入手順は [Studio Web の準備とビルド](../docs/studio-web.md#準備とビルド) にある。COMMANDS.md には書き写さない。
+
+### 実装・受け入れセッションが実行してよいもの
+
+これ以外の環境の変更は禁止する。
+
+- `npm ci`：[Studio Web](#studio-webリポジトリのルートから-wsl-で実行) の条件を満たすときに限り、WSL で実行する。
+- `node_modules/.bin/playwright install chromium`：WSL で実行する。`sudo` は使わない。対象は次の 2 つの場合に限る。
+  - `web-harness` が Chromium の実行ファイルの欠落で起動に失敗した場合
+  - Playwright のバージョンが変わった場合
+
+実行したら記録する。実装セッションは DECISIONS に、受け入れセッションは ACCEPT に、コマンドと理由を書く。
+
+### 禁止するもの
+
+- `rustup target add`、`rustup toolchain install`
+- `apt-get` など OS パッケージの導入
+- `sudo` を使うコマンド
+- `npm install`、グローバルなパッケージの導入
+
+### 前提が欠けているとき
+
+- 実装セッションは BLOCKED に記録して終了する。前提に依存しないステップがあれば、先に進める。
+- 受け入れセッションは、差し戻しとして記録する。
+- どちらも、欠けている前提と、人が実行すべきコマンドを書く。
+
 ## Rust コア（`scriptsaber-core`）
 
 | ID | コマンド |
