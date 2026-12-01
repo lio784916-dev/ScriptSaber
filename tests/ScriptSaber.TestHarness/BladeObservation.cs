@@ -92,7 +92,7 @@ namespace ScriptSaber.TestHarness
                         candidate.Kind == part.Kind && string.Equals(candidate.Name, part.Name, StringComparison.Ordinal));
                     return new NamedMeshObservation(saber, part, camera, playerColor, expected,
                         expectedEtched.MaterialAtSpeed(expected, observation.GameBladeSpeedMetresPerSecond),
-                        observation.GameBladeTracksMovement, true);
+                        observation.GameBladeTracksMovement);
                 }).ToArray();
             }
             var bodyMaterial = expectedEtched != null

@@ -126,7 +126,7 @@ namespace ScriptSaber.TestHarness
         private readonly GripStripeProbe? gripStripeProbe;
 
         internal NamedMeshObservation(Saber saber, SaberPartVisual part, Camera camera, Color? playerColor,
-            NamedMeshExpectation? expected, BladeMaterialExpectation? expectedMaterial, bool poseIsCurrent, bool full)
+            NamedMeshExpectation? expected, BladeMaterialExpectation? expectedMaterial, bool poseIsCurrent)
         {
             Name = part.Name;
             Kind = part.Kind == MeshKind.Blade ? "blade" : "grip";
@@ -135,9 +135,9 @@ namespace ScriptSaber.TestHarness
             InspectMesh(saber, part.Renderer, camera, playerColor, expected?.BoundsMm, expectedMaterial,
                 extendsBackwards: part.Kind == MeshKind.Grip, poseIsCurrent: poseIsCurrent,
                 expectedProfile: expected?.Profile, expectedCylinder: expected?.Cylinder);
-            if (full && part.Renderer.sharedMaterial is Material material && material != null)
+            if (part.Renderer.sharedMaterial is Material material && material != null)
                 Surface = new SurfaceObservation(material, Name == "handle");
-            if (full && Name == "handle" && InViewport)
+            if (Name == "handle" && InViewport)
                 gripStripeProbe = GripStripeProbe.Project(camera, part.Renderer.transform);
         }
 

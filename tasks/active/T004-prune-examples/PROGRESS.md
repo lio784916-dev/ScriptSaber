@@ -12,7 +12,7 @@
 | S3 | 完了 | `adb1bea` | Etched のスイッチを `-ExpectEtchedSaberFull` に一本化 |
 | S4 | 完了 | `b05903d` | 静的な作例と速度連動の作例を削除し、内蔵作例を 4 件にした |
 | R1-1 | 完了 | `（コミット）` | 材質照合の `$null -ne` 条件を外した |
-| R1-2 | 作業中 | | `NamedMeshObservation` の `full` を消す |
+| R1-2 | 完了 | `（コミット）` | `NamedMeshObservation` の `full` を消した |
 | R1-3 | 未着手 | | 実機で D1・D2・D3 を再検証 |
 
 状態は「未着手」「作業中」「完了」「BLOCKED（B 番号）」のいずれか。
