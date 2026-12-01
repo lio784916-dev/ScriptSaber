@@ -32,6 +32,11 @@ SPEC の範囲内で、実装が自分で決めたこと。追記のみ。
 - 理由：設計 6 の PowerShell 検査は `pairs` が合格条件を満たすことを確かめるが、周期の総数は結果 JSON のメッシュ UV からは分からない。C# の `matches` だけに頼らず、同じ条件を CLI 側でも数値で確かめられるようにする。
 - 影響範囲：`StripeProbe.cs` の `StripeMeasurement`。設計 5 が列挙する項目に 1 つ足すが、`matches` の意味は変えない。
 
+## D7（S6）`CheckDocLinks.ps1` でコードブロックを除外する
+- 判断：`tools/CheckDocLinks.ps1` は、インラインコードに加えて fenced code block の中の `](…)` をリンクとして扱わないようにし、パスに無効な文字が含まれるリンクは「missing file」として記録する（例外で止めない）。
+- 理由：S6 の完了条件である `doc-links` が、本タスクの SPEC.md の A11 のコマンド（fenced block 内の `[/\\](BeatSaberMod|…`）をリンクと誤認し、`Test-Path` の例外で終了コード 1 になっていた。ツール自身のコメントも「コード内のリンクは例」としている。`full` を通すために必要で、文書ツール内の小さな修正に収まる。
+- 影響範囲：`tools/CheckDocLinks.ps1`。検査対象の Markdown は変えない。
+
 <!-- 書式
 ## D1（S2）<短い題>
 - 判断：

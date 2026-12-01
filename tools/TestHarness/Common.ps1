@@ -158,6 +158,169 @@ function Assert-RequiredPixels([string[]] $Parts) {
     }
 }
 
+function Assert-PartPixels($Pixels, [string] $Name, [long] $FramePixels) {
+    if (-not (Test-Integer $Pixels.sampleCount) -or $Pixels.sampleCount -le 0 -or $Pixels.sampleCount -gt $FramePixels -or
+        -not (Test-Integer $Pixels.whitePixelCount) -or $Pixels.whitePixelCount -lt 0 -or
+        $Pixels.whitePixelCount -gt $Pixels.sampleCount -or -not (Test-FiniteNumber $Pixels.meanLuma)) {
+        throw "The successful result is missing valid $Name pixel measurements."
+    }
+    Assert-ObservationVector $Pixels.meanRgb 3 "$Name.meanRgb"
+    foreach ($value in $Pixels.meanRgb) {
+        if ($value -lt 0 -or $value -gt 1) {
+            throw "The $Name mean RGB measurement is outside 0 through 1."
+        }
+    }
+    $luma = 0.2126 * $Pixels.meanRgb[0] + 0.7152 * $Pixels.meanRgb[1] + 0.0722 * $Pixels.meanRgb[2]
+    if ([math]::Abs($Pixels.meanLuma - $luma) -gt 0.000001) {
+        throw "The $Name mean luma disagrees with the measured RGB."
+    }
+}
+
+function Assert-MaterialMatch($Part, [string] $Name) {
+    Assert-ObservationVector $Part.expectedMaterialRgba 4 "$Name.expectedMaterialRgba"
+    Assert-ObservationVector $Part.materialRgba 4 "$Name.materialRgba"
+    for ($channel = 0; $channel -lt 4; $channel++) {
+        $expected = $Part.expectedMaterialRgba[$channel]
+        if ([math]::Abs($Part.materialRgba[$channel] - $expected) -gt [math]::Max(1.0, [math]::Abs($expected)) * 0.00001) {
+            throw "The measured $Name material differs from its expected RGBA."
+        }
+    }
+}
+
+function Assert-Surface($Surface, [string] $Name) {
+    if ($null -eq $Surface) {
+        return
+    }
+    if ($Surface.matches -isnot [bool] -or -not $Surface.matches) {
+        throw "The successful result does not show the expected surface properties at $Name."
+    }
+    $fields = @('stripeParams', 'stripeColorA', 'stripeColorB', 'colorNoiseParams', 'colorNoiseSeed',
+        'normalNoiseParams', 'normalNoiseSeed', 'matCapColor', 'matCapLight0', 'matCapLight0Color',
+        'matCapLight1', 'matCapLight1Color', 'matCapLightIntensities')
+    foreach ($field in $fields) {
+        Assert-ObservationVector $Surface.observed.$field 4 "$Name.surface.observed.$field"
+        Assert-ObservationVector $Surface.expected.$field 4 "$Name.surface.expected.$field"
+        for ($index = 0; $index -lt 4; $index++) {
+            $expected = $Surface.expected.$field[$index]
+            if ([math]::Abs($Surface.observed.$field[$index] - $expected) -gt
+                [math]::Max([math]::Abs($expected) * 0.00001, 0.0000001)) {
+                throw "The observed $Name.surface.$field disagrees with the expected value."
+            }
+        }
+    }
+    if (-not (Test-FiniteNumber $Surface.observed.matCapEnabled) -or
+        [math]::Abs($Surface.observed.matCapEnabled - $Surface.expected.matCapEnabled) -gt 0.0000001) {
+        throw "The observed $Name.surface.matCapEnabled disagrees with the expected value."
+    }
+}
+
+function Assert-Stripes($Stripes, [string] $Name) {
+    if ($null -eq $Stripes) {
+        return
+    }
+    if ($Stripes.applicable -isnot [bool]) {
+        throw "The successful result is missing the stripe applicability at $Name."
+    }
+    if (-not $Stripes.applicable) {
+        return
+    }
+    if (-not (Test-Integer $Stripes.requiredPairs) -or $Stripes.requiredPairs -lt 0 -or
+        -not (Test-Integer $Stripes.pairs) -or $Stripes.pairs -lt 0 -or
+        -not (Test-Integer $Stripes.contrastingPairs) -or $Stripes.contrastingPairs -lt 0 -or
+        -not (Test-FiniteNumber $Stripes.lightLuma) -or $Stripes.lightLuma -gt 1 -or
+        -not (Test-FiniteNumber $Stripes.darkLuma) -or $Stripes.darkLuma -lt 0 -or
+        $Stripes.matches -isnot [bool] -or -not $Stripes.matches) {
+        throw "The successful result does not show the expected alternating stripes at $Name."
+    }
+    if ($Stripes.pairs -lt $Stripes.requiredPairs -or
+        $Stripes.contrastingPairs -lt [math]::Ceiling($Stripes.pairs * 2.0 / 3.0) -or
+        $Stripes.lightLuma - $Stripes.darkLuma -lt 0.04) {
+        throw "The measured stripes at $Name disagree with the required contrast."
+    }
+}
+
+function Assert-Parts($Frames, $ExpectedParts, [string[]] $RequirePixels) {
+    $expected = @($ExpectedParts)
+    if ($expected.Count -eq 0) {
+        throw 'The successful result does not identify any expected parts.'
+    }
+    $firstLeft = @($Frames[0].left.parts)
+    $firstRight = @($Frames[0].right.parts)
+    for ($index = 0; $index -lt $expected.Count; $index++) {
+        foreach ($frame in $Frames) {
+            foreach ($side in @('left', 'right')) {
+                $name = "$($frame.image).$side.$($expected[$index].name)"
+                $parts = @($frame.$side.parts)
+                if ($parts.Count -ne $expected.Count) {
+                    throw "The successful result does not identify the expected parts at $($frame.image).$side."
+                }
+                $part = $parts[$index]
+                if ($part.name -cne $expected[$index].name -or $part.kind -cne $expected[$index].kind) {
+                    throw "The observed part order differs from the core at $name."
+                }
+                if ($part.geometryMatches -isnot [bool] -or -not $part.geometryMatches) {
+                    throw "The observed $name geometry differs from the core mesh."
+                }
+                if ($part.materialShader -isnot [string] -or [string]::IsNullOrWhiteSpace($part.materialShader)) {
+                    throw "The successful result does not identify the $name material shader."
+                }
+                if (-not (Test-FiniteNumber $part.originErrorMm) -or $part.originErrorMm -lt 0 -or $part.originErrorMm -gt 1 -or
+                    -not (Test-FiniteNumber $part.directionErrorDegrees) -or
+                    $part.directionErrorDegrees -lt 0 -or $part.directionErrorDegrees -gt 0.1) {
+                    throw "The observed $name placement differs from the game blade."
+                }
+                Assert-MaterialMatch $part $name
+                Assert-Surface $part.surface $name
+                Assert-Stripes $part.stripes $name
+            }
+        }
+
+        $mesh = $firstLeft[$index].meshInstanceId
+        if (-not (Test-Integer $mesh) -or $mesh -eq 0) {
+            throw "The successful result does not identify the $($expected[$index].name) mesh."
+        }
+        foreach ($frame in $Frames) {
+            if ($frame.left.parts[$index].meshInstanceId -ne $mesh -or
+                $frame.right.parts[$index].meshInstanceId -ne $mesh) {
+                throw "The observed $($expected[$index].name) mesh changes between hands or frames."
+            }
+        }
+        foreach ($pair in @(@{ side = 'left'; first = $firstLeft[$index] }, @{ side = 'right'; first = $firstRight[$index] })) {
+            $renderer = $pair.first.rendererInstanceId
+            $material = $pair.first.materialInstanceId
+            if (-not (Test-Integer $renderer) -or $renderer -eq 0 -or
+                -not (Test-Integer $material) -or $material -eq 0) {
+                throw "The successful result does not identify the $($expected[$index].name) renderer and material."
+            }
+            foreach ($frame in $Frames) {
+                $part = $frame.($pair.side).parts[$index]
+                if ($part.rendererInstanceId -ne $renderer -or $part.materialInstanceId -ne $material) {
+                    throw "The observed $($expected[$index].name) renderer or material changes between frames."
+                }
+            }
+        }
+    }
+
+    foreach ($required in $RequirePixels) {
+        $index = -1
+        for ($candidate = 0; $candidate -lt $expected.Count; $candidate++) {
+            $prefix = if ($expected[$candidate].kind -ceq 'blade') { 'blade.' } else { 'grip.' }
+            if ($prefix + $expected[$candidate].name -ceq $required) {
+                $index = $candidate
+                break
+            }
+        }
+        if ($index -lt 0) {
+            throw "The result does not identify the required part $required."
+        }
+        foreach ($frame in $Frames) {
+            $framePixels = [long] $frame.width * $frame.height
+            Assert-PartPixels $frame.left.parts[$index].pixels "$($frame.image).left.$required" $framePixels
+            Assert-PartPixels $frame.right.parts[$index].pixels "$($frame.image).right.$required" $framePixels
+        }
+    }
+}
+
 function Assert-MotionFrameIdentity($Frame, [int] $Index) {
     $phases = @(0.22, 0.50, 0.78)
     $sample = $Index % $phases.Count + 1
@@ -232,13 +395,25 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
     if (@('passed', 'failed') -cnotcontains $Result.outcome -or $Done.outcome -cne $Result.outcome) {
         throw 'result.json and done.json have inconsistent outcomes.'
     }
+    $gates = @(
+        'inputMatchesRequest', 'noGameErrors', 'expectedDefinitionOpened', 'motionFrames', 'motionTimingRecorded',
+        'motionViews', 'motionPhasesMatched', 'gameBladeTracking', 'motionTrajectory', 'allFramesReplacementShown',
+        'replacementRendererCounts', 'allFramesPartPresence', 'allFramesPartGeometry', 'allFramesPartPlacement',
+        'allFramesPartMaterial', 'allFramesPartSurface', 'handSpeedsDiffer', 'requiredPartPixelsMeasured',
+        'allFramesStripeContrast', 'allFramesStockTrails', 'allFramesCustomTrails', 'customTrailMeasurements'
+    )
+    $keys = @($Result.assertions.PSObject.Properties.Name)
+    if (Compare-Object -CaseSensitive ($keys | Sort-Object) ($gates | Sort-Object)) {
+        throw 'result.json does not contain exactly the expected assertions.'
+    }
     $failed = @()
-    foreach ($assertion in $Result.assertions.PSObject.Properties) {
-        if ($assertion.Value -isnot [bool]) {
-            throw "result.json does not contain a Boolean assertion for $($assertion.Name)."
+    foreach ($gate in $gates) {
+        $value = $Result.assertions.$gate
+        if ($value -isnot [bool]) {
+            throw "result.json does not contain a Boolean assertion for $gate."
         }
-        if (-not $assertion.Value) {
-            $failed += $assertion.Name
+        if (-not $value) {
+            $failed += $gate
         }
     }
     $gameErrors = $Result.gameErrors
@@ -316,6 +491,7 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
         throw 'The successful result does not identify the input applied to the displayed mesh.'
     }
     Assert-MotionFrames $Result.frames $observed
+    Assert-Parts $Result.frames $observed.expectedParts $RequirePixels
 }
 
 function Wait-Signal(

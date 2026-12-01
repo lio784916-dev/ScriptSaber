@@ -28,14 +28,16 @@ $files = & git ls-files -- '*.md' ':!:tasks/done/**' ':!:tasks/example/**' |
     ForEach-Object { Get-Item -LiteralPath (Join-Path $root $_) }
 foreach ($file in $files) {
     $text = [IO.File]::ReadAllText($file.FullName)
-    # Links written inside inline code spans are examples, not links.
+    # Code spans and fenced blocks hold examples, not links.
+    $text = [regex]::Replace($text, '(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*$', '')
     $text = [regex]::Replace($text, '`[^`\r\n]*`', '')
     foreach ($m in [regex]::Matches($text, '\]\(([^)\s]+)\)')) {
         $link = $m.Groups[1].Value
         if ($link -match '^(https?:|mailto:)') { continue }
         $parts = $link -split '#', 2
         $target = if ($parts[0]) { Join-Path $file.DirectoryName $parts[0] } else { $file.FullName }
-        if (-not (Test-Path -LiteralPath $target)) {
+        $exists = try { Test-Path -LiteralPath $target } catch { $false }
+        if (-not $exists) {
             $broken += "$(Get-RelativePath $file.FullName): $link (missing file)"
             continue
         }

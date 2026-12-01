@@ -102,13 +102,15 @@ Windows 側では、`tools/Studio/web` で `npm ci` も `npm run` も実行し�
 
 ```powershell
 # 単発：ビルド・配置・起動・1 ケース・終了
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir .\target\harness\instance -InputPath <入力.scriptsaber> <期待値の引数>
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir .\target\harness\instance -InputPath <入力.scriptsaber> -RequirePixels <blade.名前,grip.名前>
 
 # 常駐：同じプロセスで複数ケース（入力だけを差し替える）
 $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instance | ConvertFrom-Json
-& .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId -InputPath <入力> <期待値の引数>
+& .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId -InputPath <入力> -RequirePixels <blade.名前,grip.名前>
 & .\tools\TestHarness\Stop.ps1 -SessionId $session.sessionId
 ```
+
+- 期待値は入力 DSL からコアが導く。CLI の期待値の引数は `-RequirePixels` だけである。画素の採取を必須にする部品を `blade.<名前>` か `grip.<名前>` の形で列挙する（省略時は空）。
 
 - 実行前に、ゲームが起動していないことを確認する。DLL を変えたら `Stop.ps1` で終了を確かめてから起動し直す（`Run.ps1 -RestartSessionId` でもよい）。
 - 判定は出力 JSON の `ok` と `exitCode` で行う。PNG は、定量判定に合格したケースの `runId` のものだけを開く。

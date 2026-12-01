@@ -7,7 +7,7 @@ BSIPA を導入したゲームのコピーを検証専用に用意し、Steam �
 ```powershell
 $harnessDir = 'C:\path\to\ScriptSaber-TestHarness\1.40.8'
 Set-Content -LiteralPath (Join-Path $harnessDir '.scriptsaber-harness-instance') `
-    -Value 'ScriptSaber TestHarness' -Encoding ascii
+    -Value 'ScriptSaber Test Harness' -Encoding ascii
 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 `
     -BeatSaberDir $harnessDir
@@ -15,43 +15,76 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 `Run.ps1` は Rust DLL と `ScriptSaber.sln` をビルドし、検証用コピーに Mod DLL、Rust DLL、固定曲、`UserData\ScriptSaber\active.scriptsaber` を配置する。ゲームを FPFC で起動し、ケース完了後に自分が起動したプロセスの終了を確認する。起動準備は `-ReadyTimeoutSeconds`（既定 180 秒）、ケース実行は `-CaseTimeoutSeconds`（既定 60 秒）で待機期限を指定できる。
 
-### 計測と撮影
+## 判定の原則
 
-ハーネスは通常のソロ遷移で固定の無音曲 `ScriptSaber Harness` を開始する。環境は `DefaultEnvironment`、譜面特性は `Standard`、難易度は `Normal`。ノーツ・爆弾・障害物は空で、開始時に固定の照明が点灯する。左右のゲーム内セイバーを固定軌道に沿って動かし、正面と斜めから各 3 位相（0.22、0.50、0.78）のゲーム画面を撮影する。各フレームにカメラ姿勢、実際のフレーム時刻、左右の刃元・刃先、メッシュ ID、ビューポート内の範囲を記録する。運動軌道、左右の描画、描画メッシュの刃元・刃軸とゲーム内の刃との一致、同一メッシュ、寸法、有限な頂点、ゲーム内エラーの有無が合否に入る。フレーム間隔の警告は `warnings` に記録する。
+ハーネスは「製品 Mod が、コアの定義どおりにゲーム内で描くか」を検証する。寸法・押し出し・`mix` の計算などコア自体の正しさは Rust のテストが担う。ハーネスは人が書いた寸法・色・柄の定数を持たず、検証する入力から期待値を導く。
 
-入力の既定値は `examples/compact-prism-core.scriptsaber`。入力の変更には `-InputPath` を指定する。寸法の既定値は 52 × 32 × 700 mm で、許容差は 0.1 mm。別の寸法を検証する場合は `-ExpectedBoundsMm @(48, 28, 650)` のように期待値を X、Y、Z の順で明示する。頂点数は 24、インデックス数は 36 を期待する。
+ハーネスは、試行の入力のバイト列（`input.scriptsaber`）を `SaberDefinitionBuffer` で開き、次のものを期待値にする。
 
-### 輪郭を押し出した刃を検証する
+| 期待値 | 取得元 |
+| --- | --- |
+| 部品の名前・種類（`blade`/`grip`）・順序 | `BuildMeshes()` の並び |
+| 部品のメッシュ（頂点の位置・法線・UV、インデックス） | `BuildMeshes()` の `MeshBuffer` |
+| 部品の基本材質（色の取得元、sRGB、`emission`） | `BuildMeshes()` の `BladeMaterial` |
+| 部品の表面設定 | `BuildMeshes()` の `MeshSurface?` |
+| `on frame` の更新色 | `ReadFrameProgram()` の `Evaluate(speed, …)`。各フレーム・各手で、その手の実測速度 `saber.bladeSpeed` を渡す |
+| トレイル | `ReadTrails()` |
 
-輪郭を使う場合は、`-ExpectedBoundsMm` に刃元の X・Y 寸法と刃の長さ Z を指定する。`-ExpectedBladeBaseMinMm` に刃元輪郭の X・Y の最小座標、`-ExpectedBladeEndScale` に刃先の倍率を指定する。同じ引数を `Run.ps1`、`RunCase.ps1`、`Watch.ps1` で使える。
+- 入力を開けない（診断が返る）か部品が 0 個のときは、期待値を `null` とし、部品とトレイルのゲートをすべて `false` にする。不正入力のケースは終了コード 2 のままである。
+- 期待値の計算に製品 Mod の変換関数（`SaberVisual.ApplyEmission`、`SaberSurfaceShader.Configure` など）は使わない。部品とトレイルの色の期待値は、同じ 1 つの計算（材質の基本色に `emission` を掛け、Bloom 用アルファを決める規則）に一本化する。
+- `on frame` が更新した部品は、更新色の sRGB を固定色として扱う（Bloom 用アルファは 0、`emission` は部品の値）。更新がない部品は基本材質のまま。
+
+## 計測と撮影
+
+ハーネスは通常のソロ遷移で固定の無音曲 `ScriptSaber Harness` を開始する。環境は `DefaultEnvironment`、譜面特性は `Standard`、難易度は `Normal`。ノーツ・爆弾・障害物は空で、開始時に固定の照明が点灯する。左右のゲーム内セイバーを固定軌道に沿って動かし、正面と斜めから各 3 位相（0.22、0.50、0.78）のゲーム画面を撮影する。
+
+各フレームにカメラ姿勢、実際のフレーム時刻、左右の刃元・刃先、部品ごとの名前・種類・レンダラー・メッシュ・材質・表面プロパティ・画素・縞を記録する。`on frame` の更新を持つ入力では、左右の手で速度を変えて撮影する。フレーム間隔の警告は `warnings` に記録する。
+
+入力の既定値は `examples/compact-prism-core.scriptsaber`。入力の変更には `-InputPath` を指定する。期待する寸法・色・柄は CLI の引数ではなく、入力 DSL からコアが決める。
+
+## 判定（ゲート）
+
+結果 JSON の `assertions` には、次の 22 個のゲートが入力によらず常に Boolean で入る。該当する部品がない判定（縞のある部品がないなど）は `true` とする。
+
+| ゲート | 内容 |
+| --- | --- |
+| `inputMatchesRequest` | 製品 Mod が読んだソースの SHA-256 が、ケースの入力と一致する |
+| `noGameErrors` | 実行中にゲーム側のエラーがない |
+| `expectedDefinitionOpened` | 入力をコアで開け、部品が 1 個以上ある |
+| `motionFrames`、`motionTimingRecorded`、`motionViews`、`motionPhasesMatched`、`gameBladeTracking`、`motionTrajectory` | 6 フレームの撮影、時刻、視点、位相、ゲーム内の刃の追従、軌道 |
+| `allFramesReplacementShown` | 全フレームの両手で、期待する全部品のレンダラーが表示され、標準のレンダラーが隠れている |
+| `replacementRendererCounts` | シーン全体の置き換えレンダラーが部品数の 2 倍で、各手が部品数と一致する |
+| `allFramesPartPresence` | 全フレームの両手で、部品の名前・種類・順序がコアの並びと一致する |
+| `allFramesPartGeometry` | 各部品の Unity メッシュがコアのメッシュと一致する（頂点数・インデックス数が等しく、位置・法線・UV の各成分の差が 1e-6 以下、インデックスの並びが同一、すべて有限）。同じ部品は両手・全フレームで同じメッシュのインスタンスを使い、部品ごとにメッシュが異なる |
+| `allFramesPartPlacement` | 全フレームの両手の各部品で、投影した全頂点がビューポート内にあり、部品のローカル原点とゲーム内の刃元の距離が 1 mm 以下、ローカル +Z とゲーム内の刃の向きの角度が 0.1° 以下、`lossyScale` の各成分と 1 の差が 1e-4 以下 |
+| `allFramesPartMaterial` | 全フレームの両手の各部品で、材質の `_Color` が期待値と一致する。材質とレンダラーのインスタンスは部品ごと・手ごとに異なり（2 × 部品数の種類）、全フレームで変わらない |
+| `allFramesPartSurface` | 表面設定がある部品は、シェーダーが `ScriptSaber/Surface` で、14 個の表面プロパティが期待値と一致する。表面設定がない部品は、シェーダーが `ScriptSaber/Surface` でない |
+| `handSpeedsDiffer` | `on frame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true` |
+| `requiredPartPixelsMeasured` | `-RequirePixels` で指定した各部品について、全フレームの両手で画素を採取できた。指定がなければ `true` |
+| `allFramesStripeContrast` | 縞の判定が適用される各部品が、全フレームの両手で合格する |
+| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色 |
+
+## 画素を必須にする（`-RequirePixels`）
+
+`-RequirePixels` は、画素の採取を必須にする部品を `blade.<名前>` か `grip.<名前>` の形で指定する。省略すると空になる。形と重複は CLI が検査し、違反は終了コード 1。コアの部品にない名前は、ゲーム側が要求の不正として扱い、終了コード 1 になる。
 
 ```powershell
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir `
-    -InputPath .\examples\etched-blade.scriptsaber `
-    -ExpectedBoundsMm @(40, 11, 700) -ExpectedBladeBaseMinMm @(-20, -5) `
-    -ExpectedBladeEndScale 0.15 -ExpectedColor '#A4ADB9' -ExpectedEmission 1.15 -RequireBladePixels
-```
-
-検証では三角形の構成と、各手・各フレームで実測した刃元と刃先の断面境界を確認する。刃元の輪郭の各辺を指定倍率で縮め、刃先の輪郭とも照合する。この作例の刃元の Y は −5〜6 mm、刃先は −0.75〜0.9 mm。結果 JSON には断面ごとの境界と、幅・高さから求めた実測倍率が入る。DSL から `endScale` を省略した入力は、CLI の期待値を `1` として同じ方法で確認できる。
-
-### トレイルの構成を検証する
-
-ハーネスは検証する入力 DSL を共通コアで開き、期待するトレイル構成（名前、`stock`/`plane`/`line`、パラメーター、色、発光、標準トレイルの有効/無効）を結果 JSON の `observed.expectedTrails` に記録する。入力が不正で Mod が標準セイバーへ戻った場合など期待値を得られない場合は `null` になり、トレイルの 3 項目はすべて `false` になる。
-
-- `allFramesStockTrails` は、`stock` を束縛した入力で両手の標準トレイルレンダラーが有効かつ左右で異なり、束縛しない入力で両手とも無効であることを確認する。
-- `allFramesCustomTrails` は、期待した `plane`/`line` の数だけ独自トレイルのレンダラーとメッシュが存在し、スイング中に 2 サンプル以上・20 mm を超える軌跡長で描画されていることを確認する。軌跡長は AABB ではなく、履歴サンプルの追跡点（`plane` は中点、`line` は `z` 点）の隣接間距離の総和で、静止した `plane` が幅だけで通過しない。
-- `customTrailMeasurements` は、`plane` の実測幅が `(top - bottom) * 1000`、`line` の実測幅が `width * 1000` と一致し、材質の `_Color` に設定された RGB と Bloom 用アルファが `SaberVisual.ApplyEmission` の期待値（`emission != 1` の固定色とプレイヤー色を含む）と一致することを確認する。
-
-各フレームの `frames[].left.trails` と `frames[].right.trails` には、名前、種類、レンダラー・メッシュのインスタンス ID、サンプル数、実測した軌跡長・幅、材質色 RGBA を記録する。`trail {}` が空の入力では独自トレイルと標準トレイルの両方が無効になる。
-
-### Etched Saber の表面表現を検証する
-
-```powershell
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -RequirePixels blade.body
 & .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
-    -InputPath .\examples\etched-saber.scriptsaber -ExpectEtchedSaberFull
+    -InputPath .\examples\blade-and-grip.scriptsaber -RequirePixels blade.body,grip.body
 ```
 
-`-ExpectEtchedSaberFull` は全体作例を検証する唯一のスイッチである。両手の各フレームで `body`、`rib`、`handle`、`collar` の 4 部品を期待し、刃先の輪郭、各部品の位置・境界・材質、標準トレイルを実測する。削除した `guide` の描画も部品数と名前で検出する。左右を異なる速さで動かし、各フレームのゲーム内速度から求めたリブと刃本体の期待色を、実際の Unity 材質色と照合する。リブの画素を全フレームで測定し、同じフレームに速度と色が左右で異なることも確認する。刃本体は 0 m/s で濃い青、8 m/s 以上で明るい水色になる。各部品のシェーダー設定と、両手の柄に実際に描画された縞の明暗も照合する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。
+結果 JSON の `frames[].left.parts` と `frames[].right.parts` には、部品ごとに `pixels`（`sampleCount`、`whitePixelCount`、`meanRgb`、`meanLuma`）が入る。`meanLuma` は PNG の RGB コード値から求める 0〜1 の明るさ指標。`whitePixelCount` は全チャンネルが 255 に達したサンプル数で、`sampleCount` と併せて読む。
+
+## 縞の判定
+
+表面設定に `Stripes` があり、2 色の明るさの差（sRGB バイト ÷ 255 に Rec.709 の係数を掛けた和）が 0.1 以上の部品だけが対象になる。それ以外の部品は `stripes.applicable = false` を記録し、対象から外れる。
+
+- 縞の軸の UV 座標を `c`、`repeat` を `n` とする。メッシュの `c` の範囲に含まれる各周期 `k` について、第 1 色の中央 `(k + 0.25) / n` と第 2 色の中央 `(k + 0.75) / n` を 1 組にする。
+- 目標の `c` を含む三角形の等値線分の中点を候補にし、面法線とカメラへの向きの内積が最大で 0.5 以上の点を選ぶ。ビューポートの端から 1 画素以内の点と、両手の置き換え部品のほかの三角形に 0.5 mm を超えて手前で遮られる点は除く。
+- 選んだ点の 3 × 3 画素の平均輝度を測る。測定できた組が `min(6, 周期の総数)` 組以上、期待する向きに 0.035 以上の差がある組が測定できた組の 2/3 以上（切り上げ）、平均の差が 0.04 以上なら合格とする。
+
+結果 JSON の `parts[].stripes` には `applicable`、`requiredPairs`、`pairs`、`contrastingPairs`、`lightLuma`、`darkLuma`、`matches` が入る。
 
 ## 同一プロセスでの再読み込み
 
@@ -63,7 +96,7 @@ DLL の変更を単発で再検証する場合は、起動中の検証用セッ�
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -RestartSessionId $session.sessionId
 ```
 
-次の例では正常、不正、寸法を変更した正常入力の順に試す。3 件の結果の `processId` は一致し、`runId` はすべて異なる。
+次の例では正常、不正、別の正常入力の順に試す。3 件の結果の `processId` は一致し、`runId` はすべて異なる。
 
 ```powershell
 $harness = '.\tools\TestHarness'
@@ -82,10 +115,9 @@ blade { let body = box(48mm, 28mm, 650mm).move(z = 325mm) }
 $session = & "$harness\Start.ps1" -BeatSaberDir $harnessDir | ConvertFrom-Json
 if (-not $session.ok) { throw $session.message }
 try {
-    & "$harness\RunCase.ps1" -SessionId $session.sessionId
+    & "$harness\RunCase.ps1" -SessionId $session.sessionId -RequirePixels blade.body
     & "$harness\RunCase.ps1" -SessionId $session.sessionId -InputPath $invalidInput
-    & "$harness\RunCase.ps1" -SessionId $session.sessionId -InputPath $editedInput `
-        -ExpectedBoundsMm @(48, 28, 650)
+    & "$harness\RunCase.ps1" -SessionId $session.sessionId -InputPath $editedInput -RequirePixels blade.body
 } finally {
     & "$harness\Stop.ps1" -SessionId $session.sessionId
 }
@@ -93,24 +125,7 @@ try {
 
 期待するケース終了コードは順に 0、2、0。不正入力では結果の `observed.standardFallbackShown` と、製品 Mod の診断をログで確認する。正常入力では `observed.appliedInputSha256` が対象のスナップショットに一致する。
 
-### 刃と柄の色と発光を比較する
-
-`-ExpectedColor` と `-ExpectedEmission` でケースの期待値を指定する。既定は `context.playerColor` と `1`。たとえば同じ常駐セッションで、左右のゲーム設定色を使う角柱と、緑の刃と橙色の柄を描画する作例を次のように撮影できる。
-
-```powershell
-& .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId -RequireBladePixels
-& .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
-    -InputPath .\examples\blade-and-grip.scriptsaber `
-    -ExpectedColor '#40C080' -ExpectedEmission 1.5 -RequireBladePixels `
-    -ExpectedHandleBoundsMm @(65, 50, 150) `
-    -ExpectedHandleColor '#C06030' -ExpectedHandleEmission 0.5 -RequireHandlePixels
-```
-
-全6枚の左右について `frames[].left` と `frames[].right` の `materialRgba` を期待値と照合する。`-RequireBladePixels` は、ゲームのポストエフェクトを通った画面から刃の面内の画素を採取できたことも合格条件に加える。同じ固定色で倍率だけを変え、同じ視点・位相・手の `bladePixels.meanRgb` と `meanLuma` を比較する。`meanLuma` は PNG の RGB コード値から求める 0〜1 の明るさ指標。`whitePixelCount` は全チャンネルが 255 に達したサンプル数で、`sampleCount` と併せて読む。
-
-`-ExpectedHandleBoundsMm` は X・Y・Z の正の長さ（mm）。省略すると柄のないモデルを期待する。`-RequireHandlePixels` は柄の面内から画素を採取できたことも合格条件に加える。リロードを確認するには、続けて柄を持たない入力を実行し、次に元の 2 部品の入力を読み直す。
-
-### ファイルを監視する
+## ファイルを監視する
 
 起動済みのセッションを指定し、編集用の DSL ファイルを監視する。検証用コピーの `active.scriptsaber` は CLI が入力の配置先として使うため、監視先には別のファイルを指定する。リンク先が配置先と同じ場合もエラーになる。最初の安定した内容に対して 1 回実行し、その後はバイト列が変わり、既定 350 ms の間同じ内容を観測したときに実行する。ケース実行中に保存が続いた場合は、実行後に観測した最新の安定した内容を使う。保存中に一時的に消えたファイルは再出現を待つ。`-DebounceMilliseconds` で待機間隔を調整できる。
 
@@ -119,7 +134,7 @@ $session = & "$harness\Start.ps1" -BeatSaberDir $harnessDir | ConvertFrom-Json
 if (-not $session.ok) { throw $session.message }
 try {
     & "$harness\Watch.ps1" -SessionId $session.sessionId -InputPath $editedInput `
-        -ExpectedBoundsMm @(48, 28, 650) -MaxRuns 2
+        -RequirePixels blade.body -MaxRuns 2
 } finally {
     & "$harness\Stop.ps1" -SessionId $session.sessionId
 }
@@ -136,6 +151,8 @@ try {
 | 0 | アサーションに合格し、成果物を照合できた |
 | 2 | アサーションに不合格 |
 | 1 | セットアップ、ビルド、起動、通信、ハーネスの実行、または待機期限で失敗 |
+
+`result.json` の `observed.expectedParts` には、コアから得た部品の一覧（名前、種類、頂点数、インデックス数、境界、色の取得元、色、`emission`、`on frame` の有無、表面の期待値）が入る。`observed.requirePixels` は要求の値。`frames[].left.parts` と `frames[].right.parts` には、部品ごとの名前・種類、レンダラー・メッシュ・材質のインスタンス ID、表示、ビューポート内かどうか、形状の一致、刃元からのずれ、向きのずれ、拡大率のずれ、シェーダー、材質の RGBA、期待色、表面の観測値と期待値、画素、縞が入る。CLI は合格した結果について、これらをコアの期待値と照合する。
 
 試行ごとに `target/harness/runs/<runId>/` を作る。`result.json` にアサーションと観測値、`harness.log` にケースの実行経過が入る。正面は `front-01.png`、`frame.png`、`front-03.png`、斜めは `oblique-01.png`、`oblique-02.png`、`oblique-03.png`。互換用の `frame.png` は正面の第 2 位相。CLI は最後に公開された `done.json` で試行 ID と成果物一覧を照合し、常駐時はセッション ID とプロセス ID も照合する。外観確認では先に `result.json` の定量判定を確認し、合格した試行に対応する PNG だけを開く。
 
