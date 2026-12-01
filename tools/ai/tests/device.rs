@@ -1,6 +1,7 @@
 mod common;
 
 use std::fs;
+use std::process::Command;
 
 use common::{Repo, latest_run};
 
@@ -17,6 +18,16 @@ run = [[\"cmd\", \"/c\", \"echo\", \"{input}\"]]\n";
 
 fn lock_path(repo: &Repo) -> std::path::PathBuf {
     repo.path().join("target/ai/device.lock")
+}
+
+/// PID of a process that has already finished, so the lock must be retaken.
+fn finished_pid() -> u32 {
+    let mut child = Command::new("cmd")
+        .args(["/c", "exit", "0"])
+        .spawn()
+        .unwrap();
+    child.wait().unwrap();
+    child.id()
 }
 
 #[test]
@@ -40,7 +51,7 @@ fn lock_fails_when_the_pid_is_alive() {
 fn lock_is_retaken_when_the_pid_is_dead() {
     let repo = Repo::new(LOCK_COMMANDS);
     fs::create_dir_all(lock_path(&repo).parent().unwrap()).unwrap();
-    fs::write(lock_path(&repo), "4294967294\n").unwrap();
+    fs::write(lock_path(&repo), format!("{}\n", finished_pid())).unwrap();
 
     let output = repo.verify(&["device"]);
     let run = latest_run(repo.path());

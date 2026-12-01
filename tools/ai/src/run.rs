@@ -323,12 +323,20 @@ impl Drop for Lock {
 }
 
 fn process_alive(pid: u32) -> bool {
-    Command::new("tasklist")
+    // `tasklist` exits with 0 even when no task matches the filter, so the
+    // listing itself decides whether the process exists.
+    let output = Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(true)
+        .output();
+    let Ok(output) = output else {
+        return true;
+    };
+    if !output.status.success() {
+        return true;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines()
+        .filter_map(|line| line.split(',').nth(1))
+        .any(|field| field.trim().trim_matches('"') == pid.to_string())
 }
