@@ -25,7 +25,7 @@ cargo test --locked --manifest-path tools/Studio/Cargo.toml -p studio-wasm
 
 | 場所 | 用途 |
 | --- | --- |
-| `tools/Studio/target/wasm32-unknown-unknown/release/studio_wasm.wasm` | npm のビルド手順で Cargo が出力する WASM。 |
+| `target/wasm/wasm32-unknown-unknown/release/studio_wasm.wasm` | npm のビルド手順で Cargo が出力する WASM。 |
 | `tools/Studio/web/generated/studio_wasm.wasm` | Vite が取り込む WASM。Cargo の出力をビルド時にコピーする。 |
 | `tools/Studio/web/dist/` | 本番用の静的成果物。`index.html` と `assets/` の JavaScript、CSS、WASM を配信する。 |
 | `tools/Studio/web/node_modules/` | npm 依存のローカル配置。 |

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const studio = fileURLToPath(new URL("../../", import.meta.url));
 const generated = fileURLToPath(new URL("../generated/", import.meta.url));
 const target = "wasm32-unknown-unknown";
-const targetDir = join(studio, "target");
+const targetDir = fileURLToPath(new URL("../../../../target/wasm/", import.meta.url));
 const env = { ...process.env };
 if (env.CARGO_ENCODED_RUSTFLAGS !== undefined) {
   env.CARGO_ENCODED_RUSTFLAGS = [env.CARGO_ENCODED_RUSTFLAGS, "-Dwarnings"].filter(Boolean).join("\x1f");
