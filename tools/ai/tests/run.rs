@@ -156,6 +156,111 @@ fn timeout_stops_the_process_tree() {
     assert!(!repo.path().join("late.txt").exists());
 }
 
+fn report_repo(report: &str, model: &str) -> Repo {
+    let repo = Repo::new("");
+    repo.write("README.md", "# ScriptSaber\n");
+    repo.write("tools/commands.toml", "[defaults]\n");
+    repo.write("fake-events.jsonl", &simple_events(report));
+    setup_worker(&repo, fake_opencode(), model, 60);
+    repo.commit_all();
+    repo
+}
+
+fn report_with_evidence(evidence: &str) -> String {
+    format!("## 結論\nok\n\n## 証拠\n{evidence}\n\n## 確認できなかった点\nなし\n")
+}
+
+#[test]
+fn sections_check_accepts_the_three_headings_in_order() {
+    let repo = report_repo(VALID_REPORT, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(repo.result()["checks"]["sections"], true);
+}
+
+#[test]
+fn sections_check_rejects_a_missing_heading() {
+    let report = "## 結論\nok\n\n## 証拠\n- README.md:1 x\n";
+    let repo = report_repo(report, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(repo.result()["checks"]["sections"], false);
+}
+
+#[test]
+fn citations_check_accepts_existing_file_and_line_range() {
+    let report = report_with_evidence("- README.md:1 # ScriptSaber");
+    let repo = report_repo(&report, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(0));
+    let result = repo.result();
+    assert_eq!(result["checks"]["citations"], true);
+    assert_eq!(result["citations"][0]["status"], "ok");
+}
+
+#[test]
+fn citations_check_rejects_a_missing_file() {
+    let report = report_with_evidence("- missing.md:1 存在しない");
+    let repo = report_repo(&report, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(1));
+    let result = repo.result();
+    assert_eq!(result["checks"]["citations"], false);
+    assert_eq!(result["citations"][0]["status"], "missing-file");
+}
+
+#[test]
+fn citations_check_rejects_a_line_out_of_range() {
+    let report = report_with_evidence("- README.md:99 範囲外");
+    let repo = report_repo(&report, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(1));
+    let result = repo.result();
+    assert_eq!(result["checks"]["citations"], false);
+    assert_eq!(result["citations"][0]["status"], "line-out-of-range");
+}
+
+#[test]
+fn citations_check_rejects_a_report_without_citations() {
+    let report = report_with_evidence("- README.md を読んだ");
+    let repo = report_repo(&report, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(1));
+    let result = repo.result();
+    assert_eq!(result["checks"]["citations"], false);
+    assert_eq!(result["citations"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn citations_check_normalizes_backslash_paths() {
+    let report = report_with_evidence("- tools\\commands.toml:1 [defaults]");
+    let repo = report_repo(&report, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(0));
+    let result = repo.result();
+    assert_eq!(result["checks"]["citations"], true);
+    assert_eq!(result["citations"][0]["path"], "tools/commands.toml");
+    assert_eq!(result["citations"][0]["status"], "ok");
+}
+
+#[test]
+fn readonly_check_accepts_an_unchanged_checkout() {
+    let repo = report_repo(VALID_REPORT, "fake");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(repo.result()["checks"]["readonly"], true);
+}
+
+#[test]
+fn readonly_check_rejects_a_changed_checkout() {
+    let repo = report_repo(VALID_REPORT, "fake-write");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(output.status.code(), Some(1));
+    let result = repo.result();
+    assert_eq!(result["checks"]["readonly"], false);
+    assert!(repo.path().join("changed.txt").is_file());
+}
+
 #[test]
 fn usage_errors_exit_two() {
     let repo = Repo::new("");
