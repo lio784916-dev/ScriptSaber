@@ -14,7 +14,7 @@
 -->
 
 ## B1（S2）A10 の差分検査が基点より後の指示書のコミットを拾う
-- 状態：未解決
+- 状態：解決：コミット「T006: Revise spec」で、SPEC の A10 の基点を `8afefab` に直し、範囲に `tasks/HANDOFF.md` を加えた
 - 内容：A10 の `ai verify --base 7ede7e9 --scope ...` が、`scope` 規則で `.inbox/2026-12-01-ai-worker-cli.md` と `tasks/HANDOFF.md` の 2 件を検出して終了コード 1 になる。
 - 理由：基点 `7ede7e9` は、指示書セッションのコミット `446c26e`（受け箱の原本の追加）と `8afefab`（SPEC・PLAN と HANDOFF の更新）より前である。このため A10 の `--scope` に含まれない 2 つの変更が差分に入る。実装の変更範囲では、この 2 つを消すことも検査の対象に加えることもできない。
 - 試したこと：同じコマンドに `--scope .inbox/**` と `--scope tasks/HANDOFF.md` を足すと、実装の経路はすべて合格して終了コード 0 になる（run `1796123488849-91076`）。

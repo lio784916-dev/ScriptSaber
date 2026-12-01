@@ -183,7 +183,7 @@ full = ["doc-links", "core-test", "..."]
 | A7 | worktree の中で `{gameDir}` が元のチェックアウトのパスに、`{root}` が worktree に解決される | `ai-test`（一時フォルダーの Git リポジトリと worktree で検査する） |
 | A8 | `device` のロックが、生きている PID なら不合格、死んだ PID なら取り直しになる | `ai-test` |
 | A9 | 実機で、2 つの部品の `requirePixels` を付けた `device` が合格する | `ai verify device --param input=examples/blade-and-grip.scriptsaber --param requirePixels=blade.body,grip.body` |
-| A10 | T006 自身の差分に、範囲と依存の指定を付けた差分の検査が合格する | `ai verify --base 7ede7e9 --scope "tools/ai/**" --scope tasks/commands.toml --scope tasks/COMMANDS.md --scope README.md --scope "tasks/active/T006-ai-verify/**" --allow-deps "tools/ai/**"` |
+| A10 | T006 の実装の差分（指示書のコミット `8afefab` より後。受け入れ・補正による `tasks/HANDOFF.md` の更新を含む）に、範囲と依存の指定を付けた差分の検査が合格する | `ai verify --base 8afefab --scope "tools/ai/**" --scope tasks/commands.toml --scope tasks/COMMANDS.md --scope README.md --scope "tasks/active/T006-ai-verify/**" --scope tasks/HANDOFF.md --allow-deps "tools/ai/**"` |
 | A11 | 文書のリンクが切れていない | `doc-links` |
 
 ## 検証レベル

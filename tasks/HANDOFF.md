@@ -4,7 +4,7 @@
 
 ## 人の判断待ち
 
-- T006 の A10 の基点：SPEC の `7ede7e9` は指示書セッションのコミットより前で、範囲外の `.inbox/` と `tasks/HANDOFF.md` を拾う（BLOCKED B1）。`8afefab` に直す補正（`T006: Revise spec`）が要る。
+- なし
 
 ## 次のタスク候補
 
