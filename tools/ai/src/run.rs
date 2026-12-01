@@ -86,7 +86,9 @@ impl Runner<'_> {
         for step in &definition.run {
             let args = self.argv(step, host, &cwd)?;
             write_header(&mut log, &args, &cwd);
-            let outcome = run_step(&args, &cwd, timeout, &mut log)?;
+            // The timeout of an ID is the deadline for all of its commands.
+            let budget = timeout.saturating_sub(started.elapsed());
+            let outcome = run_step(&args, &cwd, budget, &mut log)?;
             exit_code = outcome.exit_code;
             if !outcome.timed_out && exit_code == Some(0) {
                 continue;
@@ -205,12 +207,18 @@ fn write_header(log: &mut File, args: &[String], cwd: &Path) {
     let _ = log.flush();
 }
 
-fn run_step(
-    args: &[String],
-    cwd: &Path,
-    timeout: Duration,
-    log: &mut File,
-) -> Result<Step, String> {
+fn run_step(args: &[String], cwd: &Path, budget: Duration, log: &mut File) -> Result<Step, String> {
+    if budget.is_zero() {
+        let _ = writeln!(
+            log,
+            "error: the timeout of the command expired before {} started",
+            args[0]
+        );
+        return Ok(Step {
+            exit_code: None,
+            timed_out: true,
+        });
+    }
     let stdout = log
         .try_clone()
         .map_err(|e| format!("cannot duplicate the log: {e}"))?;
@@ -255,7 +263,7 @@ fn run_step(
                 });
             }
         }
-        if started.elapsed() >= timeout {
+        if started.elapsed() >= budget {
             kill_tree(child.id());
             let exit_code = child.wait().ok().and_then(|status| status.code());
             return Ok(Step {

@@ -48,6 +48,32 @@ run = [[\"powershell\", \"-NoProfile\", \"-File\", \"tests/slow.ps1\"]]
 }
 
 #[test]
+fn timeout_counts_the_deadline_of_the_whole_command() {
+    let repo = Repo::new(
+        "\
+[commands.slow_steps]
+timeout = 3
+run = [
+    [\"powershell\", \"-NoProfile\", \"-Command\", \"Start-Sleep -Milliseconds 1800; Set-Content -LiteralPath 'first.txt' -Value done\"],
+    [\"powershell\", \"-NoProfile\", \"-Command\", \"Start-Sleep -Milliseconds 1800; Set-Content -LiteralPath 'second.txt' -Value done\"],
+]
+",
+    );
+
+    let output = repo.verify(&["slow_steps"]);
+    let run = latest_run(repo.path());
+    let log = fs::read_to_string(run.join("logs/slow_steps.log")).unwrap();
+    assert_eq!(output.status.code(), Some(1), "log: {log}");
+
+    let result = repo.result();
+    assert_eq!(result["commands"][0]["timedOut"], true, "log: {log}");
+    assert!(repo.path().join("first.txt").is_file(), "log: {log}");
+    assert!(!repo.path().join("second.txt").exists(), "log: {log}");
+    let headers = log.lines().filter(|line| line.starts_with("> ")).count();
+    assert_eq!(headers, 2, "log: {log}");
+}
+
+#[test]
 fn failing_command_exits_one_and_continues() {
     let repo = Repo::new(FAIL_COMMANDS);
 
