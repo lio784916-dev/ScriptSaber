@@ -37,6 +37,11 @@ SPEC の範囲内で、実装が自分で決めたこと。追記のみ。
 - 理由：S6 の完了条件である `doc-links` が、本タスクの SPEC.md の A11 のコマンド（fenced block 内の `[/\\](BeatSaberMod|…`）をリンクと誤認し、`Test-Path` の例外で終了コード 1 になっていた。ツール自身のコメントも「コード内のリンクは例」としている。`full` を通すために必要で、文書ツール内の小さな修正に収まる。
 - 影響範囲：`tools/CheckDocLinks.ps1`。検査対象の Markdown は変えない。
 
+## D8（S11）手動の WASM ビルド例は `CARGO_TARGET_DIR` で出力先を分ける
+- 判断：`docs/studio-cli.md` の WASM ビルド例から `--target-dir target` を外す代わりに、`$env:CARGO_TARGET_DIR = 'target\wasm'` を設定する。
+- 理由：SPEC は「WSL の Cargo と Windows の Cargo が同じ `--target-dir` を共有しない」ことを求め、A11 は `--target-dir target` という文字列を禁じている。`--target-dir target\wasm` も A11 の文字列を含むため、環境変数で出力先を分ける。
+- 影響範囲：`docs/studio-cli.md` の WASM ビルド例だけ。`build-wasm.mjs` は S12 で `target/wasm` を渡す。
+
 <!-- 書式
 ## D1（S2）<短い題>
 - 判断：

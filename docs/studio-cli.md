@@ -12,7 +12,7 @@ Windows の専用ウィンドウで編集中のファイルには `live --pipe` 
 $previousRustFlags = $env:RUSTFLAGS
 try {
     $env:RUSTFLAGS = '-C target-feature=+crt-static'
-    cargo build --locked --manifest-path tools/Studio/Cargo.toml -p scriptsaber-studio --target-dir target --target x86_64-pc-windows-msvc --release
+    cargo build --locked --manifest-path tools/Studio/Cargo.toml -p scriptsaber-studio --target x86_64-pc-windows-msvc --release
 } finally {
     $env:RUSTFLAGS = $previousRustFlags
 }
@@ -29,7 +29,8 @@ rustup target add wasm32-unknown-unknown
 $previousRustFlags = $env:RUSTFLAGS
 try {
     $env:RUSTFLAGS = '-D warnings'
-    cargo build --locked --manifest-path tools/Studio/Cargo.toml -p studio-engine --target-dir target --target wasm32-unknown-unknown
+    $env:CARGO_TARGET_DIR = 'target\wasm'
+    cargo build --locked --manifest-path tools/Studio/Cargo.toml -p studio-engine --target wasm32-unknown-unknown
 } finally {
     $env:RUSTFLAGS = $previousRustFlags
 }
@@ -254,7 +255,7 @@ quit
 次のワークスペースコマンドで CLI と Engine の両方を検証できます。
 
 ```powershell
-cargo test --locked --manifest-path tools/Studio/Cargo.toml --target-dir target
+cargo test --locked --manifest-path tools/Studio/Cargo.toml
 cargo fmt --all --manifest-path tools/Studio/Cargo.toml -- --check
 cargo clippy --locked --manifest-path tools/Studio/Cargo.toml --all-targets -- -D warnings
 cargo doc --locked --manifest-path tools/Studio/Cargo.toml --no-deps

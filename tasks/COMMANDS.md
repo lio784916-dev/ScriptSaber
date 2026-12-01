@@ -66,7 +66,7 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
 
 | ID | コマンド |
 | --- | --- |
-| `studio-test` | `cargo test --locked --manifest-path tools/Studio/Cargo.toml --target-dir target` |
+| `studio-test` | `cargo test --locked --manifest-path tools/Studio/Cargo.toml` |
 | `studio-lint` | `cargo fmt --all --manifest-path tools/Studio/Cargo.toml -- --check` と `cargo clippy --locked --manifest-path tools/Studio/Cargo.toml --all-targets -- -D warnings` |
 | `desktop-test` | `cargo test --locked --target x86_64-pc-windows-msvc --manifest-path tools/Studio/desktop/Cargo.toml` |
 

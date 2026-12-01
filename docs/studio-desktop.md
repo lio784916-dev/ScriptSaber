@@ -19,14 +19,14 @@ $env:RUSTFLAGS = '-D warnings -C target-feature=+crt-static'
 cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path .\tools\Studio\desktop\Cargo.toml
 ```
 
-既定の出力先は `tools/Studio/desktop/target/x86_64-pc-windows-msvc/release/scriptsaber-studio-desktop.exe` です。UI の変更を反映するには `npm run build` の後に exe を再ビルドします。WebView2 Runtime がある PC では生成した exe を単体で起動できます。
+既定の出力先は `target/x86_64-pc-windows-msvc/release/scriptsaber-studio-desktop.exe` です。UI の変更を反映するには `npm run build` の後に exe を再ビルドします。WebView2 Runtime がある PC では生成した exe を単体で起動できます。
 
 ## 開く・編集する・保存する
 
 exe を起動すると Etched Saber が開きます。PowerShell から起動時にファイルを渡すこともできます。
 
 ```powershell
-& .\tools\Studio\desktop\target\x86_64-pc-windows-msvc\release\scriptsaber-studio-desktop.exe .\examples\blade-and-grip.scriptsaber
+& .\target\x86_64-pc-windows-msvc\release\scriptsaber-studio-desktop.exe .\examples\blade-and-grip.scriptsaber
 ```
 
 - **Open file** またはエディターへのドラッグ＆ドロップで `.scriptsaber` を開きます。
@@ -43,7 +43,7 @@ exe を起動すると Etched Saber が開きます。PowerShell から起動時
 次の例はリポジトリのルートで実行します。起動したウィンドウに Etched Saber が表示されたら、同じ PowerShell から残りのコマンドを実行します。
 
 ```powershell
-$desktop = '.\tools\Studio\desktop\target\x86_64-pc-windows-msvc\release\scriptsaber-studio-desktop.exe'
+$desktop = '.\target\x86_64-pc-windows-msvc\release\scriptsaber-studio-desktop.exe'
 Start-Process -FilePath $desktop -ArgumentList '--pipe', 'etched-demo'
 ```
 
@@ -67,7 +67,7 @@ IME 変換やドラッグの最中、または **AI / Share** を開いている
 先に CLI をビルドします。別の出力先を使う場合は `SCRIPTSABER_STUDIO_TEST_CLI` に CLI の絶対パスを設定します。
 
 ```powershell
-cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir target --manifest-path .\tools\Studio\Cargo.toml -p scriptsaber-studio
+cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path .\tools\Studio\Cargo.toml -p scriptsaber-studio
 cargo test --locked --target x86_64-pc-windows-msvc --manifest-path .\tools\Studio\desktop\Cargo.toml
 cargo test --release --locked --target x86_64-pc-windows-msvc --manifest-path .\tools\Studio\desktop\Cargo.toml --test window -- --ignored
 ```
