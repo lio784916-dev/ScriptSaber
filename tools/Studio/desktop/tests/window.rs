@@ -175,7 +175,7 @@ fn separate_cli_updates_the_same_visible_session_and_saves_source() {
     );
     let source = format!(
         "\u{feff}{}",
-        include_str!("../../../../examples/design/etched-saber.scriptsaber")
+        include_str!("../../../../examples/etched-saber.scriptsaber")
             .replace("\r\n", "\n")
             .replace('\n', "\r\n")
     );

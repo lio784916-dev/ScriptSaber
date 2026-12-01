@@ -4,7 +4,7 @@ use scriptsaber_core::{FrameColor, FrameEvaluationError, build_mesh, open};
 
 const STATIC: &[u8] = include_bytes!("../examples/etched-saber-static.scriptsaber");
 const MOTION: &[u8] = include_bytes!("../examples/etched-saber-motion.scriptsaber");
-const FULL: &[u8] = include_bytes!("../examples/design/etched-saber.scriptsaber");
+const FULL: &[u8] = include_bytes!("../examples/etched-saber.scriptsaber");
 const BLADE: &str = "blade { let rib = cylinder(1.5mm, 680mm) }\ngrip {}\ntrail {}\n";
 
 #[test]

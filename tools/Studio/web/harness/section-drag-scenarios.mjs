@@ -5,7 +5,7 @@ import { downloadSource, openExample, selectionState, sourceEditor, waitForEdit 
 import { dropPreviewSource, previewFrame, settlePreview } from "./preview-actions.mjs";
 
 const etchedName = "etched-saber.scriptsaber";
-const etchedFile = new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url);
+const etchedFile = new URL("../../../../examples/etched-saber.scriptsaber", import.meta.url);
 const originalPoint = "control1 at (-15.0mm, 8.0mm)";
 const editedPoint = "control1 at (-12.0mm, 8.0mm)";
 const guideFrame = "section-drag-guide-4";

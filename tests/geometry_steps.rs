@@ -4,7 +4,7 @@ use scriptsaber_core::{GeometryChange, MeshKind, build_mesh, geometry_steps, ope
 
 #[test]
 fn records_each_etched_geometry_call_in_source_order() {
-    let source = include_str!("../examples/design/etched-saber.scriptsaber");
+    let source = include_str!("../examples/etched-saber.scriptsaber");
     let steps = geometry_steps(source.as_bytes()).unwrap();
     let operations: Vec<_> = steps
         .iter()

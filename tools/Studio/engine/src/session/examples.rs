@@ -22,7 +22,7 @@ pub fn builtin_examples() -> &'static [Example] {
     &[
         example!("green-prism", "green-prism"),
         example!("blade-and-grip", "blade-and-grip"),
-        example!("etched-saber", "design/etched-saber"),
+        example!("etched-saber", "etched-saber"),
         example!("compact-prism-core", "compact-prism-core"),
         example!("etched-blade", "etched-blade"),
         example!("etched-saber-motion", "etched-saber-motion"),

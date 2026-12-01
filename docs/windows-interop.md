@@ -54,7 +54,7 @@ C# の `SaberDefinitionBuffer.BuildMeshes()` は 1 回の定義ロック中に�
 
 #### Etched Saber の柄を読み取る例
 
-Etched Saber の全体作例を `scriptsaber_open_v1` で開いた `definition` と、その有効バイト数 `len` を使う。各手順で想定した以外のステータスはエラーとして扱う。 [Etched Saber の全体作例](../examples/design/etched-saber.scriptsaber)
+Etched Saber の全体作例を `scriptsaber_open_v1` で開いた `definition` と、その有効バイト数 `len` を使う。各手順で想定した以外のステータスはエラーとして扱う。 [Etched Saber の全体作例](../examples/etched-saber.scriptsaber)
 
 1. `i = 0` から `scriptsaber_mesh_info_v1(definition, len, i, NULL, 0, &info)` を呼ぶ。`BufferTooSmall` なら `info.name_bytes` バイトのバッファを確保し、そのポインターと容量を渡して再試行する。`Ok` なら先頭 `info.name_bytes` バイトを UTF-8 として復号する。順に `body`、`rib`、`handle`、`collar` を得て、`i = 4` の `PartMissing` で終了する。`handle` は `i = 2`、`kind = 1`、`name_bytes = 6`。
 2. `scriptsaber_build_mesh_v1(definition, len, 2, NULL, 0, NULL, 0, &counts)` は `BufferTooSmall` と、頂点数 132、インデックス数 384 を返す。各件数分の配列を確保し、ポインターと件数で再試行して `Ok` を確認する。

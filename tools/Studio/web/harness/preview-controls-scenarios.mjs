@@ -412,7 +412,7 @@ async function runDocumentSwitches(page, enter, gate, capture) {
   const example = await nextPreviewFrame(page, previous, projection);
   const exampleControls = await controlValues(page);
 
-  const source = await readFile(new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../../../examples/etched-saber.scriptsaber", import.meta.url), "utf8");
   const shortEtched = source.replace("section.extrude(700mm", "section.extrude(525mm")
     .replace("cylinder(1.5mm, 680mm)", "cylinder(1.5mm, 505mm)")
     .replace(".move(y = 7mm, z = 350mm)", ".move(y = 7mm, z = 262.5mm)");

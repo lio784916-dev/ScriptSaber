@@ -324,7 +324,7 @@ mod tests {
 
     use super::*;
 
-    const FULL: &[u8] = include_bytes!("../../examples/design/etched-saber.scriptsaber");
+    const FULL: &[u8] = include_bytes!("../../examples/etched-saber.scriptsaber");
     const MOTION: &[u8] = include_bytes!("../../examples/etched-saber-motion.scriptsaber");
 
     #[test]

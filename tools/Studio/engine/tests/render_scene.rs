@@ -2,7 +2,7 @@ use scriptsaber_core::FrameEvaluationError;
 use serde_json::json;
 use studio_engine::{RenderHand, RenderMesh, Session};
 
-const ETCHED: &str = include_str!("../../../../examples/design/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("../../../../examples/etched-saber.scriptsaber");
 
 fn mesh<'a>(hand: &'a RenderHand<'_>, name: &str) -> &'a RenderMesh<'a> {
     hand.meshes

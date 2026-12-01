@@ -755,7 +755,7 @@ fn cursor_position(text: &str, mut offset: usize) -> (usize, usize) {
 mod tests {
     use super::*;
 
-    const ETCHED: &str = include_str!("../../../../examples/design/etched-saber.scriptsaber");
+    const ETCHED: &str = include_str!("../../../../examples/etched-saber.scriptsaber");
 
     #[test]
     fn stale_commands_and_failed_changes_preserve_the_active_drag() {

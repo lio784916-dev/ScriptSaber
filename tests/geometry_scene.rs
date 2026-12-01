@@ -2,7 +2,7 @@ use scriptsaber_core::{
     FrameColor, MeshKind, build_mesh, evaluate_geometry, geometry_scene, geometry_steps, open,
 };
 
-const ETCHED: &str = include_str!("../examples/design/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
 
 #[test]
 fn captures_only_the_selected_etched_scene() {

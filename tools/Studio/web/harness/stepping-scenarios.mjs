@@ -17,7 +17,7 @@ export const steppingGates = {
   "stepping-stale-recovery": "An early error preserves the older Split geometry and blocks control dragging; browsing an older stop preserves the live stop request, which recovers with the original geometry and editable controls after the error is corrected",
 };
 
-const etchedFile = new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url);
+const etchedFile = new URL("../../../../examples/etched-saber.scriptsaber", import.meta.url);
 
 export function readStepState(page) {
   return page.getByTestId("studio-app").evaluate(app => {

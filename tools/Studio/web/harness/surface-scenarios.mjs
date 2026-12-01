@@ -38,7 +38,7 @@ function changedRegion(region, pixels, peak = 3) {
 
 export async function runSurfaceScenarios(page, enter, gate, capture) {
   const [etched, green] = await Promise.all([
-    readFile(new URL("design/etched-saber.scriptsaber", examples), "utf8"),
+    readFile(new URL("etched-saber.scriptsaber", examples), "utf8"),
     readFile(new URL("green-prism.scriptsaber", examples), "utf8"),
   ]);
   const reset = page.getByTestId("preview-reset-view");

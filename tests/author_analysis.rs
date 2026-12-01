@@ -1,6 +1,6 @@
 use scriptsaber_core::analysis::{Dimension, Scope, ValueType, analyze};
 
-const ETCHED: &str = include_str!("../examples/design/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
 
 #[test]
 fn classifies_the_complete_etched_saber_without_diagnostics() {

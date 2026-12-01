@@ -66,7 +66,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 ```powershell
 & .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
-    -InputPath .\examples\design\etched-saber.scriptsaber -ExpectEtchedSaberFull
+    -InputPath .\examples\etched-saber.scriptsaber -ExpectEtchedSaberFull
 ```
 
 `-ExpectEtchedSaberFull` は各手の実測速度から刃本体とリブの期待色を求め、各フレームの Unity 材質色と照合する。刃本体は 0 m/s で濃い青、8 m/s 以上で明るい水色になる。各部品のシェーダー設定と、両手の柄に実際に描画された縞の明暗も照合する。同じスイッチを `Run.ps1` と `Watch.ps1` でも使える。

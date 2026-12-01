@@ -89,7 +89,7 @@ quit
 `open`、`restore`、`example` で始めたセッションで `check` を実行すると、編集中の本文を PC 版 Mod と同じ `scriptsaber-core` で検査します。次の例では Etched Saber の作例を取り込み、保存前に確認します。
 
 ```text
-replace examples\design\etched-saber.scriptsaber
+replace examples\etched-saber.scriptsaber
 check
 ```
 
@@ -116,7 +116,7 @@ check
 `step` は表示中の版の次の呼び出しまで進み、`step N` は同じ版で番号を指定して移動します。`step 0` は最初の呼び出しより前の場面です。どちらも移動後の状態を JSON で出力します。カーソルは独立して操作できます。評価範囲を超える移動はエラーになり、停止位置は保持されます。途中で評価が止まった版では、その理由も示します。
 
 ```text
-replace examples\design\etched-saber.scriptsaber
+replace examples\etched-saber.scriptsaber
 steps
 step 6
 step
@@ -182,7 +182,7 @@ render target\without-guide.png
 PowerShell で作例を開きます。
 
 ```powershell
-& $studio open examples\design\etched-saber.scriptsaber
+& $studio open examples\etched-saber.scriptsaber
 ```
 
 停止 4 では、刃の断面に最初の三次ベジェ曲線が加わっています。PNG の左にメッシュ、右に XY 断面が表示されます。断面の格子は一目盛り 10 mm で、橙色のひし形がベジェ制御点です。開いた直後の新規セッションで、`controls` の表示の版、停止番号、制御点の役割と座標を確認してから、左側の制御点を動かします。

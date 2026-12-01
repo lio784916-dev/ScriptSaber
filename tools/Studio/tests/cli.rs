@@ -21,7 +21,7 @@ const REPLACEMENT: &str = "new buffer.scriptsaber";
 const ORIGINAL: &str =
     "\u{feff}blade {\r\n    // 開いた内容 \"引用\"\r\n    let body = box(1mm, 1mm, 1mm)\r\n}\r\n";
 const EDITED: &str = "刀😀\r\n// \"\"\" ''' \\ \t\u{7f}\r最後\n";
-const ETCHED: &str = include_str!("../../../examples/design/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("../../../examples/etched-saber.scriptsaber");
 
 struct Studio {
     directory: TempDir,

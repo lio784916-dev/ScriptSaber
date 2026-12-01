@@ -22,7 +22,7 @@ export const sharingGates = {
   "sharing-mobile": "The toolbar and each sharing tab fit horizontally at 390 × 844",
 };
 
-const sourceFile = new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url);
+const sourceFile = new URL("../../../../examples/etched-saber.scriptsaber", import.meta.url);
 const sourceName = "etched-saber.scriptsaber";
 const request = "Shorten the blade and retain the etched material.";
 const sourceReplyHeading = "Required Reply Format (Updated .scriptsaber)";

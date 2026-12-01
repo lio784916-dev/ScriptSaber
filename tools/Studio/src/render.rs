@@ -738,7 +738,7 @@ mod tests {
     use super::*;
     use studio_engine::Session;
 
-    const ETCHED: &str = include_str!("../../../examples/design/etched-saber.scriptsaber");
+    const ETCHED: &str = include_str!("../../../examples/etched-saber.scriptsaber");
 
     fn session(source: &str, stop: usize) -> Session {
         let mut session = Session::new("test.scriptsaber", source).unwrap();

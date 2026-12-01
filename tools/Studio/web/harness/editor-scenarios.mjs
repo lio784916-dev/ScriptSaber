@@ -53,7 +53,7 @@ export const editorGates = {
 };
 
 const exampleFiles = [
-  new URL("../../../../examples/design/etched-saber.scriptsaber", import.meta.url),
+  new URL("../../../../examples/etched-saber.scriptsaber", import.meta.url),
   new URL("../../../../examples/green-prism.scriptsaber", import.meta.url),
 ];
 

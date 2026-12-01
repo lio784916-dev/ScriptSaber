@@ -36,7 +36,7 @@ Studio の `check` は、成功時に生き残ったメッシュの名前だけ�
 | `tools/Studio/tests/cli.rs` | `check_lists_surviving_meshes_from_the_current_buffer_in_source_order` の期待値に `trails` を加える。トレイルの順序と種類を確かめるテストを追加する |
 | `tools/Studio/tests/cli/engine_actions.rs` | `check` の出力を `meshes` のフィールドで参照している。変更は不要の見込み |
 | `docs/studio-cli.md` | 「`check`」の節（成功時の JSON の例と説明）を更新する |
-| `examples/design/etched-saber.scriptsaber` | テストで使う作例。`stock` を束縛している。変更しない |
+| `examples/etched-saber.scriptsaber` | テストで使う作例。`stock` を束縛している。変更しない |
 
 ## 変更範囲
 

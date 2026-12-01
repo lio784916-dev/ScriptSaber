@@ -37,7 +37,7 @@ Web・Windows 版の **AI / Share** では、DSL ガイドと検証済みの完�
 
 ## Etched Saber で確認する制作の流れ
 
-[Etched Saber の作例](../examples/design/etched-saber.scriptsaber)を開き、次の流れをたどれれば、Studio の中心となる制作体験を確認できます。
+[Etched Saber の作例](../examples/etched-saber.scriptsaber)を開き、次の流れをたどれれば、Studio の中心となる制作体験を確認できます。
 
 1. 刃の XY 断面を未閉鎖の状態からたどり、停止位置 6 の `close` で閉じるところを見る。
 2. 停止位置 7 の `extrude` で、断面が長さ 700 mm、先端倍率 0.15 の刃になることを確かめる。次に進み、同じ行の `.material(etchedSteel)` で材質が付いた後の見え方を比べる。

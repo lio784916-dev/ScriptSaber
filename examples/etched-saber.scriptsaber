@@ -1,5 +1,5 @@
 // Etched Saber の全体作例。PC 版 Beat Saber 1.40.8 で動作する。
-// 刃だけを試す場合は ../etched-blade.scriptsaber。
+// 刃だけを試す場合は etched-blade.scriptsaber。
 // この例では cylinder(半径, 長さ) とし、円柱の中心をローカル原点に置く。
 
 let grain = texture.noise(scale = 1.5mm, seed = 7)

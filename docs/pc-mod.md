@@ -121,13 +121,13 @@ on frame {
 
 ### 模様と MatCap を組み合わせる
 
-Etched Saber の全体作例では、各手の速度に合わせて刃本体とリブの両方を着色する。刃全体は静止時の濃い青から、8 m/s 以上で明るい水色になる。振った跡には `trail { let standard = stock }` で束縛した Beat Saber 標準のトレイルが出る。[Etched Saber の全体作例](../examples/design/etched-saber.scriptsaber)
+Etched Saber の全体作例では、各手の速度に合わせて刃本体とリブの両方を着色する。刃全体は静止時の濃い青から、8 m/s 以上で明るい水色になる。振った跡には `trail { let standard = stock }` で束縛した Beat Saber 標準のトレイルが出る。[Etched Saber の全体作例](../examples/etched-saber.scriptsaber)
 
 柄には `texture.stripes`、鋼材には `texture.noise` と二灯の `matcap` を使う。`stripes(along = v, repeat = 12, colors = (#FFFFFF, #808080))` は UV の V 方向に 2 色の組を 12 回繰り返す。`along = u` も指定でき、端面にもその面の UV に沿って縞が入る。
 
 `texture.noise(scale = 1.5mm, seed = 7)` はセイバーのローカル座標に固定した 3D ノイズを宣言する。`.range(0.82, 1.0)` はノイズを表面色へ掛ける範囲を決め、`.toNormal(height = 0.08mm)` は MatCap の照明に使う表面法線を変化させる。同じシードと座標から同じ模様を計算する。
 
-`matcap()` にはベース色と最大 2 灯を指定できる。角度は画面の右が 0°、上が 90°、傾きはカメラ方向が 0°。各灯は `intensity`、`color`、光の広がりを指定する `width` を持つ。全体作例は実行時に模様を計算するため、画像ファイルを用意せずに読み込める。[Etched Saber の全体作例](../examples/design/etched-saber.scriptsaber)
+`matcap()` にはベース色と最大 2 灯を指定できる。角度は画面の右が 0°、上が 90°、傾きはカメラ方向が 0°。各灯は `intensity`、`color`、光の広がりを指定する `width` を持つ。全体作例は実行時に模様を計算するため、画像ファイルを用意せずに読み込める。[Etched Saber の全体作例](../examples/etched-saber.scriptsaber)
 
 ### VR 固有の懸念をヘッドセットで確認する
 

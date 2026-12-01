@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use scriptsaber_core::{evaluate_geometry, geometry_scene, geometry_steps, open};
 
-const ETCHED: &str = include_str!("../examples/design/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
 
 #[test]
 fn complete_geometry_uses_the_strict_steps_and_selected_scenes() {
