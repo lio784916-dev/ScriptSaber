@@ -36,5 +36,5 @@
 - T004（作例を整理する）：第 2 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T004-prune-examples/`）。作例は `examples/` 直下の `compact-prism-core`、`blade-and-grip`、`etched-blade`、`etched-saber` の 4 本で、Studio の内蔵作例も同じ 4 件。
 - T005（ハーネスの汎用化と C#・ビルド出力の配置整理）：第 1 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T005-generic-harness-and-layout/`）。13 ステップを 1 回の実装で完了した。TestHarness の期待値は入力からコアで導き、CLI の期待値の引数は `-RequirePixels` だけ。ゲートは 22 個。C# は `mod/`（`ScriptSaber`、`ScriptSaber.TestHarness`、`InteropSmoke`）にあり、`src/`・`tests/` は Rust だけ。ビルド出力は C# が `target/dotnet`、Cargo がルートの `target/`、WASM が `target/wasm`。
 - T006（検証コマンドを実行する `ai verify`）：第 2 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T006-ai-verify/`）。検証コマンドの定義は `tasks/commands.toml` にだけあり、実行は `target/release/ai.exe verify <ID>`（ビルドは `cargo build --release --locked --manifest-path tools/ai/Cargo.toml`）。`--base` で差分の機械検査ができる。実装は作業モデル（DeepSeek）で行った初めてのタスク。
-- T007（作業モデルに読み取り専用の仕事を渡す `ai run`）：第 1 回の受け入れで差し戻し。opencode のタイムアウトと 0 以外の終了コードを不合格にする 1 件を直す（`tasks/active/T007-ai-run/`）。作業モデルのハーネスは Pi から opencode に変えた（理由と試行の結果は受け箱の原本の 9 節）。
+- T007（作業モデルに読み取り専用の仕事を渡す `ai run`）：第 2 回の受け入れで差し戻し。`.env` の読み取りの拒否が規則の並び順の誤りで効いていない 1 件を直す（`tasks/active/T007-ai-run/`）。作業モデルのハーネスは Pi から opencode に変えた（理由と試行の結果は受け箱の原本の 9 節）。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
