@@ -179,10 +179,9 @@ namespace ScriptSaber.TestHarness
             using (var stream = File.OpenRead(inputPath!))
             using (var hash = SHA256.Create())
                 expectedInputSha256 = FormatHash(hash.ComputeHash(stream));
-            IReadOnlyList<TrailDefinition>? expectedTrails = null;
-            var trailDefinition = new SaberDefinitionBuffer();
-            if (trailDefinition.Open(File.ReadAllBytes(inputPath!)) == null)
-                expectedTrails = trailDefinition.ReadTrails();
+            RequiredPartPixels[] requirePixels = SaberExpectation.ReadRequirePixels(request["requirePixels"]);
+            SaberExpectation? expectedSaber = SaberExpectation.Open(File.ReadAllBytes(inputPath!), requirePixels);
+            IReadOnlyList<TrailDefinition>? expectedTrails = expectedSaber?.Trails;
 
             phase = "levelLoad";
             WriteLog($"Request accepted for case {CaseId}, expected script SHA-256 {expectedInputSha256}.");
@@ -293,6 +292,7 @@ namespace ScriptSaber.TestHarness
             var assertions = new Dictionary<string, bool>
             {
                 ["inputMatchesRequest"] = sourceReads == 1 && inputSha256 == expectedInputSha256,
+                ["expectedDefinitionOpened"] = expectedSaber != null,
                 ["leftReplacementShown"] = left.RendererShown && left.StandardRenderersHidden,
                 ["rightReplacementShown"] = right.RendererShown && right.StandardRenderersHidden,
                 ["sharedMesh"] = left.MeshInstanceId.HasValue && left.MeshInstanceId == right.MeshInstanceId,
@@ -334,6 +334,8 @@ namespace ScriptSaber.TestHarness
                 requireBladePixels = expectedMaterial.RequirePixels,
                 expectedHandle,
                 expectEtchedSaberFull = expectedEtched != null,
+                expectedParts = expectedSaber?.ExpectedPartsJson,
+                requirePixels = requirePixels.Select(part => part.ToString()).ToArray(),
                 expectedTrails = expectedTrails?.Select(trail => new
                 {
                     name = trail.Name,

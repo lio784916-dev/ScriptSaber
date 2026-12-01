@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using ScriptSaber.Interop;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -93,5 +94,93 @@ namespace ScriptSaber.TestHarness
                 (float)Math.Cos(tilt * toRadians), (float)Math.Cos(width * toRadians),
             };
         }
+    }
+
+    /// <summary>
+    /// The surface properties the product mod should set for one part, derived from the core's
+    /// <see cref="MeshSurface"/>. Effects that are off keep the shader's default values.
+    /// </summary>
+    internal sealed class SurfaceExpectation
+    {
+        public float[] StripeParams { get; }
+        public float[] StripeColorA { get; }
+        public float[] StripeColorB { get; }
+        public float[] ColorNoiseParams { get; }
+        public float[] ColorNoiseSeed { get; }
+        public float[] NormalNoiseParams { get; }
+        public float[] NormalNoiseSeed { get; }
+        public float MatCapEnabled { get; }
+        public float[] MatCapColor { get; }
+        public float[] MatCapLight0 { get; }
+        public float[] MatCapLight0Color { get; }
+        public float[] MatCapLight1 { get; }
+        public float[] MatCapLight1Color { get; }
+        public float[] MatCapLightIntensities { get; }
+
+        internal SurfaceExpectation(MeshSurface surface)
+        {
+            SurfaceEffects effects = surface.Effects;
+            StripeParams = new[] { 0f, 0f, 0f, 0f };
+            StripeColorA = Color(0xFFFFFFu);
+            StripeColorB = Color(0xFFFFFFu);
+            ColorNoiseParams = new[] { 0f, 1f, 1f, 0f };
+            ColorNoiseSeed = new[] { 0f, 0f, 0f, 0f };
+            NormalNoiseParams = new[] { 0f, 0f, 0f, 0f };
+            NormalNoiseSeed = new[] { 0f, 0f, 0f, 0f };
+            MatCapEnabled = 0f;
+            MatCapColor = Color(0xFFFFFFu);
+            MatCapLight0 = new[] { 0f, 0f, 1f, 0f };
+            MatCapLight0Color = Color(0xFFFFFFu);
+            MatCapLight1 = new[] { 0f, 0f, 1f, 0f };
+            MatCapLight1Color = Color(0xFFFFFFu);
+            MatCapLightIntensities = new[] { 0f, 0f, 0f, 0f };
+
+            if ((effects & SurfaceEffects.Stripes) != 0)
+            {
+                StripeParams = new[] { (float)surface.StripeRepeat, (float)surface.StripeAxis, 0f, 0f };
+                StripeColorA = Color(surface.StripeColorA);
+                StripeColorB = Color(surface.StripeColorB);
+            }
+            if ((effects & SurfaceEffects.ColorNoise) != 0)
+            {
+                ColorNoiseParams = new[] { surface.ColorNoiseScale, surface.NoiseRangeMin, surface.NoiseRangeMax, 0f };
+                ColorNoiseSeed = Seed(surface.ColorNoiseSeed);
+            }
+            if ((effects & SurfaceEffects.NormalNoise) != 0)
+            {
+                NormalNoiseParams = new[] { surface.NormalNoiseScale, surface.NormalHeight, 0f, 0f };
+                NormalNoiseSeed = Seed(surface.NormalNoiseSeed);
+            }
+            if ((effects & SurfaceEffects.MatCap) != 0)
+            {
+                MatCapEnabled = 1f;
+                MatCapColor = Color(surface.MatCapColor);
+                if (surface.LightCount > 0)
+                {
+                    MatCapLight0 = Light(surface.Light0);
+                    MatCapLight0Color = Color(surface.Light0.ColorSrgb);
+                }
+                if (surface.LightCount > 1)
+                {
+                    MatCapLight1 = Light(surface.Light1);
+                    MatCapLight1Color = Color(surface.Light1.ColorSrgb);
+                }
+                MatCapLightIntensities = new[]
+                {
+                    surface.LightCount > 0 ? surface.Light0.Intensity : 0f,
+                    surface.LightCount > 1 ? surface.Light1.Intensity : 0f, 0f, 0f,
+                };
+            }
+        }
+
+        private static float[] Color(uint srgb) => new[]
+        {
+            ((srgb >> 16) & 0xFF) / 255f, ((srgb >> 8) & 0xFF) / 255f, (srgb & 0xFF) / 255f, 1f,
+        };
+
+        private static float[] Seed(uint seed) => new[] { (float)(seed & 0xFFFF), (float)(seed >> 16), 0f, 0f };
+
+        private static float[] Light(SurfaceLight light) =>
+            new[] { light.DirectionX, light.DirectionY, light.DirectionZ, light.CosWidth };
     }
 }

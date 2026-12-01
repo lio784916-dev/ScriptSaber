@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using ScriptSaber.Interop;
+using UnityEngine;
+
+namespace ScriptSaber.TestHarness
+{
+    /// <summary>
+    /// The expected saber that the product mod should build, derived from the trial input with the
+    /// shared core. This is the only source of part, frame color, and trail expectations.
+    /// </summary>
+    internal sealed class SaberExpectation
+    {
+        private SaberExpectation(IReadOnlyList<PartExpectation> parts, FrameProgram? frameProgram,
+            IReadOnlyList<TrailDefinition> trails)
+        {
+            Parts = parts;
+            FrameProgram = frameProgram;
+            Trails = trails;
+        }
+
+        internal IReadOnlyList<PartExpectation> Parts { get; }
+        internal FrameProgram? FrameProgram { get; }
+        internal IReadOnlyList<TrailDefinition> Trails { get; }
+
+        /// <summary>
+        /// Opens the trial input with the core. Returns null when the core rejects the input or the
+        /// input defines no parts. Required part names are checked against the opened definition.
+        /// </summary>
+        internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels)
+        {
+            var definition = new SaberDefinitionBuffer();
+            if (definition.Open(source) != null)
+                return null;
+
+            IReadOnlyList<NamedMesh> meshes = definition.BuildMeshes();
+            if (meshes.Count == 0)
+                return null;
+
+            FrameProgram? program = definition.ReadFrameProgram();
+            var frameTargets = new bool[meshes.Count];
+            if (program != null)
+            {
+                // Every evaluation writes the same mesh indices, including at zero speed.
+                FrameColor[] updates = program.CreateUpdateBuffer();
+                int updateCount = program.Evaluate(0f, updates);
+                for (int index = 0; index < updateCount; index++)
+                {
+                    uint target = updates[index].MeshIndex;
+                    if (target >= meshes.Count)
+                        throw new InvalidOperationException("A frame update targets an unknown mesh.");
+                    frameTargets[target] = true;
+                }
+            }
+
+            var parts = new PartExpectation[meshes.Count];
+            for (int index = 0; index < meshes.Count; index++)
+                parts[index] = new PartExpectation(meshes[index], frameTargets[index]);
+            foreach (RequiredPartPixels required in requirePixels)
+            {
+                if (!parts.Any(part => part.Kind == required.Kind && string.Equals(part.Name, required.Name, StringComparison.Ordinal)))
+                    throw new InvalidDataException($"RequirePixels names a part this script does not contain: {required}");
+            }
+            return new SaberExpectation(parts, program, definition.ReadTrails());
+        }
+
+        /// <summary>
+        /// Reads the request's <c>requirePixels</c> array. Each entry is <c>blade.&lt;name&gt;</c> or
+        /// <c>grip.&lt;name&gt;</c>; the shape and duplicates are rejected as invalid requests.
+        /// </summary>
+        internal static RequiredPartPixels[] ReadRequirePixels(JToken? value)
+        {
+            if (value == null || value.Type == JTokenType.Null)
+                return Array.Empty<RequiredPartPixels>();
+            if (!(value is JArray array))
+                throw new InvalidDataException("requirePixels must be an array of part names.");
+
+            var required = new List<RequiredPartPixels>(array.Count);
+            foreach (JToken entry in array)
+            {
+                if (entry.Type != JTokenType.String)
+                    throw new InvalidDataException("requirePixels entries must be part names.");
+                string text = (string)entry!;
+                MeshKind kind;
+                string name;
+                if (text.StartsWith("blade.", StringComparison.Ordinal))
+                {
+                    kind = MeshKind.Blade;
+                    name = text.Substring("blade.".Length);
+                }
+                else if (text.StartsWith("grip.", StringComparison.Ordinal))
+                {
+                    kind = MeshKind.Grip;
+                    name = text.Substring("grip.".Length);
+                }
+                else
+                {
+                    throw new InvalidDataException("requirePixels entries must start with blade. or grip.");
+                }
+                if (name.Length == 0)
+                    throw new InvalidDataException("requirePixels entries must name a part after blade. or grip.");
+                if (required.Any(candidate => candidate.Kind == kind && string.Equals(candidate.Name, name, StringComparison.Ordinal)))
+                    throw new InvalidDataException($"requirePixels repeats the part {text}.");
+                required.Add(new RequiredPartPixels(kind, name));
+            }
+            return required.ToArray();
+        }
+
+        internal object? ExpectedPartsJson => Parts.Select(part => part.ToJson()).ToArray();
+
+        /// <summary>The core's part list in the order the product mod builds the meshes.</summary>
+        internal sealed class PartExpectation
+        {
+            internal PartExpectation(NamedMesh mesh, bool usesFrameColor)
+            {
+                Name = mesh.Name;
+                Kind = mesh.Kind;
+                Mesh = mesh.Mesh;
+                Material = mesh.Material;
+                Surface = mesh.Surface;
+                UsesFrameColor = usesFrameColor;
+                BoundsMinMm = Bounds(mesh.Mesh, minimum: true);
+                BoundsMaxMm = Bounds(mesh.Mesh, minimum: false);
+                ExpectedSurface = mesh.Surface.HasValue ? new SurfaceExpectation(mesh.Surface.Value) : null;
+            }
+
+            internal string Name { get; }
+            internal MeshKind Kind { get; }
+            internal MeshBuffer Mesh { get; }
+            internal BladeMaterial Material { get; }
+            internal MeshSurface? Surface { get; }
+            internal bool UsesFrameColor { get; }
+            internal float[] BoundsMinMm { get; }
+            internal float[] BoundsMaxMm { get; }
+            internal SurfaceExpectation? ExpectedSurface { get; }
+
+            internal object ToJson() => new
+            {
+                name = Name,
+                kind = Kind == MeshKind.Blade ? "blade" : "grip",
+                vertexCount = Mesh.Vertices.Count,
+                indexCount = Mesh.Indices.Count,
+                boundsMinMm = BoundsMinMm,
+                boundsMaxMm = BoundsMaxMm,
+                colorSource = Material.ColorSource == BladeColorSource.PlayerColor ? "context.playerColor" : "fixedSrgb",
+                colorRgb = Material.ColorSource == BladeColorSource.PlayerColor
+                    ? null : new[] { (int)Material.Red, (int)Material.Green, (int)Material.Blue },
+                emission = Material.Emission,
+                usesFrameColor = UsesFrameColor,
+                surface = ExpectedSurface,
+            };
+
+            private static float[] Bounds(MeshBuffer mesh, bool minimum)
+            {
+                var bound = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                if (!minimum)
+                    bound = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+                ArraySegment<MeshVertex> vertices = mesh.Vertices;
+                foreach (MeshVertex vertex in vertices)
+                {
+                    var point = new Vector3(vertex.X, vertex.Y, vertex.Z);
+                    bound = minimum ? Vector3.Min(bound, point) : Vector3.Max(bound, point);
+                }
+                if (vertices.Count == 0)
+                    bound = Vector3.zero;
+                return new[] { bound.x * 1000f, bound.y * 1000f, bound.z * 1000f };
+            }
+        }
+    }
+
+    internal readonly struct RequiredPartPixels
+    {
+        internal RequiredPartPixels(MeshKind kind, string name)
+        {
+            Kind = kind;
+            Name = name;
+        }
+
+        internal MeshKind Kind { get; }
+        internal string Name { get; }
+
+        public override string ToString() => (Kind == MeshKind.Blade ? "blade." : "grip.") + Name;
+    }
+}
