@@ -143,7 +143,7 @@ CLI の終了コードは合格が `0`、不合格が `1` です。標準出力�
 
 タイムアウト、測定値や必要な PNG の欠落、実行時エラーは不合格です。起動できない場合は `harness.log` の `phase` と `harness.error` で止まった箇所を確認します。再試行は新しい `runId` で行います。同じ検証項目、同じゲート、または同じ起動段階が 3 回連続で失敗したら再試行を止め、期待値と実測値、試した修正、直近の JSON・ログ・取得済み PNG の場所を記録します。結果や測定値を取得できなかった場合は欠落を明示します。
 
-## ソース構成と次の段階
+## ソース構成
 
 | ソース | 役割 |
 | --- | --- |
@@ -155,5 +155,3 @@ CLI の終了コードは合格が `0`、不合格が `1` です。標準出力�
 | [`src/step-controls.ts`](../tools/Studio/web/src/step-controls.ts) と [`src/section2d.ts`](../tools/Studio/web/src/section2d.ts) | 停止選択、表示モード、SVG 断面と制御点の操作。 |
 | [`tools/Studio/wasm/`](../tools/Studio/wasm) と [`tools/Studio/engine/`](../tools/Studio/engine) | 生の WASM ABI と、CLI と共有する Engine。 |
 | [`tools/Studio/web/harness/`](../tools/Studio/web/harness) | 本番静的成果物を使う開発用の自動検証 CLI。 |
-
-Windows ローカル版では同じ UI を専用ウィンドウで使い、開いている `.scriptsaber` に直接保存できます。ローカル CLI から名前付きパイプで接続すると、ウィンドウで編集中のセッションを操作できます。[Windows ローカル版の使い方](studio-desktop.md)
