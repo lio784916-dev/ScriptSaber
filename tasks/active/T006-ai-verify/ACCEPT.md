@@ -25,3 +25,43 @@
 ### 修正指示（差し戻しのとき）
 1. 対象：／期待する状態：／確認方法：
 -->
+
+## 第 1 回（2026-12-01）
+
+- 判定：差し戻し
+- 対象：`7ede7e9..f4a906a`（実装は `8afefab..f4a906a`）
+
+### 受け入れ条件
+
+| # | 結果 | 根拠（コマンド・結果・runId） |
+| --- | --- | --- |
+| A1 | 合格 | `ai verify full` の `ai-test`・`ai-lint` が合格（run `1796125589212-90696`） |
+| A2 | 合格 | `target/release/ai.exe verify full` が終了コード 0、11/11。`result.json` と `done.json` が設計 5 の形（run `1796125589212-90696`） |
+| A3 | 合格 | 基点の `tasks/COMMANDS.md` の 12 ID と `full` の構成が、同じ引数で `tasks/commands.toml` にある。`cs-build` は `{gameDir}` |
+| A4 | 合格 | `tests/diff.rs` に 8 規則の検出と除外のテストがあり、`ai-test` で合格 |
+| A5 | 合格 | `timeout_stops_the_process_tree`（`ai-test`） |
+| A6 | 合格 | `fail_fast_stops_after_the_first_failure`、`unknown_id_exits_two` ほか（`ai-test`） |
+| A7 | 合格 | `root_and_game_dir_resolve_in_a_worktree`（`ai-test`） |
+| A8 | 不合格 | 死んだ PID のロックを取り直さない。`target/ai/device.lock` に `999999`（存在しない PID）を書いて `ai verify device --param input=examples/blade-and-grip.scriptsaber` を実行すると、終了コード 1、ログは `is held by the live process 999999`（run `1796125626746-83532`）。`process_alive` は `tasklist` の終了コードで判定しているが、`tasklist /FI "PID eq <死んだ PID>"` は一致がなくても終了コード 0 を返す。テスト `lock_is_retaken_when_the_pid_is_dead` が通るのは、PID に `4294967294` を使い、`tasklist` が引数の誤りで終了コード 1 を返すためである |
+| A9 | 合格 | `ai verify device --param input=examples/blade-and-grip.scriptsaber --param requirePixels=blade.body,grip.body` が終了コード 0（run `1796125636280-88180`、harness `5bbb47a61636430fa056c6d9626adf63`、`ok: true`、`phase: complete`）。`request.json` の `requirePixels` は 2 要素、`requiredPartPixelsMeasured: true` |
+| A10 | 判定保留（SPEC の誤り） | SPEC の基点 `7ede7e9` は、指示書セッションのコミットより前で、範囲外の 2 件を拾う（B1）。意図した対象の `--base 8afefab` で同じ指定を実行すると、終了コード 0（run `1796125615970-91596`）。SPEC の補正は人の判断待ち |
+| A11 | 合格 | `full` の `doc-links` が合格 |
+
+### 範囲・禁止事項・整理・記録
+
+- 範囲：実装の変更（`8afefab..f4a906a`）は、すべて SPEC の変更範囲の中。`.inbox/` と `tasks/HANDOFF.md` は指示書セッションのコミットによる。
+- 禁止事項：既存のテストの変更なし。依存は `tools/ai` の許可した 4 つと開発用の `tempfile` だけ。ルートの `Cargo.toml`・`Cargo.lock` の変更なし。
+- 整理：`tasks/COMMANDS.md` からコマンドの文字列と `full` の構成が消え、`commands.toml` だけにある。コメントアウト・デバッグ出力・`TODO` なし。
+- 記録：D1〜D4 は SPEC の範囲内。D4（`device` は `target/release/ai.exe` から起動し、`-Command` で渡す）は理由が妥当。B1 は SPEC の誤りで、実装の責任ではない。
+
+### 指摘
+
+- `requirePixels` の扱い（省略可能であることと ` -RequirePixels` の組み立て）が、`src/main.rs` と `src/run.rs` に名前で埋め込まれている。汎用の実行部が TestHarness の引数を知っている。後のタスクで `commands.toml` の宣言へ移すか検討する。
+- ロックで不合格になった ID は、`result.json` からは理由が分からない（ログにだけ `lock:` が出る）。
+- `tasks/COMMANDS.md` から、テストを絞るときの例（`cargo test --offline --locked --test trails` など）が消えた。「PowerShell 5.1 の引数の注意」の「`-Command` で包まない」と、`device` の定義が `-Command` を使うことの関係が書かれていない。
+
+### 修正指示（差し戻しのとき）
+
+1. 対象：`tools/ai/src/run.rs` の `process_alive` と `tools/ai/tests/device.rs` の `lock_is_retaken_when_the_pid_is_dead`／期待する状態：存在しない PID（終了済みのプロセスの PID）のロックを取り直す。判定は `tasklist` の終了コードではなく、出力に該当 PID の行があるかで行う。テストは、起動して終了を待ったプロセスの PID をロックに書いて検査する（`4294967294` のような、`tasklist` が拒否する値は使わない）／確認方法：`ai-test`、および `target/ai/device.lock` に `999999` を書いてから `ai verify device --param input=examples/blade-and-grip.scriptsaber` が実機を起動して合格すること。
+2. 対象：`tools/ai/src/run.rs` のタイムアウト／期待する状態：`timeout` は `run` の各コマンドごとではなく、ID 全体の期限として数える（2 つ目以降のコマンドは残り時間で実行する）／確認方法：`ai-test` に、2 つのコマンドの合計が期限を超える ID が `timedOut: true` になるテストを足す。
+3. 対象：`tools/ai/src/diff.rs` の `parse_patch`（再現：一時フォルダーの Git リポジトリで、`a/日本.txt` に `TODO` の行を足し、`a/tests/t.txt` から `-- old` の行を消して `ai verify --base HEAD` を実行すると、どちらの違反も出ずに終了コード 0）／期待する状態：(a) 日本語などの非 ASCII を含むパスの変更行も検査される（`git` に `-c core.quotepath=false` を渡すなど）。(b) 削除行の中身が `-- ` で始まる場合や、追加行の中身が `++ ` で始まる場合に、ファイルの見出しと取り違えない（hunk の行数で範囲を数えるなど）／確認方法：`ai-test` に、非 ASCII のパスの `marker` 違反と、`-- ` で始まる行を削除したテストファイルの `test-change` 違反を検出するテストを足す。
