@@ -2,6 +2,15 @@
 
 SPEC と PLAN はこの ID で検証を指定する。特記がなければ、リポジトリのルートから Windows の PowerShell で実行する。各コマンドは終了コード 0 で合格とする。ここにないコマンドが必要なら、SPEC にコマンドそのものを書く。
 
+## PowerShell 5.1 の引数の注意
+
+Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` など）へ `"` を含む引数を渡すと、`"` が落ちる。たとえば `git grep -E '"start":[1-9]'` は、意図と違うパターンで検索する。
+
+- `"` を含む引数を使うコマンドは、次のどちらかで実行する。
+  - Git Bash で実行する。
+  - PowerShell の `Select-String` などのコマンドレットで書き換える。
+- `powershell -NoProfile -Command "..."` で包まない。バッククォートや `$` も解釈され、引数が変わる。
+
 ## Rust コア（`scriptsaber-core`）
 
 | ID | コマンド |
