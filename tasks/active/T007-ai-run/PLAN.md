@@ -38,3 +38,19 @@
   - `prompts/run.md` で、引用をバッククォートで囲まないよう明示する。
   - バッククォート付きの引用を受け付けるテストを足し、`docs/ai-cli.md` に扱いを書く。
 - 完了条件：`ai verify ai-test ai-lint doc-links`
+
+## 差し戻し対応 第 1 回
+
+### R1-1 opencode の失敗を不合格にする
+
+- 対象：`tools/ai/src/worker.rs` の `ok` の判定、`tools/ai/tests/run.rs`、`tools/ai/tests/common/mod.rs`
+- 期待する状態：`timed_out` が true、または終了コードが 0 以外のときは、`stop` の返答があり検査に合格していても `ok: false`・終了コード 1 にする。返答が取れていれば、標準出力と `report.md` には出す（SPEC 設計 6）。
+- 確認方法：`ai-test` に、`stop` の返答を出したあと (a) 終了コード 0 以外で終わる偽の opencode、(b) 期限を超えて止まらない偽の opencode で、どちらも終了コード 1 になり、`report.md` に返答が残るテストを足す。
+- 完了条件：`ai verify ai-test ai-lint`
+
+### R1-2 opencode の権限をエージェントの中に置く
+
+- 対象：`tools/ai/opencode.jsonc`、`docs/ai-cli.md`
+- 期待する状態：権限の規則を `agents.ai-read` の中に置き（SPEC 設計 2）、規則が他のエージェントに及ばないようにする。あわせて `.env` の読み取りを拒否し、既定の確認が `read` の許可で上書きされないようにする（ACCEPT 第 1 回の指摘）。
+- 確認方法：`opencode debug agents` で `ai-read` の規則を確かめ、`.env` の拒否が `read` の許可より前にあること。
+- 完了条件：`ai verify doc-links`

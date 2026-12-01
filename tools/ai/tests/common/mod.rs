@@ -107,8 +107,8 @@ pub const PROMPT_TEMPLATE: &str = "読み取り専用で調べること。\n";
 
 /// A fake opencode executable that emits the JSONL in `fake-events.jsonl` of
 /// the working directory. The model name selects the behaviour:
-/// `fake-slow` sleeps, `fake-exit` exits with 7, and `fake-write` changes the
-/// checkout.
+/// `fake-slow` sleeps, `fake-stall` emits the events and then sleeps,
+/// `fake-exit` exits with 7, and `fake-write` changes the checkout.
 pub fn fake_opencode() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
@@ -164,6 +164,9 @@ fn main() {
     let _ = std::io::stdout().flush();
     if model == "fake-write" {
         let _ = std::fs::write("changed.txt", "changed");
+    }
+    if model == "fake-stall" {
+        std::thread::sleep(Duration::from_secs(60));
     }
     if model == "fake-exit" {
         std::process::exit(7);

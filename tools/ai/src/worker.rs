@@ -213,7 +213,8 @@ pub fn execute(args: &[String]) -> Result<u8, String> {
         .unwrap_or_default();
     let citations_ok = !citations.is_empty() && citations.iter().all(|item| item.status == "ok");
     let stopped = extracted.report.is_some();
-    let ok = stopped && sections && citations_ok && readonly;
+    let process_ok = !outcome.timed_out && outcome.exit_code == Some(0);
+    let ok = process_ok && stopped && sections && citations_ok && readonly;
 
     let report_path = run_dir.join("report.md");
     std::fs::write(&report_path, extracted.report.as_deref().unwrap_or(""))

@@ -156,6 +156,54 @@ fn timeout_stops_the_process_tree() {
     assert!(!repo.path().join("late.txt").exists());
 }
 
+#[test]
+fn nonzero_exit_fails_even_with_a_stop_report() {
+    let repo = report_repo(VALID_REPORT, "fake-exit");
+    let output = repo.run(&["調べて"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let result = repo.result();
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["exitCode"], 7);
+    assert_eq!(result["timedOut"], false);
+    assert_eq!(result["checks"]["sections"], true);
+    assert_eq!(result["checks"]["citations"], true);
+
+    let report = fs::read_to_string(latest_run(repo.path()).join("report.md")).unwrap();
+    assert_eq!(report, VALID_REPORT);
+    assert!(String::from_utf8_lossy(&output.stdout).contains(VALID_REPORT));
+}
+
+#[test]
+fn timeout_fails_even_with_a_stop_report() {
+    let repo = Repo::new("");
+    repo.write("README.md", "# ScriptSaber\n");
+    repo.write("fake-events.jsonl", &simple_events(VALID_REPORT));
+    setup_worker(&repo, fake_opencode(), "fake-stall", 1);
+    repo.commit_all();
+
+    let output = repo.run(&["調べて"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let result = repo.result();
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["timedOut"], true);
+
+    let report = fs::read_to_string(latest_run(repo.path()).join("report.md")).unwrap();
+    assert_eq!(report, VALID_REPORT);
+    assert!(String::from_utf8_lossy(&output.stdout).contains(VALID_REPORT));
+}
+
 fn report_repo(report: &str, model: &str) -> Repo {
     let repo = Repo::new("");
     repo.write("README.md", "# ScriptSaber\n");
