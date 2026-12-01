@@ -69,3 +69,35 @@
   - `full`、`desktop-test`、`web-harness`
   - SPEC の A1・A2・A3 のコマンド
   - S3 で実機検証が済んでいる。S4 は C# と Rust DLL の製品側を変えないので、実機の再実行は不要。ただし、Rust コアの非テストコードを変えた場合は、D1〜D3 を再実行する。
+
+## 差し戻し対応 第 1 回
+
+ACCEPT 第 1 回の修正指示を、次のステップとして写す。
+
+### R1-1 Etched の部品材質の照合を無条件に戻す
+
+- 依存：なし
+- 作業：
+  - 修正指示 1。`tools/TestHarness/Common.ps1` の `Assert-EtchedSaberObservation` で、部品の材質期待値の照合から `$null -ne $part.expectedColor -and` を外し、`expectedColor` と `expectedEmission` を常に照合する。
+- 完了条件：
+  - Git Bash で `git grep -n -F 'null -ne $part.expectedColor' -- tools/TestHarness/Common.ps1` の終了コードが 1
+  - `cs-build`
+
+### R1-2 `NamedMeshObservation` の `Full` の名残を消す
+
+- 依存：なし
+- 作業：
+  - 修正指示 2。`tests/ScriptSaber.TestHarness/EtchedSaberExpectation.cs` の `NamedMeshObservation` から `bool full` 引数と `full &&` の条件を削除し、表面と柄の縞の観測を常に行う。`BladeObservation.cs` の呼び出しから `true` を消す。
+- 完了条件：
+  - Git Bash で `git grep -n -E 'bool full|full &&|GameBladeTracksMovement, true' -- tests/ScriptSaber.TestHarness` の終了コードが 1
+  - `cs-build`
+
+### R1-3 実機で D1・D2・D3 を再検証する
+
+- 依存：R1-1、R1-2
+- 作業：
+  - 修正指示 3。AGENTS.md の順（ゲームの終了確認、再ビルドと再配置、起動）で、SPEC「検証レベル」の D1・D2・D3 を同じ常駐セッションで実行し、`Stop.ps1` で止める。
+- 完了条件：
+  - D1・D2・D3 がすべて `ok: true`、`exitCode: 0`。D3 の結果 JSON に設計 4 の 12 ゲートがすべて `true`。
+  - `doc-links`
+  - 3 ケースの `runId` を REPORT に書く。

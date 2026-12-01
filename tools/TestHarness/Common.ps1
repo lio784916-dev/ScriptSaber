@@ -406,8 +406,8 @@ function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [
         if ($part.name -cne $names[$index] -or $part.kind -cne $kinds[$index]) {
             throw "The successful result does not identify the expected $partName."
         }
-        if ($null -ne $part.expectedColor -and ($part.expectedColor -cne $colors[$index] -or
-            -not (Test-FiniteNumber $part.expectedEmission) -or [math]::Abs($part.expectedEmission - $emissions[$index]) -gt 0.000001)) {
+        if ($part.expectedColor -cne $colors[$index] -or
+            -not (Test-FiniteNumber $part.expectedEmission) -or [math]::Abs($part.expectedEmission - $emissions[$index]) -gt 0.000001) {
             throw "The observed $partName material expectation disagrees with the fixture and measured speed."
         }
         foreach ($field in @('meshInstanceId', 'rendererInstanceId', 'materialInstanceId')) {
