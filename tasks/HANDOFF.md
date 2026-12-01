@@ -15,6 +15,7 @@
 - **C# を 1 か所にまとめる。** `src/` で Rust と混在している `src/BeatSaberMod`、`src/Interop`、`src/Unity`、`src/Shaders` をまとめる。`src/BeatSaberMod/.gitignore` はルートの `.gitignore` に一本化する。
 - **ビルド出力を一本化する。** `target/`、`tools/Studio/target`、`tools/Studio/desktop/target` を `target/` にそろえる。`npm run build:wasm` と desktop の既定の出力先も対象。
 - **WSL で Web を検証する前提を COMMANDS.md に書く。** T001 の受け入れで指摘した。`web-test`・`web-harness` を WSL で動かすには、`wasm32-unknown-unknown` ターゲットと、Playwright の Chromium が使う OS ライブラリー（`playwright install-deps chromium`）が要る。T001 では実装セッションが OS ライブラリーを `apt-get` で入れた（DECISIONS の D1）。COMMANDS.md は `rustup target add` を実装セッションで禁じているが、OS パッケージの扱いは書いていない。実装セッションが環境を準備してよい範囲を、あわせて決める。
+- **PowerShell 5.1 の引数の注意を COMMANDS.md に書く。** T002 の受け入れで指摘した。Windows PowerShell 5.1 からネイティブコマンドへ `"` を含む引数を渡すと、`"` が落ちる。T002 の SPEC の A4（`git grep -E '"(start|end)":[1-9]|...'`）は、基点で 8 行ではなく 2 行しか数えなかった。SPEC で `"` を含む `git grep` を書くときは、Git Bash での実行を指定するか、`Select-String` を使う。
 
 機能：
 
@@ -26,5 +27,5 @@
 
 - 統合ブランチ `experiment/opencode` で、指示書ベースの分業体制を試している。
 - T001（経緯名のファイルと識別子の改名）：条件付き合格。`experiment/opencode` へマージした（`tasks/done/T001-rename-history-names/`）。
-- T002（長い docs を削る）：実装待ち（`task/T002-trim-long-docs`）。`doc-links`（`tools/CheckDocLinks.ps1`）を加えて `full` に含める。以降の整理で参照を書き換えるときは、これで確かめる。
+- T002（長い docs を削る）：第 1 回の受け入れで差し戻し（`task/T002-trim-long-docs`、ACCEPT.md の修正指示 1〜3）。実装セッションの再実行待ち。`doc-links`（`tools/CheckDocLinks.ps1`）を加えて `full` に含める。以降の整理で参照を書き換えるときは、これで確かめる。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
