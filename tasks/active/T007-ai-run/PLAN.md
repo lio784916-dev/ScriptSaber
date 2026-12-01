@@ -54,3 +54,12 @@
 - 期待する状態：権限の規則を `agents.ai-read` の中に置き（SPEC 設計 2）、規則が他のエージェントに及ばないようにする。あわせて `.env` の読み取りを拒否し、既定の確認が `read` の許可で上書きされないようにする（ACCEPT 第 1 回の指摘）。
 - 確認方法：`opencode debug agents` で `ai-read` の規則を確かめ、`.env` の拒否が `read` の許可より前にあること。
 - 完了条件：`ai verify doc-links`
+
+## 差し戻し対応 第 2 回
+
+### R2-1 `.env` の拒否を許可より後に置く
+
+- 対象：`tools/ai/opencode.jsonc` の `ai-read` の規則と `tasks/active/T007-ai-run/DECISIONS.md`
+- 期待する状態：`read` の `*.env` と `*.env.*` の `deny` を、`read *` の `allow` より後に置き、`.env` の読み取りが拒否される。DECISIONS に、D2 の並び順の誤りと直した内容を追記する（D2 は書き換えない）。
+- 確認方法：`opencode debug agents` で `ai-read` の規則のうち、`read *.env deny` と `read *.env.* deny` が `read * allow` より後にあること。あわせて、ACCEPT 第 2 回の再現と同じ一時リポジトリでの `ai run` で、`.env` の `read` が `error` になり、返答に値が出ないこと（実際のモデルを 1 回だけ使う）。
+- 完了条件：`ai verify ai-test ai-lint doc-links`

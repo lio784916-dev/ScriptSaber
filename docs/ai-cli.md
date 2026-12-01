@@ -24,7 +24,7 @@ opencode = "opencode"   # 実行ファイル。PATH から探す
 timeout = 600           # 秒
 ```
 
-`tools/ai/opencode.jsonc` は、読み取り専用のエージェント `ai-read` を 1 つだけ定義する。権限の規則は、そのエージェントの中に書く。すべての操作を拒否したうえで、`.env` と `.env.*` の読み取りも拒否し、`read`・`glob`・`grep` と、`git log`・`git show`・`git diff`・`git status`・`git grep` だけを許可する。`ask` は使わない。
+`tools/ai/opencode.jsonc` は、読み取り専用のエージェント `ai-read` を 1 つだけ定義する。権限の規則は、そのエージェントの中に書く。すべての操作を拒否したうえで、`read`・`glob`・`grep` と、`git log`・`git show`・`git diff`・`git status`・`git grep` だけを許可する。`read` で `.env` と `.env.*` を読む操作は、許可のあとに拒否の規則を置いて止める（opencode は最後に一致した規則を使う）。`ask` は使わない。`tools/ai/prompts/run.md` でも、秘密情報はどのツールでも読まないよう作業モデルに指示する。
 
 CLI は、子プロセスにだけ環境変数 `OPENCODE_CONFIG` を渡す。リポジトリのルートに opencode の設定は置かないため、人が対話で使う opencode には影響しない。opencode のキーと認証には、CLI は触れない。
 
