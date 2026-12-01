@@ -14,7 +14,7 @@
 | S5 | 完了 | 2f4b8b5 | 縞の画素判定 |
 | S6 | 完了 | 675dac3 | PowerShell の結果検査と文書 |
 | S7 | 完了 | 9fae703 | 実機 D1〜D7 が合格（下の runId） |
-| S8 | 完了 | T005 S8 | 製品 Mod を `mod/ScriptSaber` へ |
+| S8 | 完了 | d171db6, 24eeb8c | 製品 Mod を `mod/ScriptSaber` へ |
 | S9 | 未着手 | | |
 | S10 | 未着手 | | |
 | S11 | 未着手 | | |
