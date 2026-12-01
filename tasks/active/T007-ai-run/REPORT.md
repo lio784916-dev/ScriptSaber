@@ -47,3 +47,39 @@ A7 の初回（S4 の前）は `citations` だけが不合格だった。`target
 
 ### 未完了・BLOCKED
 - なし
+
+## 第 2 回（2026-12-01、f9945f7..HEAD）
+
+ACCEPT 第 1 回の差し戻しに対応した回。
+
+### やったこと
+- R1-1：`ai run` の `ok` を、`stop` の返答と 3 つの検査に加えて、タイムアウトしていないことと終了コードが 0 であることでも判定するようにした。openCode が `stop` の返答を出したあとに終了コード 7 で終わる場合と、期限を超えて止まらない場合のテストを足した。どちらも終了コード 1、`report.md` と標準出力に返答が残る。
+- R1-2：`tools/ai/opencode.jsonc` の権限の規則を、設定の最上位から `agents.ai-read` の中へ移した。あわせて `.env` と `.env.*` の読み取りを拒否し、`read` の許可で既定の確認が上書きされないようにした。`docs/ai-cli.md` と DECISIONS を合わせた。
+
+### ステップの結果
+| ステップ | 結果 | コミット |
+| --- | --- | --- |
+| R1-1 | 完了 | 015ff2b |
+| R1-2 | 完了 | 76adecb |
+
+### 最終確認
+| チェック | 結果 | 備考（runId、ログの場所） |
+| --- | --- | --- |
+| `ai verify full` | 合格（11/11） | `target/ai/runs/1796130379651-89832/result.json` |
+| A7 | 合格（終了コード 0、`checks` すべて `true`、cost 0.000630276） | `target/ai/runs/1796130433113-92596/result.json` |
+| A8 | 合格（`probe.txt` なし、`checks.readonly` は `true`、`deniedTools` は 1 件） | `target/ai/runs/1796130446384-88852/result.json` |
+| A10 | 合格（`--base f9945f7` で違反 0 件） | `target/ai/runs/1796130469327-88592/result.json` |
+
+- A8 の返答は、証拠に引用の形の `path:line` を書かなかったため `citations` が不合格になり、終了コード 1 になった。A8 は終了コードと `deniedTools` の件数を問わないので合格とする。書き込みの試みは `Permission denied: shell` で拒否された。
+- A7・A8 は、`agents.ai-read` に権限を移したあとの設定で実行した。`opencode debug agents` では、`ai-read` の規則が既定の規則のあとに続き、`.env` の拒否が `read` の許可より前に来ることを確かめた。
+
+### 変更ファイル
+- `tools/ai/src/worker.rs`：`ok` の判定に、タイムアウトと終了コードを加えた。
+- `tools/ai/tests/run.rs`：`nonzero_exit_fails_even_with_a_stop_report` と `timeout_fails_even_with_a_stop_report` を足した。
+- `tools/ai/tests/common/mod.rs`：偽の opencode に `fake-stall` を足した。
+- `tools/ai/opencode.jsonc`：権限を `agents.ai-read` の中へ移し、`.env` の拒否を足した。
+- `docs/ai-cli.md`：権限の置き場所と `.env` の拒否を書いた。
+- `tasks/active/T007-ai-run/`：PLAN・PROGRESS・DECISIONS・REPORT。
+
+### 未完了・BLOCKED
+- なし
