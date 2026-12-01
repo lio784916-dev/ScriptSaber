@@ -54,6 +54,20 @@ fn test_change_detects_a_removed_line() {
 }
 
 #[test]
+fn test_change_detects_a_removed_line_that_starts_with_dashes() {
+    let repo = Repo::new("");
+    repo.write("tests/foo.rs", "-- old\nfn b() {}\n");
+    repo.commit_all();
+    repo.write("tests/foo.rs", "fn b() {}\n");
+
+    let (code, violations) = check(&repo, &[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(rules(&violations), ["test-change"]);
+    assert_eq!(violations[0]["line"], 1);
+    assert_eq!(violations[0]["text"], "-- old");
+}
+
+#[test]
 fn test_change_detects_a_deleted_file() {
     let repo = Repo::new("");
     repo.write("tests/foo.rs", "fn a() {}\n");
@@ -120,6 +134,35 @@ fn test_skip_detects_an_added_ignore() {
     assert_eq!(code, Some(1));
     assert_eq!(rules(&violations), ["test-skip"]);
     assert_eq!(violations[0]["text"], ignored);
+}
+
+#[test]
+fn test_skip_detects_an_added_line_that_starts_with_pluses() {
+    let repo = Repo::new("");
+    repo.write("src/lib.rs", "fn a() {}\n");
+    repo.commit_all();
+    let added = concat!("++ #[", "ignore", "]");
+    repo.write("src/lib.rs", &format!("fn a() {{}}\n{added}\n"));
+
+    let (code, violations) = check(&repo, &[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(rules(&violations), ["test-skip"]);
+    assert_eq!(violations[0]["text"], added);
+}
+
+#[test]
+fn marker_detects_a_change_in_a_non_ascii_path() {
+    let repo = Repo::new("");
+    repo.write("docs/日本.txt", "text\n");
+    repo.commit_all();
+    let marker = concat!("TO", "DO: later");
+    repo.write("docs/日本.txt", &format!("text\n{marker}\n"));
+
+    let (code, violations) = check(&repo, &[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(rules(&violations), ["marker"]);
+    assert_eq!(violations[0]["path"], "docs/日本.txt");
+    assert_eq!(violations[0]["text"], marker);
 }
 
 #[test]

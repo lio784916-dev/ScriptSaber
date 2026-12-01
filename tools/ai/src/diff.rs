@@ -57,7 +57,7 @@ pub fn inspect(root: &Path, options: &Options) -> Result<DiffResult, String> {
         .enumerate()
         .map(|(position, change)| (change.path.clone(), position))
         .collect();
-    parse_patch(root, &options.base, &mut changes, &index)?;
+    parse_patch(root, &options.base, &mut changes)?;
     for path in untracked_files(root)? {
         if !index.contains_key(&path) {
             index.insert(path.clone(), changes.len());
@@ -274,12 +274,7 @@ fn read_untracked(root: &Path, path: &str) -> Result<Change, String> {
     Ok(change)
 }
 
-fn parse_patch(
-    root: &Path,
-    base: &str,
-    changes: &mut [Change],
-    index: &BTreeMap<String, usize>,
-) -> Result<(), String> {
+fn parse_patch(root: &Path, base: &str, changes: &mut [Change]) -> Result<(), String> {
     let output = run_git(
         root,
         &[
@@ -292,66 +287,96 @@ fn parse_patch(
         ],
     )?;
     let text = String::from_utf8_lossy(&output);
+    // `git` quotes the paths of files whose names are not ASCII in the patch
+    // headers, so sections are matched to `--name-status` entries by their
+    // order, which is the same for both outputs.
+    let mut next_section = 0usize;
     let mut current: Option<usize> = None;
     let mut old_line = 0u32;
     let mut new_line = 0u32;
+    let mut old_left = 0u32;
+    let mut new_left = 0u32;
     for raw in text.lines() {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if old_left > 0 || new_left > 0 {
+            // Inside a hunk the line counts decide what a line is, so that the
+            // contents `-- x` and `++ x` are not mistaken for file headers.
+            match line.as_bytes().first() {
+                Some(b'+') if new_left > 0 => {
+                    if let Some(position) = current {
+                        changes[position]
+                            .added
+                            .push((new_line, line[1..].to_string()));
+                    }
+                    new_line += 1;
+                    new_left -= 1;
+                    continue;
+                }
+                Some(b'-') if old_left > 0 => {
+                    if let Some(position) = current {
+                        changes[position]
+                            .deleted
+                            .push((old_line, line[1..].to_string()));
+                    }
+                    old_line += 1;
+                    old_left -= 1;
+                    continue;
+                }
+                Some(b' ') => {
+                    if old_left > 0 {
+                        old_line += 1;
+                        old_left -= 1;
+                    }
+                    if new_left > 0 {
+                        new_line += 1;
+                        new_left -= 1;
+                    }
+                    continue;
+                }
+                // "\ No newline at end of file"
+                Some(b'\\') => continue,
+                _ => {
+                    old_left = 0;
+                    new_left = 0;
+                }
+            }
+        }
         if line.starts_with("diff --git ") {
-            current = None;
-        } else if let Some(header) = line.strip_prefix("--- ") {
-            if let Some(path) = header_path(header) {
-                current = index.get(&path).copied().or(current);
-            }
-        } else if let Some(header) = line.strip_prefix("+++ ") {
-            if let Some(path) = header_path(header) {
-                current = index.get(&path).copied().or(current);
-            }
+            current = if next_section < changes.len() {
+                let position = next_section;
+                next_section += 1;
+                Some(position)
+            } else {
+                None
+            };
         } else if line.starts_with("@@") {
-            if let Some((old, new)) = hunk_start(line) {
+            if let Some((old, new, old_count, new_count)) = hunk_range(line) {
                 old_line = old;
                 new_line = new;
+                old_left = old_count;
+                new_left = new_count;
             }
-        } else if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
-            if let Some(position) = current {
-                changes[position].binary = true;
-            }
-        } else if let Some(position) = current {
-            if let Some(text) = line.strip_prefix('+') {
-                changes[position].added.push((new_line, text.to_string()));
-                new_line += 1;
-            } else if let Some(text) = line.strip_prefix('-') {
-                changes[position].deleted.push((old_line, text.to_string()));
-                old_line += 1;
-            } else if line.starts_with(' ') {
-                old_line += 1;
-                new_line += 1;
-            }
+        } else if (line.starts_with("Binary files ") || line.starts_with("GIT binary patch"))
+            && let Some(position) = current
+        {
+            changes[position].binary = true;
         }
     }
     Ok(())
 }
 
-fn header_path(header: &str) -> Option<String> {
-    let path = header.split('\t').next().unwrap_or(header);
-    let path = path
-        .strip_prefix("a/")
-        .or_else(|| path.strip_prefix("b/"))
-        .unwrap_or(path);
-    if path == "/dev/null" {
-        None
-    } else {
-        Some(path.to_string())
-    }
+fn hunk_range(header: &str) -> Option<(u32, u32, u32, u32)> {
+    let rest = header.strip_prefix("@@ -")?;
+    let (old, rest) = rest.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
+    let (old_start, old_count) = line_range(old)?;
+    let (new_start, new_count) = line_range(new)?;
+    Some((old_start, new_start, old_count, new_count))
 }
 
-fn hunk_start(header: &str) -> Option<(u32, u32)> {
-    let rest = header.strip_prefix("@@ -")?;
-    let (old, rest) = rest.split_once(' ')?;
-    let new = rest.strip_prefix('+')?;
-    let old_start = old.split(',').next()?.parse().ok()?;
-    let new_start = new.split(',').next()?.parse().ok()?;
-    Some((old_start, new_start))
+fn line_range(text: &str) -> Option<(u32, u32)> {
+    let (start, count) = text.split_once(',').unwrap_or((text, "1"));
+    Some((start.parse().ok()?, count.parse().ok()?))
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
