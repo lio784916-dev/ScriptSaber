@@ -47,3 +47,27 @@
 - 完了条件：`doc-links`。SPEC の A5。
 
 最終確認（`full`。`doc-links` を含む）は、実装ルールの「終わり方」で行う。REPORT.md には、A1〜A9 の結果と、5 文書の行数の前後比較を書く。
+
+## 差し戻し対応 第 1 回
+
+ACCEPT 第 1 回の修正指示（差し戻し）を写したもの。
+
+### R1-1 削除した確認項目の文を戻す
+
+- 依存：なし
+- 作業：
+  - `docs/development-roadmap.md` の `## 開発の節目で確認すること` で、基点 `ed23e23` の文「リポジトリのルートで `cargo test --offline --locked` が通る。」を、「単体でビルド・テストできる。」の直後、リンク `[コアの Cargo 設定](../Cargo.toml)` の前へ戻す。行頭の `- ` 以外は基点と同じ文面にし、`[x]` は戻さない。
+- 完了条件：`Select-String -Path docs\development-roadmap.md -SimpleMatch -Pattern 'リポジトリのルートで `cargo test --offline --locked` が通る。' -Encoding UTF8` が 1 件。`doc-links`。SPEC の A5。
+
+### R1-2 改名した見出しへのリンクの表示名を直す
+
+- 依存：R1-1
+- 作業：
+  - `docs/studio-architecture.md` の `## 配布とアダプターの構成` の 2 段落目の末尾のリンクの表示名 `[開発の順序]` を `[公式 Studio の配布と構成]` にする。リンク先は変えない。
+- 完了条件：`Select-String -Path docs\studio-architecture.md -SimpleMatch -Pattern '[開発の順序]' -Encoding UTF8` が 0 件。`doc-links`。
+
+### R1-3 最終確認
+
+- 依存：R1-2
+- 作業：`full` を 1 回実行する。REPORT.md に第 2 回を追記し、A4 は Git Bash の `git grep`（または同じ条件の `Select-String`）で数えた結果を書く。
+- 完了条件：`full` の全項目が終了コード 0。

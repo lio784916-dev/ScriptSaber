@@ -51,7 +51,7 @@ Studio の両レンダラーは Engine が返す構造化されたシーンを�
 Mod の実用化、Studio の完成、開発終了やアーカイブの前に、該当する項目を実装と照合する。
 
 - README と `docs/` から正式構文、ビルド手順、全体構成を確認できる。
-- `scriptsaber-core` を Unity、Beat Saber、OS 固有 API に依存せず、単体でビルド・テストできる。 [コアの Cargo 設定](../Cargo.toml)
+- `scriptsaber-core` を Unity、Beat Saber、OS 固有 API に依存せず、単体でビルド・テストできる。リポジトリのルートで `cargo test --offline --locked` が通る。 [コアの Cargo 設定](../Cargo.toml)
 - Mod と Studio が共通の `scriptsaber-core` を言語処理に使う。 [PC Mod のネイティブ接続](windows-interop.md) · [Studio Engine のコア依存](../tools/Studio/engine/Cargo.toml)
 - `studio-engine` が `wasm32-unknown-unknown` で警告とエラーなしにビルドでき、共通の論理コマンドを CLI から使える。
 - `studio-wasm` と共通 Web UI を静的成果物にまとめ、外部通信ゼロの実ブラウザーで、作例からの編集、WebGL2 描画、診断・補完、履歴、ファイル入出力を検証できる。[WebHarness の手順](studio-web.md#webharness-で検証する)
