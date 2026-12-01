@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use crate::paths;
 use crate::process;
 
 const MAX_MESSAGE_CHARS: usize = 30_000;
-const HEADINGS: [&str; 3] = ["## 結論", "## 証拠", "## 確認できなかった点"];
+const READ_HEADINGS: [&str; 3] = ["## 結論", "## 証拠", "## 確認できなかった点"];
 
 #[derive(Deserialize)]
 struct ConfigFile {
@@ -26,10 +26,10 @@ struct WorkerConfig {
     timeout: u64,
 }
 
-struct Settings {
-    model: String,
-    opencode: String,
-    timeout: Duration,
+pub struct Settings {
+    pub model: String,
+    pub opencode: String,
+    pub timeout: Duration,
 }
 
 impl Settings {
@@ -64,7 +64,7 @@ impl Settings {
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Tokens {
+pub struct Tokens {
     input: u64,
     output: u64,
     reasoning: u64,
@@ -73,7 +73,7 @@ struct Tokens {
 }
 
 #[derive(Debug, Serialize)]
-struct DeniedTool {
+pub struct DeniedTool {
     tool: String,
     error: String,
 }
@@ -95,9 +95,10 @@ struct Citation {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RunResult {
+struct ReadResult {
     run_id: String,
     ok: bool,
+    mode: &'static str,
     model: String,
     exit_code: Option<i32>,
     timed_out: bool,
@@ -109,11 +110,97 @@ struct RunResult {
     citations: Vec<Citation>,
 }
 
-struct Extracted {
-    report: Option<String>,
-    cost: f64,
-    tokens: Tokens,
-    denied: Vec<DeniedTool>,
+pub struct Extracted {
+    pub report: Option<String>,
+    pub cost: f64,
+    pub tokens: Tokens,
+    pub denied: Vec<DeniedTool>,
+}
+
+/// The run directory and the files shared by the read-only and write flows.
+pub struct Workspace {
+    run_id: String,
+    pub run_dir: PathBuf,
+    events_path: PathBuf,
+    stderr_path: PathBuf,
+}
+
+impl Workspace {
+    pub fn create(original_root: &Path, run_id: &str, message: &str) -> Result<Workspace, String> {
+        let run_dir = original_root
+            .join("target")
+            .join("ai")
+            .join("runs")
+            .join(run_id);
+        std::fs::create_dir_all(&run_dir)
+            .map_err(|e| format!("cannot create {}: {e}", run_dir.display()))?;
+        let prompt_file = run_dir.join("prompt.md");
+        std::fs::write(&prompt_file, message)
+            .map_err(|e| format!("cannot write {}: {e}", prompt_file.display()))?;
+        Ok(Workspace {
+            run_id: run_id.to_string(),
+            events_path: run_dir.join("events.jsonl"),
+            stderr_path: run_dir.join("stderr.log"),
+            run_dir,
+        })
+    }
+
+    pub fn launch(
+        &self,
+        settings: &Settings,
+        agent: &str,
+        cwd: &Path,
+        message: &str,
+        config: &Path,
+    ) -> Result<process::Outcome, String> {
+        let events_file = File::create(&self.events_path)
+            .map_err(|e| format!("cannot create {}: {e}", self.events_path.display()))?;
+        let stderr_file = File::create(&self.stderr_path)
+            .map_err(|e| format!("cannot create {}: {e}", self.stderr_path.display()))?;
+        let env = vec![("OPENCODE_CONFIG".to_string(), config.display().to_string())];
+        let arguments = vec![
+            "run".to_string(),
+            "--standalone".to_string(),
+            "--format".to_string(),
+            "json".to_string(),
+            "--agent".to_string(),
+            agent.to_string(),
+            "--model".to_string(),
+            settings.model.clone(),
+            message.to_string(),
+        ];
+        process::execute(
+            process::Spec {
+                program: &settings.opencode,
+                args: &arguments,
+                cwd,
+                env: &env,
+                stdout: Stdio::from(events_file),
+                stderr: Stdio::from(stderr_file),
+            },
+            settings.timeout,
+        )
+    }
+
+    pub fn events(&self) -> Result<String, String> {
+        std::fs::read_to_string(&self.events_path)
+            .map_err(|e| format!("cannot read {}: {e}", self.events_path.display()))
+    }
+
+    pub fn finish<T: Serialize>(
+        &self,
+        report: &str,
+        result: &T,
+        artifacts: &[String],
+    ) -> Result<PathBuf, String> {
+        let report_path = self.run_dir.join("report.md");
+        std::fs::write(&report_path, report)
+            .map_err(|e| format!("cannot write {}: {e}", report_path.display()))?;
+        let result_path = self.run_dir.join("result.json");
+        output::write_json(&result_path, result)?;
+        output::write_done(&self.run_dir, &self.run_id, artifacts)?;
+        Ok(result_path)
+    }
 }
 
 pub fn execute(args: &[String]) -> Result<u8, String> {
@@ -128,84 +215,28 @@ pub fn execute(args: &[String]) -> Result<u8, String> {
 
     let paths = paths::discover()?;
     let settings = Settings::load(&paths.root, &parsed)?;
-    let prompt_path = paths
-        .root
-        .join("tools")
-        .join("ai")
-        .join("prompts")
-        .join("run.md");
-    let template = std::fs::read_to_string(&prompt_path)
-        .map_err(|e| format!("cannot read {}: {e}", prompt_path.display()))?;
-    let message = format!(
-        "{}\n## 依頼\n{}",
-        template.trim_end_matches('\n'),
-        instruction
-    );
-    if message.chars().count() > MAX_MESSAGE_CHARS {
-        return Err(format!(
-            "the message is longer than {MAX_MESSAGE_CHARS} characters"
-        ));
-    }
+    read_only(&paths, &settings, &instruction)
+}
 
+fn read_only(paths: &paths::Paths, settings: &Settings, instruction: &str) -> Result<u8, String> {
+    let message = build_message(&paths.root, "run.md", instruction)?;
     let before = snapshot(&paths.root)?;
 
     let run_id = output::new_run_id();
-    let run_dir = paths
-        .original_root
-        .join("target")
-        .join("ai")
-        .join("runs")
-        .join(&run_id);
-    std::fs::create_dir_all(&run_dir)
-        .map_err(|e| format!("cannot create {}: {e}", run_dir.display()))?;
-    let prompt_file = run_dir.join("prompt.md");
-    std::fs::write(&prompt_file, &message)
-        .map_err(|e| format!("cannot write {}: {e}", prompt_file.display()))?;
+    let workspace = Workspace::create(&paths.original_root, &run_id, &message)?;
 
-    let events_path = run_dir.join("events.jsonl");
-    let stderr_path = run_dir.join("stderr.log");
-    let events_file = File::create(&events_path)
-        .map_err(|e| format!("cannot create {}: {e}", events_path.display()))?;
-    let stderr_file = File::create(&stderr_path)
-        .map_err(|e| format!("cannot create {}: {e}", stderr_path.display()))?;
-
-    let opencode_config = paths.root.join("tools").join("ai").join("opencode.jsonc");
-    let env = vec![(
-        "OPENCODE_CONFIG".to_string(),
-        opencode_config.display().to_string(),
-    )];
-    let arguments = vec![
-        "run".to_string(),
-        "--standalone".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--agent".to_string(),
-        "ai-read".to_string(),
-        "--model".to_string(),
-        settings.model.clone(),
-        message.clone(),
-    ];
-
+    let config = paths.root.join("tools").join("ai").join("opencode.jsonc");
     let started = Instant::now();
-    let outcome = process::execute(
-        process::Spec {
-            program: &settings.opencode,
-            args: &arguments,
-            cwd: &paths.root,
-            env: &env,
-            stdout: Stdio::from(events_file),
-            stderr: Stdio::from(stderr_file),
-        },
-        settings.timeout,
-    )?;
+    let outcome = workspace.launch(settings, "ai-read", &paths.root, &message, &config)?;
     let duration_ms = started.elapsed().as_millis() as u64;
 
-    let events = std::fs::read_to_string(&events_path)
-        .map_err(|e| format!("cannot read {}: {e}", events_path.display()))?;
-    let extracted = parse_events(&events);
+    let extracted = parse_events(&workspace.events()?);
     let readonly = before == snapshot(&paths.root)?;
 
-    let sections = extracted.report.as_deref().is_some_and(sections_ok);
+    let sections = extracted
+        .report
+        .as_deref()
+        .is_some_and(|report| sections_ok(report, &READ_HEADINGS));
     let citations = extracted
         .report
         .as_deref()
@@ -216,14 +247,11 @@ pub fn execute(args: &[String]) -> Result<u8, String> {
     let process_ok = !outcome.timed_out && outcome.exit_code == Some(0);
     let ok = process_ok && stopped && sections && citations_ok && readonly;
 
-    let report_path = run_dir.join("report.md");
-    std::fs::write(&report_path, extracted.report.as_deref().unwrap_or(""))
-        .map_err(|e| format!("cannot write {}: {e}", report_path.display()))?;
-
-    let result = RunResult {
-        run_id: run_id.clone(),
+    let result = ReadResult {
+        run_id,
         ok,
-        model: settings.model,
+        mode: "read",
+        model: settings.model.clone(),
         exit_code: outcome.exit_code,
         timed_out: outcome.timed_out,
         duration_ms,
@@ -237,8 +265,6 @@ pub fn execute(args: &[String]) -> Result<u8, String> {
         },
         citations,
     };
-    let result_path = run_dir.join("result.json");
-    output::write_json(&result_path, &result)?;
     let artifacts: Vec<String> = [
         "prompt.md",
         "events.jsonl",
@@ -249,7 +275,11 @@ pub fn execute(args: &[String]) -> Result<u8, String> {
     .iter()
     .map(|name| name.to_string())
     .collect();
-    output::write_done(&run_dir, &run_id, &artifacts)?;
+    let result_path = workspace.finish(
+        extracted.report.as_deref().unwrap_or(""),
+        &result,
+        &artifacts,
+    )?;
 
     if let Some(report) = &extracted.report {
         print!("{report}");
@@ -261,13 +291,26 @@ pub fn execute(args: &[String]) -> Result<u8, String> {
     Ok(if ok { 0 } else { 1 })
 }
 
-fn snapshot(root: &Path) -> Result<String, String> {
+pub fn build_message(root: &Path, template: &str, instruction: &str) -> Result<String, String> {
+    let prompt_path = root.join("tools").join("ai").join("prompts").join(template);
+    let text = std::fs::read_to_string(&prompt_path)
+        .map_err(|e| format!("cannot read {}: {e}", prompt_path.display()))?;
+    let message = format!("{}\n## 依頼\n{}", text.trim_end_matches('\n'), instruction);
+    if message.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(format!(
+            "the message is longer than {MAX_MESSAGE_CHARS} characters"
+        ));
+    }
+    Ok(message)
+}
+
+pub fn snapshot(root: &Path) -> Result<String, String> {
     let head = paths::git_output(root, &["rev-parse", "HEAD"])?;
     let status = paths::git_output(root, &["status", "--porcelain=v1", "--untracked-files=all"])?;
     Ok(format!("{head}\n{status}"))
 }
 
-fn parse_events(text: &str) -> Extracted {
+pub fn parse_events(text: &str) -> Extracted {
     let mut texts: Vec<(String, String)> = Vec::new();
     let mut stop_message = None;
     let mut cost = 0.0;
@@ -365,14 +408,14 @@ fn add_tokens(total: &mut Tokens, value: Option<&Value>) {
     }
 }
 
-fn sections_ok(report: &str) -> bool {
+pub fn sections_ok(report: &str, headings: &[&str]) -> bool {
     let mut next = 0;
     for line in report.lines() {
-        if next < HEADINGS.len() && line.trim() == HEADINGS[next] {
+        if next < headings.len() && line.trim() == headings[next] {
             next += 1;
         }
     }
-    next == HEADINGS.len()
+    next == headings.len()
 }
 
 fn collect_citations(root: &Path, report: &str) -> Vec<Citation> {
@@ -448,7 +491,7 @@ fn citation_status(root: &Path, path: &str, start: u32, end: u32) -> &'static st
     "ok"
 }
 
-fn print_summary(result: &RunResult, result_path: &Path) {
+fn print_summary(result: &ReadResult, result_path: &Path) {
     println!("{}", "-".repeat(60));
     println!("sections: {}", state(result.checks.sections));
     println!("citations: {}", state(result.checks.citations));
@@ -469,6 +512,6 @@ fn print_summary(result: &RunResult, result_path: &Path) {
     println!("result.json: {}", result_path.display());
 }
 
-fn state(value: bool) -> &'static str {
+pub fn state(value: bool) -> &'static str {
     if value { "ok" } else { "failed" }
 }

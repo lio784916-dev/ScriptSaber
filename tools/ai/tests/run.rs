@@ -68,6 +68,7 @@ fn extracts_report_cost_tokens_and_denied_tools() {
 
     let result = repo.result();
     assert_eq!(result["ok"], true);
+    assert_eq!(result["mode"], "read");
     assert_eq!(result["model"], "fake");
     let cost = result["cost"].as_f64().unwrap();
     assert!((cost - 0.003).abs() < 1e-9, "cost: {cost}");
