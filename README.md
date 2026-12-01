@@ -26,7 +26,7 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 
 | 構成 | 役割 |
 | --- | --- |
-| [ai](tools/ai) | 検証コマンドを定義から実行し、差分を機械検査する CLI。作業モデルへの読み取り専用の委任と、使い捨ての worktree での小さな変更の委任にも使う。 [検証コマンド](tasks/COMMANDS.md) · [`ai run`](docs/ai-cli.md) |
+| [ai.ps1](tools/ai.ps1) | opencode 経由で安い作業モデルをサブエージェントとして呼び出す薄い CLI（任意利用）。既定で書き込み・テスト実行可、`-ReadOnly` で読み取り専用。 [設定](tools/ai-opencode.jsonc) |
 | [TestHarness](tools/TestHarness) | Beat Saber の FPFC ソロプレイで PC Mod を計測し、ゲーム画面を取得する。 [検証手順](docs/test-harness.md) |
 | [WebHarness](tools/Studio/web/harness) | Studio Web の本番用静的ビルドを実ブラウザーで操作・計測する。 [検証手順](docs/studio-web.md#webharness-で検証する) |
 | [InteropSmoke](mod/InteropSmoke) | Windows のネイティブ DLL と C# の接続を検証する。 [検証手順](docs/windows-interop.md) |

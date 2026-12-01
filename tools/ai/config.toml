@@ -1,4 +1,0 @@
-[worker]
-model = "openrouter/deepseek/deepseek-v4.1-flash-1017"
-opencode = "opencode"   # 実行ファイル。PATH から探す
-timeout = 600           # 秒
