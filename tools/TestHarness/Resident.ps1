@@ -187,9 +187,8 @@ function Invoke-ResidentCase(
     [Diagnostics.Process] $Process,
     [string] $InputPath,
     $StableInput,
-    [double[]] $Bounds,
-    [int] $TimeoutSeconds,
-    $Material
+    [string[]] $RequirePixels,
+    [int] $TimeoutSeconds
 ) {
     $runId = [Guid]::NewGuid().ToString('N')
     $runDirectory = Join-Path (Get-HarnessRepository) ('target\harness\runs\' + $runId)
@@ -199,7 +198,6 @@ function Invoke-ResidentCase(
     $failed = @()
     try {
         $null = [IO.Directory]::CreateDirectory($runDirectory)
-        Assert-ExpectedBounds $Bounds
         if (-not (Assert-ResidentReady $Session $Process)) {
             throw 'The resident session has not published ready.json.'
         }
@@ -226,9 +224,9 @@ function Invoke-ResidentCase(
             caseId = '01'
             inputPath = $inputSnapshot
             outputDir = $runDirectory
-            expectedBoundsMm = $Bounds
             caseTimeoutSeconds = $TimeoutSeconds
-        } + $Material
+            requirePixels = @($RequirePixels)
+        }
         Write-JsonFile (Join-Path $runDirectory 'request.json') $request
         Write-JsonFile (Join-Path $Session.directory 'pending.json') @{ sessionId = $Session.id; runId = $runId }
         Write-JsonFile (Join-Path $Session.directory 'request.json') $request
@@ -241,7 +239,7 @@ function Invoke-ResidentCase(
             sessionDirectory = $Session.directory
             gameProcess = $Process
         }
-        $case = Complete-Case $run $TimeoutSeconds $inputSnapshot $Bounds ([ref] $phase) $Material
+        $case = Complete-Case $run $TimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase)
         if ($Process.HasExited) {
             throw 'The resident process exited during the case.'
         }

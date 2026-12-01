@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string] $BeatSaberDir,
     [string] $InputPath,
@@ -6,18 +6,8 @@ param(
     [int] $ReadyTimeoutSeconds = 180,
     [ValidateRange(1, 3600)]
     [int] $CaseTimeoutSeconds = 60,
-    [double[]] $ExpectedBoundsMm = @(52, 32, 700),
-    [string] $RestartSessionId,
-    [string] $ExpectedColor = 'context.playerColor',
-    [double] $ExpectedEmission = 1,
-    [switch] $RequireBladePixels,
-    [double[]] $ExpectedHandleBoundsMm,
-    [string] $ExpectedHandleColor = 'context.playerColor',
-    [double] $ExpectedHandleEmission = 1,
-    [switch] $RequireHandlePixels,
-    [double[]] $ExpectedBladeBaseMinMm,
-    [Nullable[double]] $ExpectedBladeEndScale,
-    [switch] $ExpectEtchedSaberFull
+    [string[]] $RequirePixels = @(),
+    [string] $RestartSessionId
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,18 +33,10 @@ $cleanupMessages = @()
 
 try {
     [Console]::OutputEncoding = $utf8
+    Assert-RequiredPixels $RequirePixels
     $repo = Get-HarnessRepository
     $runDirectory = Join-Path $repo ('target\harness\runs\' + $runId)
     $null = [IO.Directory]::CreateDirectory($runDirectory)
-    if ($ExpectEtchedSaberFull) {
-        $ExpectedBoundsMm = @(40, 11, 700)
-        $material = New-EtchedSaberExpectation
-    } else {
-        $material = New-BladeMaterialExpectation $ExpectedColor $ExpectedEmission ([bool] $RequireBladePixels)
-        $material.expectedBladeProfile = New-BladeProfileExpectation $ExpectedBladeBaseMinMm $ExpectedBladeEndScale
-        $material.expectedHandle = New-HandleExpectation $ExpectedHandleBoundsMm $ExpectedHandleColor $ExpectedHandleEmission ([bool] $RequireHandlePixels)
-    }
-    Assert-ExpectedBounds $ExpectedBoundsMm
     $instance = Get-HarnessInstance $BeatSaberDir
     $gameDirectory = $instance.directory
     $executable = $instance.executable
@@ -114,11 +96,11 @@ try {
         runId = $runId
         caseId = $caseId
         inputPath = $inputSnapshot
-        expectedBoundsMm = $ExpectedBoundsMm
-    } + $material
+        requirePixels = @($RequirePixels)
+    }
     Write-JsonFile (Join-Path $runDirectory 'request.json') $request
 
-    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $ExpectedBoundsMm ([ref] $phase) $material
+    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase)
     $exitCode = $case.exitCode
     $message = $case.message
 } catch {

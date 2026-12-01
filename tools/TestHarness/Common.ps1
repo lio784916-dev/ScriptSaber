@@ -145,306 +145,15 @@ function Assert-ObservationVector($Vector, [int] $Length, [string] $Name) {
     }
 }
 
-function Assert-BoxMaterial($Blade, [string] $Name, $Expectation, [long] $FramePixels, [switch] $Handle) {
-    if ($Blade.materialShader -isnot [string] -or [string]::IsNullOrWhiteSpace($Blade.materialShader)) {
-        throw "The successful result does not identify the $Name material shader."
-    }
-    if ($Expectation.expectedColor -ceq 'context.playerColor' -or $null -ne $Blade.playerColorRgba) {
-        Assert-ObservationVector $Blade.playerColorRgba 4 "$Name.playerColorRgba"
-    }
-    Assert-ObservationVector $Blade.expectedMaterialRgba 4 "$Name.expectedMaterialRgba"
-    Assert-ObservationVector $Blade.materialRgba 4 "$Name.materialRgba"
-    for ($channel = 0; $channel -lt 4; $channel++) {
-        $expected = $Blade.expectedMaterialRgba[$channel]
-        if ([math]::Abs($Blade.materialRgba[$channel] - $expected) -gt [math]::Max(1.0, [math]::Abs($expected)) * 0.00001) {
-            throw "The measured $Name material differs from its expected RGBA."
+function Assert-RequiredPixels([string[]] $Parts) {
+    for ($index = 0; $index -lt $Parts.Count; $index++) {
+        if ($Parts[$index] -cnotmatch '\A(blade|grip)\..+\z') {
+            throw 'RequirePixels entries must be blade.<name> or grip.<name>.'
         }
-    }
-
-    $pixelField = if ($Handle) { 'pixels' } else { 'bladePixels' }
-    $required = if ($Handle) { $Expectation.requirePixels } else { $Expectation.requireBladePixels }
-    $pixels = $Blade.$pixelField
-    if ($null -eq $pixels -and -not $required) {
-        return
-    }
-    Assert-BladePixels $pixels "$Name.$pixelField" $FramePixels
-}
-
-function Assert-BladePixels($Pixels, [string] $Name, [long] $FramePixels) {
-    if (-not (Test-Integer $pixels.sampleCount) -or $pixels.sampleCount -le 0 -or $pixels.sampleCount -gt $FramePixels -or
-        -not (Test-Integer $pixels.whitePixelCount) -or $pixels.whitePixelCount -lt 0 -or
-        $pixels.whitePixelCount -gt $pixels.sampleCount -or -not (Test-FiniteNumber $pixels.meanLuma)) {
-        throw "The successful result is missing valid $Name pixel measurements."
-    }
-    Assert-ObservationVector $pixels.meanRgb 3 "$Name.meanRgb"
-    foreach ($value in $pixels.meanRgb) {
-        if ($value -lt 0 -or $value -gt 1) {
-            throw "The $Name mean RGB measurement is outside 0 through 1."
-        }
-    }
-    $luma = 0.2126 * $pixels.meanRgb[0] + 0.7152 * $pixels.meanRgb[1] + 0.0722 * $pixels.meanRgb[2]
-    if ([math]::Abs($pixels.meanLuma - $luma) -gt 0.000001) {
-        throw "The $Name mean luma disagrees with the measured RGB."
-    }
-}
-
-function Assert-BladeObservation($Blade, [string] $Name, [double[]] $Bounds, $Profile) {
-    if ($Blade.standardRenderersHidden -isnot [bool] -or -not $Blade.standardRenderersHidden) {
-        throw "The successful result is missing or contradicts $Name.standardRenderersHidden."
-    }
-    Assert-MeshObservation $Blade $Name $Bounds -Profile $Profile
-}
-
-function Assert-MeshObservation($Blade, [string] $Name, [double[]] $Bounds, $Profile, [switch] $Handle,
-    [switch] $Cylinder, [double[]] $MinimumMm, [double[]] $MaximumMm) {
-    foreach ($field in @('rendererShown', 'finiteMesh', 'expectedBounds', 'inViewport')) {
-        if ($Blade.$field -isnot [bool] -or -not $Blade.$field) {
-            throw "The successful result is missing or contradicts $Name.$field."
-        }
-    }
-    if (-not (Test-Integer $Blade.meshInstanceId) -or $Blade.meshInstanceId -eq 0 -or
-        -not (Test-Integer $Blade.vertexCount) -or -not (Test-Integer $Blade.indexCount)) {
-        throw "The successful result is missing or contradicts the observed $Name mesh."
-    }
-    if ($Cylinder) {
-        if ($Blade.vertexCount -ne 132 -or $Blade.indexCount -ne 384 -or $Blade.cylinderMatches -isnot [bool] -or
-            -not $Blade.cylinderMatches) {
-            throw "The observed $Name cylinder does not match the expected rings and mesh counts."
-        }
-    } elseif ($null -eq $Profile) {
-        if ($Blade.vertexCount -ne 24 -or $Blade.indexCount -ne 36) {
-            throw "The observed $Name box does not have 24 vertices and 36 indices."
-        }
-    } elseif ($Blade.vertexCount -lt 6 -or $Blade.indexCount -lt 24 -or $Blade.indexCount % 3 -ne 0) {
-        throw "The observed $Name profile does not have enough vertices and triangles for a closed extrusion."
-    }
-
-    foreach ($field in @('boundsMinMm', 'boundsMaxMm', 'boundsSizeMm', 'viewportMin', 'viewportMax')) {
-        Assert-ObservationVector $Blade.$field 3 "$Name.$field"
-    }
-    $minZ = if ($Handle) { -$Bounds[2] } else { 0 }
-    $maxZ = if ($Handle) { 0 } else { $Bounds[2] }
-    $expectedMin = @((-$Bounds[0] / 2), (-$Bounds[1] / 2), $minZ)
-    $expectedMax = @(($Bounds[0] / 2), ($Bounds[1] / 2), $maxZ)
-    if ($null -ne $MinimumMm) { $expectedMin = $MinimumMm }
-    if ($null -ne $MaximumMm) { $expectedMax = $MaximumMm }
-    if ($null -ne $Profile) {
-        if ($Blade.expectedProfile -isnot [bool] -or -not $Blade.expectedProfile) {
-            throw "The successful result is missing or contradicts $Name.expectedProfile."
-        }
-        if ($Blade.contourMatches -isnot [bool] -or -not $Blade.contourMatches) {
-            throw "The observed $Name tip contour differs from the scaled base contour."
-        }
-        foreach ($field in @('baseBoundsMinMm', 'baseBoundsMaxMm', 'tipBoundsMinMm', 'tipBoundsMaxMm')) {
-            Assert-ObservationVector $Blade.$field 2 "$Name.$field"
-        }
-        Assert-ObservationVector $Blade.measuredEndScale 2 "$Name.measuredEndScale"
-        for ($axis = 0; $axis -lt 2; $axis++) {
-            $baseMin = $Profile.baseMinMm[$axis]
-            $baseMax = $baseMin + $Bounds[$axis]
-            $tipMin = $baseMin * $Profile.endScale
-            $tipMax = $baseMax * $Profile.endScale
-            if ([math]::Abs($Blade.baseBoundsMinMm[$axis] - $baseMin) -gt 0.1 -or
-                [math]::Abs($Blade.baseBoundsMaxMm[$axis] - $baseMax) -gt 0.1 -or
-                [math]::Abs($Blade.tipBoundsMinMm[$axis] - $tipMin) -gt 0.1 -or
-                [math]::Abs($Blade.tipBoundsMaxMm[$axis] - $tipMax) -gt 0.1 -or
-                $Blade.baseBoundsMaxMm[$axis] -le $Blade.baseBoundsMinMm[$axis] -or
-                $Blade.tipBoundsMaxMm[$axis] -le $Blade.tipBoundsMinMm[$axis]) {
-                throw "The observed $Name base or tip does not match the requested profile."
+        for ($other = $index + 1; $other -lt $Parts.Count; $other++) {
+            if ($Parts[$index] -ceq $Parts[$other]) {
+                throw "RequirePixels repeats the part $($Parts[$index])."
             }
-            $baseSize = $Blade.baseBoundsMaxMm[$axis] - $Blade.baseBoundsMinMm[$axis]
-            $tipSize = $Blade.tipBoundsMaxMm[$axis] - $Blade.tipBoundsMinMm[$axis]
-            $ratio = $tipSize / $baseSize
-            if ($Blade.measuredEndScale[$axis] -le 0 -or
-                [math]::Abs($ratio - $Profile.endScale) -gt 0.001 -or
-                [math]::Abs($Blade.measuredEndScale[$axis] - $ratio) -gt [math]::Max($ratio * 0.00001, 0.000001)) {
-                throw "The observed $Name scale disagrees with its measured base and tip."
-            }
-            $expectedMin[$axis] = [math]::Min($baseMin, $tipMin)
-            $expectedMax[$axis] = [math]::Max($baseMax, $tipMax)
-        }
-    }
-    for ($axis = 0; $axis -lt 3; $axis++) {
-        $expectedSize = $expectedMax[$axis] - $expectedMin[$axis]
-        if ([math]::Abs($Blade.boundsMinMm[$axis] - $expectedMin[$axis]) -gt 0.1 -or
-            [math]::Abs($Blade.boundsMaxMm[$axis] - $expectedMax[$axis]) -gt 0.1 -or
-            [math]::Abs($Blade.boundsSizeMm[$axis] - $expectedSize) -gt 0.1 -or
-            $Blade.viewportMax[$axis] -lt $Blade.viewportMin[$axis] -or $Blade.viewportMin[$axis] -le 0) {
-            throw "The observed $Name bounds disagree with the expected dimensions or viewport."
-        }
-        if ($axis -lt 2 -and ($Blade.viewportMax[$axis] -ge 1 -or $Blade.viewportMax[$axis] -le $Blade.viewportMin[$axis])) {
-            throw "The observed $Name bounds are outside the viewport."
-        }
-    }
-}
-
-function Assert-HandleObservation($Saber, [string] $Name, $Expectation, $ExpectedMeshId, [long] $FramePixels, [switch] $Cylinder) {
-    $expectedCount = [int] ($null -ne $Expectation)
-    if (-not (Test-Integer $Saber.handleRendererCount) -or $Saber.handleRendererCount -ne $expectedCount -or
-        ($null -ne $Saber.handle) -ne ($expectedCount -eq 1)) {
-        throw "The successful result does not contain the requested number of handle renderers at $Name."
-    }
-    if ($expectedCount -eq 0) {
-        return
-    }
-    $handle = $Saber.handle
-    Assert-MeshObservation $handle $Name $Expectation.expectedBoundsMm -Handle -Cylinder:$Cylinder
-    Assert-BoxMaterial $handle $Name $Expectation $FramePixels -Handle
-    foreach ($field in @('rendererInstanceId', 'materialInstanceId')) {
-        if (-not (Test-Integer $Saber.$field) -or $Saber.$field -eq 0 -or
-            -not (Test-Integer $handle.$field) -or $handle.$field -eq 0) {
-            throw "The successful result does not identify both parts' $field values at $Name."
-        }
-    }
-    if ($handle.meshInstanceId -ne $ExpectedMeshId -or $handle.meshInstanceId -eq $Saber.meshInstanceId -or
-        $handle.rendererInstanceId -eq $Saber.rendererInstanceId -or $handle.materialInstanceId -eq $Saber.materialInstanceId) {
-        throw "The successful result does not identify the independent handle mesh, renderer, and material at $Name."
-    }
-    Assert-ObservationVector $handle.renderedRootWorld 3 "$Name.renderedRootWorld"
-    Assert-ObservationVector $handle.renderedEndWorld 3 "$Name.renderedEndWorld"
-    if ($handle.renderedTracksGame -isnot [bool] -or -not $handle.renderedTracksGame -or
-        -not (Test-FiniteNumber $handle.renderedLengthMm) -or -not (Test-FiniteNumber $handle.renderedRootErrorMm) -or
-        -not (Test-FiniteNumber $handle.renderedDirectionErrorDegrees) -or
-        [math]::Abs($handle.renderedLengthMm - $Expectation.expectedBoundsMm[2]) -gt 0.1 -or
-        $handle.renderedRootErrorMm -lt 0 -or $handle.renderedRootErrorMm -gt 1 -or
-        $handle.renderedDirectionErrorDegrees -lt 0 -or $handle.renderedDirectionErrorDegrees -gt 0.1) {
-        throw "The rendered handle at $Name does not extend backwards from the measured game blade root."
-    }
-}
-
-function Get-EtchedSaberMotionColor([single] $Speed, [int[]] $Rest, [int[]] $Fast) {
-    $amount = [math]::Min([double] $Speed / 8.0, 1.0)
-    $channels = foreach ($index in 0..2) {
-        [int] [math]::Floor($rest[$index] + ($fast[$index] - $rest[$index]) * $amount + 0.5)
-    }
-    return ('#{0:X2}{1:X2}{2:X2}' -f $channels[0], $channels[1], $channels[2])
-}
-
-function Get-EtchedSaberLight([double] $Angle, [double] $Tilt, [double] $Width) {
-    $radians = [math]::PI / 180.0
-    $sinTilt = [math]::Sin($Tilt * $radians)
-    return @(($sinTilt * [math]::Cos($Angle * $radians)), ($sinTilt * [math]::Sin($Angle * $radians)),
-        [math]::Cos($Tilt * $radians), [math]::Cos($Width * $radians))
-}
-
-function Assert-EtchedSaberSurface($Part, [string] $Name, [bool] $Grip) {
-    $surface = $Part.surface
-    if ($Part.materialShader -cne 'ScriptSaber/Surface' -or $surface.matches -isnot [bool] -or -not $surface.matches) {
-        throw "The successful result is missing the verified ScriptSaber surface shader and uniforms at $Name."
-    }
-    $matCap = if ($Grip) { 0 } else { 1 }
-    if (-not (Test-FiniteNumber $surface.matCapEnabled) -or $surface.matCapEnabled -ne $matCap) {
-        throw "The successful result has the wrong MatCap setting at $Name."
-    }
-    $vectors = if ($Grip) {
-        @{
-            stripeParams = @(12, 1, 0, 0); stripeColorA = @(1, 1, 1, 1)
-            stripeColorB = @((128 / 255), (128 / 255), (128 / 255), 1)
-            colorNoiseParams = @(0, 1, 1, 0); normalNoiseParams = @(0, 0, 0, 0)
-        }
-    } else {
-        @{
-            stripeParams = @(0, 0, 0, 0)
-            colorNoiseParams = @(0.0015, 0.82, 1, 0); colorNoiseSeed = @(7, 0, 0, 0)
-            normalNoiseParams = @(0.0015, 0.00008, 0, 0); normalNoiseSeed = @(7, 0, 0, 0)
-            matCapColor = @((0xC6 / 255), (0xC6 / 255), (0xC6 / 255), 1)
-            matCapLight0 = Get-EtchedSaberLight 135 35 12
-            matCapLight0Color = @(1, 1, 1, 1)
-            matCapLight1 = Get-EtchedSaberLight 310 55 25
-            matCapLight1Color = @((0xA3 / 255), (0xCF / 255), 1, 1)
-            matCapIntensities = @(1, 0.4, 0, 0)
-        }
-    }
-    foreach ($field in $vectors.Keys) {
-        Assert-ObservationVector $surface.$field 4 "$Name.surface.$field"
-        for ($index = 0; $index -lt 4; $index++) {
-            $expected = $vectors[$field][$index]
-            if ([math]::Abs($surface.$field[$index] - $expected) -gt [math]::Max([math]::Abs($expected) * 0.00001, 0.0000001)) {
-                throw "The observed $Name.surface.$field disagrees with the expected value."
-            }
-        }
-    }
-    if ($Grip) {
-        $stripes = $Part.gripStripes
-        if ($stripes.matches -isnot [bool] -or -not $stripes.matches -or
-            -not (Test-Integer $stripes.pairs) -or $stripes.pairs -ne 9 -or
-            -not (Test-Integer $stripes.contrastingPairs) -or $stripes.contrastingPairs -lt 6 -or $stripes.contrastingPairs -gt 9 -or
-            -not (Test-FiniteNumber $stripes.lightLuma) -or $stripes.lightLuma -gt 1 -or
-            -not (Test-FiniteNumber $stripes.darkLuma) -or $stripes.darkLuma -lt 0 -or
-            $stripes.lightLuma - $stripes.darkLuma -lt 0.04) {
-            throw "The successful result does not show the expected alternating grip stripes at $Name."
-        }
-    }
-}
-
-function Assert-EtchedSaberObservation($Saber, $LeftReference, $SideReference, [string] $Name, [long] $FramePixels) {
-    $names = @('body', 'rib', 'handle', 'collar')
-    $kinds = @('blade', 'blade', 'grip', 'grip')
-    $colors = @('#2863AD', '#275D88', '#465369', '#C7A67A')
-    $emissions = @(1, 1.5, 1, 1)
-    if ($Saber.namedMeshes -isnot [array] -or $Saber.namedMeshes.Count -ne $names.Count) {
-        throw "The successful result does not identify the four surviving $Name named meshes."
-    }
-    if (-not (Test-Integer $Saber.stockTrailRendererId) -or $Saber.stockTrailRendererId -eq 0 -or
-        $Saber.stockTrailRendererId -ne $SideReference.stockTrailRendererId) {
-        throw "The successful result is missing a consistent stock trail renderer at $Name."
-    }
-    $speed = $Saber.gameBladeSpeedMetresPerSecond
-    if (-not (Test-FiniteNumber $speed) -or $speed -lt 0) {
-        throw "The successful Etched Saber case does not identify the measured saber speed at $Name."
-    }
-    $colors[1] = Get-EtchedSaberMotionColor $speed @(0x27, 0x5D, 0x88) @(0x80, 0xE8, 0xF2)
-    $colors[0] = Get-EtchedSaberMotionColor $speed @(0x28, 0x63, 0xAD) @(0x52, 0xF4, 0xFF)
-    $cylinderBounds = @{
-        rib = @{ size = @(3, 3, 680); min = @(-1.5, 5.5, 10); max = @(1.5, 8.5, 690) }
-        handle = @{ size = @(40, 40, 150); min = @(-20, -20, -150); max = @(20, 20, 0) }
-        collar = @{ size = @(44, 44, 8); min = @(-22, -22, -10); max = @(22, 22, -2) }
-    }
-    for ($index = 0; $index -lt $names.Count; $index++) {
-        $part = $Saber.namedMeshes[$index]
-        $partName = "$Name.$($names[$index])"
-        if ($part.name -cne $names[$index] -or $part.kind -cne $kinds[$index]) {
-            throw "The successful result does not identify the expected $partName."
-        }
-        if ($part.expectedColor -cne $colors[$index] -or
-            -not (Test-FiniteNumber $part.expectedEmission) -or [math]::Abs($part.expectedEmission - $emissions[$index]) -gt 0.000001) {
-            throw "The observed $partName material expectation disagrees with the fixture and measured speed."
-        }
-        foreach ($field in @('meshInstanceId', 'rendererInstanceId', 'materialInstanceId')) {
-            $reference = if ($field -ceq 'meshInstanceId') { $LeftReference } else { $SideReference }
-            if (-not (Test-Integer $part.$field) -or $part.$field -eq 0 -or $part.$field -ne $reference.namedMeshes[$index].$field) {
-                throw "The successful result is missing or contradicts $partName.$field."
-            }
-        }
-        if ($part.tracksSaber -isnot [bool] -or -not $part.tracksSaber -or
-            -not (Test-FiniteNumber $part.originErrorMm) -or $part.originErrorMm -lt 0 -or $part.originErrorMm -gt 1 -or
-            -not (Test-FiniteNumber $part.directionError) -or $part.directionError -lt 0 -or $part.directionError -gt 0.1) {
-            throw "The successful result is missing or contradicts $partName placement."
-        }
-        Assert-EtchedSaberSurface $part $partName ($part.name -ceq 'handle')
-        if ($index -eq 0) {
-            if ($part.meshInstanceId -ne $Saber.meshInstanceId -or $part.rendererInstanceId -ne $Saber.rendererInstanceId -or
-                $part.materialInstanceId -ne $Saber.materialInstanceId) {
-                throw "The observed $partName differs from the primary blade."
-            }
-            $rgb = @(0..2 | ForEach-Object { [Convert]::ToInt32($colors[0].Substring(1 + 2 * $_, 2), 16) / 255.0 })
-            for ($channel = 0; $channel -lt $rgb.Count; $channel++) {
-                if ([math]::Abs($Saber.materialRgba[$channel] - $rgb[$channel]) -gt 0.00001) {
-                    throw "The measured $partName RGB differs from the fixture color at $speed m/s."
-                }
-            }
-            continue
-        }
-        $bounds = $cylinderBounds[$part.name]
-        Assert-MeshObservation $part $partName $bounds.size -Cylinder -MinimumMm $bounds.min -MaximumMm $bounds.max
-        Assert-BoxMaterial $part $partName @{ expectedColor = $colors[$index]; requirePixels = $index -eq 1 } $FramePixels -Handle
-        if (-not (Test-FiniteNumber $part.axialLengthMm) -or [math]::Abs($part.axialLengthMm - $bounds.size[2]) -gt 0.1) {
-            throw "The observed $partName length differs from the expected length."
-        }
-        if ($part.name -ceq 'handle' -and ($part.meshInstanceId -ne $Saber.handle.meshInstanceId -or
-            $part.rendererInstanceId -ne $Saber.handle.rendererInstanceId -or
-            $part.materialInstanceId -ne $Saber.handle.materialInstanceId)) {
-            throw "The observed $partName differs from the primary handle."
         }
     }
 }
@@ -465,10 +174,7 @@ function Assert-MotionFrameIdentity($Frame, [int] $Index) {
     }
 }
 
-function Assert-MotionFrames($Frames, $Observed, [double[]] $Bounds, $Material) {
-    $meshId = $Observed.left.meshInstanceId
-    $handleMeshId = $Observed.left.handle.meshInstanceId
-    $expectedRendererCount = Get-ExpectedReplacementRendererCount $Material
+function Assert-MotionFrames($Frames, $Observed) {
     $lastFrame = 0
     $lastElapsed = 0.0
     for ($index = 0; $index -lt $Frames.Count; $index++) {
@@ -485,15 +191,12 @@ function Assert-MotionFrames($Frames, $Observed, [double[]] $Bounds, $Material) 
         $lastElapsed = $frame.elapsedMilliseconds
         $lastFrame = $frame.frame
         foreach ($side in @('left', 'right')) {
-            $blade = $frame.$side
+            $saber = $frame.$side
             $name = "$($frame.image).$side"
-            Assert-BladeObservation $blade $name $Bounds $Material.expectedBladeProfile
-            $framePixels = [long] $frame.width * $frame.height
-            Assert-BoxMaterial $blade $name $Material $framePixels
-            if ($blade.trails -isnot [array]) {
+            if ($saber.trails -isnot [array]) {
                 throw "The successful result is missing the observed trails at $name."
             }
-            foreach ($trail in $blade.trails) {
+            foreach ($trail in $saber.trails) {
                 foreach ($field in @('name', 'kind', 'rendererInstanceId', 'meshInstanceId', 'sampleCount', 'rendererShown', 'lengthMm', 'widthMm')) {
                     if ($null -eq $trail.$field) {
                         throw "The observed trail at $name is missing $field."
@@ -501,43 +204,21 @@ function Assert-MotionFrames($Frames, $Observed, [double[]] $Bounds, $Material) 
                 }
                 Assert-ObservationVector $trail.colorRgba 4 "$name.trail.colorRgba"
             }
-            Assert-HandleObservation $blade "$Name.handle" $Material.expectedHandle $handleMeshId $framePixels -Cylinder:([bool] $Material.expectEtchedSaberFull)
-            if (-not (Test-Integer $blade.replacementRendererCount) -or $blade.replacementRendererCount -ne $expectedRendererCount) {
-                throw "The successful result does not contain the expected $expectedRendererCount replacement renderers at $name."
-            }
-            if ($Material.expectEtchedSaberFull) {
-                Assert-EtchedSaberObservation $blade $Observed.left $Observed.$side $name $framePixels
-            }
-            if (-not (Test-Integer $blade.bladeRendererCount) -or $blade.bladeRendererCount -ne 1) {
-                throw "The successful result does not contain a single blade renderer at $Name."
-            }
-            if ($blade.meshInstanceId -ne $meshId) {
-                throw "The observed mesh generation changes at $name."
-            }
-            foreach ($field in @('gameBladeInViewport', 'gameBladeTracksMovement', 'renderedBladeTracksGame')) {
-                if ($blade.$field -isnot [bool] -or -not $blade.$field) {
+            foreach ($field in @('gameBladeInViewport', 'gameBladeTracksMovement')) {
+                if ($saber.$field -isnot [bool] -or -not $saber.$field) {
                     throw "The successful result is missing or contradicts $name.$field."
                 }
             }
-            foreach ($field in @(
-                'gameBladeBaseWorld', 'gameBladeTipWorld', 'gameBladeBaseViewport', 'gameBladeTipViewport',
-                'renderedBladeBaseWorld', 'renderedBladeTipWorld'
-            )) {
-                Assert-ObservationVector $blade.$field 3 "$name.$field"
+            foreach ($field in @('gameBladeBaseWorld', 'gameBladeTipWorld', 'gameBladeBaseViewport', 'gameBladeTipViewport')) {
+                Assert-ObservationVector $saber.$field 3 "$name.$field"
             }
             foreach ($field in @('gameBladeSpeedMetresPerSecond', 'gameBladeMovementTimeSeconds')) {
-                if (-not (Test-FiniteNumber $blade.$field) -or $blade.$field -le 0) {
+                if (-not (Test-FiniteNumber $saber.$field) -or $saber.$field -le 0) {
                     throw "The successful result has an invalid $name.$field."
                 }
             }
-            foreach ($field in @('renderedBladeLengthMm', 'renderedBladeBaseErrorMm', 'renderedBladeDirectionErrorDegrees')) {
-                if (-not (Test-FiniteNumber $blade.$field) -or $blade.$field -lt 0) {
-                    throw "The successful result has an invalid $name.$field."
-                }
-            }
-            if ([math]::Abs($blade.renderedBladeLengthMm - $Bounds[2]) -gt 0.1 -or
-                $blade.renderedBladeBaseErrorMm -gt 1 -or $blade.renderedBladeDirectionErrorDegrees -gt 0.1) {
-                throw "The rendered blade at $name does not align with the measured game blade."
+            if (-not (Test-Integer $saber.replacementRendererCount) -or $saber.replacementRendererCount -le 0) {
+                throw "The successful result does not contain replacement renderers at $name."
             }
         }
     }
@@ -545,63 +226,19 @@ function Assert-MotionFrames($Frames, $Observed, [double[]] $Bounds, $Material) 
     if ($primary.frame -ne $Observed.frame -or $primary.width -ne $Observed.width -or $primary.height -ne $Observed.height) {
         throw 'The observed frame metadata does not match frame.png.'
     }
-    if ($Material.expectEtchedSaberFull) {
-        $parts = @($Observed.left.namedMeshes) + @($Observed.right.namedMeshes)
-        if ($Observed.left.stockTrailRendererId -eq $Observed.right.stockTrailRendererId -or
-            @($Observed.left.namedMeshes.meshInstanceId | Sort-Object -Unique).Count -ne 4 -or
-            @($parts.rendererInstanceId | Sort-Object -Unique).Count -ne 8 -or
-            @($parts.materialInstanceId | Sort-Object -Unique).Count -ne 8) {
-            throw 'The observed Etched Saber resource identities contradict the expected per-part geometry, renderers, materials, or stock trails.'
-        }
-        $differentHands = @($Frames | Where-Object {
-            [math]::Abs($_.left.gameBladeSpeedMetresPerSecond - $_.right.gameBladeSpeedMetresPerSecond) -gt 0.1 -and
-            $_.left.namedMeshes[1].expectedColor -cne $_.right.namedMeshes[1].expectedColor
-        })
-        if ($differentHands.Count -eq 0) {
-            throw 'The successful motion case did not report different rib colors for hands moving at different speeds.'
-        }
-        foreach ($side in @('left', 'right')) {
-            $colors = @($Frames | ForEach-Object { $_.$side.namedMeshes[1].expectedColor } | Sort-Object -Unique)
-            if ($colors.Count -lt 2) {
-                throw "The successful motion case did not report varying rib colors for the $side hand."
-            }
-        }
-    }
 }
 
-function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [double[]] $Bounds, [int] $ProcessId, $Material) {
+function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $ProcessId, [string[]] $RequirePixels) {
     if (@('passed', 'failed') -cnotcontains $Result.outcome -or $Done.outcome -cne $Result.outcome) {
         throw 'result.json and done.json have inconsistent outcomes.'
     }
     $failed = @()
-    $gates = @(
-        'leftReplacementShown', 'rightReplacementShown', 'sharedMesh', 'vertexCount',
-        'indexCount', 'finiteMesh', 'bounds', 'leftInViewport', 'rightInViewport', 'noGameErrors',
-        'inputMatchesRequest', 'motionFrames', 'motionTimingRecorded', 'motionViews', 'motionPhasesMatched',
-        'gameBladeTracking', 'motionTrajectory', 'allFramesReplacementShown', 'allFramesMesh', 'allFramesInViewport',
-        'allFramesRenderedBladeTracksGame', 'allFramesLeftMaterial', 'allFramesRightMaterial', 'requiredBladePixelsMeasured',
-        'bladeRendererCounts', 'replacementRendererCounts', 'allFramesHandlePresence', 'allFramesHandleMesh', 'allFramesHandleInViewport',
-        'allFramesRenderedHandleTracksGame', 'allFramesLeftHandleMaterial', 'allFramesRightHandleMaterial', 'requiredHandlePixelsMeasured',
-        'allFramesStockTrails', 'allFramesCustomTrails', 'customTrailMeasurements'
-    )
-    $profile = $Material.expectedBladeProfile
-    if ($null -ne $profile) {
-        $gates += 'bladeProfile'
-    }
-    if ($Material.expectEtchedSaberFull) {
-        $gates += @('allFramesNamedMeshPresence', 'allFramesNamedMeshGeometry', 'allFramesNamedMeshPlacement',
-            'allFramesNamedMeshMaterial')
-        $gates += @('allFramesMotionRibPixels', 'motionRibVariesWithSpeed', 'motionRibDiffersBetweenHands')
-        $gates += @('motionBodyVariesWithSpeed', 'motionBodyDiffersBetweenHands',
-            'allFramesEtchedSurfaceUniforms', 'allFramesGripStripeContrast')
-    }
-    foreach ($gate in $gates) {
-        $value = $Result.assertions.$gate
-        if ($value -isnot [bool]) {
-            throw "result.json does not contain a Boolean assertion for $gate."
+    foreach ($assertion in $Result.assertions.PSObject.Properties) {
+        if ($assertion.Value -isnot [bool]) {
+            throw "result.json does not contain a Boolean assertion for $($assertion.Name)."
         }
-        if (-not $value) {
-            $failed += $gate
+        if (-not $assertion.Value) {
+            $failed += $assertion.Name
         }
     }
     $gameErrors = $Result.gameErrors
@@ -634,51 +271,10 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [double[]] $
         throw 'The motionFrames assertion disagrees with the frames array.'
     }
     $observed = $Result.observed
-    if ($Material.expectEtchedSaberFull -and
-        ($observed.expectEtchedSaberFull -isnot [bool] -or -not $observed.expectEtchedSaberFull)) {
-        throw 'The result does not identify the requested full Etched Saber case.'
-    }
-    if ($observed.expectedColor -cne $Material.expectedColor -or
-        -not (Test-FiniteNumber $observed.expectedEmission) -or
-        [math]::Abs($observed.expectedEmission - $Material.expectedEmission) -gt 0.000001 -or
-        $observed.requireBladePixels -isnot [bool] -or $observed.requireBladePixels -ne $Material.requireBladePixels -or
-        @('Linear', 'Gamma') -cnotcontains $observed.activeColorSpace) {
-        throw 'The result does not identify the requested blade material expectations and active color space.'
-    }
-    if (($null -ne $observed.expectedBladeProfile) -ne ($null -ne $profile)) {
-        throw 'The result does not identify the requested blade profile expectation.'
-    }
-    if ($null -ne $profile) {
-        $reportedProfile = $observed.expectedBladeProfile
-        Assert-ObservationVector $reportedProfile.baseMinMm 2 'expectedBladeProfile.baseMinMm'
-        for ($axis = 0; $axis -lt 2; $axis++) {
-            $minimum = $profile.baseMinMm[$axis]
-            if ([math]::Abs($reportedProfile.baseMinMm[$axis] - $minimum) -gt [math]::Max([math]::Abs($minimum) * 0.000001, 0.000001)) {
-                throw 'The game-side blade base minimum differs from the requested profile.'
-            }
-        }
-        if (-not (Test-FiniteNumber $reportedProfile.endScale) -or
-            [math]::Abs($reportedProfile.endScale - $profile.endScale) -gt $profile.endScale * 0.000001) {
-            throw 'The game-side blade end scale differs from the requested profile.'
-        }
-    }
-    $expectedHandle = $Material.expectedHandle
-    if (($null -ne $observed.expectedHandle) -ne ($null -ne $expectedHandle)) {
-        throw 'The result does not identify the requested handle expectation.'
-    }
-    if ($null -ne $expectedHandle) {
-        $handle = $observed.expectedHandle
-        if ($handle.expectedColor -cne $expectedHandle.expectedColor -or -not (Test-FiniteNumber $handle.expectedEmission) -or
-            [math]::Abs($handle.expectedEmission - $expectedHandle.expectedEmission) -gt 0.000001 -or
-            $handle.requirePixels -isnot [bool] -or $handle.requirePixels -ne $expectedHandle.requirePixels) {
-            throw 'The result does not identify the requested handle material and pixel expectations.'
-        }
-        Assert-ReportedBounds $handle.expectedBoundsMm $expectedHandle.expectedBoundsMm 'handle'
-    }
-    if (-not (Test-Integer $observed.bladeRendererCount) -or $observed.bladeRendererCount -lt 0 -or
-        -not (Test-Integer $observed.handleRendererCount) -or $observed.handleRendererCount -lt 0 -or
-        -not (Test-Integer $observed.replacementRendererCount) -or $observed.replacementRendererCount -lt 0) {
-        throw 'The result does not identify the observed replacement renderer counts.'
+    $reportedPixels = @($observed.requirePixels)
+    if ($null -eq $observed.requirePixels -or $reportedPixels.Count -ne $RequirePixels.Count -or
+        (Compare-Object -CaseSensitive $reportedPixels $RequirePixels)) {
+        throw 'The result does not identify the requested pixel parts.'
     }
     if ($observed.scene -cne 'StandardGameplay' -or $observed.mode -cne 'Solo' -or
         $observed.song -cne 'ScriptSaber Harness' -or $observed.characteristic -cne 'Standard' -or
@@ -713,26 +309,13 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [double[]] $
             throw "The successful result is missing the observed $name."
         }
     }
+    if ($null -eq $observed.expectedParts) {
+        throw 'The successful result does not identify the expected parts.'
+    }
     if ($observed.appliedInputSha256 -ne $expectedHash) {
         throw 'The successful result does not identify the input applied to the displayed mesh.'
     }
-    $expectedRendererCount = Get-ExpectedReplacementRendererCount $Material
-    if ($observed.bladeRendererCount -ne 2 -or $observed.handleRendererCount -ne 2 * [int] ($null -ne $expectedHandle) -or
-        $observed.replacementRendererCount -ne 2 * $expectedRendererCount) {
-        throw 'The successful result contradicts the requested replacement renderer counts.'
-    }
-    Assert-ReportedBounds $observed.expectedBoundsMm $Bounds 'blade'
-    Assert-BladeObservation $observed.left 'left' $Bounds $profile
-    Assert-BladeObservation $observed.right 'right' $Bounds $profile
-    foreach ($saber in @($observed.left, $observed.right)) {
-        if (-not (Test-Integer $saber.replacementRendererCount) -or $saber.replacementRendererCount -ne $expectedRendererCount) {
-            throw "The successful reference frame does not contain the expected $expectedRendererCount replacement renderers per saber."
-        }
-    }
-    if ($observed.left.meshInstanceId -ne $observed.right.meshInstanceId) {
-        throw 'The successful result reports different mesh IDs for the two sabers.'
-    }
-    Assert-MotionFrames $Result.frames $observed $Bounds $Material
+    Assert-MotionFrames $Result.frames $observed
 }
 
 function Wait-Signal(
@@ -797,13 +380,13 @@ function Wait-Signal(
     throw "Timed out after $TimeoutSeconds seconds waiting for $Name.json."
 }
 
-function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [double[]] $Bounds, [ref] $Phase, $Material) {
+function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $RequirePixels, [ref] $Phase) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $Phase.Value = 'result'
     $result = Wait-Signal $Run 'result' $Run.caseId $timer $TimeoutSeconds
     $Phase.Value = 'done'
     $done = Wait-Signal $Run 'done' $Run.caseId $timer $TimeoutSeconds
-    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Bounds $Run.gameProcess.Id $Material)
+    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels)
     $expectedArtifacts = @('result.json', 'harness.log')
     foreach ($frame in $result.frames) {
         $expectedArtifacts += $frame.image
@@ -832,90 +415,6 @@ function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [double[]] $
         message = 'The game-side assertions failed. See result.json.'
         failedAssertions = $failed
     }
-}
-
-function Assert-ExpectedBounds([double[]] $Bounds, [string] $Name = 'ExpectedBoundsMm') {
-    if ($Bounds.Count -ne 3) {
-        throw "$Name must contain X, Y, and Z in millimeters."
-    }
-    foreach ($dimension in $Bounds) {
-        if ($dimension -le 0 -or [double]::IsNaN($dimension) -or [double]::IsInfinity($dimension)) {
-            throw "$Name dimensions must be finite and positive."
-        }
-    }
-}
-
-function Assert-ReportedBounds($Observed, [double[]] $Bounds, [string] $Name) {
-    Assert-ObservationVector $Observed 3 "$Name.expectedBoundsMm"
-    for ($axis = 0; $axis -lt 3; $axis++) {
-        if ([math]::Abs($Observed[$axis] - $Bounds[$axis]) -gt [math]::Max($Bounds[$axis] * 0.000001, 0.000001)) {
-            throw "The game-side $Name bounds expectation differs from the requested dimensions."
-        }
-    }
-}
-
-function New-BladeProfileExpectation([double[]] $BaseMinMm, [Nullable[double]] $EndScale) {
-    if ($null -eq $BaseMinMm -and $null -eq $EndScale) {
-        return
-    }
-    if ($null -eq $BaseMinMm -or $BaseMinMm.Count -ne 2 -or
-        -not (Test-FiniteNumber $BaseMinMm[0]) -or -not (Test-FiniteNumber $BaseMinMm[1])) {
-        throw 'ExpectedBladeBaseMinMm must contain finite X and Y coordinates in millimeters.'
-    }
-    if ($null -eq $EndScale -or -not ($EndScale -gt 0 -and $EndScale -le 1)) {
-        throw 'ExpectedBladeEndScale must be greater than 0 and at most 1 when verifying a blade profile.'
-    }
-    return @{
-        baseMinMm = $BaseMinMm
-        endScale = $EndScale
-    }
-}
-
-function New-BladeMaterialExpectation([string] $Color, [double] $Emission, [bool] $RequirePixels) {
-    if ($Color -cne 'context.playerColor') {
-        if ($Color -cnotmatch '\A#[0-9A-Fa-f]{6}\z') {
-            throw 'ExpectedColor must be context.playerColor or #RRGGBB.'
-        }
-        $Color = $Color.ToUpperInvariant()
-    }
-    if (-not ($Emission -ge 0 -and $Emission -le 8)) {
-        throw 'ExpectedEmission must be a number from 0 through 8.'
-    }
-    return @{
-        expectedColor = $Color
-        expectedEmission = $Emission
-        requireBladePixels = $RequirePixels
-    }
-}
-
-function New-HandleExpectation([double[]] $Bounds, [string] $Color, [double] $Emission, [bool] $RequirePixels) {
-    if ($null -eq $Bounds) {
-        if ($Color -cne 'context.playerColor' -or $Emission -ne 1 -or $RequirePixels) {
-            throw 'Specify -ExpectedHandleBoundsMm when expecting handle material or pixel measurements.'
-        }
-        return
-    }
-    Assert-ExpectedBounds $Bounds 'ExpectedHandleBoundsMm'
-    $material = New-BladeMaterialExpectation $Color $Emission $RequirePixels
-    return @{
-        expectedBoundsMm = $Bounds
-        expectedColor = $material.expectedColor
-        expectedEmission = $material.expectedEmission
-        requirePixels = $material.requireBladePixels
-    }
-}
-
-function New-EtchedSaberExpectation() {
-    $material = New-BladeMaterialExpectation '#2863AD' 1 $true
-    $material.expectedBladeProfile = New-BladeProfileExpectation @(-20, -5) 0.15
-    $material.expectedHandle = New-HandleExpectation @(40, 40, 150) '#465369' 1 $true
-    $material.expectEtchedSaberFull = $true
-    return $material
-}
-
-function Get-ExpectedReplacementRendererCount($Material) {
-    if ($Material.expectEtchedSaberFull) { return 4 }
-    return 1 + [int] ($null -ne $Material.expectedHandle)
 }
 
 function Get-HarnessRepository {

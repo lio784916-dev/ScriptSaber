@@ -15,16 +15,50 @@ namespace ScriptSaber.TestHarness
     internal sealed class SaberExpectation
     {
         private SaberExpectation(IReadOnlyList<PartExpectation> parts, FrameProgram? frameProgram,
-            IReadOnlyList<TrailDefinition> trails)
+            IReadOnlyList<TrailDefinition> trails, IReadOnlyList<RequiredPartPixels> requirePixels)
         {
             Parts = parts;
             FrameProgram = frameProgram;
             Trails = trails;
+            RequiredPixels = requirePixels;
         }
 
         internal IReadOnlyList<PartExpectation> Parts { get; }
         internal FrameProgram? FrameProgram { get; }
         internal IReadOnlyList<TrailDefinition> Trails { get; }
+        internal IReadOnlyList<RequiredPartPixels> RequiredPixels { get; }
+
+        /// <summary>
+        /// The stored color of every part at one hand's measured speed. A part updated by the frame
+        /// program uses that update as a fixed color; every other part keeps its base material.
+        /// </summary>
+        internal MaterialExpectation?[] MaterialsAt(float? speed)
+        {
+            var frameColors = new uint?[Parts.Count];
+            if (FrameProgram != null && speed.HasValue && FrameProgram.ValidSpeed(speed.Value))
+            {
+                FrameColor[] updates = FrameProgram.CreateUpdateBuffer();
+                int updateCount = FrameProgram.Evaluate(speed.Value, updates);
+                for (int index = 0; index < updateCount; index++)
+                {
+                    uint meshIndex = updates[index].MeshIndex;
+                    if (meshIndex >= frameColors.Length)
+                        throw new InvalidOperationException("Native EvaluateFrame returned an invalid mesh color.");
+                    frameColors[meshIndex] = updates[index].ColorSrgb;
+                }
+            }
+
+            var materials = new MaterialExpectation?[Parts.Count];
+            for (int index = 0; index < Parts.Count; index++)
+            {
+                BladeMaterial material = Parts[index].Material;
+                materials[index] = frameColors[index] is uint color
+                    ? new MaterialExpectation(BladeColorSource.FixedSrgb, (int)((color >> 16) & 0xFF),
+                        (int)((color >> 8) & 0xFF), (int)(color & 0xFF), material.Emission)
+                    : new MaterialExpectation(material);
+            }
+            return materials;
+        }
 
         /// <summary>
         /// Opens the trial input with the core. Returns null when the core rejects the input or the
@@ -64,7 +98,7 @@ namespace ScriptSaber.TestHarness
                 if (!parts.Any(part => part.Kind == required.Kind && string.Equals(part.Name, required.Name, StringComparison.Ordinal)))
                     throw new InvalidDataException($"RequirePixels names a part this script does not contain: {required}");
             }
-            return new SaberExpectation(parts, program, definition.ReadTrails());
+            return new SaberExpectation(parts, program, definition.ReadTrails(), requirePixels);
         }
 
         /// <summary>

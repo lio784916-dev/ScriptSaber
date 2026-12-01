@@ -176,6 +176,9 @@ namespace ScriptSaber.TestHarness
                 ["allFramesPartGeometry"] = complete && opened && PartsMatchGeometry(expected!),
                 ["allFramesPartPlacement"] = complete && opened && frames.All(frame =>
                     AllPartsPlaced(frame.Left) && AllPartsPlaced(frame.Right)),
+                ["allFramesPartMaterial"] = complete && opened && PartsMatchMaterial(partCount),
+                ["handSpeedsDiffer"] = HandSpeedsDiffer(complete),
+                ["requiredPartPixelsMeasured"] = RequiredPixelsMeasured(complete),
             };
             AddTrailAssertions(assertions, complete);
             return assertions;
@@ -216,6 +219,73 @@ namespace ScriptSaber.TestHarness
             && part.DirectionErrorDegrees.HasValue
             && part.DirectionErrorDegrees <= PartObservation.DirectionToleranceDegrees
             && part.ScaleError.HasValue && part.ScaleError <= PartObservation.ScaleTolerance);
+
+        private bool PartsMatchMaterial(int partCount)
+        {
+            PartObservation[] firstLeft = frames[0].Left.Parts;
+            PartObservation[] firstRight = frames[0].Right.Parts;
+            if (firstLeft.Length != partCount || firstRight.Length != partCount)
+                return false;
+
+            // Each part gets its own material and renderer on each hand, and they never change.
+            int?[] materials = firstLeft.Concat(firstRight).Select(part => part.MaterialInstanceId).ToArray();
+            if (materials.Any(id => !id.HasValue) || materials.Distinct().Count() != 2 * partCount
+                || firstLeft.Concat(firstRight).Select(part => part.RendererInstanceId).Distinct().Count() != 2 * partCount)
+                return false;
+
+            for (int index = 0; index < partCount; index++)
+            {
+                foreach (MotionFrame frame in frames)
+                {
+                    PartObservation[] left = frame.Left.Parts;
+                    PartObservation[] right = frame.Right.Parts;
+                    if (left.Length != partCount || right.Length != partCount
+                        || !left[index].MaterialMatches || !right[index].MaterialMatches
+                        || left[index].MaterialInstanceId != firstLeft[index].MaterialInstanceId
+                        || right[index].MaterialInstanceId != firstRight[index].MaterialInstanceId
+                        || left[index].RendererInstanceId != firstLeft[index].RendererInstanceId
+                        || right[index].RendererInstanceId != firstRight[index].RendererInstanceId)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        private bool HandSpeedsDiffer(bool complete)
+        {
+            if (expectedSaber?.FrameProgram == null)
+                return true;
+            return complete && frames.Any(frame =>
+                frame.Left.GameBladeSpeedMetresPerSecond is float leftSpeed
+                && frame.Right.GameBladeSpeedMetresPerSecond is float rightSpeed
+                && Math.Abs(leftSpeed - rightSpeed) > 0.1f);
+        }
+
+        private bool RequiredPixelsMeasured(bool complete)
+        {
+            if (expectedSaber == null)
+                return false;
+            IReadOnlyList<RequiredPartPixels> required = expectedSaber.RequiredPixels;
+            if (required.Count == 0)
+                return true;
+            if (!complete)
+                return false;
+
+            return frames.All(frame => required.All(part =>
+                PixelsMeasured(frame.Left.Parts, part) && PixelsMeasured(frame.Right.Parts, part)));
+        }
+
+        private bool PixelsMeasured(PartObservation[] parts, RequiredPartPixels required)
+        {
+            for (int index = 0; index < expectedSaber!.Parts.Count; index++)
+            {
+                SaberExpectation.PartExpectation part = expectedSaber.Parts[index];
+                if (part.Kind != required.Kind || !string.Equals(part.Name, required.Name, StringComparison.Ordinal))
+                    continue;
+                return index < parts.Length && parts[index].Pixels?.SampleCount > 0;
+            }
+            return false;
+        }
 
         private void AddTrailAssertions(Dictionary<string, bool> assertions, bool complete)
         {
@@ -280,31 +350,12 @@ namespace ScriptSaber.TestHarness
             return true;
         }
 
-        private static bool TrailColorMatches(SaberObservation blade, TrailDefinition trail, float[] actual)
+        private static bool TrailColorMatches(SaberObservation side, TrailDefinition trail, float[] actual)
         {
-            bool usePlayerColor = trail.Material.ColorSource == Interop.BladeColorSource.PlayerColor;
-            Color baseColor;
-            if (usePlayerColor)
-            {
-                if (!(blade.PlayerColorRgba is float[] player) || player.Length < 3)
-                    return false;
-                baseColor = new Color(player[0], player[1], player[2]);
-            }
-            else
-            {
-                baseColor = new Color32(trail.Material.Red, trail.Material.Green, trail.Material.Blue, 255);
-            }
-            Color expected = SaberVisual.ApplyEmission(baseColor, trail.Material.Emission, usePlayerColor);
-            float[] channels = { expected.r, expected.g, expected.b, expected.a };
-            for (int index = 0; index < channels.Length; index++)
-            {
-                if (float.IsNaN(actual[index]) || float.IsInfinity(actual[index]))
-                    return false;
-                float tolerance = Math.Max(1f, Math.Abs(channels[index])) * 0.00001f;
-                if (Math.Abs(actual[index] - channels[index]) > tolerance)
-                    return false;
-            }
-            return true;
+            Color? playerColor = side.PlayerColorRgba is float[] player && player.Length >= 3
+                ? new Color(player[0], player[1], player[2]) : (Color?)null;
+            float[]? expected = new MaterialExpectation(trail.Material).GetStoredMaterialColor(playerColor);
+            return MaterialExpectation.Matches(actual, expected);
         }
 
         public void Dispose()

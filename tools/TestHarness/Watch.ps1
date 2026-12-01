@@ -2,23 +2,13 @@
 param(
     [string] $SessionId,
     [string] $InputPath,
-    [double[]] $ExpectedBoundsMm = @(52, 32, 700),
     [ValidateRange(1, 3600)]
     [int] $CaseTimeoutSeconds = 60,
     [ValidateRange(125, 10000)]
     [int] $DebounceMilliseconds = 350,
     [ValidateRange(0, 2147483647)]
     [int] $MaxRuns = 0,
-    [string] $ExpectedColor = 'context.playerColor',
-    [double] $ExpectedEmission = 1,
-    [switch] $RequireBladePixels,
-    [double[]] $ExpectedHandleBoundsMm,
-    [string] $ExpectedHandleColor = 'context.playerColor',
-    [double] $ExpectedHandleEmission = 1,
-    [switch] $RequireHandlePixels,
-    [double[]] $ExpectedBladeBaseMinMm,
-    [Nullable[double]] $ExpectedBladeEndScale,
-    [switch] $ExpectEtchedSaberFull
+    [string[]] $RequirePixels = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,15 +22,7 @@ try {
     if ([string]::IsNullOrWhiteSpace($InputPath)) {
         throw 'Specify the .scriptsaber file to watch with -InputPath.'
     }
-    if ($ExpectEtchedSaberFull) {
-        $ExpectedBoundsMm = @(40, 11, 700)
-        $material = New-EtchedSaberExpectation
-    } else {
-        $material = New-BladeMaterialExpectation $ExpectedColor $ExpectedEmission ([bool] $RequireBladePixels)
-        $material.expectedBladeProfile = New-BladeProfileExpectation $ExpectedBladeBaseMinMm $ExpectedBladeEndScale
-        $material.expectedHandle = New-HandleExpectation $ExpectedHandleBoundsMm $ExpectedHandleColor $ExpectedHandleEmission ([bool] $RequireHandlePixels)
-    }
-    Assert-ExpectedBounds $ExpectedBoundsMm
+    Assert-RequiredPixels $RequirePixels
     $inputFile = Get-HarnessInputPath $InputPath
     $session = Get-ResidentSession $SessionId
     if (Test-SameHarnessPath $inputFile $session.instance.activeInputPath) {
@@ -72,7 +54,7 @@ try {
                     # Reconfirm the bytes after acquiring the case lock. Other cases never write the watched file.
                     $latest = Read-WatchInput $inputFile
                     if ($latest -and $latest.sha256 -ceq $candidateHash) {
-                        $summary = Invoke-ResidentCase $session $process $inputFile $latest $ExpectedBoundsMm $CaseTimeoutSeconds $material
+                        $summary = Invoke-ResidentCase $session $process $inputFile $latest $RequirePixels $CaseTimeoutSeconds
                     } else {
                         $candidateHash = $latest.sha256
                         $stableTimer.Restart()

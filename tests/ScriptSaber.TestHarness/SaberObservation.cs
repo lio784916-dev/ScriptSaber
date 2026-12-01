@@ -40,8 +40,12 @@ namespace ScriptSaber.TestHarness
             SaberVisual? visual = Plugin.GetGameplayBlade(saber);
             observation.InspectGameBlade(saber, camera, gameUpdatedAtTargetPose);
             SaberModelController? model = visual?.Model ?? stockModel;
+            Color? playerColor = null;
             if (model != null && ColorManagerField?.GetValue(model) is ColorManager colors)
-                observation.PlayerColorRgba = PartObservation.Rgba(colors.ColorForSaberType(saber.saberType));
+            {
+                playerColor = colors.ColorForSaberType(saber.saberType);
+                observation.PlayerColorRgba = PartObservation.Rgba(playerColor);
+            }
             if (model != null)
             {
                 // The game instantiates SaberTrailRenderer outside the saber model hierarchy in SaberTrail.Awake.
@@ -58,8 +62,12 @@ namespace ScriptSaber.TestHarness
 
             observation.StandardRenderersHidden = visual.StandardRenderersHidden;
             observation.Trails = visual.Trails.Select(trail => new TrailObservation(trail)).ToArray();
+            MaterialExpectation?[] materials = expected != null
+                ? expected.MaterialsAt(observation.GameBladeSpeedMetresPerSecond)
+                : Array.Empty<MaterialExpectation?>();
             observation.Parts = visual.Parts.Select((part, index) => new PartObservation(part,
-                expected != null && index < expected.Parts.Count ? expected.Parts[index] : null, saber, camera)).ToArray();
+                expected != null && index < expected.Parts.Count ? expected.Parts[index] : null,
+                index < materials.Length ? materials[index] : null, playerColor, saber, camera)).ToArray();
             return observation;
         }
 

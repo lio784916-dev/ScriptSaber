@@ -150,22 +150,11 @@ namespace ScriptSaber.TestHarness
                 || string.IsNullOrEmpty(inputPath) || !Path.IsPathRooted(inputPath))
                 throw new InvalidDataException("The request must supply the active run ID, case ID 01, and an absolute input path.");
 
-            Vector3 expectedBoundsMm = request["expectedBoundsMm"] == null ? new Vector3(52f, 32f, 700f)
-                : ReadBoundsMm(request["expectedBoundsMm"], "Expected blade bounds");
-            var expectedMaterial = new BladeMaterialExpectation(request);
-            JToken? handleRequest = request["expectedHandle"];
-            HandleExpectation? expectedHandle = null;
-            if (handleRequest != null && handleRequest.Type != JTokenType.Null)
-            {
-                if (!(handleRequest is JObject handle))
-                    throw new InvalidDataException("The expected handle must specify its dimensions and material.");
-                expectedHandle = new HandleExpectation(ReadBoundsMm(handle["expectedBoundsMm"], "Expected handle bounds"), handle);
-            }
+            RequiredPartPixels[] requirePixels = SaberExpectation.ReadRequirePixels(request["requirePixels"]);
             string expectedInputSha256;
             using (var stream = File.OpenRead(inputPath!))
             using (var hash = SHA256.Create())
                 expectedInputSha256 = FormatHash(hash.ComputeHash(stream));
-            RequiredPartPixels[] requirePixels = SaberExpectation.ReadRequirePixels(request["requirePixels"]);
             SaberExpectation? expectedSaber = SaberExpectation.Open(File.ReadAllBytes(inputPath!), requirePixels);
             IReadOnlyList<TrailDefinition>? expectedTrails = expectedSaber?.Trails;
 
@@ -303,11 +292,6 @@ namespace ScriptSaber.TestHarness
                 expectedInputSha256,
                 appliedInputSha256,
                 sourceReads,
-                expectedBoundsMm = new[] { expectedBoundsMm.x, expectedBoundsMm.y, expectedBoundsMm.z },
-                expectedColor = expectedMaterial.ColorSource,
-                expectedEmission = expectedMaterial.Emission,
-                requireBladePixels = expectedMaterial.RequirePixels,
-                expectedHandle,
                 expectedParts = expectedSaber?.ExpectedPartsJson,
                 requirePixels = requirePixels.Select(part => part.ToString()).ToArray(),
                 expectedTrails = expectedTrails?.Select(trail => new
@@ -327,7 +311,7 @@ namespace ScriptSaber.TestHarness
                     emission = trail.Material.Emission,
                 }),
                 stockTrailExpected = expectedTrails?.Any(trail => trail.Kind == TrailKind.Stock),
-                activeColorSpace = expectedMaterial.ColorSpace.ToString(),
+                activeColorSpace = QualitySettings.activeColorSpace.ToString(),
                 replacementRendererCount,
                 standardFallbackShown = replacementRendererCount == 0
                     && frames.All(frame => frame.Left.ReplacementRendererCount == 0
@@ -471,18 +455,6 @@ namespace ScriptSaber.TestHarness
                 || seconds < 1 || seconds > 3600)
                 throw new InvalidDataException("The case timeout must be an integer in [1, 3600] seconds.");
             return seconds;
-        }
-
-        private static Vector3 ReadBoundsMm(JToken? value, string name)
-        {
-            if (!(value is JArray dimensions) || dimensions.Count != 3
-                || dimensions.Any(dimension => dimension.Type != JTokenType.Integer && dimension.Type != JTokenType.Float))
-                throw new InvalidDataException($"{name} must contain X, Y, and Z in millimeters.");
-
-            var millimeters = dimensions.Select(dimension => (float)dimension).ToArray();
-            if (millimeters.Any(dimension => !(dimension > 0f) || float.IsInfinity(dimension)))
-                throw new InvalidDataException($"{name} must contain finite, positive dimensions.");
-            return new Vector3(millimeters[0], millimeters[1], millimeters[2]);
         }
 
         private sealed class GameError

@@ -17,10 +17,14 @@ namespace ScriptSaber.TestHarness
         private readonly PixelRegion? pixelRegion;
         private readonly GripStripeProbe? stripeProbe;
 
-        internal PartObservation(SaberPartVisual part, SaberExpectation.PartExpectation? expected, Saber saber, Camera camera)
+        internal PartObservation(SaberPartVisual part, SaberExpectation.PartExpectation? expected,
+            MaterialExpectation? expectedMaterial, Color? playerColor, Saber saber, Camera camera)
         {
             Name = part.Name;
             Kind = part.Kind == MeshKind.Blade ? "blade" : "grip";
+            ExpectedColor = expectedMaterial?.ColorSource;
+            ExpectedEmission = expectedMaterial?.Emission;
+            ExpectedMaterialRgba = expectedMaterial?.GetStoredMaterialColor(playerColor);
             MeshRenderer renderer = part.Renderer;
             RendererInstanceId = renderer.GetInstanceID();
             RendererShown = Shown(renderer, camera);
@@ -89,9 +93,14 @@ namespace ScriptSaber.TestHarness
         public float? ScaleError { get; private set; }
         public string? MaterialShader { get; }
         public float[]? MaterialRgba { get; }
+        public string? ExpectedColor { get; }
+        public float? ExpectedEmission { get; }
+        public float[]? ExpectedMaterialRgba { get; }
         public BladePixelMeasurement? Pixels { get; private set; }
         public SurfaceObservation? Surface { get; }
         public GripStripeMeasurement? Stripes { get; private set; }
+
+        internal bool MaterialMatches => MaterialExpectation.Matches(MaterialRgba, ExpectedMaterialRgba);
 
         internal void MeasureDisplayPixels(Color32[] pixels, int width, int height)
         {
