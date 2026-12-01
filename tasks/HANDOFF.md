@@ -26,5 +26,5 @@
 - T001（経緯名のファイルと識別子の改名）：条件付き合格。`experiment/opencode` へマージした（`tasks/done/T001-rename-history-names/`）。
 - T002（長い docs を削る）：第 2 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T002-trim-long-docs/`）。`doc-links`（`tools/CheckDocLinks.ps1`）を `full` の先頭に加えた。以降の整理で参照を書き換えるときは、これで確かめる。
 - T003（COMMANDS.md に実行環境の前提を書く）：第 1 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T003-env-prerequisites/`）。`web-test`・`web-harness` はリポジトリのルートの PowerShell から `wsl.exe --cd ... bash -lc '...'` で実行する。環境を準備してよい範囲は COMMANDS.md の「実行環境の準備」に従う。`"` を含む引数のコマンドは Git Bash か `Select-String` で実行する。
-- T004（作例を整理する）：指示書を確定した（`tasks/active/T004-prune-examples/`）。作例を 4 本に絞り、TestHarness の Etched の Static・Motion スイッチを削除する。次は実装セッション。
+- T004（作例を整理する）：第 1 回の受け入れで差し戻し（`tasks/active/T004-prune-examples/ACCEPT.md`）。受け入れ条件はすべて満たしたが、`-ExpectEtchedSaberFull` の材質期待値の照合が緩んだ点と、C# の `NamedMeshObservation` に残った `full` 引数を直す。次は実装セッション（`実装セッション。T004`）。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
