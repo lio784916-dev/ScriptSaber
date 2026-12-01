@@ -29,3 +29,8 @@ SPEC の範囲内で、実装が自分で決めたこと。追記のみ。
 - 理由：`Run.ps1`（TestHarness）は `Get-Command cargo.exe` の最初の 1 件でビルドする。`cargo run` は PATH に rustup の toolchain の bin を足すため、2 件になってビルドに失敗する。TestHarness は SPEC の「触らないもの」なので、起動のしかたで避ける。`-File` では `-RequirePixels` を `string[]` の要素として渡せないため `-Command` を使う。
 - 影響範囲：`tasks/commands.toml` の `device`、`src/run.rs` の引数組み立て、`tasks/COMMANDS.md` の実行のしかた。
 
+## D5（R1-3）パッチの節を `--name-status` と同じ順で対応させる
+- 判断：`src/diff.rs` の `parse_patch` は、`diff --git` の位置で次の変更へ進める。`--- a/…` と `+++ b/…` の見出しからパスを読む `header_path` は消した。
+- 理由：`git` は非 ASCII を含むパスを見出しで引用符付きのエスケープ表記にする。`-c core.quotepath=false` で直るのは非 ASCII だけで、引用符やバックスラッシュを含むパスは残る。両方の出力の並び順が同じことを、削除・追加・バイナリ・非 ASCII・空白入りのパスで確かめた。
+- 影響範囲：`src/diff.rs` の `parse_patch` と `hunk_range`。`Change` の作り方と規則の判定は変えていない。
+
