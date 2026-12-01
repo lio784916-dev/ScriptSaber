@@ -26,5 +26,5 @@
 - 統合ブランチ `experiment/opencode` で、指示書ベースの分業体制を試している。
 - T001（経緯名のファイルと識別子の改名）：条件付き合格。`experiment/opencode` へマージした（`tasks/done/T001-rename-history-names/`）。
 - T002（長い docs を削る）：第 2 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T002-trim-long-docs/`）。`doc-links`（`tools/CheckDocLinks.ps1`）を `full` の先頭に加えた。以降の整理で参照を書き換えるときは、これで確かめる。
-- T003（COMMANDS.md に実行環境の前提を書く）：指示書を確定した（`tasks/active/T003-env-prerequisites/`）。WSL での Web の検証方法、PowerShell 5.1 の引数の注意、実行環境を準備してよい範囲を扱う。実装待ち。
+- T003（COMMANDS.md に実行環境の前提を書く）：第 1 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T003-env-prerequisites/`）。`web-test`・`web-harness` はリポジトリのルートの PowerShell から `wsl.exe --cd ... bash -lc '...'` で実行する。環境を準備してよい範囲は COMMANDS.md の「実行環境の準備」に従う。`"` を含む引数のコマンドは Git Bash か `Select-String` で実行する。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
