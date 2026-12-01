@@ -56,6 +56,14 @@ $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instan
 - 一時的な入力ファイルは `target/harness/` 以下に置く。
 - 終了時は、自分が起動したセッションを必ず `Stop.ps1` で止める。
 
+## 文書
+
+| ID | コマンド |
+| --- | --- |
+| `doc-links` | `powershell -NoProfile -File tools/CheckDocLinks.ps1` |
+
+リポジトリ内の Markdown のリンク先とアンカーを検査する。`tasks/done/` と `tasks/example/` は対象外。
+
 ## 全体確認
 
-`full` は次の順にすべて実行する：`core-test`、`core-lint`、`studio-test`、`studio-lint`、`web-test`、`cs-build`、`interop`。`desktop-test`、`web-harness`、`device` は SPEC の「検証レベル」で指定されたときだけ加える。
+`full` は次の順にすべて実行する：`doc-links`、`core-test`、`core-lint`、`studio-test`、`studio-lint`、`web-test`、`cs-build`、`interop`。`desktop-test`、`web-harness`、`device` は SPEC の「検証レベル」で指定されたときだけ加える。
