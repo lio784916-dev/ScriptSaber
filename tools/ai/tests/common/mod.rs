@@ -110,10 +110,10 @@ pub const WRITE_PROMPT_TEMPLATE: &str = "作業ディレクトリの中だけを
 /// A fake opencode executable that emits the JSONL in `fake-events.jsonl` of
 /// the working directory. The model name selects the behaviour:
 /// `fake-slow` sleeps, `fake-stall` emits the events and then sleeps,
-/// `fake-exit` exits with 7, `fake-write` adds `changed.txt` at the root,
-/// `fake-add` adds `docs/added.md`, `fake-config` rewrites
-/// `tasks/commands.toml`, and `fake-original` writes a file into the checkout
-/// that `OPENCODE_CONFIG` points at.
+/// `fake-exit` exits with 7, and `fake-write` changes the checkout.
+/// `fake-write` also adds `changed.txt`, `fake-add` adds `docs/added.md`,
+/// `fake-config` rewrites `tasks/commands.toml`, and `fake-original` writes a
+/// file into the checkout that `OPENCODE_CONFIG` points at.
 pub fn fake_opencode() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
