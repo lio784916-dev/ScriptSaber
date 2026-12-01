@@ -31,14 +31,8 @@ pub fn verify_args(args: &[String]) -> Result<VerifyArgs, String> {
                 .push(value(&mut iter, "--allow-test-change")?),
             "--allow-deps" => parsed.allow_deps.push(value(&mut iter, "--allow-deps")?),
             "--param" => {
-                let value = value(&mut iter, "--param")?;
-                let Some((name, value)) = value.split_once('=') else {
-                    return Err(format!("--param needs <name>=<value>: {value}"));
-                };
-                if name.is_empty() {
-                    return Err("--param needs a name".to_string());
-                }
-                parsed.params.insert(name.to_string(), value.to_string());
+                let raw = value(&mut iter, "--param")?;
+                add_param(&mut parsed.params, &raw)?;
             }
             value if value.starts_with("--") => {
                 return Err(format!("unknown option: {value}"));
@@ -57,6 +51,12 @@ pub struct RunArgs {
     pub file: Option<String>,
     pub model: Option<String>,
     pub timeout: Option<u64>,
+    pub write: bool,
+    pub checks: Vec<String>,
+    pub scope: Vec<String>,
+    pub allow_test_change: Vec<String>,
+    pub allow_deps: Vec<String>,
+    pub params: BTreeMap<String, String>,
 }
 
 pub fn run_args(args: &[String]) -> Result<RunArgs, String> {
@@ -65,10 +65,27 @@ pub fn run_args(args: &[String]) -> Result<RunArgs, String> {
         file: None,
         model: None,
         timeout: None,
+        write: false,
+        checks: Vec::new(),
+        scope: Vec::new(),
+        allow_test_change: Vec::new(),
+        allow_deps: Vec::new(),
+        params: BTreeMap::new(),
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--write" => parsed.write = true,
+            "--check" => parsed.checks.push(value(&mut iter, "--check")?),
+            "--scope" => parsed.scope.push(value(&mut iter, "--scope")?),
+            "--allow-test-change" => parsed
+                .allow_test_change
+                .push(value(&mut iter, "--allow-test-change")?),
+            "--allow-deps" => parsed.allow_deps.push(value(&mut iter, "--allow-deps")?),
+            "--param" => {
+                let raw = value(&mut iter, "--param")?;
+                add_param(&mut parsed.params, &raw)?;
+            }
             "--model" => parsed.model = Some(value(&mut iter, "--model")?),
             "--timeout" => {
                 let raw = value(&mut iter, "--timeout")?;
@@ -92,6 +109,17 @@ pub fn run_args(args: &[String]) -> Result<RunArgs, String> {
             }
         }
     }
+    let write_options = !parsed.checks.is_empty()
+        || !parsed.scope.is_empty()
+        || !parsed.allow_test_change.is_empty()
+        || !parsed.allow_deps.is_empty()
+        || !parsed.params.is_empty();
+    if !parsed.write && write_options {
+        return Err(
+            "--check, --param, --scope, --allow-test-change and --allow-deps need --write"
+                .to_string(),
+        );
+    }
     match (&parsed.instruction, &parsed.file) {
         (Some(_), Some(_)) => {
             return Err(
@@ -105,6 +133,17 @@ pub fn run_args(args: &[String]) -> Result<RunArgs, String> {
         return Err("--model is empty".to_string());
     }
     Ok(parsed)
+}
+
+fn add_param(params: &mut BTreeMap<String, String>, raw: &str) -> Result<(), String> {
+    let Some((name, value)) = raw.split_once('=') else {
+        return Err(format!("--param needs <name>=<value>: {raw}"));
+    };
+    if name.is_empty() {
+        return Err("--param needs a name".to_string());
+    }
+    params.insert(name.to_string(), value.to_string());
+    Ok(())
 }
 
 fn value(iter: &mut std::slice::Iter<'_, String>, option: &str) -> Result<String, String> {

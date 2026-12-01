@@ -17,6 +17,28 @@
         { "action": "shell", "resource": "git status *", "effect": "allow" },
         { "action": "shell", "resource": "git grep *", "effect": "allow" }
       ]
+    },
+    "ai-write": {
+      "description": "Worker that changes a throwaway worktree, used by ai run --write",
+      "mode": "primary",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "edit", "resource": "*", "effect": "allow" },
+        { "action": "shell", "resource": "cargo fmt *", "effect": "allow" },
+        { "action": "shell", "resource": "cargo test *", "effect": "allow" },
+        { "action": "shell", "resource": "cargo clippy *", "effect": "allow" },
+        { "action": "shell", "resource": "cargo build *", "effect": "allow" },
+        { "action": "shell", "resource": "dotnet build *", "effect": "allow" },
+        { "action": "shell", "resource": "git status *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *", "effect": "allow" },
+        { "action": "shell", "resource": "git log *", "effect": "allow" },
+        { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" }
+      ]
     }
   }
 }

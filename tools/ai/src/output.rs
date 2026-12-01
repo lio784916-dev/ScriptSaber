@@ -93,6 +93,10 @@ fn print_diff(diff: &DiffResult) {
         diff.base,
         diff.violations.len()
     );
+    print_violations(diff);
+}
+
+pub fn print_violations(diff: &DiffResult) {
     for violation in diff.violations.iter().take(20) {
         let location = match violation.line {
             Some(line) => format!("{}:{line}", violation.path),

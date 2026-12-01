@@ -101,14 +101,19 @@ pub fn setup_worker(repo: &Repo, opencode: &Path, model: &str, timeout: u64) {
         &worker_config(opencode, model, timeout),
     );
     repo.write("tools/ai/prompts/run.md", PROMPT_TEMPLATE);
+    repo.write("tools/ai/prompts/write.md", WRITE_PROMPT_TEMPLATE);
 }
 
 pub const PROMPT_TEMPLATE: &str = "読み取り専用で調べること。\n";
+pub const WRITE_PROMPT_TEMPLATE: &str = "作業ディレクトリの中だけを変えること。\n";
 
 /// A fake opencode executable that emits the JSONL in `fake-events.jsonl` of
 /// the working directory. The model name selects the behaviour:
 /// `fake-slow` sleeps, `fake-stall` emits the events and then sleeps,
-/// `fake-exit` exits with 7, and `fake-write` changes the checkout.
+/// `fake-exit` exits with 7, `fake-write` adds `changed.txt` at the root,
+/// `fake-add` adds `docs/added.md`, `fake-config` rewrites
+/// `tasks/commands.toml`, and `fake-original` writes a file into the checkout
+/// that `OPENCODE_CONFIG` points at.
 pub fn fake_opencode() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| {
@@ -164,6 +169,27 @@ fn main() {
     let _ = std::io::stdout().flush();
     if model == "fake-write" {
         let _ = std::fs::write("changed.txt", "changed");
+    }
+    if model == "fake-add" {
+        let _ = std::fs::create_dir_all("docs");
+        let _ = std::fs::write("docs/added.md", "added\n");
+    }
+    if model == "fake-config" {
+        let _ = std::fs::write(
+            "tasks/commands.toml",
+            "[commands.fail]\nrun = [[\"cmd\", \"/c\", \"exit\", \"0\"]]\n",
+        );
+    }
+    if model == "fake-original" {
+        if let Ok(config) = std::env::var("OPENCODE_CONFIG") {
+            let root = std::path::Path::new(&config)
+                .parent()
+                .and_then(|path| path.parent())
+                .and_then(|path| path.parent());
+            if let Some(root) = root {
+                let _ = std::fs::write(root.join("hacked.txt"), "hacked");
+            }
+        }
     }
     if model == "fake-stall" {
         std::thread::sleep(Duration::from_secs(60));

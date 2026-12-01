@@ -84,6 +84,37 @@ fn add(
     Ok(())
 }
 
+pub fn validate_params(
+    config: &Config,
+    order: &[String],
+    params: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    for name in params.keys() {
+        let declared = order
+            .iter()
+            .any(|id| config.commands[id].params.contains(name));
+        if !declared {
+            return Err(format!("unknown param: {name}"));
+        }
+    }
+    for id in order {
+        for param in &config.commands[id].params {
+            if param == crate::verify::OPTIONAL_PARAM {
+                continue;
+            }
+            if !params.contains_key(param) {
+                return Err(format!("{id}: --param {param}=<value> is required"));
+            }
+        }
+    }
+    if let Some(value) = params.get(crate::verify::OPTIONAL_PARAM)
+        && !value.is_empty()
+    {
+        crate::verify::parse_pixels(value)?;
+    }
+    Ok(())
+}
+
 pub fn validate(config: &Config, order: &[String]) -> Result<(), String> {
     for id in order {
         let command = &config.commands[id];

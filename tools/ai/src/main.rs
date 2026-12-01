@@ -6,6 +6,7 @@ mod paths;
 mod process;
 mod verify;
 mod worker;
+mod write;
 
 use std::process::ExitCode;
 
@@ -14,6 +15,9 @@ Usage:
   ai verify ID|GROUP [ID|GROUP...] [--fail-fast] [--param NAME=VALUE]...
   ai verify [ID|GROUP...] --base COMMIT [--scope GLOB]... [--allow-test-change GLOB]... [--allow-deps GLOB]...
   ai run [--model PROVIDER/MODEL] [--timeout SECONDS] (INSTRUCTION | --file PATH)
+  ai run --write [--check ID|GROUP]... [--param NAME=VALUE]... [--scope GLOB]...
+         [--allow-test-change GLOB]... [--allow-deps GLOB]...
+         [--model PROVIDER/MODEL] [--timeout SECONDS] (INSTRUCTION | --file PATH)
 
 Options:
   --base COMMIT              Inspect the diff between COMMIT and the working tree
@@ -25,6 +29,8 @@ Options:
   --model PROVIDER/MODEL     Override the worker model for this run
   --timeout SECONDS          Override the worker timeout for this run
   --file PATH                Read the instruction from a UTF-8 file
+  --write                    Let the worker change a throwaway worktree
+  --check ID|GROUP           Run a verification command in the worktree (repeatable)
 ";
 
 fn main() -> ExitCode {
@@ -56,7 +62,7 @@ fn verify(args: &[String]) -> Result<u8, String> {
     let config = config::load(&paths.root.join("tasks").join("commands.toml"))?;
     let order = config::resolve(&config, &args.ids)?;
     config::validate(&config, &order)?;
-    validate_params(&config, &order, &args.params)?;
+    config::validate_params(&config, &order, &args.params)?;
 
     let diff = match &args.base {
         Some(base) => Some(diff::inspect(
@@ -122,35 +128,4 @@ fn verify(args: &[String]) -> Result<u8, String> {
     output::write_done(&run_dir, &result.run_id, &artifacts)?;
     output::print_summary(&result, &result_path);
     Ok(if ok { 0 } else { 1 })
-}
-
-fn validate_params(
-    config: &config::Config,
-    order: &[String],
-    params: &std::collections::BTreeMap<String, String>,
-) -> Result<(), String> {
-    for name in params.keys() {
-        let declared = order
-            .iter()
-            .any(|id| config.commands[id].params.contains(name));
-        if !declared {
-            return Err(format!("unknown param: {name}"));
-        }
-    }
-    for id in order {
-        for param in &config.commands[id].params {
-            if param == "requirePixels" {
-                continue;
-            }
-            if !params.contains_key(param) {
-                return Err(format!("{id}: --param {param}=<value> is required"));
-            }
-        }
-    }
-    if let Some(value) = params.get("requirePixels")
-        && !value.is_empty()
-    {
-        verify::parse_pixels(value)?;
-    }
-    Ok(())
 }

@@ -11,7 +11,7 @@ use crate::config::Config;
 use crate::process;
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 1800;
-const OPTIONAL_PARAM: &str = "requirePixels";
+pub const OPTIONAL_PARAM: &str = "requirePixels";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

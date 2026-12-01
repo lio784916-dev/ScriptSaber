@@ -215,6 +215,9 @@ pub fn execute(args: &[String]) -> Result<u8, String> {
 
     let paths = paths::discover()?;
     let settings = Settings::load(&paths.root, &parsed)?;
+    if parsed.write {
+        return crate::write::execute(&paths, &settings, &parsed, &instruction);
+    }
     read_only(&paths, &settings, &instruction)
 }
 
