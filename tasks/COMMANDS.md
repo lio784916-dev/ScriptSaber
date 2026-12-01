@@ -1,6 +1,44 @@
 # 検証コマンド
 
-SPEC と PLAN はこの ID で検証を指定する。特記がなければ、リポジトリのルートから Windows の PowerShell で実行する。各コマンドは終了コード 0 で合格とする。ここにないコマンドが必要なら、SPEC にコマンドそのものを書く。
+SPEC と PLAN はこの ID で検証を指定する。コマンドの定義は [commands.toml](commands.toml) にだけ置き、このファイルには ID の説明と実行のしかたを書く。
+
+## 実行のしかた
+
+リポジトリのルートで実行する。
+
+```powershell
+cargo run --release --locked --manifest-path tools/ai/Cargo.toml -- verify <ID|グループ> [<ID|グループ>...]
+```
+
+- リリース版で起動する。`ai-test` がデバッグ版をビルドするとき、実行中の `ai.exe` と衝突しないようにするため。
+- 一度ビルドすれば、`target/release/ai.exe verify <ID>` でも実行できる。
+- ID もグループもない呼び出しは、使い方の誤りになる。
+- 成果物は元のチェックアウトの `target/ai/runs/<runId>/` に出る。`result.json` に ID ごとの合否と所要時間、`logs/<ID>.log` にその ID の出力、`done.json` に成果物の一覧がある。
+- 終了コードは `0`（すべて合格）、`1`（どれかが不合格）、`2`（使い方か定義の誤り）のどれか。
+- 1 つが不合格になっても残りの ID は実行する。`--fail-fast` を付けたときだけ、そこで止める。
+
+## コマンド
+
+| ID | 説明 |
+| --- | --- |
+| `doc-links` | リポジトリ内の Markdown のリンク先とアンカーを検査する。`tasks/done/` と `tasks/example/` は対象外。 |
+| `core-test` | `scriptsaber-core` のテスト。 |
+| `core-lint` | `scriptsaber-core` の fmt と clippy（`-D warnings`）。 |
+| `core-dll` | Windows 向け `scriptsaber-core` のリリースビルド。 |
+| `studio-test` | Studio のテスト。 |
+| `studio-lint` | Studio の fmt と clippy（`-D warnings`）。 |
+| `desktop-test` | Studio の Windows ローカル版のテスト。 |
+| `web-test` | Studio Web の型検査・テスト・ビルド。 |
+| `web-harness` | Studio Web の本番用ビルドを実ブラウザーで検証する（`web-test` の後）。成果物は `target/web-harness/runs/<runId>/`。 |
+| `cs-build` | PC Mod・TestHarness・InteropSmoke のビルド。 |
+| `interop` | ネイティブ DLL と C# の接続の検証（`core-dll` の後）。 |
+| `device` | 実機の Beat Saber を FPFC で起動し、1 ケースを計測する。 |
+| `ai-test` | `tools/ai` のテスト。 |
+| `ai-lint` | `tools/ai` の fmt と clippy（`-D warnings`）。 |
+
+`full` は、`doc-links`、`core-test`、`core-lint`、`studio-test`、`studio-lint`、`web-test`、`cs-build`、`interop`、`ai-test`、`ai-lint` をこの順に実行する。
+
+`desktop-test`、`web-harness`、`device` は `full` に含めない。SPEC の「検証レベル」で指定されたときだけ、`full` と並べて実行する。
 
 ## PowerShell 5.1 の引数の注意
 
@@ -10,6 +48,8 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
   - Git Bash で実行する。
   - PowerShell の `Select-String` などのコマンドレットで書き換える。
 - `powershell -NoProfile -Command "..."` で包まない。バッククォートや `$` も解釈され、引数が変わる。
+
+`commands.toml` はコマンドを引数の配列で持つため、この問題を避けられる。
 
 ## 実行環境の準備
 
@@ -32,7 +72,7 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
 
 これ以外の環境の変更は禁止する。
 
-- `npm ci`：[Studio Web](#studio-webリポジトリのルートから-wsl-で実行) の条件を満たすときに限り、WSL で実行する。
+- `npm ci`：[Studio Web](#studio-web) の条件を満たすときに限り、WSL で実行する。
 - `node_modules/.bin/playwright install chromium`：WSL で実行する。`sudo` は使わない。対象は次の 2 つの場合に限る。
   - `web-harness` が Chromium の実行ファイルの欠落で起動に失敗した場合
   - Playwright のバージョンが変わった場合
@@ -52,49 +92,20 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
 - 受け入れセッションは、差し戻しとして記録する。
 - どちらも、欠けている前提と、人が実行すべきコマンドを書く。
 
-## Rust コア（`scriptsaber-core`）
-
-| ID | コマンド |
-| --- | --- |
-| `core-test` | `cargo test --offline --locked` |
-| `core-lint` | `cargo fmt --all -- --check` と `cargo clippy --offline --locked --all-targets -- -D warnings` |
-| `core-dll` | `cargo build --offline --locked --release --target x86_64-pc-windows-msvc` |
-
-テストを絞るときは `cargo test --offline --locked --test trails` や `cargo test --offline --locked <名前の一部>` を使う。
-
-## Studio（`tools/Studio`）
-
-| ID | コマンド |
-| --- | --- |
-| `studio-test` | `cargo test --locked --manifest-path tools/Studio/Cargo.toml` |
-| `studio-lint` | `cargo fmt --all --manifest-path tools/Studio/Cargo.toml -- --check` と `cargo clippy --locked --manifest-path tools/Studio/Cargo.toml --all-targets -- -D warnings` |
-| `desktop-test` | `cargo test --locked --target x86_64-pc-windows-msvc --manifest-path tools/Studio/desktop/Cargo.toml` |
-
-## Studio Web（リポジトリのルートから WSL で実行）
+## Studio Web
 
 `web-test` と `web-harness` は、常に WSL（Ubuntu）で実行する。理由は次の 2 つ。
 
 - Windows の Rust には `wasm32-unknown-unknown` がない。
 - `tools/Studio/web/node_modules/` は WSL（Linux）向けに入っている。
 
-Windows 側では、`tools/Studio/web` で `npm ci` も `npm run` も実行しない。起動はリポジトリのルートの PowerShell から行い、`wsl.exe --cd "$PWD\tools\Studio\web" bash -lc '<コマンド>'` の形にする。
+`commands.toml` の `host = "wsl"` は、その ID を `wsl.exe --cd <cwd> <引数…>` として起動する。`bash -lc`（ログインシェル）を使うのは、`~/.cargo/env` が読み込まれて `cargo` が PATH に入るようにするためである。
 
-- `bash -lc`（ログインシェル）を使う。`~/.cargo/env` が読み込まれ、`cargo` が PATH に入る。`bash -c` では入らず、`build:wasm` が失敗する。
-- 作業ディレクトリは `--cd` で渡す。`'<コマンド>'` の中に `"` を入れずに済み、[PowerShell 5.1 の引数の注意](#powershell-51-の引数の注意)に触れない。
-
-| ID | コマンド |
-| --- | --- |
-| `web-test` | `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm run typecheck && npm test && npm run build'` |
-| `web-harness` | `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm run harness'`（`web-test` の後に実行する。`npm run build` の `dist/` を使う。実ブラウザー。成果物は `target/web-harness/runs/<runId>/`） |
-
-- `node_modules/` がない場合や `package-lock.json` が変わった場合だけ、先に `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm ci'` を実行する。
+`node_modules/` がない場合や `package-lock.json` が変わった場合だけ、先に WSL で `npm ci` を実行する。`npm ci` は ID にしない。
 
 ## C#（PC Mod・TestHarness・InteropSmoke）
 
-| ID | コマンド |
-| --- | --- |
-| `cs-build` | `dotnet build ScriptSaber.sln -c Release "-p:BeatSaberDir=$PWD\target\harness\instance"` |
-| `interop` | `core-dll` の後に `dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release` |
+`cs-build` は、検証用のゲームのコピーを `BeatSaberDir` に渡す。`ai verify` は、元のチェックアウトの `target/harness/instance` を `{gameDir}` として渡す。
 
 ## 実機（Beat Saber FPFC、`device`）
 
@@ -116,15 +127,3 @@ $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instan
 - 判定は出力 JSON の `ok` と `exitCode` で行う。PNG は、定量判定に合格したケースの `runId` のものだけを開く。
 - 一時的な入力ファイルは `target/harness/` 以下に置く。
 - 終了時は、自分が起動したセッションを必ず `Stop.ps1` で止める。
-
-## 文書
-
-| ID | コマンド |
-| --- | --- |
-| `doc-links` | `powershell -NoProfile -File tools/CheckDocLinks.ps1` |
-
-リポジトリ内の Markdown のリンク先とアンカーを検査する。`tasks/done/` と `tasks/example/` は対象外。
-
-## 全体確認
-
-`full` は次の順にすべて実行する：`doc-links`、`core-test`、`core-lint`、`studio-test`、`studio-lint`、`web-test`、`cs-build`、`interop`。`desktop-test`、`web-harness`、`device` は SPEC の「検証レベル」で指定されたときだけ加える。
