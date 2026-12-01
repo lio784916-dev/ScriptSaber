@@ -70,3 +70,40 @@
 1. 対象：`tools/TestHarness/Common.ps1` の `Assert-EtchedSaberObservation`（部品の材質期待値の照合）／期待する状態：基点の Full の経路と同じく、4 部品すべてで照合を無条件に行う。`expectedColor` が欠けているか `$colors[$index]` と異なるとき、または `expectedEmission` が有限数でないか `$emissions[$index]` と異なるときに throw する。`$null -ne $part.expectedColor -and` の条件を残さない／確認方法：Git Bash で `git grep -n -F 'null -ne $part.expectedColor' -- tools/TestHarness/Common.ps1` の終了コードが 1。`cs-build`。実機 D3 が `ok: true`、`exitCode: 0` で、12 ゲートがすべて `true`。
 2. 対象：`tests/ScriptSaber.TestHarness/EtchedSaberExpectation.cs` の `NamedMeshObservation` と、`BladeObservation.cs` の呼び出し／期待する状態：`bool full` 引数と `full &&` の条件を削除し、表面の観測（`Surface`）と柄の縞の観測を常に行う。呼び出し元は `true` を渡さない。結果 JSON の内容は変えない／確認方法：Git Bash で `git grep -n -E 'bool full|full &&|GameBladeTracksMovement, true' -- tests/ScriptSaber.TestHarness` の終了コードが 1。`cs-build`。実機 D3 で `allFramesEtchedSurfaceUniforms` と `allFramesGripStripeContrast` が `true`。
 3. 対象：実機の再検証（C# を変えるため）／期待する状態：AGENTS.md の順（ゲームの終了確認、再ビルドと再配置、起動）で、SPEC「検証レベル」の D1・D2・D3 を同じ常駐セッションで実行し、すべて `ok: true`、`exitCode: 0`。D3 は 12 ゲートがすべて `true`。`runId` を REPORT に書く／確認方法：`device`（D1・D2・D3）、`cs-build`、`doc-links`。
+
+## 第 2 回（2026-12-01）
+
+- 判定：合格
+- 対象：`ac32158..88839d9`（差し戻し後の修正は `9a3c8e2`、`c6e87d6`）
+
+### 受け入れ条件
+
+| # | 結果 | 根拠（コマンド・結果・runId） |
+| --- | --- | --- |
+| A1 | 合格 | `git ls-files examples` は `blade-and-grip`、`compact-prism-core`、`etched-blade`、`etched-saber` の 4 ファイルのみ |
+| A2 | 合格 | `git diff -M ac32158 HEAD -- examples`：`design/etched-saber` から 96% の rename で、差分は 2 行目のコメントだけ。残る 3 本は差分なし |
+| A3 | 合格 | SPEC の A3 の `git grep`（Git Bash）の終了コードが 1 |
+| A4 | 合格 | `studio-test` の `built_in_examples_work_without_files_and_switching_detaches_the_previous_source` が ok。`web-test` が 49 件合格（`host.test.mjs` を含む）。`web-harness` のゲート `built-in-examples` が合格（`options` が 4 件の順、選択は `etched-saber`） |
+| A5 | 合格 | `doc-links` の終了コード 0 |
+| A6 | 合格 | `doc-links`、`core-test`、`core-lint`、`studio-test`、`studio-lint`、`web-test`、`cs-build`、`core-dll`→`interop`（`PASS: Windows DLL returned ...`）、`desktop-test`（4 件合格、WebView2 必須の 3 件は基点と同じく ignored）がすべて終了コード 0 |
+| A7 | 合格 | `web-harness`：`runId 46278d55-e212-4e71-93fd-2c1ec5d454ae`、`passed: true`、75 ゲート、`failedGates: []`。基点時点の実行 `f6f0e92a-baac-486c-8db5-6298991d08b4` とゲート名の集合（75 件）が一致 |
+| A8 | 合格 | D3：`runId 3bfadb1325124d86861141bacbe7924a`、`ok: true`、`exitCode: 0`、`outcome: passed`。設計 4 の 12 ゲートがすべて `true`。`observed` の Etched のキーは `expectEtchedSaberFull`（`true`）だけ。左右 6 フレームの部品観測 48 件すべてに `expectedColor` と `surface` が入っている |
+| A9 | 合格 | D1：`runId a8bea1f2fc8e4830bfb9ad1fc352b982`、D2：`runId d5b50f81417849bebb55c2b9e44b2b56`。どちらも `ok: true`、`exitCode: 0`、`failedAssertions: []` |
+| A10 | 合格 | A3 の `git grep` で一致なし |
+
+- 実機は、ゲームプロセスが 0 件であることを確認してから `Start.ps1` で起動した常駐セッション `5e109f3d513244f3a2ba2be51a6538b5` で D1〜D3 を実行し、`Stop.ps1` で終了した（`gameExitCode: 0`、`forced: false`）。結果 JSON は `target/harness/runs/<runId>/result.json`。チェックのログは `target/accept-T004-r2/`。
+
+### 範囲・禁止事項・整理・記録
+
+- 範囲：第 1 回以降の変更は `tools/TestHarness/Common.ps1`、`tests/ScriptSaber.TestHarness/EtchedSaberExpectation.cs`、`BladeObservation.cs` と記録ファイルだけで、SPEC の「関連ファイル」に収まる。
+- 禁止事項：
+  - 第 1 回の違反は解消した。`Assert-EtchedSaberObservation` は 4 部品すべての `expectedColor`・`expectedEmission` を無条件に照合し、基点の Full の経路（`$Motion` が真）と同じ判定になった。`git grep -n -F 'null -ne $part.expectedColor' -- tools/TestHarness/Common.ps1` の終了コードは 1。
+  - 依存の追加なし（`Cargo.toml`、`Cargo.lock`、`package.json`、`package-lock.json`、`*.csproj` の差分なし）。テストの削除は第 1 回で確認した許可の範囲から変わっていない。
+- 整理：
+  - 第 1 回の残存は解消した。`NamedMeshObservation` から `bool full` と `full &&` が消え、呼び出し元も `true` を渡さない。`git grep -n -E 'bool full|full &&|GameBladeTracksMovement, true' -- tests/ScriptSaber.TestHarness` の終了コードは 1。
+  - 基点からの TestHarness の差分を通読し、Full のときに加わるゲートは設計 4 の 12 個、判定の分岐は基点の Full の経路と同じであることを確かめた。デバッグ出力・`TODO`・コメントアウトは追加されていない。
+- 記録：PLAN の R1-1〜R1-3 は第 1 回の修正指示と一致する。PROGRESS と REPORT 第 2 回は、コミット `9a3c8e2`、`c6e87d6`、`b13b041` と一致する。DECISIONS の追加はなく、BLOCKED は空。
+
+### 指摘
+
+- なし
