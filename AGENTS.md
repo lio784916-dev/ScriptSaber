@@ -13,7 +13,7 @@ ScriptSaber は Beat Saber のカスタムセイバーをテキスト 1 ファ�
 | 書き出し | 役割のルール | 続く部分 |
 | --- | --- | --- |
 | `指示書セッション` | [tasks/roles/spec.md](tasks/roles/spec.md) | やりたいこと、`.inbox/` の文書名、または補正する既存のタスク ID |
-| `実装セッション` | [tasks/roles/implement.md](tasks/roles/implement.md) | タスク ID |
+| `実装セッション` | [tasks/roles/implement.md](tasks/roles/implement.md) | タスク ID と実装の回（例：`T001 第1回`） |
 | `受け入れセッション` | [tasks/roles/accept.md](tasks/roles/accept.md) | タスク ID |
 
 - 実装セッションと受け入れセッションでは、人は応答しない。質問せずに最後まで自律的に進める。

@@ -13,6 +13,7 @@
 - **T005 の受け入れの軽微な指摘。** `mod/ScriptSaber.TestHarness/MotionCapture.cs`・`StripeProbe.cs`・`SurfaceObservation.cs`、`tools/BuildSurfaceShader.ps1`、`tools/Studio/web/src/surface-shader.ts`、`tools/TestHarness/Run.ps1` に付いた UTF-8 の BOM を外す。`ScriptSaber.sln` 5 行目と `tools/BuildSurfaceShader.ps1` 10 行目の二重のバックスラッシュを単一にそろえる。あわせて、入力を開けないときの `handSpeedsDiffer` を `false` にするかを決める（今は `true`。SPEC T005 に明記なし）。
 - **T006 の受け入れの軽微な指摘。** `requirePixels` の省略可能の扱いと ` -RequirePixels` の組み立てが `tools/ai/src/main.rs`・`src/run.rs` に名前で埋め込まれている（`commands.toml` の宣言へ移すか検討）。ロックで不合格になった ID の理由が `result.json` に出ない。`tasks/COMMANDS.md` から、テストを絞るときの例（`cargo test --offline --locked --test trails` など）が消えた。「PowerShell 5.1 の引数の注意」の「`-Command` で包まない」と、`device` の定義が `-Command` を使うことの関係が書かれていない。
 - **T007 の受け入れの軽微な指摘。** `ai run` の `ai-read` は `read` で `.env` を拒否するが、`grep` と `git grep` を許可しているので、`.env` の中身が検索で見える可能性が残る（今はプロンプトで読まないよう指示しているだけ）。`.gitignore` に `.env` を加えることと、`grep` の対象から外せるかを検討する。
+- **T008 の受け入れの軽微な指摘。** `ai run --write` の `ai-write` は worktree の `.git` ファイルも編集できる。書き換えられると、CLI のコミットが別の場所に効きうる。`edit` で `.git` を拒否することと、git の操作の前に `.git` を照合することを検討する。
 
 不具合：
 
@@ -38,5 +39,5 @@
 - T005（ハーネスの汎用化と C#・ビルド出力の配置整理）：第 1 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T005-generic-harness-and-layout/`）。13 ステップを 1 回の実装で完了した。TestHarness の期待値は入力からコアで導き、CLI の期待値の引数は `-RequirePixels` だけ。ゲートは 22 個。C# は `mod/`（`ScriptSaber`、`ScriptSaber.TestHarness`、`InteropSmoke`）にあり、`src/`・`tests/` は Rust だけ。ビルド出力は C# が `target/dotnet`、Cargo がルートの `target/`、WASM が `target/wasm`。
 - T006（検証コマンドを実行する `ai verify`）：第 2 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T006-ai-verify/`）。検証コマンドの定義は `tasks/commands.toml` にだけあり、実行は `target/release/ai.exe verify <ID>`（ビルドは `cargo build --release --locked --manifest-path tools/ai/Cargo.toml`）。`--base` で差分の機械検査ができる。実装は作業モデル（DeepSeek）で行った初めてのタスク。
 - T007（作業モデルに読み取り専用の仕事を渡す `ai run`）：第 3 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T007-ai-run/`）。使い方は `docs/ai-cli.md`。作業モデルは opencode の `ai-read` エージェント（`tools/ai/opencode.jsonc`、`OPENCODE_CONFIG` で子プロセスにだけ渡す）で動き、返答は `sections`・`citations`・`readonly` の 3 検査にかかる。1 回の調査は 0.001 ドル前後。作業モデルのハーネスは Pi から opencode に変えた（理由と試行の結果は受け箱の原本の 9 節）。
-- T008（作業モデルに書き込みの仕事を渡す `ai run --write`）：SPEC と PLAN を確定した。実装待ち（`tasks/active/T008-ai-run-write/`）。
+- T008（作業モデルに書き込みの仕事を渡す `ai run --write`）：第 1 回の受け入れで条件付き合格。`experiment/opencode` へマージした（`tasks/done/T008-ai-run-write/`）。使い方は `docs/ai-cli.md`。結果は `ai/<runId>` ブランチで返り、取り込みは人とメインのチャットが決める。あわせて、実装セッションの起動文に回の番号を付ける決まりにした（`実装セッション。<ID> 第<n>回`）。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
