@@ -48,7 +48,9 @@ needs = ["core-dll"]
 run = [["dotnet", "run", "--project", "mod/InteropSmoke/InteropSmoke.csproj", "--configuration", "Release"]]
 
 [commands.device]
-run = [["powershell", "-NoProfile", "-File", "tools/TestHarness/Run.ps1", "-BeatSaberDir", "{gameDir}", "-InputPath", "{input}"]]
+params = ["input", "requirePixels"]
+lock = "device"
+run = [["powershell", "-NoProfile", "-Command", "& 'tools/TestHarness/Run.ps1' -BeatSaberDir '{gameDir}' -InputPath '{input}'{requirePixels}"]]
 
 [commands.ai-test]
 run = [["cargo", "test", "--locked", "--manifest-path", "tools/ai/Cargo.toml"]]

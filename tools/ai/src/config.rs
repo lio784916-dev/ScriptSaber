@@ -27,9 +27,12 @@ pub struct CommandDef {
     pub run: Vec<Vec<String>>,
     #[serde(default)]
     pub needs: Vec<String>,
+    #[serde(default)]
+    pub params: Vec<String>,
     pub host: Option<String>,
     pub cwd: Option<String>,
     pub timeout: Option<u64>,
+    pub lock: Option<String>,
 }
 
 pub fn load(path: &Path) -> Result<Config, String> {
@@ -95,6 +98,13 @@ pub fn validate(config: &Config, order: &[String]) -> Result<(), String> {
         }
         if command.run.iter().any(|step| step.is_empty()) {
             return Err(format!("{id}: an empty command in run"));
+        }
+        if let Some(lock) = &command.lock
+            && !lock.chars().all(|character| {
+                character.is_ascii_alphanumeric() || character == '_' || character == '-'
+            })
+        {
+            return Err(format!("{id}: invalid lock name: {lock}"));
         }
     }
     Ok(())

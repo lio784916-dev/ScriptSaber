@@ -24,3 +24,8 @@ SPEC の範囲内で、実装が自分で決めたこと。追記のみ。
 - 理由：SPEC の制約で、外部のネットワークは `tools/ai` の依存を初めて取得するときだけ使える。
 - 影響範囲：`tools/ai/Cargo.lock` だけ。リポジトリの `Cargo.lock` は変えない。
 
+## D4（S3）`device` は `target/release/ai.exe` から起動する
+- 判断：`commands.toml` の `device` は `powershell -NoProfile -Command "& 'tools/TestHarness/Run.ps1' …"` で起動し、利用者には `target/release/ai.exe verify device` を示す。
+- 理由：`Run.ps1`（TestHarness）は `Get-Command cargo.exe` の最初の 1 件でビルドする。`cargo run` は PATH に rustup の toolchain の bin を足すため、2 件になってビルドに失敗する。TestHarness は SPEC の「触らないもの」なので、起動のしかたで避ける。`-File` では `-RequirePixels` を `string[]` の要素として渡せないため `-Command` を使う。
+- 影響範囲：`tasks/commands.toml` の `device`、`src/run.rs` の引数組み立て、`tasks/COMMANDS.md` の実行のしかた。
+

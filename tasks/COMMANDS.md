@@ -11,11 +11,13 @@ cargo run --release --locked --manifest-path tools/ai/Cargo.toml -- verify <ID|�
 ```
 
 - リリース版で起動する。`ai-test` がデバッグ版をビルドするとき、実行中の `ai.exe` と衝突しないようにするため。
-- 一度ビルドすれば、`target/release/ai.exe verify <ID>` でも実行できる。
+- 一度ビルドすれば、`target/release/ai.exe verify <ID>` でも実行できる。ビルドは `cargo build --release --locked --manifest-path tools/ai/Cargo.toml` で行う。
+- `device` は `target/release/ai.exe` から起動する。`cargo run` で起動すると、`cargo run` が PATH に rustup の toolchain の bin を足し、`Run.ps1` の `Get-Command cargo.exe` が 2 件になってビルドに失敗する。
 - ID もグループもない呼び出しは、使い方の誤りになる。
 - 成果物は元のチェックアウトの `target/ai/runs/<runId>/` に出る。`result.json` に ID ごとの合否と所要時間、`logs/<ID>.log` にその ID の出力、`done.json` に成果物の一覧がある。
 - 終了コードは `0`（すべて合格）、`1`（どれかが不合格）、`2`（使い方か定義の誤り）のどれか。
 - 1 つが不合格になっても残りの ID は実行する。`--fail-fast` を付けたときだけ、そこで止める。
+- `params` を持つ ID には `--param <名前>=<値>` で値を渡す。必須の値が欠けていると、使い方の誤りになる。
 
 ## コマンド
 
@@ -136,18 +138,26 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
 検証用のゲームのコピーは `target/harness/instance`（Git 管理外）にある。手順と引数の詳細は [docs/test-harness.md](../docs/test-harness.md) を参照。AGENTS.md の「PC 版の実機検証」に従う。
 
 ```powershell
-# 単発：ビルド・配置・起動・1 ケース・終了
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir .\target\harness\instance -InputPath <入力.scriptsaber> -RequirePixels <blade.名前,grip.名前>
+target\release\ai.exe verify device `
+  --param input=examples/blade-and-grip.scriptsaber `
+  --param requirePixels=blade.body,grip.body
+```
 
-# 常駐：同じプロセスで複数ケース（入力だけを差し替える）
+- `input` は必須で、入力の `.scriptsaber` のパスを渡す。
+- `requirePixels` は省略できる。画素の採取を必須にする部品を `blade.<名前>` か `grip.<名前>` の形でコンマ区切りにして渡す。
+- `device` は元のチェックアウトの `target/ai/device.lock` を使い、同時に 2 つ実行しない。ロックを持っているプロセスが生きていれば、待たずに不合格になる。
+- 実行前に、ゲームが起動していないことを確認する。DLL を変えたら `Stop.ps1` で終了を確かめてから起動し直す（`Run.ps1 -RestartSessionId` でもよい）。
+- 判定は `result.json` の `ok` と `exitCode` で行う。PNG は、定量判定に合格したケースの `runId` のものだけを開く。
+- 一時的な入力ファイルは `target/harness/` 以下に置く。
+- 終了時は、自分が起動したセッションを必ず `Stop.ps1` で止める。
+
+同じプロセスで複数ケースを実行するときは、常駐セッションを使う。
+
+```powershell
 $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instance | ConvertFrom-Json
 & .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId -InputPath <入力> -RequirePixels <blade.名前,grip.名前>
 & .\tools\TestHarness\Stop.ps1 -SessionId $session.sessionId
 ```
 
-- 期待値は入力 DSL からコアが導く。CLI の期待値の引数は `-RequirePixels` だけである。画素の採取を必須にする部品を `blade.<名前>` か `grip.<名前>` の形で列挙する（省略時は空）。
+- 期待値は入力 DSL からコアが導く。`RunCase.ps1` の期待値の引数は `-RequirePixels` だけである。
 
-- 実行前に、ゲームが起動していないことを確認する。DLL を変えたら `Stop.ps1` で終了を確かめてから起動し直す（`Run.ps1 -RestartSessionId` でもよい）。
-- 判定は出力 JSON の `ok` と `exitCode` で行う。PNG は、定量判定に合格したケースの `runId` のものだけを開く。
-- 一時的な入力ファイルは `target/harness/` 以下に置く。
-- 終了時は、自分が起動したセッションを必ず `Stop.ps1` で止める。

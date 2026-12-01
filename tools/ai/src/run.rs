@@ -1,6 +1,7 @@
-use std::fs::File;
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use crate::config::Config;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const DEFAULT_TIMEOUT_SECONDS: u64 = 1800;
+const OPTIONAL_PARAM: &str = "requirePixels";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,8 +28,10 @@ pub struct CommandResult {
 pub struct Runner<'a> {
     pub config: &'a Config,
     pub root: &'a Path,
+    pub original_root: &'a Path,
     pub game_dir: &'a Path,
     pub run_dir: &'a Path,
+    pub params: &'a BTreeMap<String, String>,
 }
 
 struct Step {
@@ -43,6 +47,27 @@ impl Runner<'_> {
         let mut log = File::create(&log_path)
             .map_err(|e| format!("cannot create {}: {e}", log_path.display()))?;
 
+        let started = Instant::now();
+        let _lock = match &definition.lock {
+            Some(name) => match Lock::acquire(&self.lock_path(name)) {
+                Ok(lock) => Some(lock),
+                Err(message) => {
+                    let _ = writeln!(log, "lock: {message}");
+                    log.flush()
+                        .map_err(|e| format!("cannot write {}: {e}", log_path.display()))?;
+                    return Ok(CommandResult {
+                        id: id.to_string(),
+                        ok: false,
+                        exit_code: None,
+                        timed_out: false,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        log: log_name,
+                    });
+                }
+            },
+            None => None,
+        };
+
         let cwd = definition
             .cwd
             .as_ref()
@@ -55,12 +80,11 @@ impl Runner<'_> {
                 .unwrap_or(DEFAULT_TIMEOUT_SECONDS),
         );
 
-        let started = Instant::now();
         let mut ok = true;
         let mut timed_out = false;
         let mut exit_code = None;
         for step in &definition.run {
-            let args = argv(step, host, &cwd, self.root, self.game_dir);
+            let args = self.argv(step, host, &cwd)?;
             write_header(&mut log, &args, &cwd);
             let outcome = run_step(&args, &cwd, timeout, &mut log)?;
             exit_code = outcome.exit_code;
@@ -83,34 +107,97 @@ impl Runner<'_> {
             log: log_name,
         })
     }
-}
 
-fn argv(
-    step: &[String],
-    host: Option<&str>,
-    cwd: &Path,
-    root: &Path,
-    game_dir: &Path,
-) -> Vec<String> {
-    let mut args: Vec<String> = step
-        .iter()
-        .map(|arg| substitute(arg, root, game_dir))
-        .collect();
-    if host == Some("wsl") {
-        let mut wsl = vec![
-            "wsl.exe".to_string(),
-            "--cd".to_string(),
-            cwd.display().to_string(),
-        ];
-        wsl.append(&mut args);
-        args = wsl;
+    fn lock_path(&self, name: &str) -> PathBuf {
+        self.original_root
+            .join("target")
+            .join("ai")
+            .join(format!("{name}.lock"))
     }
-    args
+
+    fn argv(&self, step: &[String], host: Option<&str>, cwd: &Path) -> Result<Vec<String>, String> {
+        let powershell_command = is_powershell_command(step);
+        let mut args = Vec::new();
+        for element in step {
+            args.push(self.substitute(element, powershell_command)?);
+        }
+        if host == Some("wsl") {
+            let mut wsl = vec![
+                "wsl.exe".to_string(),
+                "--cd".to_string(),
+                cwd.display().to_string(),
+            ];
+            wsl.append(&mut args);
+            args = wsl;
+        }
+        Ok(args)
+    }
+
+    fn substitute(&self, element: &str, powershell: bool) -> Result<String, String> {
+        let escape = |value: &str| {
+            if powershell {
+                value.replace('\'', "''")
+            } else {
+                value.to_string()
+            }
+        };
+        let pixels = match self.params.get(OPTIONAL_PARAM) {
+            Some(value) if !value.is_empty() => pixel_fragment(value)?,
+            _ => String::new(),
+        };
+        let mut text = element
+            .replace("{root}", &escape(&self.root.display().to_string()))
+            .replace("{gameDir}", &escape(&self.game_dir.display().to_string()))
+            .replace(&format!("{{{OPTIONAL_PARAM}}}"), &pixels);
+        for (name, value) in self.params {
+            if name == OPTIONAL_PARAM {
+                continue;
+            }
+            text = text.replace(&format!("{{{name}}}"), &escape(value));
+        }
+        Ok(text)
+    }
 }
 
-fn substitute(arg: &str, root: &Path, game_dir: &Path) -> String {
-    arg.replace("{root}", &root.display().to_string())
-        .replace("{gameDir}", &game_dir.display().to_string())
+fn is_powershell_command(step: &[String]) -> bool {
+    let Some(program) = step.first() else {
+        return false;
+    };
+    let name = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    (name == "powershell" || name == "powershell.exe")
+        && step.iter().any(|argument| argument == "-Command")
+}
+
+pub fn parse_pixels(value: &str) -> Result<Vec<String>, String> {
+    let mut parts = Vec::new();
+    for part in value.split(',') {
+        let Some((kind, name)) = part.split_once('.') else {
+            return Err(format!("invalid requirePixels part: {part}"));
+        };
+        let valid = (kind == "blade" || kind == "grip")
+            && !name.is_empty()
+            && name.chars().all(|character| {
+                character.is_ascii_alphanumeric() || character == '_' || character == '-'
+            });
+        if !valid {
+            return Err(format!("invalid requirePixels part: {part}"));
+        }
+        parts.push(part.to_string());
+    }
+    if parts.is_empty() {
+        return Err("requirePixels is empty".to_string());
+    }
+    Ok(parts)
+}
+
+fn pixel_fragment(value: &str) -> Result<String, String> {
+    let parts = parse_pixels(value)?;
+    let quoted: Vec<String> = parts.iter().map(|part| format!("'{part}'")).collect();
+    Ok(format!(" -RequirePixels {}", quoted.join(",")))
 }
 
 fn write_header(log: &mut File, args: &[String], cwd: &Path) {
@@ -187,4 +274,61 @@ fn kill_tree(pid: u32) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+struct Lock {
+    path: PathBuf,
+}
+
+impl Lock {
+    fn acquire(path: &Path) -> Result<Lock, String> {
+        for _ in 0..2 {
+            match OpenOptions::new().write(true).create_new(true).open(path) {
+                Ok(mut file) => {
+                    writeln!(file, "{}", std::process::id())
+                        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                    return Ok(Lock {
+                        path: path.to_path_buf(),
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let pid = std::fs::read_to_string(path)
+                        .ok()
+                        .and_then(|text| text.trim().parse::<u32>().ok());
+                    match pid {
+                        Some(pid) if process_alive(pid) => {
+                            return Err(format!(
+                                "{} is held by the live process {pid}",
+                                path.display()
+                            ));
+                        }
+                        _ => {
+                            let _ = std::fs::remove_file(path);
+                        }
+                    }
+                }
+                Err(error) => {
+                    return Err(format!("cannot create {}: {error}", path.display()));
+                }
+            }
+        }
+        Err(format!("cannot take {}", path.display()))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn process_alive(pid: u32) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(true)
 }
