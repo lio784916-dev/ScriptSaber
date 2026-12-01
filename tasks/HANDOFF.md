@@ -8,10 +8,9 @@
 
 ## 次のタスク候補
 
-整理（推奨の順序：作例 → ハーネス → C# → ビルド出力。作例はハーネスの期待値を決め、Web の検証を使う）：
+整理（推奨の順序：ハーネス → C# → ビルド出力。ハーネスは T004 の合格後に着手する）：
 
-- **作例を整理する。** `examples/design/` をなくして `examples/` に平置きする。Etched 系の段階作例（`etched-blade`、`-static`、`-motion`、`design/etched-saber`）を見直す。参照は約 48 ファイル（T002 調査時点。T002 で docs の分が減る）。
-- **ハーネスの作例専用部分を汎用化する。** 対象は `-ExpectEtchedSaberStatic`、`Motion`、`Full` のスイッチと `EtchedSaberExpectation.cs`、`GripStripeProbe.cs`。汎用の期待値指定に寄せる。
+- **ハーネスの作例専用部分を汎用化する。** T004 の後の対象は、`-ExpectEtchedSaberFull` のスイッチと `EtchedSaberExpectation.cs`、`GripStripeProbe.cs`。汎用の期待値指定に寄せる。
 - **C# を 1 か所にまとめる。** `src/` で Rust と混在している `src/BeatSaberMod`、`src/Interop`、`src/Unity`、`src/Shaders` をまとめる。`src/BeatSaberMod/.gitignore` はルートの `.gitignore` に一本化する。
 - **ビルド出力を一本化する。** `target/`、`tools/Studio/target`、`tools/Studio/desktop/target` を `target/` にそろえる。`npm run build:wasm` と desktop の既定の出力先も対象。
 
@@ -27,4 +26,5 @@
 - T001（経緯名のファイルと識別子の改名）：条件付き合格。`experiment/opencode` へマージした（`tasks/done/T001-rename-history-names/`）。
 - T002（長い docs を削る）：第 2 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T002-trim-long-docs/`）。`doc-links`（`tools/CheckDocLinks.ps1`）を `full` の先頭に加えた。以降の整理で参照を書き換えるときは、これで確かめる。
 - T003（COMMANDS.md に実行環境の前提を書く）：第 1 回の受け入れで合格。`experiment/opencode` へマージした（`tasks/done/T003-env-prerequisites/`）。`web-test`・`web-harness` はリポジトリのルートの PowerShell から `wsl.exe --cd ... bash -lc '...'` で実行する。環境を準備してよい範囲は COMMANDS.md の「実行環境の準備」に従う。`"` を含む引数のコマンドは Git Bash か `Select-String` で実行する。
+- T004（作例を整理する）：指示書を確定した（`tasks/active/T004-prune-examples/`）。作例を 4 本に絞り、TestHarness の Etched の Static・Motion スイッチを削除する。次は実装セッション。
 - それ以前の経緯は `.local-notes/引き継ぎ.md`（ローカルのみ、凍結）にある。
