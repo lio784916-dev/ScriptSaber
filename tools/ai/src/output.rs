@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::diff::DiffResult;
 use crate::run::CommandResult;
 
 #[derive(Debug, Serialize)]
@@ -12,7 +13,7 @@ pub struct ResultFile {
     pub run_id: String,
     pub ok: bool,
     pub root: String,
-    pub diff: Option<serde_json::Value>,
+    pub diff: Option<DiffResult>,
     pub commands: Vec<CommandResult>,
 }
 
@@ -68,6 +69,9 @@ pub fn write_done(run_dir: &Path, result: &ResultFile, result_path: &Path) -> Re
 }
 
 pub fn print_summary(result: &ResultFile, result_path: &Path) {
+    if let Some(diff) = &result.diff {
+        print_diff(diff);
+    }
     let passed = result.commands.iter().filter(|command| command.ok).count();
     for command in &result.commands {
         let state = if command.ok {
@@ -83,6 +87,31 @@ pub fn print_summary(result: &ResultFile, result_path: &Path) {
     }
     println!("{passed} of {} commands passed", result.commands.len());
     println!("result.json: {}", result_path.display());
+}
+
+fn print_diff(diff: &DiffResult) {
+    if diff.ok {
+        println!("diff against {}: ok", diff.base);
+        return;
+    }
+    println!(
+        "diff against {}: {} violation(s)",
+        diff.base,
+        diff.violations.len()
+    );
+    for violation in diff.violations.iter().take(20) {
+        let location = match violation.line {
+            Some(line) => format!("{}:{line}", violation.path),
+            None => violation.path.clone(),
+        };
+        match &violation.text {
+            Some(text) => println!("  {} {location}: {text}", violation.rule),
+            None => println!("  {} {location}", violation.rule),
+        }
+    }
+    if diff.violations.len() > 20 {
+        println!("  {} more violation(s)", diff.violations.len() - 20);
+    }
 }
 
 fn file_name(path: &Path) -> Result<String, String> {

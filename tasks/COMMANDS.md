@@ -40,6 +40,30 @@ cargo run --release --locked --manifest-path tools/ai/Cargo.toml -- verify <ID|�
 
 `desktop-test`、`web-harness`、`device` は `full` に含めない。SPEC の「検証レベル」で指定されたときだけ、`full` と並べて実行する。
 
+## 差分の検査
+
+`--base <コミット>` を付けると、コマンドの実行前に `<コミット>` と作業ツリーの差分を検査する。未追跡のファイル（ignore されていないもの）も、追加されたファイルとして対象になる。
+
+```powershell
+cargo run --release --locked --manifest-path tools/ai/Cargo.toml -- verify --base 7ede7e9 --scope "tools/ai/**" --scope tasks/commands.toml --allow-deps "tools/ai/**"
+```
+
+| 規則 | 不合格になる条件 | 除外するオプション |
+| --- | --- | --- |
+| `scope` | 変更されたパスが、どの `--scope` にも合わない（`--scope` がなければ検査しない） | — |
+| `test-change` | テストファイルの削除、またはテストファイルから行が削除されている。テストファイルとは、パスに `tests` という段があるか、ファイル名に `.test.` を含むもの | `--allow-test-change` |
+| `assert-removed` | テストファイル以外の `.rs` から、`assert` を含む行が削除されている | `--allow-test-change` |
+| `test-skip` | `.rs`・`.cs`・`.ts`・`.mjs`・`.js` の追加行に、`#[ignore`、`.skip(`、`.only(`、`[Ignore`、`Skip =` のどれかがある | — |
+| `deps` | `Cargo.toml`、`Cargo.lock`、`package.json`、`package-lock.json`、`*.csproj`、`Directory.Build.props` の変更 | `--allow-deps` |
+| `top-level` | リポジトリのルート直下にファイルが追加されている | — |
+| `marker` | `.md` 以外のファイルの追加行に、`TODO` か `FIXME` がある | — |
+| `bom` | 変更・追加されたファイルが UTF-8 の BOM で始まり、基点ではそうでなかった | — |
+
+- glob は `/` 区切りで、リポジトリのルートからの相対パスに合わせる。オプションは繰り返して指定できる。
+- バイナリファイルは、`scope`・`deps`・`top-level` だけを検査する。
+- 違反は `result.json` の `diff` に、規則・パス・行番号・その行の文字列（先頭 200 字）で入る。標準出力には最大 20 件と、残りの件数を出す。
+- `--base` だけを付けた呼び出しは、コマンドを実行せずに差分だけを検査する。
+
 ## PowerShell 5.1 の引数の注意
 
 Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` など）へ `"` を含む引数を渡すと、`"` が落ちる。たとえば `git grep -E '"start":[1-9]'` は、意図と違うパターンで検索する。
