@@ -21,7 +21,7 @@ Studio の完成条件に、書きかけでも補完・診断・プレビュー�
 - **Web 版。** GitHub Pages への配置後はリンクから導入作業なしで起動し、ブラウザー内で `studio-engine` の WASM ビルドを使う。ローカルファイルの受け渡しはドラッグ＆ドロップでの読み込みとブラウザー経由のダウンロードに統一し、File System Access API などのローカルファイルシステム API は使用しない。アプリ内で複数の公式作例を開き、そのまま編集して `.scriptsaber` をダウンロードできる。
 - **Windows ローカル版。** 同じ Web UI を埋め込んだ単体 exe で WebView2 の専用ウィンドウを起動する。ローカルの `.scriptsaber` を直接読み込み、上書き保存できる。UI のアセット提供とネイティブの `studio-engine` への IPC はホストのプロセス内で行う。[Windows ローカル版のビルドと使い方](studio-desktop.md)
 
-OS とファイルシステムに依存しない `studio-engine` を CLI、Windows ローカル版とブラウザー内の `studio-wasm` で共有する。CLI では、カメラ、左右の姿勢、外部入力と `on frame`、七つの内蔵作例、AI 相談と貼り付け、描画シーン、設定を含む TOML 共有まで、Engine の共通コマンドを使える。ローカルのファイル入出力は各ネイティブアダプターが担う。[Studio CLI](studio-cli.md)
+OS とファイルシステムに依存しない `studio-engine` を CLI、Windows ローカル版とブラウザー内の `studio-wasm` で共有する。CLI では、カメラ、左右の姿勢、外部入力と `on frame`、六つの内蔵作例、AI 相談と貼り付け、描画シーン、設定を含む TOML 共有まで、Engine の共通コマンドを使える。ローカルのファイル入出力は各ネイティブアダプターが担う。[Studio CLI](studio-cli.md)
 
 Studio の両レンダラーは Engine が返す構造化されたシーンを使う。WebGL2 は部品の表面設定と Bloom を描画する。CLI の CPU 描画はカメラ、左右のメッシュと姿勢、`on frame` 適用後を含む基本色を使い、形状・構図・色変化を PNG に出力する。 [描画と実行の構成](studio-architecture.md#描画シーンとレンダラー)
 

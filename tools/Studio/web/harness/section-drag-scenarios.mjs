@@ -378,12 +378,12 @@ async function testEditorConcurrency(page, etched, enter, gate) {
 
 export async function runSectionDragScenarios(page, enter, gate, capture) {
   const etched = await readFile(etchedFile, "utf8");
-  await openExample(page, "green-prism");
+  await openExample(page, "compact-prism-core");
   await openExample(page, "etched-saber");
   await page.getByTestId("preview-reset-view").click();
   await testDragHistory(page, etched, enter, gate, capture);
   await testControlProvenance(page, etched, enter, gate, capture);
   await testEditorConcurrency(page, etched, enter, gate);
-  await openExample(page, "green-prism");
+  await openExample(page, "compact-prism-core");
   await openExample(page, "etched-saber");
 }

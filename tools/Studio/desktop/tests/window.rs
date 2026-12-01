@@ -347,9 +347,9 @@ fn separate_cli_updates_the_same_visible_session_and_saves_source() {
     assert_eq!(fs::read(&fixture).unwrap(), edited_source.as_bytes());
 
     fs::write(&saved_state, read("dump")).unwrap();
-    read("example green-prism");
+    read("example blade-and-grip");
     desktop.wait_for(&observation, "example switch", |ui| {
-        ui["example"] == "green-prism"
+        ui["example"] == "blade-and-grip"
     });
     assert!(read(&format!("restore {}", saved_state.display())).is_empty());
     desktop.wait_for(&observation, "restored document and view", |ui| {

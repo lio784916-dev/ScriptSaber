@@ -7,10 +7,7 @@ const LIGHT: &str =
 
 #[test]
 fn reads_the_evaluated_etched_saber_surfaces() {
-    let definition = open(include_bytes!(
-        "../examples/etched-saber.scriptsaber"
-    ))
-    .unwrap();
+    let definition = open(include_bytes!("../examples/etched-saber.scriptsaber")).unwrap();
     let [body, rib, handle, collar] = definition.meshes() else {
         panic!("expected four surviving meshes");
     };

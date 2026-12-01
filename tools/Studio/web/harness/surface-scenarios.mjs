@@ -6,6 +6,20 @@ import {
 
 const examples = new URL("../../../../examples/", import.meta.url);
 
+// 柄を持たない固定色の角柱。柄が入ると Blade and Grip では発光 0 の判定に使えないため、ここに置く。
+const fixedBlade = `blade {
+    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)
+}
+
+grip {}
+
+trail {
+    let ribbon = plane(bottom = 0mm, top = 700mm, emission = 1.5)
+}
+
+on frame {}
+`;
+
 export const surfaceScreenshots = {
   "surface.png": "preview-canvas",
   "surface-no-stripes.png": "preview-canvas",
@@ -18,7 +32,7 @@ export const surfaceGates = {
   "surface-color-noise": "Neutralizing only the color noise brightens interior pixels on the Etched Saber blade and collar",
   "surface-normal-noise": "Removing only the Etched Saber normal map changes interior blade and collar pixels",
   "surface-two-light-matcap": "Each Etched Saber MatCap light independently brightens real foreground pixels at its viewing angle",
-  "basic-lighting-emission": "Increasing only emission on the basic-lit Green Prism brightens its foreground pixels; all opaque foreground pixels at zero emission are black",
+  "basic-lighting-emission": "Increasing only emission on the basic-lit fixed-color blade brightens its foreground pixels; all opaque foreground pixels at zero emission are black",
 };
 
 function replaceOnce(source, original, replacement) {
@@ -37,10 +51,7 @@ function changedRegion(region, pixels, peak = 3) {
 }
 
 export async function runSurfaceScenarios(page, enter, gate, capture) {
-  const [etched, green] = await Promise.all([
-    readFile(new URL("etched-saber.scriptsaber", examples), "utf8"),
-    readFile(new URL("green-prism.scriptsaber", examples), "utf8"),
-  ]);
+  const etched = await readFile(new URL("etched-saber.scriptsaber", examples), "utf8");
   const reset = page.getByTestId("preview-reset-view");
   async function openEtched() {
     await openExample(page, "etched-saber");
@@ -129,15 +140,15 @@ export async function runSurfaceScenarios(page, enter, gate, capture) {
   }));
 
   enter("basic-lighting-emission");
-  await openExample(page, "green-prism");
+  await dropPreviewSource(page, "fixed-blade.scriptsaber", fixedBlade);
   await reset.click();
   await settlePreview(page);
-  const lit = await previewFrame(page, { saveAs: "surface-green-lit" });
+  const lit = await previewFrame(page, { saveAs: "surface-fixed-lit" });
   const full = { full: [0, 0, lit.width, lit.height] };
-  const unit = await compareSource("basic-unit-emission", replaceOnce(green, ".emission(1.5)", ".emission(1)"),
-    "surface-green-lit", full);
-  const zero = await compareSource("basic-zero-emission", replaceOnce(green, ".emission(1.5)", ".emission(0)"),
-    "surface-green-lit", full);
+  const unit = await compareSource("basic-unit-emission", replaceOnce(fixedBlade, ".emission(1.5)", ".emission(1)"),
+    "surface-fixed-lit", full);
+  const zero = await compareSource("basic-zero-emission", replaceOnce(fixedBlade, ".emission(1.5)", ".emission(0)"),
+    "surface-fixed-lit", full);
   const unitRegion = unit?.regions?.full;
   const zeroRegion = zero?.regions?.full;
   gate("basic-lighting-emission", { unit, zero },

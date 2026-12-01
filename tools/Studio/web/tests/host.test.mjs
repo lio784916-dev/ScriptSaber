@@ -17,7 +17,7 @@ test("loads the released WASM and runs Studio commands", async t => {
   t.after(() => host.dispose());
 
   const examples = await executeJson(host, "examples");
-  assert.equal(examples.examples.length, 7);
+  assert.equal(examples.examples.length, 6);
   assert.ok(examples.examples.includes("etched-saber"));
   const { steps } = await executeJson(host, "steps");
   assert.equal(steps.length, 22);
@@ -140,7 +140,7 @@ test("keeps simulation across examples and same-name file opens with fresh revis
 });
 
 test("orders file opens, commands, and disposal by invocation", async () => {
-  const host = await WasmHost.fromBytes(wasm, "green-prism");
+  const host = await WasmHost.fromBytes(wasm, "blade-and-grip");
   const pending = Promise.withResolvers();
   const opened = host.openFile({ name: "later.scriptsaber", arrayBuffer: () => pending.promise });
   const show = executeText(host, "show");
@@ -185,10 +185,10 @@ test("selects the native bridge only at the embedded origin", async t => {
   await desktop.dispose();
 
   location.origin = "https://example.github.io";
-  const web = await createStudioHost("green-prism");
+  const web = await createStudioHost("blade-and-grip");
   assert.ok(web instanceof WasmHost);
   assert.equal(fetch.mock.callCount(), 1);
-  assert.equal((await executeJson(web, "status")).name, "green-prism.scriptsaber");
+  assert.equal((await executeJson(web, "status")).name, "blade-and-grip.scriptsaber");
   await web.dispose();
 });
 

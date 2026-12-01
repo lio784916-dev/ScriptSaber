@@ -169,7 +169,7 @@ fn check_lists_surviving_meshes_from_the_current_buffer_in_source_order() {
 #[test]
 fn check_reports_the_first_core_diagnostic_and_stops_the_batch() {
     let studio = Studio::new();
-    let valid = include_str!("../../../examples/green-prism.scriptsaber");
+    let valid = include_str!("../../../examples/compact-prism-core.scriptsaber");
     studio.write(SOURCE, valid);
     studio.write(
         REPLACEMENT,

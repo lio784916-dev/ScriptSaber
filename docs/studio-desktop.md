@@ -26,7 +26,7 @@ cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path .
 exe を起動すると Etched Saber が開きます。PowerShell から起動時にファイルを渡すこともできます。
 
 ```powershell
-& .\tools\Studio\desktop\target\x86_64-pc-windows-msvc\release\scriptsaber-studio-desktop.exe .\examples\green-prism.scriptsaber
+& .\tools\Studio\desktop\target\x86_64-pc-windows-msvc\release\scriptsaber-studio-desktop.exe .\examples\blade-and-grip.scriptsaber
 ```
 
 - **Open file** またはエディターへのドラッグ＆ドロップで `.scriptsaber` を開きます。

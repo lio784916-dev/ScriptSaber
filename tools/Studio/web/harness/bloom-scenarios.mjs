@@ -4,13 +4,13 @@ import { settlePreview } from "./preview-actions.mjs";
 
 export const bloomScreenshots = {
   "bloom-compact-prism.png": "preview-canvas",
-  "bloom-green-prism.png": "preview-canvas",
+  "bloom-blade-and-grip.png": "preview-canvas",
   "bloom-etched-saber.png": "preview-canvas",
 };
 
 export const bloomGates = {
   "bloom-player-color": "At least 100 background pixels near each Compact Prism silhouette brighten by four or more RGB levels",
-  "bloom-fixed-color": "Green Prism preserves opaque sRGB face colors and changes no background channel by more than one level",
+  "bloom-fixed-color": "Blade and Grip preserves opaque sRGB face colors and changes no background channel by more than one level",
   "bloom-frame-color": "Etched Saber with on frame enabled preserves opaque sRGB face colors and changes no background channel by more than one level",
 };
 
@@ -41,7 +41,7 @@ export async function runBloomScenarios(page, enter, gate, capture) {
     player.hands.every(hand => hand.brighterNearPixels >= 100));
 
   enter("bloom-fixed-color");
-  const fixed = await measure("green-prism", "bloom-green-prism.png");
+  const fixed = await measure("blade-and-grip", "bloom-blade-and-grip.png");
   gate("bloom-fixed-color", fixed, preservesFacesAndBackground(fixed));
 
   enter("bloom-frame-color");

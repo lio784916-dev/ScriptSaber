@@ -111,24 +111,12 @@ try {
 
 期待するケース終了コードは順に 0、2、0。不正入力では結果の `observed.standardFallbackShown` と、製品 Mod の診断をログで確認する。正常入力では `observed.appliedInputSha256` が対象のスナップショットに一致する。
 
-### 刃の色と発光を比較する
+### 刃と柄の色と発光を比較する
 
-`-ExpectedColor` と `-ExpectedEmission` でケースの期待値を指定する。既定は `context.playerColor` と `1`。たとえば同じ常駐セッションで、左右のゲーム設定色を使う角柱と、両手とも緑で発光倍率 1.5 の角柱を次のように撮影できる。
+`-ExpectedColor` と `-ExpectedEmission` でケースの期待値を指定する。既定は `context.playerColor` と `1`。たとえば同じ常駐セッションで、左右のゲーム設定色を使う角柱と、緑の刃と橙色の柄を描画する作例を次のように撮影できる。
 
 ```powershell
 & .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId -RequireBladePixels
-& .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
-    -InputPath .\examples\green-prism.scriptsaber `
-    -ExpectedColor '#40C080' -ExpectedEmission 1.5 -RequireBladePixels
-```
-
-全6枚の左右について `frames[].left` と `frames[].right` の `materialRgba` を期待値と照合する。`-RequireBladePixels` は、ゲームのポストエフェクトを通った画面から刃の面内の画素を採取できたことも合格条件に加える。同じ固定色で倍率だけを変え、同じ視点・位相・手の `bladePixels.meanRgb` と `meanLuma` を比較する。`meanLuma` は PNG の RGB コード値から求める 0〜1 の明るさ指標。`whitePixelCount` は全チャンネルが 255 に達したサンプル数で、`sampleCount` と併せて読む。
-
-### 刃と柄を同時に検証する
-
-同じ常駐セッションで、部品ごとの寸法と材質を独立に指定する。次の例では緑の刃と橙色の柄を描画し、両方の内側から画素を採取する。
-
-```powershell
 & .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
     -InputPath .\examples\blade-and-grip.scriptsaber `
     -ExpectedColor '#40C080' -ExpectedEmission 1.5 -RequireBladePixels `
@@ -136,7 +124,9 @@ try {
     -ExpectedHandleColor '#C06030' -ExpectedHandleEmission 0.5 -RequireHandlePixels
 ```
 
-`-ExpectedHandleBoundsMm` は X・Y・Z の正の長さ（mm）。省略すると柄のないモデルを期待する。リロードを確認するには、続けて柄を持たない入力を実行し、次に元の 2 部品の入力を読み直す。
+全6枚の左右について `frames[].left` と `frames[].right` の `materialRgba` を期待値と照合する。`-RequireBladePixels` は、ゲームのポストエフェクトを通った画面から刃の面内の画素を採取できたことも合格条件に加える。同じ固定色で倍率だけを変え、同じ視点・位相・手の `bladePixels.meanRgb` と `meanLuma` を比較する。`meanLuma` は PNG の RGB コード値から求める 0〜1 の明るさ指標。`whitePixelCount` は全チャンネルが 255 に達したサンプル数で、`sampleCount` と併せて読む。
+
+`-ExpectedHandleBoundsMm` は X・Y・Z の正の長さ（mm）。省略すると柄のないモデルを期待する。`-RequireHandlePixels` は柄の面内から画素を採取できたことも合格条件に加える。リロードを確認するには、続けて柄を持たない入力を実行し、次に元の 2 部品の入力を読み直す。
 
 ### ファイルを監視する
 

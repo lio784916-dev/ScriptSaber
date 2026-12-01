@@ -10,23 +10,22 @@ pub struct Example {
 }
 
 macro_rules! example {
-    ($name:literal, $source:literal) => {
+    ($name:literal) => {
         Example {
             name: $name,
-            source: include_str!(concat!("../../../../../examples/", $source, ".scriptsaber")),
+            source: include_str!(concat!("../../../../../examples/", $name, ".scriptsaber")),
         }
     };
 }
 
 pub fn builtin_examples() -> &'static [Example] {
     &[
-        example!("green-prism", "green-prism"),
-        example!("blade-and-grip", "blade-and-grip"),
-        example!("etched-saber", "etched-saber"),
-        example!("compact-prism-core", "compact-prism-core"),
-        example!("etched-blade", "etched-blade"),
-        example!("etched-saber-motion", "etched-saber-motion"),
-        example!("etched-saber-static", "etched-saber-static"),
+        example!("blade-and-grip"),
+        example!("etched-saber"),
+        example!("compact-prism-core"),
+        example!("etched-blade"),
+        example!("etched-saber-motion"),
+        example!("etched-saber-static"),
     ]
 }
 

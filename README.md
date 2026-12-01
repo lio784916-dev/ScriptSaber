@@ -4,7 +4,7 @@
 
 ScriptSaber は、Beat Saber のカスタムセイバーを **自己完結した単一のプレーンテキストファイル（`.scriptsaber`）** として記述・配布・利用するための、オープンな記述言語と PC 版 Beat Saber 向け Mod を開発するプロジェクトです。
 
-PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 のソロプレイで利用できます。言語の正式仕様は今後確定します。Studio Web では七つの内蔵作例や自分の本文を補完・診断付きで編集し、左右の形状を確認できます。AI には検証済み作例付きの相談文と 3D プレビュー PNG を渡せます。回答を貼り付けて適用し、制作セッションを TOML で共有できます。CLI からは操作ごとの形状を PNG に出力できます。[Studio Web の使い方と公開手順](docs/studio-web.md)
+PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 のソロプレイで利用できます。言語の正式仕様は今後確定します。Studio Web では六つの内蔵作例や自分の本文を補完・診断付きで編集し、左右の形状を確認できます。AI には検証済み作例付きの相談文と 3D プレビュー PNG を渡せます。回答を貼り付けて適用し、制作セッションを TOML で共有できます。CLI からは操作ごとの形状を PNG に出力できます。[Studio Web の使い方と公開手順](docs/studio-web.md)
 
 ## 特徴
 
@@ -36,7 +36,7 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 
 ## 動作する記述例
 
-左右のセイバーを緑色の角柱にする、現行実装の作例です。[サンプルファイル](examples/green-prism.scriptsaber)
+左右のセイバーを緑色の角柱にする、現行実装の作例の `blade` ブロックです。柄は含みません。[サンプルファイル](examples/blade-and-grip.scriptsaber)
 
 ```text
 blade {

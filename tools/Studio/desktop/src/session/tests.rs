@@ -139,7 +139,7 @@ fn command_round_trip_and_toml_restore_keep_the_live_session_coherent() {
     assert_eq!(invalid["error"]["code"], "invalid-request");
     assert_eq!(command(&mut session, "dump")["text"], toml);
 
-    command(&mut session, "example green-prism");
+    command(&mut session, "example blade-and-grip");
     assert_ne!(show(&mut session), edited);
     assert_eq!(
         result(call(

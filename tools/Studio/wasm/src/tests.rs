@@ -58,7 +58,7 @@ fn execute(session: u32, line: &str, kind: Kind) -> String {
 fn opens_and_switches_built_in_examples() {
     let session = example("etched-saber");
     let mut expected = Session::from_example("etched-saber").unwrap();
-    assert_eq!(builtin_examples().len(), 7);
+    assert_eq!(builtin_examples().len(), 6);
     assert_eq!(
         execute(session, "examples", Kind::Json),
         Session::examples_json().to_string()
@@ -68,9 +68,9 @@ fn opens_and_switches_built_in_examples() {
         execute(session, "steps", Kind::Json),
         expected.steps().to_string()
     );
-    expected.open_example("green-prism").unwrap();
+    expected.open_example("blade-and-grip").unwrap();
     assert_eq!(
-        execute(session, "example green-prism", Kind::Json),
+        execute(session, "example blade-and-grip", Kind::Json),
         expected.status().to_string()
     );
     assert_eq!(execute(session, "show", Kind::Text), expected.current());
@@ -167,7 +167,7 @@ fn reads_files_as_strict_utf8_and_preserves_source_bytes() {
 
 #[test]
 fn errors_do_not_break_live_sessions_or_reuse_closed_handles() {
-    let open = example("green-prism");
+    let open = example("blade-and-grip");
     let other = example("compact-prism-core");
     let initial = execute(open, "show", Kind::Text);
     let command = allocate(b"show");
@@ -196,7 +196,7 @@ fn errors_do_not_break_live_sessions_or_reuse_closed_handles() {
     assert_eq!(execute(open, "show", Kind::Text), initial);
 
     assert!(receive(studio_session_drop_v1(open), Kind::Empty).is_empty());
-    let new = example("green-prism");
+    let new = example("blade-and-grip");
     assert_ne!(open, new);
     assert!(!receive(studio_session_drop_v1(open), Kind::InvalidSession).is_empty());
     assert!(!execute(open, "show", Kind::InvalidSession).is_empty());

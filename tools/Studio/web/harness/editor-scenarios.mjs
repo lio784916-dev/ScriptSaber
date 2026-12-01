@@ -7,7 +7,7 @@ import {
 } from "./editor-actions.mjs";
 
 const etchedId = "etched-saber";
-const greenId = "green-prism";
+const bladeId = "blade-and-grip";
 const bodyCall = "section.extrude(700mm, endScale = 0.15).material(etchedSteel)";
 const sectionDraft = "section.";
 const materialDraft = "section.extrude(700mm, endScale = 0.15).material(";
@@ -18,7 +18,7 @@ const oldColor = "#2863AD";
 const newColor = "#36DF5F";
 
 export const editorScreenshots = {
-  "example-green-canvas.png": "preview-canvas",
+  "example-blade-and-grip-canvas.png": "preview-canvas",
   "completion-section.png": null,
   "completion-material.png": null,
   "diagnostics-draft.png": null,
@@ -33,7 +33,7 @@ export const editorScreenshots = {
 
 export const editorGates = {
   "preview-hand-order": "Compact Prism Core draws the left-hand player color on the left and the right-hand player color on the right",
-  "example-switch": "Green Prism and Etched Saber show their exact source and distinct nonblank WebGL2 frames; switching back restores every pixel",
+  "example-switch": "Blade and Grip and Etched Saber show their exact source and distinct nonblank WebGL2 frames; switching back restores every pixel",
   "section-completion": "Typing section. in Etched Saber opens an extrude option and choosing it inserts extrude at the cursor",
   "material-completion": "Typing .material( in Etched Saber opens the etchedSteel and wrappedGrip options; choosing etchedSteel inserts it at the cursor",
   "material-argument-hint": "The material signature highlights its active Material parameter",
@@ -54,7 +54,7 @@ export const editorGates = {
 
 const exampleFiles = [
   new URL("../../../../examples/etched-saber.scriptsaber", import.meta.url),
-  new URL("../../../../examples/green-prism.scriptsaber", import.meta.url),
+  new URL("../../../../examples/blade-and-grip.scriptsaber", import.meta.url),
 ];
 
 function positionAt(source, offset) {
@@ -113,17 +113,17 @@ async function readHistoryState(page, oldRevision, expectedSource, compareTo, li
 }
 
 async function openOriginal(page) {
-  await openExample(page, greenId);
+  await openExample(page, bladeId);
   return openExample(page, etchedId);
 }
 
-async function switchExamples(page, etched, green, enter, gate, capture) {
+async function switchExamples(page, etched, blade, enter, gate, capture) {
   enter("example-switch");
   const baseline = await frameState(page, { saveAs: "etched" });
-  const greenState = await openExample(page, greenId);
-  const greenSource = await downloadSource(page, `${greenId}.scriptsaber`, green);
-  const greenFrame = await frameState(page, { saveAs: "green", compareTo: "etched" });
-  await capture("example-green-canvas.png");
+  const bladeState = await openExample(page, bladeId);
+  const bladeSource = await downloadSource(page, `${bladeId}.scriptsaber`, blade);
+  const bladeFrame = await frameState(page, { saveAs: "blade", compareTo: "etched" });
+  await capture("example-blade-and-grip-canvas.png");
 
   await openExample(page, "compact-prism-core");
   const { silhouettes } = await readBrowserProbe(page, { measureSilhouettes: true });
@@ -134,9 +134,9 @@ async function switchExamples(page, etched, green, enter, gate, capture) {
   const etchedState = await openExample(page, etchedId);
   const etchedSource = await downloadSource(page, `${etchedId}.scriptsaber`, etched);
   const etchedFrame = await frameState(page, { compareTo: "etched" });
-  check(gate, "example-switch", { baseline, greenState, greenSource, greenFrame, etchedState, etchedSource, etchedFrame },
-    drewSaber(baseline) && greenState.activeExample === greenId && etchedState.activeExample === etchedId &&
-    greenSource.identical && etchedSource.identical && changed(greenFrame) && restored(etchedFrame));
+  check(gate, "example-switch", { baseline, bladeState, bladeSource, bladeFrame, etchedState, etchedSource, etchedFrame },
+    drewSaber(baseline) && bladeState.activeExample === bladeId && etchedState.activeExample === etchedId &&
+    bladeSource.identical && etchedSource.identical && changed(bladeFrame) && restored(etchedFrame));
 }
 
 async function completeAndRepair(page, etched, enter, gate, capture) {
@@ -318,10 +318,10 @@ async function composeJapanese(page, etched, enter, gate, capture) {
     redo.line === committedLine && redo.source.identical && restored(redo.frame));
 }
 
-async function testFiles(page, green, enter, gate, capture) {
+async function testFiles(page, blade, enter, gate, capture) {
   enter("drop-source");
   const fileName = "刀身-test.scriptsaber";
-  const fileSource = `\uFEFF// 取り込み 刀身 😀\r\n// same\r\n// same\r\n${green.replace(/\r\n|\n|\r/g, "\r\n")}`;
+  const fileSource = `\uFEFF// 取り込み 刀身 😀\r\n// same\r\n// same\r\n${blade.replace(/\r\n|\n|\r/g, "\r\n")}`;
   const before = await editorState(page);
   const dragFeedback = await dragFile(page, fileName, Buffer.from(fileSource), () => capture("file-drag.png"));
   await page.waitForFunction(name => {
@@ -330,7 +330,7 @@ async function testFiles(page, green, enter, gate, capture) {
   }, fileName);
   const after = await editorState(page);
   const dragCleared = !(await page.getByTestId("drop-indicator").isVisible());
-  const frame = await frameState(page, { compareTo: "green" });
+  const frame = await frameState(page, { compareTo: "blade" });
   const firstLine = await sourceEditor(page).locator(".cm-line").first().textContent();
   await capture("file-drop.png");
   check(gate, "drop-source", { dragFeedback, dragCleared, before, after, firstLine, frame },
@@ -347,9 +347,9 @@ async function testFiles(page, green, enter, gate, capture) {
   }
 
   enter("edit-imported-source");
-  const changedSource = fileSource.replace("#40C080", "#C663F0");
-  const edited = await replaceInLine(page, fileSource, "#40C080", "#C663F0");
-  const editedFrame = await frameState(page, { saveAs: "imported-edited", compareTo: "green" });
+  const changedSource = fileSource.replace(".color(#40C080).emission(1.5)", ".color(#C663F0).emission(1.5)");
+  const edited = await replaceInLine(page, fileSource, ".color(#40C080).emission(1.5)", ".color(#C663F0).emission(1.5)");
+  const editedFrame = await frameState(page, { saveAs: "imported-edited", compareTo: "blade" });
   const editedSaved = await downloadSource(page, fileName, changedSource);
   check(gate, "edit-imported-source", { state: edited, frame: editedFrame, source: editedSaved },
     editedSaved.identical && changed(editedFrame));
@@ -412,12 +412,12 @@ async function moveIdenticalComment(page) {
 }
 
 export async function runEditorScenarios(page, enter, gate, capture) {
-  const [etched, green] = await Promise.all(exampleFiles.map(file => readFile(file, "utf8")));
-  await switchExamples(page, etched, green, enter, gate, capture);
+  const [etched, blade] = await Promise.all(exampleFiles.map(file => readFile(file, "utf8")));
+  await switchExamples(page, etched, blade, enter, gate, capture);
   await completeAndRepair(page, etched, enter, gate, capture);
   await editAndUseHistory(page, etched, enter, gate, capture);
   await composeJapanese(page, etched, enter, gate, capture);
-  await testFiles(page, green, enter, gate, capture);
+  await testFiles(page, blade, enter, gate, capture);
 }
 
 async function firstLineEnd(page) {

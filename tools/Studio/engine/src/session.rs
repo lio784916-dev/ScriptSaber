@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn failed_steps_preserve_the_position_and_an_incomplete_whole_edit_keeps_the_old_view() {
-        let text = include_str!("../../../../examples/green-prism.scriptsaber");
+        let text = include_str!("../../../../examples/compact-prism-core.scriptsaber");
         let mut session = Session::new("working.scriptsaber", text).unwrap();
         let mut out = Vec::new();
         let final_stop = session.steps().steps.len();

@@ -28,7 +28,7 @@ dotnet build .\src\BeatSaberMod\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$
 
 ### 角柱の色と発光
 
-左右の角柱を同じ緑にして発光倍率を 1.5 にするには、次のように書く。[サンプルファイル](../examples/green-prism.scriptsaber)
+左右の角柱を同じ緑にして発光倍率を 1.5 にするには、次のように書く。[サンプルファイル](../examples/blade-and-grip.scriptsaber)
 
 ```text
 blade {

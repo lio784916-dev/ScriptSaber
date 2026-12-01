@@ -250,7 +250,7 @@ test("runs ai-context, paste-source, paste-commands, and session TOML restore vi
   const dumped = await executeText(host, "dump");
 
   // Switch to another example, then restore the dumped TOML session.
-  await executeJson(host, "example green-prism");
+  await executeJson(host, "example blade-and-grip");
   assert.notEqual(await executeText(host, "show"), original);
 
   await host.restoreSession(dumped);

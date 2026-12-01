@@ -1,7 +1,7 @@
 use scriptsaber_core::{BladeColor, BladeMaterial, Mesh, MeshKind, build, build_handle, open};
 
 const SAMPLE: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
-const GREEN: &[u8] = include_bytes!("../examples/green-prism.scriptsaber");
+const FIXED_BLADE: &str = "blade {\n    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)\n}\n\ngrip {}\n\ntrail {\n    let ribbon = plane(bottom = 0mm, top = 700mm, emission = 1.5)\n}\n\non frame {}\n";
 const BLADE_AND_GRIP: &[u8] = include_bytes!("../examples/blade-and-grip.scriptsaber");
 
 #[test]
@@ -207,11 +207,11 @@ fn material_rejects_invalid_color_and_emission_at_the_literal() {
 }
 
 #[test]
-fn prism_examples_keep_their_meshes_and_materials() {
+fn prism_definitions_keep_their_meshes_and_materials() {
     let compact = open(SAMPLE).unwrap();
-    let green = open(GREEN).unwrap();
+    let fixed = open(FIXED_BLADE.as_bytes()).unwrap();
     let combined = open(BLADE_AND_GRIP).unwrap();
-    let green_material = BladeMaterial {
+    let fixed_material = BladeMaterial {
         color: BladeColor::FixedSrgb([0x40, 0xC0, 0x80]),
         emission: 1.5,
     };
@@ -222,8 +222,8 @@ fn prism_examples_keep_their_meshes_and_materials() {
     let blade = build(&compact);
     for (definition, material, grip) in [
         (&compact, BladeMaterial::default(), None),
-        (&green, green_material, None),
-        (&combined, green_material, Some(grip_material)),
+        (&fixed, fixed_material, None),
+        (&combined, fixed_material, Some(grip_material)),
     ] {
         assert_eq!(build(definition), blade);
         assert_eq!(definition.material(), material);
@@ -243,7 +243,7 @@ fn prism_examples_keep_their_meshes_and_materials() {
     }
 
     assert!(build_handle(&compact).is_none());
-    assert!(build_handle(&green).is_none());
+    assert!(build_handle(&fixed).is_none());
     let grip = build_handle(&combined).unwrap();
     assert_eq!(
         bounds(&grip),

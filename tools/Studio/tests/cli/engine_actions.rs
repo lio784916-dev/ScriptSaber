@@ -101,7 +101,6 @@ fn built_in_examples_work_without_files_and_switching_detaches_the_previous_sour
     let studio = Studio::new();
     let listed = replies(&studio.success(&["examples"], ""));
     let examples = [
-        "green-prism",
         "blade-and-grip",
         "etched-saber",
         "compact-prism-core",
@@ -117,10 +116,6 @@ fn built_in_examples_work_without_files_and_switching_detaches_the_previous_sour
         assert!(!output[1]["meshes"].as_array().unwrap().is_empty());
         assert!(output[2]["source"].is_null());
         match example {
-            "green-prism" => {
-                assert_eq!(output[1]["meshes"], json!(["blade.body"]));
-                assert_eq!(output[3]["steps"].as_array().unwrap().len(), 5);
-            }
             "blade-and-grip" => {
                 assert_eq!(output[1]["meshes"], json!(["blade.body", "grip.body"]));
                 assert_eq!(output[3]["steps"].as_array().unwrap().len(), 9);
