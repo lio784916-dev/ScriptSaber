@@ -86,3 +86,54 @@
 ### 未完了・BLOCKED
 
 - なし。
+
+## 第 2 回（2026-12-01、9a3c8e2..c6e87d6）
+
+受け入れ第 1 回の差し戻しに対応した。修正指示を `PLAN.md` の「差し戻し対応 第 1 回」に R1-1〜R1-3 として写してから行った。
+
+### やったこと
+
+- R1-1：`tools/TestHarness/Common.ps1` の `Assert-EtchedSaberObservation` から `$null -ne $part.expectedColor -and` を外した。4 部品すべてで `expectedColor` と `expectedEmission` の照合を無条件に行う。基点の Full の経路と同じ判定に戻り、材質期待値が欠けた結果は失敗する。
+- R1-2：`tests/ScriptSaber.TestHarness/EtchedSaberExpectation.cs` の `NamedMeshObservation` から `bool full` 引数と `full &&` の条件を削除し、`Surface` と `GripStripeProbe` を常に観測する。`BladeObservation.cs` の呼び出しから `true` を消した。結果 JSON の内容は変えていない（`expectEtchedSaberFull` のときだけ `NamedMeshObservation` を作るため、従来と同じ値）。
+- R1-3：ゲームプロセスが 0 件であることを確認してから、`Start.ps1` で再ビルド・再配置・起動し、同じ常駐セッションで D1・D2・D3 を実行して `Stop.ps1` で止めた。あわせて SPEC の最終確認を 1 回実行した。
+
+### ステップの結果
+
+| ステップ | 結果 | コミット |
+| --- | --- | --- |
+| R1-1 | 完了 | `9a3c8e2` |
+| R1-2 | 完了 | `c6e87d6` |
+| R1-3 | 完了 | `（本コミット）` |
+
+### 最終確認
+
+| チェック | 結果 | 備考（runId、ログの場所） |
+| --- | --- | --- |
+| `doc-links` | 合格 | `all links resolve` |
+| `core-test` | 合格 | `cargo test --offline --locked` |
+| `core-lint` | 合格 | `cargo fmt --all -- --check` と clippy `-D warnings` |
+| `studio-test` | 合格 | `cargo test --locked --manifest-path tools/Studio/Cargo.toml --target-dir target` |
+| `studio-lint` | 合格 | fmt `--check` と clippy `-D warnings` |
+| `web-test` | 合格 | `npm run typecheck && npm test && npm run build`（WSL） |
+| `cs-build` | 合格 | `dotnet build ScriptSaber.sln -c Release ...` |
+| `interop` | 合格 | `core-dll` の後に `InteropSmoke`。`PASS: Windows DLL returned named meshes, surface and per-frame materials, and position-aware diagnostics.` |
+| `desktop-test` | 合格 | 4 件合格。3 件は WebView2 必須のため ignored（基点コミットと同じ） |
+| `web-harness` | 合格 | `runId 83c23bff-9559-419f-a328-d8ade40d75f0`、75 ゲート、`failedGates: []` |
+| `device` D1（既定入力） | 合格 | `runId c7844aa3520b48f889095e4c1fd8fa92`、`ok: true`、`exitCode: 0` |
+| `device` D2（刃と柄） | 合格 | `runId 36b5a32c03784132b600f913afc474aa`、`ok: true`、`exitCode: 0` |
+| `device` D3（Etched Saber 全体） | 合格 | `runId 61a29632807f4fc89ad3ea43735d716b`、`ok: true`、`exitCode: 0`。12 ゲートすべて `true` |
+
+- 実機は常駐セッション `f73495411b924c189ae77abbd3507a67`（PID 84344）で D1〜D3 を実行し、`Stop.ps1` で終了した（`gameExitCode: 0`、`forced: false`）。
+- D3 の結果 JSON（`target/harness/runs/61a29632807f4fc89ad3ea43735d716b/result.json`）は `outcome: passed` で、設計 4 の 12 ゲートがすべて `true`。`observed.expectEtchedSaberFull` は `true` で、`expectEtchedSaberStatic`・`expectEtchedSaberMotion` のキーはない。左右 6 フレーム分の 24 個の部品観測すべてに `surface` が入っている。
+- 差し戻しの確認方法：`git grep -n -F 'null -ne $part.expectedColor' -- tools/TestHarness/Common.ps1` と、`git grep -n -E 'bool full|full &&|GameBladeTracksMovement, true' -- tests/ScriptSaber.TestHarness` は、どちらも Git Bash で終了コード 1。
+
+### 変更ファイル
+
+- `tools/TestHarness/Common.ps1`：部品の材質期待値を無条件に照合する。
+- `tests/ScriptSaber.TestHarness/EtchedSaberExpectation.cs`：`NamedMeshObservation` の `full` 引数と分岐を削除。
+- `tests/ScriptSaber.TestHarness/BladeObservation.cs`：呼び出しから `true` を削除。
+- `tasks/active/T004-prune-examples/`：PLAN、PROGRESS、REPORT。
+
+### 未完了・BLOCKED
+
+- なし。
