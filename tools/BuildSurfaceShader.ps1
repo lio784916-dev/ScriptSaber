@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string] $UnityPath = (Join-Path ${env:ProgramFiles} 'Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe')
 )
@@ -7,7 +7,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
-$shader = Join-Path $root 'src\Shaders\Surface.shader'
+$shader = Join-Path $root 'mod\\ScriptSaber\\Shaders\\Surface.shader'
 $builder = Join-Path $PSScriptRoot 'SurfaceShaderBuild.cs'
 $unity = Get-Item -LiteralPath $UnityPath -ErrorAction SilentlyContinue
 if ($null -eq $unity -or $unity.PSIsContainer) {

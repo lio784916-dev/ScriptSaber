@@ -1,4 +1,4 @@
-import type { MeshSurface, RgbSrgb, SceneMesh } from "./protocol";
+﻿import type { MeshSurface, RgbSrgb, SceneMesh } from "./protocol";
 
 export interface SurfaceUniformPack {
   baseColorSrgb: readonly [number, number, number];
@@ -179,7 +179,7 @@ vec3 srgbToLinear(vec3 rgb) {
   );
 }`;
 
-// Keep the surface branch in sync with src/Shaders/Surface.shader.
+// Keep the surface branch in sync with mod/ScriptSaber/Shaders/Surface.shader.
 export const SURFACE_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 precision highp int;

@@ -12,8 +12,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../Interop/ScriptSaberNative.cs" Link="Interop/ScriptSaberNative.cs" />
-    <Compile Include="../Unity/UnityMeshAdapter.cs" Link="Unity/UnityMeshAdapter.cs" />
     <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber_core.dll" CopyToOutputDirectory="Always" />
     <EmbeddedResource Include="manifest.json" LogicalName="ScriptSaber.manifest.json" />
     <EmbeddedResource Include="$(ScriptSaberSurfaceBundle)" LogicalName="ScriptSaber.Surface.bundle" />
@@ -29,7 +27,7 @@
 
   <Target Name="BuildSurfaceShaderBundle"
           Condition="'$(DesignTimeBuild)' != 'true' And '$(BuildScriptSaberSurfaceBundle)' == 'true'"
-          Inputs="$(MSBuildThisFileDirectory)../Shaders/Surface.shader;$(MSBuildThisFileDirectory)../../tools/BuildSurfaceShader.ps1;$(MSBuildThisFileDirectory)../../tools/SurfaceShaderBuild.cs"
+          Inputs="$(MSBuildThisFileDirectory)Shaders/Surface.shader;$(MSBuildThisFileDirectory)../../tools/BuildSurfaceShader.ps1;$(MSBuildThisFileDirectory)../../tools/SurfaceShaderBuild.cs"
           Outputs="$(ScriptSaberSurfaceBundle)">
     <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../../tools/BuildSurfaceShader.ps1&quot;" />
   </Target>

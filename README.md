@@ -18,7 +18,7 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 | 構成 | 役割 |
 | --- | --- |
 | [`scriptsaber-core`](src/lib.rs) | PC Mod と Studio が共通で使う Rust の言語処理系。 |
-| [PC 版 Mod](src/BeatSaberMod) | Windows x64 の Beat Saber 1.40.8 のソロプレイでセイバーの外観を置き換える。 [ビルドと導入](docs/pc-mod.md) |
+| [PC 版 Mod](mod/ScriptSaber) | Windows x64 の Beat Saber 1.40.8 のソロプレイでセイバーの外観を置き換える。 [ビルドと導入](docs/pc-mod.md) |
 | [公式 Studio](tools/Studio) | 共通の `studio-engine` を使う制作ツール。Web 版、直接保存できる Windows ローカル版、単体 CLI を利用できる。 [Web 版](docs/studio-web.md) · [Windows 版](docs/studio-desktop.md) · [CLI](docs/studio-cli.md) |
 | [仕様・文書](docs) と [公式作例](examples) | 使い方とビルド手順を案内し、現行の形状・表面・色・発光を再現する規則を記録する。 [描画・形状の再現契約](docs/rendering-contract.md) |
 

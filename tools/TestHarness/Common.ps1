@@ -677,7 +677,7 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
     $fixture = Join-Path $PSScriptRoot 'fixtures\ScriptSaber Harness'
     $levelDirectory = 'Beat Saber_Data\CustomLevels\ScriptSaber Harness'
     $deployment = [ordered]@{
-        'Plugins\ScriptSaber.dll' = Join-Path $repo 'src\BeatSaberMod\bin\Release\net472\ScriptSaber.dll'
+        'Plugins\ScriptSaber.dll' = Join-Path $repo 'mod\ScriptSaber\bin\Release\net472\ScriptSaber.dll'
         'Plugins\ScriptSaber.TestHarness.dll' = Join-Path $repo 'tests\ScriptSaber.TestHarness\bin\Release\net472\ScriptSaber.TestHarness.dll'
         'Libs\Native\scriptsaber_core.dll' = Join-Path $repo 'target\x86_64-pc-windows-msvc\release\scriptsaber_core.dll'
     }

@@ -5,7 +5,7 @@
 ```powershell
 $beatSaberDir = 'C:\path\to\BSManager\BSInstances\1.40.8'
 cargo build --offline --locked --release --target x86_64-pc-windows-msvc
-dotnet build .\src\BeatSaberMod\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$beatSaberDir"
+dotnet build .\mod\ScriptSaber\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$beatSaberDir"
 ```
 
 通常のインストール先に Unity Editor があれば、`dotnet build` が必要に応じてシェーダーを生成し、Mod DLL に組み込む。Unity の場所が異なる場合は、先に `tools/BuildSurfaceShader.ps1 -UnityPath <Unity.exe>` を実行する。生成済みのバンドルは `-p:ScriptSaberSurfaceBundle=<ファイルのパス>` でも指定できる。
@@ -14,8 +14,8 @@ dotnet build .\src\BeatSaberMod\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$
 
 | リポジトリ内のファイル | ゲームディレクトリ内の配置先 |
 | --- | --- |
-| `src/BeatSaberMod/bin/Release/net472/ScriptSaber.dll` | `Plugins/ScriptSaber.dll` |
-| `src/BeatSaberMod/bin/Release/net472/scriptsaber_core.dll` | `Libs/Native/scriptsaber_core.dll` |
+| `mod/ScriptSaber/bin/Release/net472/ScriptSaber.dll` | `Plugins/ScriptSaber.dll` |
+| `mod/ScriptSaber/bin/Release/net472/scriptsaber_core.dll` | `Libs/Native/scriptsaber_core.dll` |
 | `examples/compact-prism-core.scriptsaber` | `UserData/ScriptSaber/active.scriptsaber` |
 
 既存の `active.scriptsaber` がある場合は控えを取る。元のファイルを使うときは Rust コアの構文に合わせる。検証 CLI の既定入力は、プレイヤー色を使う角柱の作例。
