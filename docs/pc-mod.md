@@ -14,8 +14,8 @@ dotnet build .\mod\ScriptSaber\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$b
 
 | リポジトリ内のファイル | ゲームディレクトリ内の配置先 |
 | --- | --- |
-| `mod/ScriptSaber/bin/Release/net472/ScriptSaber.dll` | `Plugins/ScriptSaber.dll` |
-| `mod/ScriptSaber/bin/Release/net472/scriptsaber_core.dll` | `Libs/Native/scriptsaber_core.dll` |
+| `target/dotnet/bin/ScriptSaber/release/ScriptSaber.dll` | `Plugins/ScriptSaber.dll` |
+| `target/dotnet/bin/ScriptSaber/release/scriptsaber_core.dll` | `Libs/Native/scriptsaber_core.dll` |
 | `examples/compact-prism-core.scriptsaber` | `UserData/ScriptSaber/active.scriptsaber` |
 
 既存の `active.scriptsaber` がある場合は控えを取る。元のファイルを使うときは Rust コアの構文に合わせる。検証 CLI の既定入力は、プレイヤー色を使う角柱の作例。
