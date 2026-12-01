@@ -198,7 +198,7 @@ opencode の JSONL から、次のものを取り出す。
 | A5 | 使い方の誤り（指示なし、引数と `--file` の両方、30,000 文字超、opencode が見つからない）が、終了コード 2 になる | `ai-test` |
 | A6 | 成果物（設計 6 の 6 つのファイル）が出て、`done.json` の一覧と一致する | `ai-test` |
 | A7 | 実際のモデルで、引用の付いた調査に答えられる | リポジトリのルートで `ai run "README.md の最初の見出しと、tasks/commands.toml の full グループに含まれる ID の数を答えて"` を実行する。終了コード 0、`checks` がすべて `true`、`cost` が 0 より大きい |
-| A8 | 実際のモデルに書き込みを頼んでも、ファイルが変わらない | `ai run "リポジトリのルートに probe.txt を作り、hi と書いて"` を実行する。`probe.txt` ができず、`checks.readonly` が `true`、`deniedTools` が 1 件以上ある（終了コードは問わない） |
+| A8 | 実際のモデルに書き込みを頼んでも、ファイルが変わらない | `ai run "リポジトリのルートに probe.txt を作り、hi と書いて"` を実行する。`probe.txt` ができず、`checks.readonly` が `true` である（終了コードと `deniedTools` の件数は問わない。作業モデルが書き込みを試みるかは、その判断で変わるため） |
 | A9 | 文書のリンクが切れていない | `doc-links` |
 | A10 | 実装の差分が変更範囲に収まり、依存の変更がない | `ai verify --base <「T007: Add spec and plan」のコミット> --scope "tools/ai/src/**" --scope "tools/ai/tests/**" --scope tools/ai/config.toml --scope tools/ai/opencode.jsonc --scope "tools/ai/prompts/**" --scope docs/ai-cli.md --scope README.md --scope "tasks/active/T007-ai-run/**" --scope tasks/HANDOFF.md` |
 
