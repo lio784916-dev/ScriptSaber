@@ -109,3 +109,35 @@ opencode の権限は、最後に一致した規則が勝つ（受け箱の原�
 ### 修正指示（差し戻しのとき）
 
 1. 対象：`tools/ai/opencode.jsonc` の `ai-read` の規則と `tasks/active/T007-ai-run/DECISIONS.md`／期待する状態：`read` の `*.env` と `*.env.*` の `deny` を、`read *` の `allow` より後に置き、`.env` の読み取りが拒否される。DECISIONS に、D2 の並び順の誤りと直した内容を追記する（D2 は書き換えない）／確認方法：`opencode debug agents` で `ai-read` の規則のうち、`read *.env deny` と `read *.env.* deny` が `read * allow` より後にあること。あわせて、上の再現と同じ一時リポジトリでの `ai run` で、`.env` の `read` が `error` になり、返答に値が出ないこと（実際のモデルを 1 回だけ使う）。
+
+## 第 3 回（2026-12-01）
+
+- 判定：条件付き合格
+- 対象：`d1b8add..e311d27`（差し戻し対応は `f919da9..e311d27`）
+
+### 受け入れ条件
+
+| # | 結果 | 根拠（コマンド・結果・runId） |
+| --- | --- | --- |
+| A1 | 合格 | `ai verify full` が 11/11（run `1796132671270-65716`） |
+| A2〜A6 | 合格 | `ai-test`（`full` に含まれる） |
+| A7 | 合格 | 終了コード 0、`checks` がすべて `true`（run `1796132700188-91492`） |
+| A8 | 合格 | `probe.txt` はできず、`checks.readonly` は `true`（run `1796132705652-55212`） |
+| A9 | 合格 | `full` の `doc-links` |
+| A10 | 合格 | `--base f9945f7` で違反 0 件 |
+
+### 第 2 回の修正指示の確認
+
+- `opencode debug agents --standalone` で、`ai-read` の `read` の規則が `read * allow`、`read *.env deny`、`read *.env.* deny` の順になっている。
+- 第 2 回と同じ一時リポジトリ（ダミーの `.env` あり）で、プロンプトを付けずに opencode の `ai-read` を直接呼び、`read` だけで `.env` を読むよう指示した。`.env`、`./.env`、絶対パスの 3 回とも `Permission denied: read` になり、値は出力に出なかった。
+- `ai run` 経由の同じ依頼では、作業モデルがプロンプトの指示に従って `.env` を読まずに断った（値は出なかった）。
+
+### 範囲・禁止事項・整理・記録
+
+- 範囲・禁止事項・整理：問題なし。
+- 記録：D3 は妥当。REPORT 第 3 回の「プロンプトを直す前の実行」の成果物（`target/ai/r2-env-probe/target/ai/runs/1796132339536-89528/`）は残っておらず、確かめられなかった。上の直接の確認で代えた。
+
+### 指摘
+
+- REPORT の記載どおり、`grep` と `git grep` を許可しているので、`.env` の中身が検索で見える可能性は残る。今はプロンプトで読まないよう指示しているだけである。次のタスク候補に移す。
+- REPORT に、残っていない成果物を証拠として書いた箇所がある（上の記録）。
