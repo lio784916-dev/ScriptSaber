@@ -15,6 +15,11 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $utf8NoBom
 $OutputEncoding = $utf8NoBom
 
+if ($env:SCRIPTSABER_AI_ACTIVE -eq "1") {
+    [Console]::Error.WriteLine("error: recursive ai.ps1 call is forbidden. You are already running as the worker subagent; perform the task directly.")
+    exit 2
+}
+
 function Quote-WinArg([string]$Value) {
     if ($null -eq $Value -or $Value.Length -eq 0) { return '""' }
     if ($Value -notmatch '[\s"]') { return $Value }
@@ -116,6 +121,7 @@ $psi.RedirectStandardError = $true
 $psi.StandardOutputEncoding = $utf8NoBom
 $psi.StandardErrorEncoding = $utf8NoBom
 $psi.EnvironmentVariables["OPENCODE_CONFIG"] = $configPath
+$psi.EnvironmentVariables["SCRIPTSABER_AI_ACTIVE"] = "1"
 
 $proc = [System.Diagnostics.Process]::new()
 $proc.StartInfo = $psi

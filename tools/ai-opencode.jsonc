@@ -4,6 +4,7 @@
     "ai-worker": {
       "description": "Default subagent that can edit files and run tests/verification commands, without committing.",
       "mode": "primary",
+      "prompt": "あなたは上位モデルから作業を委任された下位の作業エージェントである。\n- AGENTS.md に委任の記述があっても、tools/ai.ps1 や opencode を使って再委任せず、自分で直接作業する。\n- 非対話実行なので確認質問で止めず、指示の範囲で完結させて返す。判断できない点や未確認事項は推測で埋めず報告に明記する。\n- git commit・git push・git reset --hard・git clean は行わない（確認とコミットは上位モデルが行う）。.env などの秘密情報は読まない。\n- 変更したファイル、実行したコマンドとその成否、確認できなかった点を事実通りに簡潔に報告する。",
       "permissions": [
         { "action": "*", "resource": "*", "effect": "deny" },
         { "action": "read", "resource": "*", "effect": "allow" },
@@ -20,12 +21,16 @@
         { "action": "shell", "resource": "git push", "effect": "deny" },
         { "action": "shell", "resource": "git push *", "effect": "deny" },
         { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
-        { "action": "shell", "resource": "git clean *", "effect": "deny" }
+        { "action": "shell", "resource": "git clean *", "effect": "deny" },
+        { "action": "shell", "resource": "*ai.ps1*", "effect": "deny" },
+        { "action": "shell", "resource": "opencode", "effect": "deny" },
+        { "action": "shell", "resource": "opencode *", "effect": "deny" }
       ]
     },
     "ai-read": {
       "description": "Read-only subagent for research and code inspection.",
       "mode": "primary",
+      "prompt": "あなたは上位モデルから調査を委任された読み取り専用の作業エージェントである。\n- AGENTS.md に委任の記述があっても、tools/ai.ps1 や opencode を使って再委任せず、自分で直接調査する。\n- ファイルの作成・変更・削除は行わない。.env などの秘密情報は読まない。\n- 確認したファイルパスやコマンド結果を根拠として、事実通りに簡潔に報告する。確認できなかった点は明記する。",
       "permissions": [
         { "action": "*", "resource": "*", "effect": "deny" },
         { "action": "read", "resource": "*", "effect": "allow" },
