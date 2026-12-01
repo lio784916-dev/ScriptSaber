@@ -5,51 +5,22 @@ using UnityEngine;
 
 namespace ScriptSaber.TestHarness
 {
-    internal sealed class BladePixelRegion
+    /// <summary>
+    /// The projected triangles of one part, used to sample its surface pixels.
+    /// </summary>
+    internal sealed class PixelRegion
     {
         private readonly Vector2[][] silhouettes;
 
-        private BladePixelRegion(Vector2[][] silhouettes) => this.silhouettes = silhouettes;
+        private PixelRegion(Vector2[][] silhouettes) => this.silhouettes = silhouettes;
 
-        internal static BladePixelRegion? Project(Camera camera, Transform blade, Bounds bounds)
-        {
-            // Project a slimmer, shorter box inside the blade to avoid anti-aliased edges and the tip and hilt.
-            Vector3 interior = Vector3.Scale(bounds.extents, new Vector3(0.6f, 0.6f, 0.8f));
-            Rect viewport = camera.rect;
-            var corners = new Vector2[8];
-            for (int index = 0; index < corners.Length; index++)
-            {
-                var offset = new Vector3((index & 1) == 0 ? -interior.x : interior.x,
-                    (index & 2) == 0 ? -interior.y : interior.y,
-                    (index & 4) == 0 ? -interior.z : interior.z);
-                Vector3 point = camera.WorldToViewportPoint(blade.TransformPoint(bounds.center + offset));
-                corners[index] = new Vector2(viewport.x + viewport.width * point.x, viewport.y + viewport.height * point.y);
-            }
-
-            Array.Sort(corners, (a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
-            var hull = new Vector2[corners.Length * 2];
-            int count = 0;
-            foreach (Vector2 corner in corners)
-                AppendHullPoint(hull, ref count, 2, corner);
-
-            int upperStart = count + 1;
-            for (int index = corners.Length - 2; index >= 0; index--)
-                AppendHullPoint(hull, ref count, upperStart, corners[index]);
-
-            if (count <= 3)
-                return null;
-
-            Array.Resize(ref hull, count - 1); // The last point repeats the first.
-            return new BladePixelRegion(new[] { hull });
-        }
-
-        internal static BladePixelRegion? ProjectTriangles(Camera camera, Transform blade, Vector3[] vertices, int[] indices)
+        internal static PixelRegion? ProjectTriangles(Camera camera, Transform part, Vector3[] vertices, int[] indices)
         {
             Rect viewport = camera.rect;
             var projected = new Vector2[vertices.Length];
             for (int index = 0; index < vertices.Length; index++)
             {
-                Vector3 point = camera.WorldToViewportPoint(blade.TransformPoint(vertices[index]));
+                Vector3 point = camera.WorldToViewportPoint(part.TransformPoint(vertices[index]));
                 projected[index] = new Vector2(viewport.x + viewport.width * point.x, viewport.y + viewport.height * point.y);
             }
 
@@ -72,7 +43,7 @@ namespace ScriptSaber.TestHarness
                     Vector2.LerpUnclamped(center, c, insetScale),
                 });
             }
-            return triangles.Count > 0 ? new BladePixelRegion(triangles.ToArray()) : null;
+            return triangles.Count > 0 ? new PixelRegion(triangles.ToArray()) : null;
         }
 
         internal BladePixelMeasurement? Measure(Color32[] pixels, int width, int height)
@@ -144,13 +115,6 @@ namespace ScriptSaber.TestHarness
                 right = Mathf.Max(right, intersection);
             }
             return (left, right);
-        }
-
-        private static void AppendHullPoint(Vector2[] hull, ref int count, int start, Vector2 point)
-        {
-            while (count >= start && Cross(hull[count - 1] - hull[count - 2], point - hull[count - 2]) <= 0f)
-                count--;
-            hull[count++] = point;
         }
 
         private static float Cross(Vector2 a, Vector2 b) => a.x * b.y - a.y * b.x;

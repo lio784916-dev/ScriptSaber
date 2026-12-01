@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
@@ -35,12 +35,7 @@ namespace ScriptSaber.TestHarness
         private readonly ControlledSaber left;
         private readonly ControlledSaber right;
         private readonly Action<string, byte[]> writeImage;
-        private readonly Vector3 expectedBoundsMm;
-        private readonly BladeMaterialExpectation expectedMaterial;
-        private readonly BladeProfileExpectation? expectedProfile;
-        private readonly HandleExpectation? expectedHandle;
-        private readonly EtchedSaberExpectation? expectedEtched;
-        private readonly IReadOnlyList<TrailDefinition>? expectedTrails;
+        private readonly SaberExpectation? expectedSaber;
         private readonly List<MotionFrame> frames = new List<MotionFrame>(ImageNames.Count);
         private readonly List<string> warnings = new List<string>();
         private readonly List<double> frameIntervals = new List<double>();
@@ -57,20 +52,13 @@ namespace ScriptSaber.TestHarness
         private bool sampleDue;
 
         internal MotionCapture(SaberManager sabers, Camera camera, MainEffectController effect,
-            Action<string, byte[]> writeImage, Vector3 expectedBoundsMm, BladeMaterialExpectation expectedMaterial,
-            BladeProfileExpectation? expectedProfile, HandleExpectation? expectedHandle, EtchedSaberExpectation? expectedEtched,
-            IReadOnlyList<TrailDefinition>? expectedTrails)
+            Action<string, byte[]> writeImage, SaberExpectation? expected)
         {
             this.sabers = sabers;
             this.camera = camera;
             this.effect = effect;
             this.writeImage = writeImage;
-            this.expectedBoundsMm = expectedBoundsMm;
-            this.expectedMaterial = expectedMaterial;
-            this.expectedProfile = expectedProfile;
-            this.expectedHandle = expectedHandle;
-            this.expectedEtched = expectedEtched;
-            this.expectedTrails = expectedTrails;
+            expectedSaber = expected;
             originalCamera = LocalPose(camera.transform);
             var containers = Object.FindObjectsOfType<SaberModelContainer>();
             left = new ControlledSaber(sabers.leftSaber, containers);
@@ -153,15 +141,10 @@ namespace ScriptSaber.TestHarness
                     + $"postprocess={postprocessedFrame}.");
         }
 
-        internal static (int Blade, int Handle, int Total) CountReplacementRenderers()
-        {
-            MeshRenderer[] renderers = Object.FindObjectsOfType<MeshRenderer>(true)
-                .Where(SaberVisual.IsReplacementRenderer).ToArray();
-            return (renderers.Count(renderer => renderer.name == SaberVisual.BladeObjectName),
-                renderers.Count(renderer => renderer.name == SaberVisual.HandleObjectName), renderers.Length);
-        }
+        internal static int CountReplacementRenderers() =>
+            Object.FindObjectsOfType<MeshRenderer>(true).Count(SaberVisual.IsReplacementRenderer);
 
-        internal Dictionary<string, bool> BuildAssertions(int bladeRendererCount, int handleRendererCount, int totalRendererCount)
+        internal Dictionary<string, bool> BuildAssertions(int totalRendererCount)
         {
             MotionFrame[] front = frames.Where(frame => frame.View == Views[0]).ToArray();
             MotionFrame[] oblique = frames.Where(frame => frame.View == Views[1]).ToArray();
@@ -169,11 +152,9 @@ namespace ScriptSaber.TestHarness
                 && frames.Select(frame => frame.Image).SequenceEqual(ImageNames)
                 && frames.Select(frame => frame.Frame).Distinct().Count() == ImageNames.Count
                 && frames.All(frame => frame.Width > 0 && frame.Height > 0);
-            int? mesh = frames.FirstOrDefault()?.Left.MeshInstanceId;
-            int? handleMesh = frames.FirstOrDefault()?.Left.Handle?.MeshInstanceId;
-            bool withHandle = expectedHandle != null;
-            int expectedHandleCountPerSaber = withHandle ? 1 : 0;
-            int expectedRendererCountPerSaber = expectedEtched?.Parts.Length ?? (1 + expectedHandleCountPerSaber);
+            IReadOnlyList<SaberExpectation.PartExpectation>? expected = expectedSaber?.Parts;
+            int partCount = expected?.Count ?? 0;
+            bool opened = expected != null;
             var assertions = new Dictionary<string, bool>
             {
                 ["motionFrames"] = complete,
@@ -185,49 +166,60 @@ namespace ScriptSaber.TestHarness
                     && frame.Right.GameBladeTracksMovement && frame.Left.GameBladeInViewport
                     && frame.Right.GameBladeInViewport),
                 ["motionTrajectory"] = complete && Swept(front) && Swept(oblique),
-                ["allFramesReplacementShown"] = complete && frames.All(frame => frame.Left.RendererShown
-                    && frame.Right.RendererShown && frame.Left.StandardRenderersHidden && frame.Right.StandardRenderersHidden),
-                ["allFramesMesh"] = complete && mesh.HasValue && frames.All(frame => frame.Left.MeshMatches(mesh.Value)
-                    && frame.Right.MeshMatches(mesh.Value)),
-                ["allFramesInViewport"] = complete && frames.All(frame => frame.Left.InViewport && frame.Right.InViewport),
-                ["allFramesRenderedBladeTracksGame"] = complete && frames.All(frame => frame.Left.RenderedBladeTracksGame
-                    && frame.Right.RenderedBladeTracksGame),
-                ["allFramesLeftMaterial"] = complete && frames.All(frame => frame.Left.MaterialMatches),
-                ["allFramesRightMaterial"] = complete && frames.All(frame => frame.Right.MaterialMatches),
-                ["requiredBladePixelsMeasured"] = !expectedMaterial.RequirePixels || (complete && frames.All(frame =>
-                    frame.Left.BladePixels != null && frame.Right.BladePixels != null)),
-                ["bladeRendererCounts"] = complete && bladeRendererCount == 2 && frames.All(frame =>
-                    frame.Left.BladeRendererCount == 1 && frame.Right.BladeRendererCount == 1
-                    && frame.Left.RendererInstanceId != frame.Right.RendererInstanceId),
-                ["replacementRendererCounts"] = complete && totalRendererCount == 2 * expectedRendererCountPerSaber
-                    && frames.All(frame => frame.Left.ReplacementRendererCount == expectedRendererCountPerSaber
-                        && frame.Right.ReplacementRendererCount == expectedRendererCountPerSaber),
-                ["allFramesHandlePresence"] = complete && handleRendererCount == 2 * expectedHandleCountPerSaber
-                    && frames.All(frame => HandlePresence(frame.Left, expectedHandleCountPerSaber)
-                        && HandlePresence(frame.Right, expectedHandleCountPerSaber)),
-                ["allFramesHandleMesh"] = !withHandle || (complete && handleMesh.HasValue && handleMesh != mesh
-                    && frames.All(frame => frame.Left.Handle?.MeshMatches(handleMesh.Value) == true
-                        && frame.Right.Handle?.MeshMatches(handleMesh.Value) == true)),
-                ["allFramesHandleInViewport"] = !withHandle || (complete && frames.All(frame =>
-                    frame.Left.Handle?.InViewport == true && frame.Right.Handle?.InViewport == true)),
-                ["allFramesRenderedHandleTracksGame"] = !withHandle || (complete && frames.All(frame =>
-                    frame.Left.Handle?.RenderedTracksGame == true && frame.Right.Handle?.RenderedTracksGame == true)),
-                ["allFramesLeftHandleMaterial"] = !withHandle || (complete && frames.All(frame => HandleMaterialMatches(frame.Left))),
-                ["allFramesRightHandleMaterial"] = !withHandle || (complete && frames.All(frame => HandleMaterialMatches(frame.Right))),
-                ["requiredHandlePixelsMeasured"] = expectedHandle?.Material.RequirePixels != true || (complete && frames.All(frame =>
-                    frame.Left.Handle?.Pixels != null && frame.Right.Handle?.Pixels != null)),
+                ["allFramesReplacementShown"] = complete && opened && frames.All(frame =>
+                    AllPartsShown(frame.Left, partCount) && AllPartsShown(frame.Right, partCount)),
+                ["replacementRendererCounts"] = complete && opened && totalRendererCount == 2 * partCount
+                    && frames.All(frame => frame.Left.ReplacementRendererCount == partCount
+                        && frame.Right.ReplacementRendererCount == partCount),
+                ["allFramesPartPresence"] = complete && opened && frames.All(frame =>
+                    HasExpectedParts(frame.Left, expected!) && HasExpectedParts(frame.Right, expected!)),
+                ["allFramesPartGeometry"] = complete && opened && PartsMatchGeometry(expected!),
+                ["allFramesPartPlacement"] = complete && opened && frames.All(frame =>
+                    AllPartsPlaced(frame.Left) && AllPartsPlaced(frame.Right)),
             };
-            if (expectedProfile != null)
-                assertions.Add("bladeProfile", complete && frames.All(frame =>
-                    frame.Left.ExpectedProfile == true && frame.Right.ExpectedProfile == true));
-            if (expectedEtched != null)
-                AddNamedMeshAssertions(assertions, complete, expectedEtched);
             AddTrailAssertions(assertions, complete);
             return assertions;
         }
 
+        private static bool AllPartsShown(SaberObservation side, int partCount) =>
+            side.StandardRenderersHidden && side.Parts.Length == partCount
+            && side.Parts.All(part => part.RendererShown);
+
+        private static bool HasExpectedParts(SaberObservation side, IReadOnlyList<SaberExpectation.PartExpectation> expected) =>
+            side.Parts.Length == expected.Count
+            && side.Parts.Zip(expected, (observed, expectation) => observed.Name == expectation.Name
+                && observed.Kind == (expectation.Kind == Interop.MeshKind.Blade ? "blade" : "grip")).All(matches => matches);
+
+        private bool PartsMatchGeometry(IReadOnlyList<SaberExpectation.PartExpectation> expected)
+        {
+            PartObservation[] first = frames[0].Left.Parts;
+            if (first.Length != expected.Count || !frames.All(frame => frame.Left.Parts.Length == expected.Count
+                && frame.Right.Parts.Length == expected.Count))
+                return false;
+
+            var meshIds = new int?[expected.Count];
+            for (int index = 0; index < expected.Count; index++)
+            {
+                if (!first[index].MeshInstanceId.HasValue)
+                    return false;
+                meshIds[index] = first[index].MeshInstanceId;
+                if (!frames.All(frame => frame.Left.Parts[index].MeshInstanceId == meshIds[index]
+                    && frame.Right.Parts[index].MeshInstanceId == meshIds[index]
+                    && frame.Left.Parts[index].GeometryMatches && frame.Right.Parts[index].GeometryMatches))
+                    return false;
+            }
+            return meshIds.Distinct().Count() == expected.Count;
+        }
+
+        private static bool AllPartsPlaced(SaberObservation side) => side.Parts.Length > 0 && side.Parts.All(part =>
+            part.InViewport && part.OriginErrorMm.HasValue && part.OriginErrorMm <= PartObservation.OriginToleranceMm
+            && part.DirectionErrorDegrees.HasValue
+            && part.DirectionErrorDegrees <= PartObservation.DirectionToleranceDegrees
+            && part.ScaleError.HasValue && part.ScaleError <= PartObservation.ScaleTolerance);
+
         private void AddTrailAssertions(Dictionary<string, bool> assertions, bool complete)
         {
+            IReadOnlyList<TrailDefinition>? expectedTrails = expectedSaber?.Trails;
             if (expectedTrails == null)
             {
                 assertions.Add("allFramesStockTrails", false);
@@ -257,7 +249,7 @@ namespace ScriptSaber.TestHarness
                 && TrailMeasurementsMatch(frame.Right, expectedTrails));
         }
 
-        private static bool HasCustomTrails(BladeObservation blade, int count, IReadOnlyList<TrailDefinition> expected)
+        private static bool HasCustomTrails(SaberObservation blade, int count, IReadOnlyList<TrailDefinition> expected)
         {
             if (blade.Trails == null || blade.Trails.Length != count)
                 return false;
@@ -268,7 +260,7 @@ namespace ScriptSaber.TestHarness
                     && observed.RendererShown && observed.SampleCount >= 2 && observed.LengthMm > 20f));
         }
 
-        private static bool TrailMeasurementsMatch(BladeObservation blade, IReadOnlyList<TrailDefinition> expected)
+        private static bool TrailMeasurementsMatch(SaberObservation blade, IReadOnlyList<TrailDefinition> expected)
         {
             if (blade.Trails == null)
                 return false;
@@ -288,7 +280,7 @@ namespace ScriptSaber.TestHarness
             return true;
         }
 
-        private static bool TrailColorMatches(BladeObservation blade, TrailDefinition trail, float[] actual)
+        private static bool TrailColorMatches(SaberObservation blade, TrailDefinition trail, float[] actual)
         {
             bool usePlayerColor = trail.Material.ColorSource == Interop.BladeColorSource.PlayerColor;
             Color baseColor;
@@ -314,67 +306,6 @@ namespace ScriptSaber.TestHarness
             }
             return true;
         }
-
-        private void AddNamedMeshAssertions(Dictionary<string, bool> assertions, bool complete, EtchedSaberExpectation expected)
-        {
-            int partCount = expected.Parts.Length;
-            bool correctPresence = complete && frames.All(frame => HasExpectedNamedMeshes(frame.Left, expected)
-                    && HasExpectedNamedMeshes(frame.Right, expected));
-            assertions.Add("allFramesNamedMeshPresence", correctPresence);
-
-            NamedMeshObservation[] firstLeft = frames.FirstOrDefault()?.Left.NamedMeshes ?? Array.Empty<NamedMeshObservation>();
-            NamedMeshObservation[] firstRight = frames.FirstOrDefault()?.Right.NamedMeshes ?? Array.Empty<NamedMeshObservation>();
-            assertions.Add("allFramesNamedMeshGeometry", correctPresence
-                && firstLeft.Select(part => part.MeshInstanceId).Distinct().Count() == partCount
-                && Enumerable.Range(0, partCount).All(index => firstLeft[index].MeshInstanceId is int meshId
-                    && frames.All(frame => frame.Left.NamedMeshes![index].MeshMatches(meshId)
-                        && frame.Right.NamedMeshes![index].MeshMatches(meshId))));
-
-            assertions.Add("allFramesNamedMeshPlacement", correctPresence && frames.All(frame =>
-                frame.Left.NamedMeshes!.Concat(frame.Right.NamedMeshes!).All(part =>
-                    part.RendererShown && part.InViewport && part.TracksSaber)));
-            assertions.Add("allFramesNamedMeshMaterial", correctPresence
-                && firstLeft.Concat(firstRight).Select(part => part.MaterialInstanceId).Distinct().Count() == 2 * partCount
-                && firstLeft.Concat(firstRight).Select(part => part.RendererInstanceId).Distinct().Count() == 2 * partCount
-                && frames.All(frame => SameNamedRenderers(firstLeft, frame.Left.NamedMeshes!)
-                    && SameNamedRenderers(firstRight, frame.Right.NamedMeshes!)));
-
-            assertions.Add("allFramesMotionRibPixels", correctPresence && frames.All(frame =>
-                frame.Left.NamedMeshes![1].Pixels?.SampleCount > 0 && frame.Right.NamedMeshes![1].Pixels?.SampleCount > 0));
-            assertions.Add("motionRibVariesWithSpeed", correctPresence
-                && HasVaryingColors(frames.Select(frame => frame.Left), 1)
-                && HasVaryingColors(frames.Select(frame => frame.Right), 1));
-            assertions.Add("motionRibDiffersBetweenHands", correctPresence && HasDifferentHandColors(1));
-            assertions.Add("motionBodyVariesWithSpeed", correctPresence
-                && HasVaryingColors(frames.Select(frame => frame.Left), 0)
-                && HasVaryingColors(frames.Select(frame => frame.Right), 0));
-            assertions.Add("motionBodyDiffersBetweenHands", correctPresence && HasDifferentHandColors(0));
-            assertions.Add("allFramesEtchedSurfaceUniforms", correctPresence && frames.All(frame =>
-                frame.Left.NamedMeshes!.Concat(frame.Right.NamedMeshes!).All(part => part.Surface?.Matches == true)));
-            assertions.Add("allFramesGripStripeContrast", correctPresence && frames.All(frame =>
-                frame.Left.NamedMeshes![2].GripStripes?.Matches == true
-                && frame.Right.NamedMeshes![2].GripStripes?.Matches == true));
-        }
-
-        private static bool HasVaryingColors(IEnumerable<BladeObservation> blades, int partIndex) =>
-            blades.Select(blade => blade.NamedMeshes![partIndex].ExpectedColor)
-                .OfType<string>().Distinct(StringComparer.Ordinal).Skip(1).Any();
-
-        private bool HasDifferentHandColors(int partIndex) => frames.Any(frame =>
-            frame.Left.GameBladeSpeedMetresPerSecond is float leftSpeed
-            && frame.Right.GameBladeSpeedMetresPerSecond is float rightSpeed
-            && Math.Abs(leftSpeed - rightSpeed) > 0.1f
-            && frame.Left.NamedMeshes![partIndex].ExpectedColor != frame.Right.NamedMeshes![partIndex].ExpectedColor);
-
-        private static bool HasExpectedNamedMeshes(BladeObservation blade, EtchedSaberExpectation expected) =>
-            blade.NamedMeshes is NamedMeshObservation[] parts && parts.Length == expected.Parts.Length
-            && parts.Zip(expected.Parts, (part, expectation) => part.Name == expectation.Name
-                && part.Kind == (expectation.Kind == Interop.MeshKind.Blade ? "blade" : "grip")).All(matches => matches);
-
-        private static bool SameNamedRenderers(NamedMeshObservation[] first, NamedMeshObservation[] current) =>
-            first.Zip(current, (original, part) => part.MaterialMatches && part.MaterialInstanceId.HasValue
-                && part.MaterialInstanceId == original.MaterialInstanceId
-                && part.RendererInstanceId == original.RendererInstanceId).All(matches => matches);
 
         public void Dispose()
         {
@@ -430,7 +361,7 @@ namespace ScriptSaber.TestHarness
                 phase = SamplePhases[sampleIndex];
             left.Apply(SaberPose(-1f, phase));
             // Sample the same pose between camera views while giving each hand a different velocity.
-            float rightPhase = expectedEtched != null ? phase + 0.2f * Mathf.Sin(Mathf.PI * phase) : phase;
+            float rightPhase = expectedSaber?.FrameProgram != null ? phase + 0.2f * Mathf.Sin(Mathf.PI * phase) : phase;
             right.Apply(SaberPose(1f, rightPhase));
         }
 
@@ -446,10 +377,9 @@ namespace ScriptSaber.TestHarness
 
         private void RecordPostprocess(RenderTexture destination) => postprocessedFrame = Time.frameCount;
 
-        private BladeObservation Observe(ControlledSaber controlled, int frame) =>
-            BladeObservation.Inspect(controlled.Saber, controlled.StockModel, camera, expectedBoundsMm, expectedMaterial,
-                expectedProfile, expectedHandle, expectedEtched, measuredFrame == frame && controlled.SaberMatchesTarget(),
-                controlled.Controller != null);
+        private SaberObservation Observe(ControlledSaber controlled, int frame) =>
+            SaberObservation.Inspect(controlled.Saber, controlled.StockModel, camera, expectedSaber,
+                measuredFrame == frame && controlled.SaberMatchesTarget(), controlled.Controller != null);
 
         private void RecordTimingWarning(string view)
         {
@@ -486,24 +416,18 @@ namespace ScriptSaber.TestHarness
             a.Sample == b.Sample && a.Phase == SamplePhases[a.Sample - 1] && a.Phase == b.Phase
             && MatchedEndpoints(a.Left, b.Left) && MatchedEndpoints(a.Right, b.Right);
 
-        private static bool MatchedEndpoints(BladeObservation a, BladeObservation b) =>
+        private static bool MatchedEndpoints(SaberObservation a, SaberObservation b) =>
             Distance(a.GameBladeBaseWorld, b.GameBladeBaseWorld) <= 0.001f
             && Distance(a.GameBladeTipWorld, b.GameBladeTipWorld) <= 0.001f;
 
         private static bool Swept(MotionFrame[] angle) => angle.Zip(angle.Skip(1), (a, b) =>
             Swept(a.Left, b.Left) && Swept(a.Right, b.Right)).All(value => value);
 
-        private static bool Swept(BladeObservation a, BladeObservation b) =>
+        private static bool Swept(SaberObservation a, SaberObservation b) =>
             a.GameBladeBaseWorld != null && b.GameBladeBaseWorld != null
             && a.GameBladeTipWorld != null && b.GameBladeTipWorld != null
             && Distance(a.GameBladeBaseWorld, b.GameBladeBaseWorld) > 0.015f
             && Distance(a.GameBladeTipWorld, b.GameBladeTipWorld) > 0.025f;
-
-        private static bool HandlePresence(BladeObservation blade, int expectedCount) => blade.HandleRendererCount == expectedCount
-            && (blade.Handle != null) == (expectedCount > 0);
-
-        private static bool HandleMaterialMatches(BladeObservation blade) => blade.Handle?.MaterialMatches == true
-            && blade.Handle.MaterialInstanceId != blade.MaterialInstanceId;
 
         private static Vector3 ToVector(float[] value) => new Vector3(value[0], value[1], value[2]);
 
@@ -519,14 +443,6 @@ namespace ScriptSaber.TestHarness
             Color32[] pixels = screenshot.GetPixels32();
             frame.Left.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
             frame.Right.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
-            frame.Left.Handle?.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
-            frame.Right.Handle?.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
-            if (expectedEtched != null)
-            {
-                foreach (var part in (frame.Left.NamedMeshes ?? Array.Empty<NamedMeshObservation>())
-                    .Concat(frame.Right.NamedMeshes ?? Array.Empty<NamedMeshObservation>()))
-                    part.MeasureNamedPixels(pixels, screenshot.width, screenshot.height);
-            }
 
             // The desktop presents the backbuffer RGB; its unused alpha would make the PNG transparent.
             var rgb = new byte[checked(pixels.Length * 3)];
@@ -599,7 +515,7 @@ namespace ScriptSaber.TestHarness
     {
         internal MotionFrame(string image, string view, int sample, float phase, int frame,
             double unscaledFrameMilliseconds, double elapsedMilliseconds, int width, int height,
-            Transform camera, BladeObservation left, BladeObservation right)
+            Transform camera, SaberObservation left, SaberObservation right)
         {
             Image = image;
             View = view;
@@ -629,7 +545,7 @@ namespace ScriptSaber.TestHarness
         public int Height { get; }
         public float[] CameraPositionWorld { get; }
         public float[] CameraRotationWorld { get; }
-        public BladeObservation Left { get; }
-        public BladeObservation Right { get; }
+        public SaberObservation Left { get; }
+        public SaberObservation Right { get; }
     }
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using ScriptSaber.Interop;
 using UnityEngine;
@@ -76,7 +76,7 @@ namespace ScriptSaber.TestHarness
             for (int index = 0; index < expected.Length; index++)
             {
                 float tolerance = Math.Max(Math.Abs(expected[index]) * 0.00001f, 0.0000001f);
-                if (!MeshObservation.Finite(actual[index]) || Math.Abs(actual[index] - expected[index]) > tolerance)
+                if (!PartObservation.Finite(actual[index]) || Math.Abs(actual[index] - expected[index]) > tolerance)
                     return false;
             }
             return true;

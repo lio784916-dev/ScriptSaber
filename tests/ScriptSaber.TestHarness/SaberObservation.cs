@@ -5,7 +5,10 @@ using UnityEngine;
 
 namespace ScriptSaber.TestHarness
 {
-    internal sealed class BladeObservation : MeshObservation
+    /// <summary>
+    /// One gameplay saber: the parts the product mod built, the trails, and the game's own blade.
+    /// </summary>
+    internal sealed class SaberObservation
     {
         private static readonly System.Reflection.FieldInfo? ColorManagerField =
             AccessTools.DeclaredField(typeof(SaberModelController), "_colorManager");
@@ -14,14 +17,11 @@ namespace ScriptSaber.TestHarness
 
         public bool StandardRenderersShown { get; private set; }
         public bool StandardRenderersHidden { get; private set; }
-        public int BladeRendererCount { get; private set; }
-        public int HandleRendererCount { get; private set; }
-        public HandleObservation? Handle { get; private set; }
         public int ReplacementRendererCount { get; private set; }
-        public NamedMeshObservation[]? NamedMeshes { get; private set; }
+        public PartObservation[] Parts { get; private set; } = Array.Empty<PartObservation>();
         public TrailObservation[]? Trails { get; private set; }
         public int? StockTrailRendererId { get; private set; }
-        public BladePixelMeasurement? BladePixels => DisplayPixels;
+        public float[]? PlayerColorRgba { get; private set; }
         public float[]? GameBladeBaseWorld { get; private set; }
         public float[]? GameBladeTipWorld { get; private set; }
         public float[]? GameBladeBaseViewport { get; private set; }
@@ -31,76 +31,42 @@ namespace ScriptSaber.TestHarness
         public string GameBladePoseInput { get; private set; } = "";
         public float? GameBladeSpeedMetresPerSecond { get; private set; }
         public float? GameBladeMovementTimeSeconds { get; private set; }
-        public float[]? RenderedBladeBaseWorld => RootWorld;
-        public float[]? RenderedBladeTipWorld => EndWorld;
-        public float? RenderedBladeLengthMm => LengthMm;
-        public float? RenderedBladeBaseErrorMm => RootErrorMm;
-        public float? RenderedBladeDirectionErrorDegrees => DirectionErrorDegrees;
-        public bool RenderedBladeTracksGame => TracksGame;
-        public bool? ExpectedProfile => Profile?.Matches;
-        public bool? ContourMatches => Profile?.ContourMatches;
-        public float[]? BaseBoundsMinMm => Profile?.BaseBoundsMinMm;
-        public float[]? BaseBoundsMaxMm => Profile?.BaseBoundsMaxMm;
-        public float[]? TipBoundsMinMm => Profile?.TipBoundsMinMm;
-        public float[]? TipBoundsMaxMm => Profile?.TipBoundsMaxMm;
-        public float[]? MeasuredEndScale => Profile?.MeasuredEndScale;
 
-        internal static BladeObservation Inspect(Saber saber, SaberModelController? stockModel, Camera camera,
-            Vector3 expectedBoundsMm, BladeMaterialExpectation expectedMaterial, BladeProfileExpectation? expectedProfile,
-            HandleExpectation? expectedHandle, EtchedSaberExpectation? expectedEtched,
-            bool gameUpdatedAtTargetPose, bool controllerPoseInput)
+        internal static SaberObservation Inspect(Saber saber, SaberModelController? stockModel, Camera camera,
+            SaberExpectation? expected, bool gameUpdatedAtTargetPose, bool controllerPoseInput)
         {
-            var observation = new BladeObservation();
+            var observation = new SaberObservation();
             observation.GameBladePoseInput = controllerPoseInput ? "controller" : "saber";
-            var visual = Plugin.GetGameplayBlade(saber);
+            SaberVisual? visual = Plugin.GetGameplayBlade(saber);
             observation.InspectGameBlade(saber, camera, gameUpdatedAtTargetPose);
             SaberModelController? model = visual?.Model ?? stockModel;
-            Color? playerColor = model != null && ColorManagerField?.GetValue(model) is ColorManager colors
-                ? colors.ColorForSaberType(saber.saberType) : (Color?)null;
+            if (model != null && ColorManagerField?.GetValue(model) is ColorManager colors)
+                observation.PlayerColorRgba = PartObservation.Rgba(colors.ColorForSaberType(saber.saberType));
             if (model != null)
             {
                 // The game instantiates SaberTrailRenderer outside the saber model hierarchy in SaberTrail.Awake.
                 MeshRenderer[] renderers = model.GetComponentsInChildren<MeshRenderer>(true);
-                observation.BladeRendererCount = renderers.Count(renderer => renderer.name == SaberVisual.BladeObjectName);
-                observation.HandleRendererCount = renderers.Count(renderer => renderer.name == SaberVisual.HandleObjectName);
                 observation.ReplacementRendererCount = renderers.Count(SaberVisual.IsReplacementRenderer);
                 observation.StandardRenderersShown = renderers.Any(renderer => !SaberVisual.IsReplacementRenderer(renderer)
                     && renderer.GetComponent<MeshFilter>()?.sharedMesh != null
-                    && Shown(renderer, camera));
+                    && PartObservation.Shown(renderer, camera));
                 observation.StockTrailRendererId = GetStockTrailRendererId(model);
             }
 
-            if (visual?.HandleRenderer is MeshRenderer handle && handle != null)
-            {
-                observation.Handle = new HandleObservation(saber, handle, camera, playerColor, expectedHandle,
-                    observation.GameBladeTracksMovement, expectedEtched?.Handle);
-            }
-
             if (visual == null || visual.Renderer == null)
-            {
-                observation.RecordExpectedMaterial(playerColor, expectedMaterial);
                 return observation;
-            }
 
             observation.StandardRenderersHidden = visual.StandardRenderersHidden;
             observation.Trails = visual.Trails.Select(trail => new TrailObservation(trail)).ToArray();
-            if (expectedEtched != null)
-            {
-                observation.NamedMeshes = visual.Parts.Select(part =>
-                {
-                    NamedMeshExpectation? expected = expectedEtched.Parts.FirstOrDefault(candidate =>
-                        candidate.Kind == part.Kind && string.Equals(candidate.Name, part.Name, StringComparison.Ordinal));
-                    return new NamedMeshObservation(saber, part, camera, playerColor, expected,
-                        expectedEtched.MaterialAtSpeed(expected, observation.GameBladeSpeedMetresPerSecond),
-                        observation.GameBladeTracksMovement);
-                }).ToArray();
-            }
-            var bodyMaterial = expectedEtched != null
-                ? expectedEtched.MaterialAtSpeed(expectedEtched.Parts[0], observation.GameBladeSpeedMetresPerSecond)
-                : expectedMaterial;
-            observation.InspectMesh(saber, visual.Renderer, camera, playerColor, expectedBoundsMm, bodyMaterial,
-                extendsBackwards: false, poseIsCurrent: observation.GameBladeTracksMovement, expectedProfile: expectedProfile);
+            observation.Parts = visual.Parts.Select((part, index) => new PartObservation(part,
+                expected != null && index < expected.Parts.Count ? expected.Parts[index] : null, saber, camera)).ToArray();
             return observation;
+        }
+
+        internal void MeasureDisplayPixels(Color32[] pixels, int width, int height)
+        {
+            foreach (PartObservation part in Parts)
+                part.MeasureDisplayPixels(pixels, width, height);
         }
 
         private static int? GetStockTrailRendererId(SaberModelController model)
@@ -129,22 +95,29 @@ namespace ScriptSaber.TestHarness
             Vector3 viewportBase = camera.WorldToViewportPoint(bladeBase);
             Vector3 viewportTip = camera.WorldToViewportPoint(bladeTip);
             var movement = saber.movementDataForVisualEffects.lastAddedData;
-            if (Finite(bladeBase) && Finite(bladeTip) && Finite(viewportBase) && Finite(viewportTip))
+            if (PartObservation.Finite(bladeBase) && PartObservation.Finite(bladeTip) && PartObservation.Finite(viewportBase)
+                && PartObservation.Finite(viewportTip))
             {
-                GameBladeBaseWorld = Components(bladeBase);
-                GameBladeTipWorld = Components(bladeTip);
-                GameBladeBaseViewport = Components(viewportBase);
-                GameBladeTipViewport = Components(viewportTip);
-                GameBladeInViewport = Inside(viewportBase, camera) && Inside(viewportTip, camera)
+                GameBladeBaseWorld = PartObservation.Components(bladeBase);
+                GameBladeTipWorld = PartObservation.Components(bladeTip);
+                GameBladeBaseViewport = PartObservation.Components(viewportBase);
+                GameBladeTipViewport = PartObservation.Components(viewportTip);
+                GameBladeInViewport = PartObservation.Inside(viewportBase, camera)
+                    && PartObservation.Inside(viewportTip, camera)
                     && (bladeTip - bladeBase).sqrMagnitude > 0.01f;
-                GameBladeTracksMovement = gameUpdatedAtTargetPose && Finite(movement.time)
+                GameBladeTracksMovement = gameUpdatedAtTargetPose && PartObservation.Finite(movement.time)
                     && Near(bladeBase, movement.bottomPos) && Near(bladeTip, movement.topPos);
             }
-            if (Finite(movement.time))
+            if (PartObservation.Finite(movement.time))
                 GameBladeMovementTimeSeconds = movement.time;
             float speed = saber.bladeSpeed;
-            if (Finite(speed))
+            if (PartObservation.Finite(speed))
                 GameBladeSpeedMetresPerSecond = speed;
         }
+
+        private static bool Near(Vector3 actual, Vector3 expected) =>
+            Math.Abs(actual.x - expected.x) <= PartObservation.GeometryTolerance
+            && Math.Abs(actual.y - expected.y) <= PartObservation.GeometryTolerance
+            && Math.Abs(actual.z - expected.z) <= PartObservation.GeometryTolerance;
     }
 }

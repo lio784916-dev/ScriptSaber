@@ -7,6 +7,16 @@ SPEC の範囲内で、実装が自分で決めたこと。追記のみ。
 - 理由：`expectedParts[].surface` は設計 5 の結果 JSON の一部であり、S4 で JSON の形を変えると同じ利用側を 2 回直すことになる。期待値は `MeshSurface` だけから決まる純粋な計算で、S4 の照合もこれを使える。
 - 影響範囲：`SurfaceObservation.cs`（追加のみ）、`SaberExpectation.cs`。S4 では観測値との照合とゲートだけを足す。
 
+## D2（S2）旧観測型と依存ゲートをまとめて消す
+- 判断：`MeshObservation` を基底とする旧観測型（刃・柄・名前付き部品）は同じ基底を共有するため、S2 で `PartObservation` への置き換えと同時に、それらに依存する旧ゲート（`leftReplacementShown` などの刃・柄・名前付き部品・`bladeProfile`）と `BladeProfileExpectation`・`EtchedSaberExpectation`（`CylinderExpectation`・`NamedMeshExpectation` を含む）を削除する。材質・画素・速度色のゲートと CLI 引数の整理は PLAN どおり S3・S6 で行う。
+- 理由：旧観測型は 1 つの基底クラスに依存しており、分割して残すと半端な状態でコンパイルが通らない。SPEC の「削除・一本化の対象」に挙げられた型・ゲートをまとめて消す方が、途中のコミットにも死んだコードを残さない。
+- 影響範囲：`tests/ScriptSaber.TestHarness/` の観測型、`MotionCapture.cs` のゲート、`HarnessRun.cs` の `observed`（`expectEtchedSaberFull` を削除）。S3〜S5 で新しいゲートを追加する。
+
+## D3（S2）表面と縞の測定を S4・S5 まで `PartObservation` から呼ぶ
+- 判断：`SurfaceObservation` と `GripStripeProbe` は S2 では `PartObservation` から直接呼び、結果を `parts[].surface`・`parts[].stripes` に記録する（`handle` という名前で縞を選ぶ Etched 専用の仮置き）。
+- 理由：S2 で旧観測型を消すと両クラスが未使用になる。PLAN は縞の測定を S5 まで `PartObservation` 側に仮置きしてよいとしている。表面も同じ扱いにして、未使用コードを残さない。
+- 影響範囲：`PartObservation.cs`。S4 で表面、S5 で縞を汎用の判定に置き換える。
+
 <!-- 書式
 ## D1（S2）<短い題>
 - 判断：

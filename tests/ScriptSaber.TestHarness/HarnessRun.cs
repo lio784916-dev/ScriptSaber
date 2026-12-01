@@ -152,9 +152,6 @@ namespace ScriptSaber.TestHarness
 
             Vector3 expectedBoundsMm = request["expectedBoundsMm"] == null ? new Vector3(52f, 32f, 700f)
                 : ReadBoundsMm(request["expectedBoundsMm"], "Expected blade bounds");
-            JToken? profileRequest = request["expectedBladeProfile"];
-            BladeProfileExpectation? expectedBladeProfile = profileRequest != null && profileRequest.Type != JTokenType.Null
-                ? new BladeProfileExpectation(profileRequest) : null;
             var expectedMaterial = new BladeMaterialExpectation(request);
             JToken? handleRequest = request["expectedHandle"];
             HandleExpectation? expectedHandle = null;
@@ -163,17 +160,6 @@ namespace ScriptSaber.TestHarness
                 if (!(handleRequest is JObject handle))
                     throw new InvalidDataException("The expected handle must specify its dimensions and material.");
                 expectedHandle = new HandleExpectation(ReadBoundsMm(handle["expectedBoundsMm"], "Expected handle bounds"), handle);
-            }
-            JToken? fullRequest = request["expectEtchedSaberFull"];
-            if (fullRequest != null && fullRequest.Type != JTokenType.Boolean)
-                throw new InvalidDataException("expectEtchedSaberFull must be a Boolean.");
-            bool expectFull = fullRequest != null && (bool)fullRequest;
-            EtchedSaberExpectation? expectedEtched = null;
-            if (expectFull)
-            {
-                if (expectedBladeProfile == null || expectedHandle == null)
-                    throw new InvalidDataException("An Etched Saber case requires a body profile and handle expectation.");
-                expectedEtched = new EtchedSaberExpectation(expectedBoundsMm, expectedMaterial, expectedBladeProfile);
             }
             string expectedInputSha256;
             using (var stream = File.OpenRead(inputPath!))
@@ -272,8 +258,7 @@ namespace ScriptSaber.TestHarness
 
             WriteLog($"Using FPFC camera {camera.name} in scene {camera.gameObject.scene.name}.");
 
-            using var capture = new MotionCapture(sabers, camera, effect, WriteAtomic, expectedBoundsMm, expectedMaterial,
-                expectedBladeProfile, expectedHandle, expectedEtched, expectedTrails);
+            using var capture = new MotionCapture(sabers, camera, effect, WriteAtomic, expectedSaber);
             var captureSteps = capture.Run(deadline);
             try
             {
@@ -286,31 +271,22 @@ namespace ScriptSaber.TestHarness
             }
 
             var reference = capture.Reference;
-            BladeObservation left = reference.Left;
-            BladeObservation right = reference.Right;
             FinishSourceRead();
             var assertions = new Dictionary<string, bool>
             {
                 ["inputMatchesRequest"] = sourceReads == 1 && inputSha256 == expectedInputSha256,
                 ["expectedDefinitionOpened"] = expectedSaber != null,
-                ["leftReplacementShown"] = left.RendererShown && left.StandardRenderersHidden,
-                ["rightReplacementShown"] = right.RendererShown && right.StandardRenderersHidden,
-                ["sharedMesh"] = left.MeshInstanceId.HasValue && left.MeshInstanceId == right.MeshInstanceId,
-                ["vertexCount"] = left.VertexCountMatches && right.VertexCountMatches,
-                ["indexCount"] = left.IndexCountMatches && right.IndexCountMatches,
-                ["finiteMesh"] = left.FiniteMesh && right.FiniteMesh,
-                ["bounds"] = left.ExpectedBounds && right.ExpectedBounds,
-                ["leftInViewport"] = left.InViewport,
-                ["rightInViewport"] = right.InViewport,
             };
-            var rendererCounts = MotionCapture.CountReplacementRenderers();
-            foreach (var assertion in capture.BuildAssertions(rendererCounts.Blade, rendererCounts.Handle, rendererCounts.Total))
+            int replacementRendererCount = MotionCapture.CountReplacementRenderers();
+            foreach (var assertion in capture.BuildAssertions(replacementRendererCount))
                 assertions.Add(assertion.Key, assertion.Value);
 
-            string? appliedInputSha256 = assertions["leftReplacementShown"] && assertions["rightReplacementShown"]
-                && assertions["sharedMesh"] && sourceReads == 1 ? inputSha256 : null;
+            string? appliedInputSha256 = assertions["allFramesPartPresence"]
+                && assertions["replacementRendererCounts"] && sourceReads == 1 ? inputSha256 : null;
             var frames = capture.Frames;
             var warnings = capture.Warnings;
+            SaberObservation left = reference.Left;
+            SaberObservation right = reference.Right;
             var observed = new
             {
                 scene = gameplay.name,
@@ -328,12 +304,10 @@ namespace ScriptSaber.TestHarness
                 appliedInputSha256,
                 sourceReads,
                 expectedBoundsMm = new[] { expectedBoundsMm.x, expectedBoundsMm.y, expectedBoundsMm.z },
-                expectedBladeProfile,
                 expectedColor = expectedMaterial.ColorSource,
                 expectedEmission = expectedMaterial.Emission,
                 requireBladePixels = expectedMaterial.RequirePixels,
                 expectedHandle,
-                expectEtchedSaberFull = expectedEtched != null,
                 expectedParts = expectedSaber?.ExpectedPartsJson,
                 requirePixels = requirePixels.Select(part => part.ToString()).ToArray(),
                 expectedTrails = expectedTrails?.Select(trail => new
@@ -354,11 +328,10 @@ namespace ScriptSaber.TestHarness
                 }),
                 stockTrailExpected = expectedTrails?.Any(trail => trail.Kind == TrailKind.Stock),
                 activeColorSpace = expectedMaterial.ColorSpace.ToString(),
-                bladeRendererCount = rendererCounts.Blade,
-                handleRendererCount = rendererCounts.Handle,
-                replacementRendererCount = rendererCounts.Total,
-                standardFallbackShown = rendererCounts.Total == 0
-                    && frames.All(frame => !frame.Left.RendererShown && !frame.Right.RendererShown
+                replacementRendererCount,
+                standardFallbackShown = replacementRendererCount == 0
+                    && frames.All(frame => frame.Left.ReplacementRendererCount == 0
+                        && frame.Right.ReplacementRendererCount == 0
                         && frame.Left.StandardRenderersShown && frame.Right.StandardRenderersShown),
                 fpfc = true,
                 camera = camera.name,
