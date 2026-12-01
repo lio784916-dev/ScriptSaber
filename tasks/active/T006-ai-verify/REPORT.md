@@ -88,7 +88,7 @@
 | 死んだ PID（`999999`）のロックからの `device` | 合格 | ai run `1796126196969-84404`、harness `fa794e9b1f6a411bb18171e9532864f1` |
 | `ai verify full`（最終確認） | 合格（11/11） | run `1796126423707-93172` |
 | `device`（A9、最終確認） | 合格 | ai run `1796126455301-92000`、harness `aba6b240f2d443e1bb19f604e2c40a18` |
-| A10 の差分検査 | 合格 | run `1796126489118-92644`（`--base 8afefab`、SPEC 補正後） |
+| A10 の差分検査 | 合格 | run `1796126489118-92644`（`--base 8afefab`、SPEC 補正後）、記録を書いた後の最終状態で run `1796126519904-93188` |
 
 - R1-1 の最初の `device` は、ゲーム側の判定 `allFramesCustomTrails`・`customTrailMeasurements` で不合格になった（ai run `1796126128482-74080`、harness `b5eb114845f849b6a4186eddae43615b`、最後のサンプルで `tipLine` が `rendererShown: false`・`sampleCount: 1`）。同じ入力の過去の実行にも同じ不合格があり（harness `6018f1e588f94374b321a8fa68bd6398`）、ロックの判定とは別の、前からある不安定さである。2 回目は同じ引数で合格した。
 
