@@ -32,22 +32,16 @@ pub fn new_run_id() -> String {
     format!("{millis}-{}", std::process::id())
 }
 
-pub fn write_result(path: &Path, result: &ResultFile) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(result)
-        .map_err(|e| format!("cannot serialize the result: {e}"))?;
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|e| format!("cannot serialize {}: {e}", path.display()))?;
     std::fs::write(path, text + "\n").map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-pub fn write_done(run_dir: &Path, result: &ResultFile, result_path: &Path) -> Result<(), String> {
-    let mut artifacts: Vec<String> = result
-        .commands
-        .iter()
-        .map(|command| command.log.clone())
-        .collect();
-    artifacts.push(file_name(result_path)?);
+pub fn write_done(run_dir: &Path, run_id: &str, artifacts: &[String]) -> Result<(), String> {
     let done = DoneFile {
-        run_id: result.run_id.clone(),
-        artifacts,
+        run_id: run_id.to_string(),
+        artifacts: artifacts.to_vec(),
     };
     let text = serde_json::to_string_pretty(&done)
         .map_err(|e| format!("cannot serialize the artifact list: {e}"))?;
@@ -112,11 +106,4 @@ fn print_diff(diff: &DiffResult) {
     if diff.violations.len() > 20 {
         println!("  {} more violation(s)", diff.violations.len() - 20);
     }
-}
-
-fn file_name(path: &Path) -> Result<String, String> {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| name.to_string())
-        .ok_or_else(|| format!("cannot name {}", path.display()))
 }

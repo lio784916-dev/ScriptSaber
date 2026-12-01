@@ -52,6 +52,61 @@ pub fn verify_args(args: &[String]) -> Result<VerifyArgs, String> {
     Ok(parsed)
 }
 
+pub struct RunArgs {
+    pub instruction: Option<String>,
+    pub file: Option<String>,
+    pub model: Option<String>,
+    pub timeout: Option<u64>,
+}
+
+pub fn run_args(args: &[String]) -> Result<RunArgs, String> {
+    let mut parsed = RunArgs {
+        instruction: None,
+        file: None,
+        model: None,
+        timeout: None,
+    };
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--model" => parsed.model = Some(value(&mut iter, "--model")?),
+            "--timeout" => {
+                let raw = value(&mut iter, "--timeout")?;
+                let seconds = raw
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --timeout: {raw}"))?;
+                if seconds == 0 {
+                    return Err("--timeout must be positive".to_string());
+                }
+                parsed.timeout = Some(seconds);
+            }
+            "--file" => parsed.file = Some(value(&mut iter, "--file")?),
+            value if value.starts_with("--") => {
+                return Err(format!("unknown option: {value}"));
+            }
+            value => {
+                if parsed.instruction.is_some() {
+                    return Err("give the instruction as one argument or with --file".to_string());
+                }
+                parsed.instruction = Some(value.to_string());
+            }
+        }
+    }
+    match (&parsed.instruction, &parsed.file) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "give the instruction as one argument or with --file, not both".to_string(),
+            );
+        }
+        (None, None) => return Err("missing the instruction".to_string()),
+        _ => {}
+    }
+    if parsed.model.as_deref().is_some_and(str::is_empty) {
+        return Err("--model is empty".to_string());
+    }
+    Ok(parsed)
+}
+
 fn value(iter: &mut std::slice::Iter<'_, String>, option: &str) -> Result<String, String> {
     iter.next()
         .cloned()

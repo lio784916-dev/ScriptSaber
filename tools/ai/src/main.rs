@@ -5,6 +5,7 @@ mod output;
 mod paths;
 mod process;
 mod verify;
+mod worker;
 
 use std::process::ExitCode;
 
@@ -12,6 +13,7 @@ const USAGE: &str = "\
 Usage:
   ai verify ID|GROUP [ID|GROUP...] [--fail-fast] [--param NAME=VALUE]...
   ai verify [ID|GROUP...] --base COMMIT [--scope GLOB]... [--allow-test-change GLOB]... [--allow-deps GLOB]...
+  ai run [--model PROVIDER/MODEL] [--timeout SECONDS] (INSTRUCTION | --file PATH)
 
 Options:
   --base COMMIT              Inspect the diff between COMMIT and the working tree
@@ -20,6 +22,9 @@ Options:
   --allow-deps GLOB          Allow dependency changes on matching paths (repeatable)
   --param NAME=VALUE         Value for a parameter declared by a command (repeatable)
   --fail-fast                Stop after the first failure
+  --model PROVIDER/MODEL     Override the worker model for this run
+  --timeout SECONDS          Override the worker timeout for this run
+  --file PATH                Read the instruction from a UTF-8 file
 ";
 
 fn main() -> ExitCode {
@@ -37,10 +42,15 @@ fn execute() -> Result<u8, String> {
     let Some(subcommand) = args.get(1) else {
         return Err(format!("missing subcommand\n\n{USAGE}"));
     };
-    if subcommand != "verify" {
-        return Err(format!("unknown subcommand: {subcommand}\n\n{USAGE}"));
+    match subcommand.as_str() {
+        "verify" => verify(&args[2..]),
+        "run" => worker::execute(&args[2..]),
+        _ => Err(format!("unknown subcommand: {subcommand}\n\n{USAGE}")),
     }
-    let args = cli::verify_args(&args[2..])?;
+}
+
+fn verify(args: &[String]) -> Result<u8, String> {
+    let args = cli::verify_args(args)?;
 
     let paths = paths::discover()?;
     let config = config::load(&paths.root.join("tasks").join("commands.toml"))?;
@@ -102,8 +112,14 @@ fn execute() -> Result<u8, String> {
         commands,
     };
     let result_path = run_dir.join("result.json");
-    output::write_result(&result_path, &result)?;
-    output::write_done(&run_dir, &result, &result_path)?;
+    output::write_json(&result_path, &result)?;
+    let mut artifacts: Vec<String> = result
+        .commands
+        .iter()
+        .map(|command| command.log.clone())
+        .collect();
+    artifacts.push("result.json".to_string());
+    output::write_done(&run_dir, &result.run_id, &artifacts)?;
     output::print_summary(&result, &result_path);
     Ok(if ok { 0 } else { 1 })
 }

@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
 
 use tempfile::TempDir;
 
@@ -62,6 +63,10 @@ impl Repo {
         verify(self.path(), args)
     }
 
+    pub fn run(&self, args: &[&str]) -> Output {
+        run(self.path(), args)
+    }
+
     pub fn result(&self) -> serde_json::Value {
         read_json(&latest_run(self.path()).join("result.json"))
     }
@@ -75,6 +80,96 @@ pub fn verify(cwd: &Path, args: &[&str]) -> Output {
         .output()
         .unwrap()
 }
+
+pub fn run(cwd: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ai"))
+        .arg("run")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .unwrap()
+}
+
+pub fn worker_config(opencode: &Path, model: &str, timeout: u64) -> String {
+    let opencode = opencode.display().to_string().replace('\\', "\\\\");
+    format!("[worker]\nmodel = \"{model}\"\nopencode = \"{opencode}\"\ntimeout = {timeout}\n")
+}
+
+pub fn setup_worker(repo: &Repo, opencode: &Path, model: &str, timeout: u64) {
+    repo.write(
+        "tools/ai/config.toml",
+        &worker_config(opencode, model, timeout),
+    );
+    repo.write("tools/ai/prompts/run.md", PROMPT_TEMPLATE);
+}
+
+pub const PROMPT_TEMPLATE: &str = "読み取り専用で調べること。\n";
+
+/// A fake opencode executable that emits the JSONL in `fake-events.jsonl` of
+/// the working directory. The model name selects the behaviour:
+/// `fake-slow` sleeps, `fake-exit` exits with 7, and `fake-write` changes the
+/// checkout.
+pub fn fake_opencode() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("scriptsaber-ai-fake-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("fake.rs");
+        fs::write(&source, FAKE_SOURCE).unwrap();
+        let executable = dir.join("fake-opencode.exe");
+        let output = Command::new("rustc")
+            .arg("-O")
+            .arg("-o")
+            .arg(&executable)
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "rustc failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        executable
+    })
+    .as_path()
+}
+
+const FAKE_SOURCE: &str = r##"
+use std::io::Write;
+use std::process::Command;
+use std::time::Duration;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| arg == "fake-child") {
+        std::thread::sleep(Duration::from_secs(3));
+        let _ = std::fs::write("late.txt", "late");
+        return;
+    }
+    let mut model = String::new();
+    for pair in args.windows(2) {
+        if pair[0] == "--model" {
+            model = pair[1].clone();
+        }
+    }
+    if model == "fake-slow" {
+        let _ = Command::new(std::env::current_exe().unwrap())
+            .arg("fake-child")
+            .spawn();
+        std::thread::sleep(Duration::from_secs(60));
+        return;
+    }
+    let events = std::fs::read_to_string("fake-events.jsonl").unwrap_or_default();
+    print!("{events}");
+    let _ = std::io::stdout().flush();
+    if model == "fake-write" {
+        let _ = std::fs::write("changed.txt", "changed");
+    }
+    if model == "fake-exit" {
+        std::process::exit(7);
+    }
+}
+"##;
 
 pub fn latest_run(root: &Path) -> PathBuf {
     let runs = root.join("target").join("ai").join("runs");

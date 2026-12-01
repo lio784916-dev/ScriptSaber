@@ -38,9 +38,10 @@ pub fn discover() -> Result<Paths, String> {
     })
 }
 
-fn git_path(args: &[&str]) -> Result<PathBuf, String> {
+pub fn git_output(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(args)
+        .current_dir(cwd)
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
     if !output.status.success() {
@@ -50,7 +51,13 @@ fn git_path(args: &[&str]) -> Result<PathBuf, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn git_path(args: &[&str]) -> Result<PathBuf, String> {
+    let cwd =
+        std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
+    let text = git_output(&cwd, args)?;
     let text = text.trim();
     if text.is_empty() {
         return Err(format!("git {} returned nothing", args.join(" ")));
