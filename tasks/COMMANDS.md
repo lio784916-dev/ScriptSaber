@@ -29,15 +29,24 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
 | `studio-lint` | `cargo fmt --all --manifest-path tools/Studio/Cargo.toml -- --check` と `cargo clippy --locked --manifest-path tools/Studio/Cargo.toml --all-targets -- -D warnings` |
 | `desktop-test` | `cargo test --locked --target x86_64-pc-windows-msvc --manifest-path tools/Studio/desktop/Cargo.toml` |
 
-## Studio Web（`tools/Studio/web` で実行）
+## Studio Web（リポジトリのルートから WSL で実行）
+
+`web-test` と `web-harness` は、常に WSL（Ubuntu）で実行する。理由は次の 2 つ。
+
+- Windows の Rust には `wasm32-unknown-unknown` がない。
+- `tools/Studio/web/node_modules/` は WSL（Linux）向けに入っている。
+
+Windows 側では、`tools/Studio/web` で `npm ci` も `npm run` も実行しない。起動はリポジトリのルートの PowerShell から行い、`wsl.exe --cd "$PWD\tools\Studio\web" bash -lc '<コマンド>'` の形にする。
+
+- `bash -lc`（ログインシェル）を使う。`~/.cargo/env` が読み込まれ、`cargo` が PATH に入る。`bash -c` では入らず、`build:wasm` が失敗する。
+- 作業ディレクトリは `--cd` で渡す。`'<コマンド>'` の中に `"` を入れずに済み、[PowerShell 5.1 の引数の注意](#powershell-51-の引数の注意)に触れない。
 
 | ID | コマンド |
 | --- | --- |
-| `web-test` | `npm run typecheck`、`npm test`、`npm run build` |
-| `web-harness` | `npm run harness`（実ブラウザー。成果物は `target/web-harness/runs/<runId>/`） |
+| `web-test` | `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm run typecheck && npm test && npm run build'` |
+| `web-harness` | `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm run harness'`（`web-test` の後に実行する。`npm run build` の `dist/` を使う。実ブラウザー。成果物は `target/web-harness/runs/<runId>/`） |
 
-- `node_modules/` がない場合や `package-lock.json` が変わった場合だけ、先に `npm ci` を実行する。
-- WASM のビルドには Rust の `wasm32-unknown-unknown` ターゲットが要る。Windows に入っていなければ WSL で実行する（`rustup target add` は依存の追加にあたるので、実装セッションでは行わない）。
+- `node_modules/` がない場合や `package-lock.json` が変わった場合だけ、先に `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm ci'` を実行する。
 
 ## C#（PC Mod・TestHarness・InteropSmoke）
 
