@@ -1,14 +1,13 @@
 import { readBrowserProbe } from "./browser-probe.mjs";
 
 const exampleIds = [
-  "blade-and-grip", "etched-saber",
-  "compact-prism-core", "etched-blade", "etched-saber-motion", "etched-saber-static",
+  "compact-prism-core", "blade-and-grip", "etched-blade", "etched-saber",
 ];
 
 export const baselineGates = {
   "studio-ready": "The Studio reports ready",
   "wasm-initialized": "A successful WASM response and a successful WebAssembly instantiation",
-  "built-in-examples": "The six official example IDs, with Etched Saber selected",
+  "built-in-examples": "The four official example IDs, with Etched Saber selected",
   "pane-layout": "Visible, non-overlapping panes inside the viewport with no horizontal overflow and more width for source than preview",
   "preview-framing": "The desktop and stacked canvases are portrait and show two centered, level, separate, vertical silhouettes with narrower tips above the grips",
   "webgl2-context": "An active WebGL2 context on the preview canvas",

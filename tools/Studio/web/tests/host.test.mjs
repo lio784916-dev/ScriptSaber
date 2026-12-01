@@ -17,7 +17,7 @@ test("loads the released WASM and runs Studio commands", async t => {
   t.after(() => host.dispose());
 
   const examples = await executeJson(host, "examples");
-  assert.equal(examples.examples.length, 6);
+  assert.equal(examples.examples.length, 4);
   assert.ok(examples.examples.includes("etched-saber"));
   const { steps } = await executeJson(host, "steps");
   assert.equal(steps.length, 22);

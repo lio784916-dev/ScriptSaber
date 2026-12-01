@@ -4,7 +4,7 @@
 
 ScriptSaber は、Beat Saber のカスタムセイバーを **自己完結した単一のプレーンテキストファイル（`.scriptsaber`）** として記述・配布・利用するための、オープンな記述言語と PC 版 Beat Saber 向け Mod を開発するプロジェクトです。
 
-PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 のソロプレイで利用できます。言語の正式仕様は今後確定します。Studio Web では六つの内蔵作例や自分の本文を補完・診断付きで編集し、左右の形状を確認できます。AI には検証済み作例付きの相談文と 3D プレビュー PNG を渡せます。回答を貼り付けて適用し、制作セッションを TOML で共有できます。CLI からは操作ごとの形状を PNG に出力できます。[Studio Web の使い方と公開手順](docs/studio-web.md)
+PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 のソロプレイで利用できます。言語の正式仕様は今後確定します。Studio Web では四つの内蔵作例や自分の本文を補完・診断付きで編集し、左右の形状を確認できます。AI には検証済み作例付きの相談文と 3D プレビュー PNG を渡せます。回答を貼り付けて適用し、制作セッションを TOML で共有できます。CLI からは操作ごとの形状を PNG に出力できます。[Studio Web の使い方と公開手順](docs/studio-web.md)
 
 ## 特徴
 
@@ -54,8 +54,8 @@ blade {
 - [PC 版 Mod で角柱の色と発光を指定する](docs/pc-mod.md#角柱の色と発光)
 - [刃と柄に個別の形状・材質を指定する](docs/pc-mod.md#刃と柄を組み合わせる) · [2 部品の DSL サンプル](examples/blade-and-grip.scriptsaber)
 - [Etched Saber の先細りの刃を作る](docs/pc-mod.md#輪郭を押し出して先細りの刃を作る) · [動作する刃の作例](examples/etched-blade.scriptsaber)
-- [Etched Saber の部品を組み合わせる](docs/pc-mod.md#名前付きの部品を組み合わせる) · [動作する静的な作例](examples/etched-saber-static.scriptsaber)
-- [Etched Saber のリブの色を左右の速度で変える](docs/pc-mod.md#左右の速度でリブの色を更新する) · [動作する速度連動の作例](examples/etched-saber-motion.scriptsaber)
+- [Etched Saber の部品を組み合わせる](docs/pc-mod.md#名前付きの部品を組み合わせる) · [動作する全体作例](examples/etched-saber.scriptsaber)
+- [Etched Saber のリブと刃本体の色を左右の速度で変える](docs/pc-mod.md#左右の速度でリブの色を更新する) · [動作する全体作例](examples/etched-saber.scriptsaber)
 - [Etched Saber の模様と MatCap を組み合わせる](docs/pc-mod.md#模様と-matcap-を組み合わせる) · [動作する全体作例](examples/etched-saber.scriptsaber)
 
 ## 今後の予定

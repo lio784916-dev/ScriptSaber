@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn indexed_abi_exposes_order_names_materials_and_meshes() {
-        let source = include_bytes!("../examples/etched-saber-static.scriptsaber");
+        let source = include_bytes!("../examples/etched-saber.scriptsaber");
         let definition = open(source).unwrap();
         let mut open_result = OpenResult::default();
         // SAFETY: Source and result are disjoint live buffers. Empty outputs use null.

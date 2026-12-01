@@ -20,12 +20,10 @@ macro_rules! example {
 
 pub fn builtin_examples() -> &'static [Example] {
     &[
-        example!("blade-and-grip"),
-        example!("etched-saber"),
         example!("compact-prism-core"),
+        example!("blade-and-grip"),
         example!("etched-blade"),
-        example!("etched-saber-motion"),
-        example!("etched-saber-static"),
+        example!("etched-saber"),
     ]
 }
 

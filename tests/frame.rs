@@ -1,21 +1,11 @@
 use std::fmt::Write;
 
-use scriptsaber_core::{FrameColor, FrameEvaluationError, build_mesh, open};
+use scriptsaber_core::{FrameColor, FrameEvaluationError, open};
 
-const STATIC: &[u8] = include_bytes!("../examples/etched-saber-static.scriptsaber");
-const MOTION: &[u8] = include_bytes!("../examples/etched-saber-motion.scriptsaber");
+const RIB_MOTION: &str = "let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n}\n\ngrip {}\n\ntrail {}\n\non frame {\n    let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n    blade.rib.color(mix(ribRest, ribFast, t))\n}\n";
+const COMPACT: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
 const FULL: &[u8] = include_bytes!("../examples/etched-saber.scriptsaber");
 const BLADE: &str = "blade { let rib = cylinder(1.5mm, 680mm) }\ngrip {}\ntrail {}\n";
-
-#[test]
-fn motion_sample_keeps_the_static_geometry_and_materials() {
-    let still = open(STATIC).unwrap();
-    let moving = open(MOTION).unwrap();
-    assert_eq!(still.meshes(), moving.meshes());
-    for (still, moving) in still.meshes().iter().zip(moving.meshes()) {
-        assert_eq!(build_mesh(still), build_mesh(moving));
-    }
-}
 
 #[test]
 fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
@@ -23,7 +13,7 @@ fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
         mesh_index: usize::MAX,
         color_srgb: [255; 3],
     };
-    for (source, update_count) in [(MOTION, 1), (FULL, 2)] {
+    for (source, update_count) in [(RIB_MOTION.as_bytes(), 1), (FULL, 2)] {
         let definition = open(source).unwrap();
         let program = definition.frame_program().unwrap();
         assert_eq!(program.update_count(), update_count);
@@ -48,7 +38,7 @@ fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
 
 #[test]
 fn definitions_without_color_updates_have_no_frame_program() {
-    assert!(open(STATIC).unwrap().frame_program().is_none());
+    assert!(open(COMPACT).unwrap().frame_program().is_none());
     for body in ["", "let t = saber.speed"] {
         let source = format!("{BLADE}on frame {{ {body} }}");
         assert!(open(source.as_bytes()).unwrap().frame_program().is_none());

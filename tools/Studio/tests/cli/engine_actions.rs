@@ -101,12 +101,10 @@ fn built_in_examples_work_without_files_and_switching_detaches_the_previous_sour
     let studio = Studio::new();
     let listed = replies(&studio.success(&["examples"], ""));
     let examples = [
-        "blade-and-grip",
-        "etched-saber",
         "compact-prism-core",
+        "blade-and-grip",
         "etched-blade",
-        "etched-saber-motion",
-        "etched-saber-static",
+        "etched-saber",
     ];
     assert_eq!(listed[0]["examples"], json!(examples));
     for example in examples {

@@ -5,7 +5,7 @@ use scriptsaber_core::{
     BladeColor, BladeMaterial, Mesh, MeshKind, build, build_handle, build_mesh, open,
 };
 
-const ETCHED: &[u8] = include_bytes!("../examples/etched-saber-static.scriptsaber");
+const ETCHED: &[u8] = include_bytes!("../examples/etched-saber.scriptsaber");
 
 #[test]
 fn etched_saber_has_ordered_named_meshes_with_individual_materials_and_bounds() {
@@ -14,8 +14,8 @@ fn etched_saber_has_ordered_named_meshes_with_individual_materials_and_bounds() 
         (
             "body",
             MeshKind::Blade,
-            [0xA4, 0xAD, 0xB9],
-            1.15,
+            [0x28, 0x63, 0xAD],
+            1.0,
             [[-20., -5., 0.], [20., 6., 700.]],
         ),
         (
@@ -36,7 +36,7 @@ fn etched_saber_has_ordered_named_meshes_with_individual_materials_and_bounds() 
             "collar",
             MeshKind::Grip,
             [0xC7, 0xA6, 0x7A],
-            1.15,
+            1.0,
             [[-22., -22., -10.], [22., 22., -2.]],
         ),
     ];

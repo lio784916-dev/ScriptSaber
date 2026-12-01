@@ -320,12 +320,11 @@ unsafe extern "C" fn scriptsaber_mesh_surface_v1(
 
 #[cfg(test)]
 mod tests {
-    use crate::{BladeColor, FrameColor, build_mesh, native::encode_definition, open};
+    use crate::{BladeColor, FrameColor, native::encode_definition, open};
 
     use super::*;
 
     const FULL: &[u8] = include_bytes!("../../examples/etched-saber.scriptsaber");
-    const MOTION: &[u8] = include_bytes!("../../examples/etched-saber-motion.scriptsaber");
 
     #[test]
     fn opens_the_full_design_with_surface_snapshots_and_motion() {
@@ -337,10 +336,6 @@ mod tests {
         let names: Vec<_> = definition.meshes().iter().map(|mesh| mesh.name()).collect();
         assert_eq!(names, ["body", "rib", "handle", "collar"]);
 
-        let motion = open(MOTION).unwrap();
-        for (full, motion) in definition.meshes().iter().zip(motion.meshes()) {
-            assert_eq!(build_mesh(full), build_mesh(motion));
-        }
         let [body, rib, handle, collar] = definition.meshes() else {
             panic!("expected four meshes");
         };
@@ -489,11 +484,6 @@ mod tests {
         );
         assert_eq!(
             surface(&encoded, 3, Status::PartMissing),
-            SurfaceResult::default()
-        );
-        let motion = encode_definition(&open(MOTION).unwrap());
-        assert_eq!(
-            surface(&motion, 1, Status::PartMissing),
             SurfaceResult::default()
         );
     }

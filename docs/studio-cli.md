@@ -47,7 +47,7 @@ $studio = '.\target\studio-windows-x64\scriptsaber-studio.exe'
 & $studio example blade-and-grip
 ```
 
-`examples` は `blade-and-grip`、`etched-saber`、`compact-prism-core` など六つの作例の名前を JSON で返します。セッション内の `example NAME` は新しい文書を開き、表示設定を引き継ぎます。前の文書の保存先と編集履歴はそこで終了します。
+`examples` は `compact-prism-core`、`blade-and-grip`、`etched-saber` など四つの作例の名前を JSON で返します。セッション内の `example NAME` は新しい文書を開き、表示設定を引き継ぎます。前の文書の保存先と編集履歴はそこで終了します。
 
 内蔵作例から作ったセイバーを保存するときは、まずセッションで `dump target\my-saber.toml` を実行して終了します。次のように新しい `.scriptsaber` を保存先に指定して復元します。編集済みの本文が `save` でそのファイルに書き出されます。
 

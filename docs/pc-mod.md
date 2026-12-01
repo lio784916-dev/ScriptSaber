@@ -77,7 +77,7 @@ blade {
 
 ### 名前付きの部品を組み合わせる
 
-Etched Saber の静的な作例は、刃本体とリブを `blade`、柄と口金を `grip` に記述する。各ブロックに `let` で複数のメッシュと断面を宣言できる。`delete guide` は先に宣言した仮メッシュを取り除く。残ったメッシュは宣言順に使われる。[動作する静的な作例](../examples/etched-saber-static.scriptsaber)
+Etched Saber の全体作例は、刃本体とリブを `blade`、柄と口金を `grip` に記述する。各ブロックに `let` で複数のメッシュと断面を宣言できる。`delete guide` は先に宣言した仮メッシュを取り除く。残ったメッシュは宣言順に使われる。[動作する全体作例](../examples/etched-saber.scriptsaber)
 
 `box(x, y, z)` と `cylinder(半径, 長さ)` の中心はセイバーのローカル原点で、円柱の軸は Z。`.move(x = ..., y = ..., z = ...)` に符号付きの距離を渡すと、指定した軸だけ移動する。`path2` の押し出しは Z = 0 から +Z へ伸びる。リブは独立した円柱なので、刃の `endScale` を変更しても同じ形状と位置を保つ。
 
@@ -108,7 +108,7 @@ trail {
 
 ### 左右の速度でリブの色を更新する
 
-`on frame` では `saber.speed` を各手のゲーム内速度（m/s）として読み、`blade.rib` の材質色を更新できる。次の記述は 0 m/s で `ribRest`、8 m/s 以上で `ribFast` を使い、中間では sRGB の各成分を補間する。
+`on frame` では `saber.speed` を各手のゲーム内速度（m/s）として読み、`blade.rib` と `blade.body` の材質色を更新できる。次の記述は 0 m/s で `ribRest`、8 m/s 以上で `ribFast` を使い、中間では sRGB の各成分を補間する。
 
 ```text
 on frame {
@@ -117,7 +117,7 @@ on frame {
 }
 ```
 
-更新対象は先に宣言した名前付きメッシュで、同じフレームに複数の更新を書いたときは記述順に適用する。`.color(...)` は対象部品の色だけを変える。[動作する速度連動の作例](../examples/etched-saber-motion.scriptsaber)
+全体作例は同じ `t` を使って `blade.body` も `bodyRest` から `bodyFast` へ更新する。刃本体は静止時の濃い青から、8 m/s 以上で明るい水色になる。更新対象は先に宣言した名前付きメッシュで、同じフレームに複数の更新を書いたときは記述順に適用する。`.color(...)` は対象部品の色だけを変える。[動作する全体作例](../examples/etched-saber.scriptsaber)
 
 ### 模様と MatCap を組み合わせる
 

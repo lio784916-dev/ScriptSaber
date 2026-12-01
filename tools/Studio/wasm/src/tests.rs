@@ -58,7 +58,7 @@ fn execute(session: u32, line: &str, kind: Kind) -> String {
 fn opens_and_switches_built_in_examples() {
     let session = example("etched-saber");
     let mut expected = Session::from_example("etched-saber").unwrap();
-    assert_eq!(builtin_examples().len(), 6);
+    assert_eq!(builtin_examples().len(), 4);
     assert_eq!(
         execute(session, "examples", Kind::Json),
         Session::examples_json().to_string()

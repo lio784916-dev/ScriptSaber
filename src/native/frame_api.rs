@@ -130,12 +130,12 @@ mod tests {
 
     use super::*;
 
-    const ETCHED: &[u8] = include_bytes!("../../examples/etched-saber-motion.scriptsaber");
-    const STILL: &[u8] = include_bytes!("../../examples/etched-saber-static.scriptsaber");
+    const RIB_MOTION: &[u8] = b"let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n}\n\ngrip {}\n\ntrail {}\n\non frame {\n    let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n    blade.rib.color(mix(ribRest, ribFast, t))\n}\n";
+    const COMPACT: &[u8] = include_bytes!("../../examples/compact-prism-core.scriptsaber");
 
     #[test]
     fn extracts_the_program_and_replays_independent_speed_inputs() {
-        let definition = open(ETCHED).unwrap();
+        let definition = open(RIB_MOTION).unwrap();
         let encoded = encode_definition(&definition);
         assert_eq!(&encoded[..4], b"SSB\x09");
         assert_eq!(decode_definition(&encoded), Some(definition));
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_wire_and_speed_without_writing_update_buffers() {
-        let encoded = encode_definition(&open(ETCHED).unwrap());
+        let encoded = encode_definition(&open(RIB_MOTION).unwrap());
         let program = read_program(&encoded, 1);
         let sentinel = FrameColor {
             mesh_index: 99,
@@ -341,7 +341,7 @@ mod tests {
         let static_encoded = encode_definition(&open(static_source).unwrap());
         let no_op_encoded = encode_definition(&open(no_op_source).unwrap());
         assert_eq!(no_op_encoded, static_encoded);
-        for source in [static_source.as_slice(), no_op_source.as_slice(), STILL] {
+        for source in [static_source.as_slice(), no_op_source.as_slice(), COMPACT] {
             let definition = encode_definition(&open(source).unwrap());
             let mut result = FrameProgramResult::default();
             // SAFETY: The input and output record are live and disjoint. The empty buffer is null.
