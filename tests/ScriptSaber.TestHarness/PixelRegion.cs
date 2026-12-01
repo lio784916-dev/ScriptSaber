@@ -14,13 +14,13 @@ namespace ScriptSaber.TestHarness
 
         private PixelRegion(Vector2[][] silhouettes) => this.silhouettes = silhouettes;
 
-        internal static PixelRegion? ProjectTriangles(Camera camera, Transform part, Vector3[] vertices, int[] indices)
+        internal static PixelRegion? ProjectTriangles(Camera camera, Vector3[] worldVertices, int[] indices)
         {
             Rect viewport = camera.rect;
-            var projected = new Vector2[vertices.Length];
-            for (int index = 0; index < vertices.Length; index++)
+            var projected = new Vector2[worldVertices.Length];
+            for (int index = 0; index < worldVertices.Length; index++)
             {
-                Vector3 point = camera.WorldToViewportPoint(part.TransformPoint(vertices[index]));
+                Vector3 point = camera.WorldToViewportPoint(worldVertices[index]);
                 projected[index] = new Vector2(viewport.x + viewport.width * point.x, viewport.y + viewport.height * point.y);
             }
 

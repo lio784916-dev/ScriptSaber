@@ -111,6 +111,11 @@ namespace ScriptSaber.TestHarness
                         screenshots.Add(screenshot);
                         var leftObservation = Observe(left, frame);
                         var rightObservation = Observe(right, frame);
+                        var occluders = new List<StripeProbe.Triangle>();
+                        int[] leftTriangles = leftObservation.AppendTriangles(occluders);
+                        int[] rightTriangles = rightObservation.AppendTriangles(occluders);
+                        leftObservation.AttachStripes(camera, screenshot.width, screenshot.height, occluders, leftTriangles);
+                        rightObservation.AttachStripes(camera, screenshot.width, screenshot.height, occluders, rightTriangles);
                         frames.Add(new MotionFrame(ImageNames[frames.Count], Views[viewIndex], sampleIndex + 1,
                             phase, frame, unscaledFrameMilliseconds, elapsedMilliseconds, screenshot.width,
                             screenshot.height, camera.transform, leftObservation, rightObservation));
@@ -179,6 +184,8 @@ namespace ScriptSaber.TestHarness
                 ["allFramesPartMaterial"] = complete && opened && PartsMatchMaterial(partCount),
                 ["allFramesPartSurface"] = complete && opened && frames.All(frame =>
                     frame.Left.Parts.All(part => part.SurfaceMatches) && frame.Right.Parts.All(part => part.SurfaceMatches)),
+                ["allFramesStripeContrast"] = complete && opened && frames.All(frame =>
+                    StripesMatch(frame.Left) && StripesMatch(frame.Right)),
                 ["handSpeedsDiffer"] = HandSpeedsDiffer(complete),
                 ["requiredPartPixelsMeasured"] = RequiredPixelsMeasured(complete),
             };
@@ -221,6 +228,9 @@ namespace ScriptSaber.TestHarness
             && part.DirectionErrorDegrees.HasValue
             && part.DirectionErrorDegrees <= PartObservation.DirectionToleranceDegrees
             && part.ScaleError.HasValue && part.ScaleError <= PartObservation.ScaleTolerance);
+
+        private static bool StripesMatch(SaberObservation side) => side.Parts.All(part =>
+            !part.NeedsStripes || (part.Stripes != null && (!part.Stripes.Applicable || part.Stripes.Matches)));
 
         private bool PartsMatchMaterial(int partCount)
         {

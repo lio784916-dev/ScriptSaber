@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using UnityEngine;
@@ -69,6 +70,21 @@ namespace ScriptSaber.TestHarness
                 expected != null && index < expected.Parts.Count ? expected.Parts[index] : null,
                 index < materials.Length ? materials[index] : null, playerColor, saber, camera)).ToArray();
             return observation;
+        }
+
+        internal int[] AppendTriangles(List<StripeProbe.Triangle> triangles)
+        {
+            var first = new int[Parts.Length];
+            for (int index = 0; index < Parts.Length; index++)
+                first[index] = Parts[index].AppendTriangles(triangles);
+            return first;
+        }
+
+        internal void AttachStripes(Camera camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
+            int[] firstTriangles)
+        {
+            for (int index = 0; index < Parts.Length; index++)
+                Parts[index].AttachStripes(camera, width, height, occluders, firstTriangles[index]);
         }
 
         internal void MeasureDisplayPixels(Color32[] pixels, int width, int height)

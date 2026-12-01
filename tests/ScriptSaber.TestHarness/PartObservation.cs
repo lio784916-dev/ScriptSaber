@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Interop;
 using UnityEngine;
@@ -15,8 +16,12 @@ namespace ScriptSaber.TestHarness
         internal const float DirectionToleranceDegrees = 0.1f;
         internal const float ScaleTolerance = 0.0001f;
         private readonly PixelRegion? pixelRegion;
-        private readonly GripStripeProbe? stripeProbe;
         private readonly SaberExpectation.PartExpectation? expected;
+        private Vector3[] worldVertices = Array.Empty<Vector3>();
+        private Vector3[] worldNormals = Array.Empty<Vector3>();
+        private Vector2[] meshUvs = Array.Empty<Vector2>();
+        private int[] meshIndices = Array.Empty<int>();
+        private StripeProbe? stripeProbe;
 
         internal PartObservation(SaberPartVisual part, SaberExpectation.PartExpectation? expected,
             MaterialExpectation? expectedMaterial, Color? playerColor, Saber saber, Camera camera)
@@ -62,25 +67,33 @@ namespace ScriptSaber.TestHarness
                 && MatchesMesh(expected.Mesh, vertices, normals, uvs, indices);
             InspectPlacement(saber, renderer.transform);
 
+            worldVertices = new Vector3[vertices.Length];
+            worldNormals = new Vector3[vertices.Length];
+            for (int index = 0; index < vertices.Length; index++)
+            {
+                worldVertices[index] = renderer.transform.TransformPoint(vertices[index]);
+                worldNormals[index] = renderer.transform.TransformDirection(normals[index]);
+            }
+            meshUvs = uvs;
+            meshIndices = indices;
+
             Vector3 min = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
             Vector3 max = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
-            foreach (Vector3 vertex in vertices)
+            foreach (Vector3 vertex in worldVertices)
             {
-                Vector3 point = camera.WorldToViewportPoint(renderer.transform.TransformPoint(vertex));
+                Vector3 point = camera.WorldToViewportPoint(vertex);
                 if (!Finite(point))
                     return;
 
                 min = Vector3.Min(min, point);
                 max = Vector3.Max(max, point);
             }
-            if (vertices.Length == 0)
+            if (worldVertices.Length == 0)
                 return;
 
             InViewport = Inside(min, camera) && Inside(max, camera);
             if (InViewport && finite)
-                pixelRegion = PixelRegion.ProjectTriangles(camera, renderer.transform, vertices, indices);
-            if (InViewport && Name == "handle")
-                stripeProbe = GripStripeProbe.Project(camera, renderer.transform);
+                pixelRegion = PixelRegion.ProjectTriangles(camera, worldVertices, indices);
         }
 
         public string Name { get; }
@@ -101,7 +114,7 @@ namespace ScriptSaber.TestHarness
         public float[]? ExpectedMaterialRgba { get; }
         public BladePixelMeasurement? Pixels { get; private set; }
         public SurfaceComparison? Surface { get; }
-        public GripStripeMeasurement? Stripes { get; private set; }
+        public StripeMeasurement? Stripes { get; private set; }
 
         internal bool MaterialMatches => MaterialExpectation.Matches(MaterialRgba, ExpectedMaterialRgba);
 
@@ -109,6 +122,31 @@ namespace ScriptSaber.TestHarness
             && (expected.ExpectedSurface != null
                 ? Surface?.Matches == true
                 : MaterialShader != SurfaceObservation.ShaderName);
+
+        internal bool NeedsStripes => expected?.ExpectedSurface != null;
+
+        internal int AppendTriangles(List<StripeProbe.Triangle> triangles)
+        {
+            int first = triangles.Count;
+            for (int index = 0; index + 2 < meshIndices.Length; index += 3)
+            {
+                int a = meshIndices[index];
+                int b = meshIndices[index + 1];
+                int c = meshIndices[index + 2];
+                triangles.Add(StripeProbe.Shape(worldVertices[a], worldVertices[b], worldVertices[c],
+                    worldNormals[a] + worldNormals[b] + worldNormals[c]));
+            }
+            return first;
+        }
+
+        internal void AttachStripes(Camera camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
+            int firstTriangle)
+        {
+            if (expected?.ExpectedSurface == null || !expected.Surface.HasValue)
+                return;
+            stripeProbe = StripeProbe.Create(camera, width, height, expected.Surface.Value, worldVertices, worldNormals,
+                meshUvs, meshIndices, firstTriangle, occluders);
+        }
 
         internal void MeasureDisplayPixels(Color32[] pixels, int width, int height)
         {

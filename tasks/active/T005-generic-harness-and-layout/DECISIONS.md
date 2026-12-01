@@ -27,6 +27,11 @@ SPEC の範囲内で、実装が自分で決めたこと。追記のみ。
 - 理由：設計 5 は「観測値・期待値・`matches`、または `null`」とだけ定めており、PowerShell の検査（設計 6）が必要とする 3 つの情報をそのまま置ける形にするのが最小。
 - 影響範囲：`SurfaceObservation.cs`、`PartObservation.cs`。S6 の PowerShell 検査はこの形を読む。
 
+## D6（S5）縞の結果に `requiredPairs` を記録する
+- 判断：`parts[].stripes` に、設計 4 の合格条件「測定できた組が `min(6, 周期の総数)` 組以上」の下限を `requiredPairs` として記録する。
+- 理由：設計 6 の PowerShell 検査は `pairs` が合格条件を満たすことを確かめるが、周期の総数は結果 JSON のメッシュ UV からは分からない。C# の `matches` だけに頼らず、同じ条件を CLI 側でも数値で確かめられるようにする。
+- 影響範囲：`StripeProbe.cs` の `StripeMeasurement`。設計 5 が列挙する項目に 1 つ足すが、`matches` の意味は変えない。
+
 <!-- 書式
 ## D1（S2）<短い題>
 - 判断：
