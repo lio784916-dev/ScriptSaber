@@ -80,7 +80,7 @@ namespace ScriptSaber.TestHarness
             return first;
         }
 
-        internal void AttachStripes(Camera camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
+        internal void AttachStripes(CameraSnapshot camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
             int[] firstTriangles)
         {
             for (int index = 0; index < Parts.Length; index++)

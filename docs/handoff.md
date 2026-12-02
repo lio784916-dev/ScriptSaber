@@ -14,7 +14,7 @@
 
 不具合：
 
-- **実機の判定がときどき不合格になる。** `examples/blade-and-grip.scriptsaber` で `allFramesCustomTrails`・`customTrailMeasurements` が不合格になることがある（harness `b5eb114845f849b6a4186eddae43615b`）。撮影処理の引っかかり（363 ms）でトレイルの履歴（150 ms）がすべて期限切れになるのが原因。TestHarness で、引っかかりがあれば視点の振りをやり直し、重い計測を振りの後へ回す方針で修正中。
+- なし
 
 機能：
 
@@ -25,7 +25,7 @@
 
 - 作例は `examples/` 直下の `compact-prism-core`、`blade-and-grip`、`etched-blade`、`etched-saber` の 4 本で、Studio の内蔵作例も同じ 4 件。
 - C# は `mod/`（`ScriptSaber`、`ScriptSaber.TestHarness`、`InteropSmoke`）にあり、`src/`・`tests/` は Rust だけ。ビルド出力は C# が `target/dotnet`、Cargo がルートの `target/`、WASM が `target/wasm`。
-- Studio はスイング表示（eBPM 指定で上下に往復）中だけトレイルを描く。Engine が時刻から帯を解析的に作り、Web は加算で再生、CLI は `swing time` の 1 コマを PNG にする。`stock` は刃の全長の `plane` で近似する。Windows ローカル版（`desktop-test`）での再生は未確認。
+- Studio はスイング表示（eBPM 指定で上下に往復）中だけトレイルを描く。Engine が時刻から帯を解析的に作り、Web は加算で再生、CLI は `swing time` の 1 コマを PNG にする。`stock` は刃の全長の `plane` で近似する。
 - TestHarness の期待値は入力からコアで導き、CLI の期待値の引数は `-RequirePixels` だけ（22 ゲート）。
 - `web-test`・`web-harness` はリポジトリのルートの PowerShell から `wsl.exe --cd ... bash -lc '...'` で実行する。
 - 作業は原則として、opencode 経由の薄いスクリプト `tools/ai.ps1` + `tools/ai-opencode.jsonc` で安い作業モデルへ委任する（AGENTS.md の「安い作業モデルへの委任」）。

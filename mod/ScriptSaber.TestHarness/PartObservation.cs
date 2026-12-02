@@ -139,7 +139,7 @@ namespace ScriptSaber.TestHarness
             return first;
         }
 
-        internal void AttachStripes(Camera camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
+        internal void AttachStripes(CameraSnapshot camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
             int firstTriangle)
         {
             if (expected?.ExpectedSurface == null || !expected.Surface.HasValue)

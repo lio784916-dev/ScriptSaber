@@ -38,7 +38,7 @@ namespace ScriptSaber.TestHarness
         /// <summary>Every world-space triangle of the replacement parts, used for the occlusion test.</summary>
         internal static Triangle Shape(Vector3 a, Vector3 b, Vector3 c, Vector3 normal) => new Triangle(a, b, c, normal);
 
-        internal static StripeProbe Create(Camera camera, int width, int height, MeshSurface surface,
+        internal static StripeProbe Create(CameraSnapshot camera, int width, int height, MeshSurface surface,
             Vector3[] worldVertices, Vector3[] worldNormals, Vector2[] uvs, int[] indices, int firstTriangle,
             IReadOnlyList<Triangle> occluders)
         {
@@ -125,11 +125,11 @@ namespace ScriptSaber.TestHarness
                 measured == 0 ? 0d : lightSum / measured, measured == 0 ? 0d : darkSum / measured);
         }
 
-        private static Vector2? Sample(Camera camera, int width, int height, float target, Triangle[] shapes,
+        private static Vector2? Sample(CameraSnapshot camera, int width, int height, float target, Triangle[] shapes,
             float[] corners, int firstTriangle, IReadOnlyList<Triangle> occluders)
         {
-            Vector3 cameraPosition = camera.transform.position;
-            Rect viewport = camera.rect;
+            Vector3 cameraPosition = camera.Position;
+            Rect viewport = camera.Rect;
             Vector2? best = null;
             float bestFacing = MinimumFacing;
             for (int triangle = 0; triangle < shapes.Length; triangle++)

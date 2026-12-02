@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
@@ -13,6 +14,8 @@ namespace ScriptSaber.TestHarness
         private const double SwingSeconds = 0.8;
         private const double SettleSeconds = 0.6;
         private const double SlowFrameMilliseconds = 1000.0 / 30;
+        private const double HitchMilliseconds = 100.0;
+        private const int MaximumRetriesPerView = 2;
         private static readonly float[] SamplePhases = { 0.22f, 0.50f, 0.78f };
         private static readonly string[] Views = { "front", "oblique" };
         private static readonly Vector3[] CameraPositions =
@@ -48,8 +51,10 @@ namespace ScriptSaber.TestHarness
         private double viewStartsAt = double.PositiveInfinity;
         private double elapsedMilliseconds;
         private double unscaledFrameMilliseconds;
+        private double longestHitchMilliseconds;
         private float phase;
         private bool sampleDue;
+        private bool hitchSinceCapture;
 
         internal MotionCapture(SaberManager sabers, Camera camera, MainEffectController effect,
             Action<string, byte[]> writeImage, SaberExpectation? expected)
@@ -91,35 +96,55 @@ namespace ScriptSaber.TestHarness
 
                 for (viewIndex = 0; viewIndex < Views.Length && Time.realtimeSinceStartup < deadline; viewIndex++)
                 {
-                    viewStartsAt = double.PositiveInfinity;
-                    sampleIndex = 0;
-                    frameIntervals.Clear();
-                    double settledAt = Time.realtimeSinceStartupAsDouble + SettleSeconds;
-                    while (Time.realtimeSinceStartupAsDouble < settledAt && Time.realtimeSinceStartup < deadline)
-                        yield return null;
-
-                    viewStartsAt = Time.realtimeSinceStartupAsDouble;
-                    while (sampleIndex < SamplePhases.Length && Time.realtimeSinceStartup < deadline)
+                    int retries = 0;
+                    while (true)
                     {
-                        yield return new WaitForEndOfFrame();
-                        int frame = Time.frameCount;
-                        if (!sampleDue || posedFrame != frame || cameraFrame != frame || postprocessedFrame != frame)
-                            continue;
+                        viewStartsAt = double.PositiveInfinity;
+                        sampleIndex = 0;
+                        frameIntervals.Clear();
+                        hitchSinceCapture = false;
+                        longestHitchMilliseconds = 0d;
+                        double settledAt = Time.realtimeSinceStartupAsDouble + SettleSeconds;
+                        while (Time.realtimeSinceStartupAsDouble < settledAt && Time.realtimeSinceStartup < deadline)
+                            yield return null;
 
-                        var screenshot = ScreenCapture.CaptureScreenshotAsTexture()
-                            ?? throw new InvalidOperationException("Unity did not return the composed gameplay frame.");
-                        screenshots.Add(screenshot);
-                        var leftObservation = Observe(left, frame);
-                        var rightObservation = Observe(right, frame);
-                        var occluders = new List<StripeProbe.Triangle>();
-                        int[] leftTriangles = leftObservation.AppendTriangles(occluders);
-                        int[] rightTriangles = rightObservation.AppendTriangles(occluders);
-                        leftObservation.AttachStripes(camera, screenshot.width, screenshot.height, occluders, leftTriangles);
-                        rightObservation.AttachStripes(camera, screenshot.width, screenshot.height, occluders, rightTriangles);
-                        frames.Add(new MotionFrame(ImageNames[frames.Count], Views[viewIndex], sampleIndex + 1,
-                            phase, frame, unscaledFrameMilliseconds, elapsedMilliseconds, screenshot.width,
-                            screenshot.height, camera.transform, leftObservation, rightObservation));
-                        sampleIndex++;
+                        viewStartsAt = Time.realtimeSinceStartupAsDouble;
+                        bool restart = false;
+                        while (sampleIndex < SamplePhases.Length && Time.realtimeSinceStartup < deadline)
+                        {
+                            yield return new WaitForEndOfFrame();
+                            int frame = Time.frameCount;
+                            if (!sampleDue || posedFrame != frame || cameraFrame != frame || postprocessedFrame != frame)
+                                continue;
+
+                            if (hitchSinceCapture && retries < MaximumRetriesPerView)
+                            {
+                                retries++;
+                                warnings.Add(FormattableString.Invariant(
+                                    $"{Views[viewIndex]}: a {longestHitchMilliseconds:F2} ms frame interval exceeded {HitchMilliseconds:F0} ms before sample {sampleIndex + 1}; discarded the attempt and restarted the swing ({retries} of {MaximumRetriesPerView} retries)."));
+                                DiscardViewFrames(screenshots);
+                                restart = true;
+                                break;
+                            }
+
+                            var stopwatch = Stopwatch.StartNew();
+                            var screenshot = ScreenCapture.CaptureScreenshotAsTexture()
+                                ?? throw new InvalidOperationException("Unity did not return the composed gameplay frame.");
+                            screenshots.Add(screenshot);
+                            var cameraSnapshot = new CameraSnapshot(camera);
+                            var leftObservation = Observe(left, frame);
+                            var rightObservation = Observe(right, frame);
+                            stopwatch.Stop();
+                            frames.Add(new MotionFrame(ImageNames[frames.Count], Views[viewIndex], sampleIndex + 1,
+                                phase, frame, unscaledFrameMilliseconds, elapsedMilliseconds,
+                                stopwatch.Elapsed.TotalMilliseconds, screenshot.width, screenshot.height,
+                                cameraSnapshot, leftObservation, rightObservation));
+                            hitchSinceCapture = false;
+                            longestHitchMilliseconds = 0d;
+                            sampleIndex++;
+                        }
+                        if (!restart)
+                            break;
                     }
                     RecordTimingWarning(Views[viewIndex]);
                 }
@@ -417,7 +442,14 @@ namespace ScriptSaber.TestHarness
             elapsedMilliseconds = seconds * 1000d;
             unscaledFrameMilliseconds = Time.unscaledDeltaTime * 1000d;
             if (seconds > 0d && sampleIndex < SamplePhases.Length)
+            {
                 frameIntervals.Add(unscaledFrameMilliseconds);
+                if (unscaledFrameMilliseconds >= HitchMilliseconds)
+                {
+                    hitchSinceCapture = true;
+                    longestHitchMilliseconds = Math.Max(longestHitchMilliseconds, unscaledFrameMilliseconds);
+                }
+            }
             phase = Mathf.Clamp01((float)(seconds / SwingSeconds));
             sampleDue = sampleIndex < SamplePhases.Length && phase >= SamplePhases[sampleIndex];
             if (sampleDue)
@@ -443,6 +475,19 @@ namespace ScriptSaber.TestHarness
         private SaberObservation Observe(ControlledSaber controlled, int frame) =>
             SaberObservation.Inspect(controlled.Saber, controlled.StockModel, camera, expectedSaber,
                 measuredFrame == frame && controlled.SaberMatchesTarget(), controlled.Controller != null);
+
+        private void DiscardViewFrames(List<Texture2D> screenshots)
+        {
+            string view = Views[viewIndex];
+            for (int index = frames.Count - 1; index >= 0; index--)
+            {
+                if (frames[index].View != view)
+                    continue;
+                Object.Destroy(screenshots[index]);
+                screenshots.RemoveAt(index);
+                frames.RemoveAt(index);
+            }
+        }
 
         private void RecordTimingWarning(string view)
         {
@@ -503,6 +548,7 @@ namespace ScriptSaber.TestHarness
 
         private void MeasureAndWriteFrame(MotionFrame frame, Texture2D screenshot)
         {
+            frame.AttachStripes();
             Color32[] pixels = screenshot.GetPixels32();
             frame.Left.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
             frame.Right.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
@@ -577,8 +623,8 @@ namespace ScriptSaber.TestHarness
     internal sealed class MotionFrame
     {
         internal MotionFrame(string image, string view, int sample, float phase, int frame,
-            double unscaledFrameMilliseconds, double elapsedMilliseconds, int width, int height,
-            Transform camera, SaberObservation left, SaberObservation right)
+            double unscaledFrameMilliseconds, double elapsedMilliseconds, double captureWorkMilliseconds,
+            int width, int height, CameraSnapshot camera, SaberObservation left, SaberObservation right)
         {
             Image = image;
             View = view;
@@ -587,10 +633,12 @@ namespace ScriptSaber.TestHarness
             Frame = frame;
             UnscaledFrameMilliseconds = unscaledFrameMilliseconds;
             ElapsedMilliseconds = elapsedMilliseconds;
+            CaptureWorkMilliseconds = captureWorkMilliseconds;
             Width = width;
             Height = height;
-            Vector3 position = camera.position;
-            Quaternion rotation = camera.rotation;
+            Camera = camera;
+            Vector3 position = camera.Position;
+            Quaternion rotation = camera.Rotation;
             CameraPositionWorld = new[] { position.x, position.y, position.z };
             CameraRotationWorld = new[] { rotation.x, rotation.y, rotation.z, rotation.w };
             Left = left;
@@ -604,11 +652,22 @@ namespace ScriptSaber.TestHarness
         public int Frame { get; }
         public double UnscaledFrameMilliseconds { get; }
         public double ElapsedMilliseconds { get; }
+        public double CaptureWorkMilliseconds { get; }
         public int Width { get; }
         public int Height { get; }
         public float[] CameraPositionWorld { get; }
         public float[] CameraRotationWorld { get; }
         public SaberObservation Left { get; }
         public SaberObservation Right { get; }
+        internal CameraSnapshot Camera { get; }
+
+        internal void AttachStripes()
+        {
+            var occluders = new List<StripeProbe.Triangle>();
+            int[] leftTriangles = Left.AppendTriangles(occluders);
+            int[] rightTriangles = Right.AppendTriangles(occluders);
+            Left.AttachStripes(Camera, Width, Height, occluders, leftTriangles);
+            Right.AttachStripes(Camera, Width, Height, occluders, rightTriangles);
+        }
     }
 }
