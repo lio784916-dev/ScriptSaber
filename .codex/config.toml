@@ -1,0 +1,4 @@
+developer_instructions = """
+作業モデルへの委任には Codex のサブエージェントを使い、Codex 内で完結させる。
+作業モデルには、 gpt-6.1-terra を指定し、推論レベルは調査・計画なら high 、実装なら medium を選ぶ。
+"""

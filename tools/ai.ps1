@@ -5,10 +5,15 @@ param(
     [string]$File,
     [switch]$ReadOnly,
     [string]$Session,
-    [string]$Model = "",
-    [string]$Variant = "",
+    [ValidateSet("Codex", "OpenCode")]
+    [string]$Backend = "Codex",
+    [ValidateNotNullOrEmpty()]
+    [string]$Model,
+    [ValidatePattern('^[a-z]+$')]
+    [string]$Effort,
     [int]$Timeout = 600,
-    [string]$Opencode = "opencode"
+    [string]$Opencode = "opencode",
+    [string]$Codex = "codex"
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,15 +49,23 @@ function Quote-WinArg([string]$Value) {
 }
 
 if ([string]::IsNullOrEmpty($Prompt) -and [string]::IsNullOrEmpty($File)) {
-    [Console]::Error.WriteLine("Usage: .\tools\ai.ps1 [-ReadOnly] [-Session <id>] [-Model <provider/model[#variant]>] [-Variant <name>] [-Timeout <sec>] (<prompt> | -File <path>)")
+    [Console]::Error.WriteLine("Usage: .\tools\ai.ps1 [-Backend Codex|OpenCode] [-ReadOnly] [-Session <id>] [-Model <id>] [-Effort <level>] [-Timeout <sec>] (<prompt> | -File <path>)")
+    [Console]::Error.WriteLine("-Model and -Effort are available with the Codex backend.")
     exit 2
 }
 if (-not [string]::IsNullOrEmpty($Prompt) -and -not [string]::IsNullOrEmpty($File)) {
     [Console]::Error.WriteLine("error: specify either <prompt> or -File, not both.")
     exit 2
 }
-if ($Timeout -le 0) {
-    [Console]::Error.WriteLine("error: -Timeout must be positive.")
+if ($Timeout -le 0 -or $Timeout -gt [int]::MaxValue / 1000) {
+    [Console]::Error.WriteLine("error: -Timeout must be between 1 and 2147483 seconds.")
+    exit 2
+}
+$useCodex = $Backend -eq "Codex"
+$overrideModel = $PSBoundParameters.ContainsKey("Model")
+$overrideEffort = $PSBoundParameters.ContainsKey("Effort")
+if (-not $useCodex -and ($overrideModel -or $overrideEffort)) {
+    [Console]::Error.WriteLine("error: -Model and -Effort are available with the Codex backend.")
     exit 2
 }
 
@@ -66,63 +79,96 @@ $message = if (-not [string]::IsNullOrEmpty($File)) {
     $Prompt
 }
 
-if ($message.Length -gt 30000) {
+if ([string]::IsNullOrWhiteSpace($message)) {
+    [Console]::Error.WriteLine("error: prompt is empty.")
+    exit 2
+}
+if (-not $useCodex -and $message.Length -gt 30000) {
     [Console]::Error.WriteLine("error: prompt exceeds 30,000 characters (Windows command-line limit).")
     exit 2
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$configPath = Join-Path $PSScriptRoot "ai-opencode.jsonc"
 $agent = if ($ReadOnly) { "ai-read" } else { "ai-worker" }
+$isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$backendName = if ($useCodex) { "Codex" } else { "OpenCode" }
+$executable = if ($useCodex) { $Codex } else { $Opencode }
 
-$cmd = Get-Command $Opencode -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $cmd) {
-    $cmd = Get-Command $Opencode -ErrorAction SilentlyContinue | Select-Object -First 1
-}
-if (-not $cmd) {
+$cmd = Get-Command $executable -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $cmd -and $isWindowsHost) {
     $freshPath = @([Environment]::GetEnvironmentVariable("Path", "Machine"), [Environment]::GetEnvironmentVariable("Path", "User")) -join ";"
-    if ($freshPath) {
-        $env:PATH = "$env:PATH;$freshPath"
-        $cmd = Get-Command $Opencode -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $cmd) {
-            $cmd = Get-Command $Opencode -ErrorAction SilentlyContinue | Select-Object -First 1
-        }
-    }
+    $env:PATH = "$env:PATH;$freshPath"
+    $cmd = Get-Command $executable -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
 }
 if (-not $cmd) {
-    [Console]::Error.WriteLine("error: opencode executable not found: $Opencode")
+    [Console]::Error.WriteLine("error: $backendName executable not found: $executable")
     exit 2
 }
 
 $argList = [System.Collections.Generic.List[string]]::new()
 $execFile = $cmd.Source
-if ($execFile -match '\.ps1$') {
-    $execFile = "powershell.exe"
-    foreach ($a in @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $cmd.Source)) {
-        $argList.Add($a)
+if ($isWindowsHost -and $execFile -match '\.(cmd|bat)$') {
+    $shim = [System.IO.Path]::ChangeExtension($execFile, ".ps1")
+    if (Test-Path -LiteralPath $shim -PathType Leaf) { $execFile = $shim }
+}
+
+if ($useCodex) {
+    $resolvedModel = if ($overrideModel) { $Model } elseif ($ReadOnly) { "gpt-6-luna" } else { "gpt-6.2-sol" }
+    $resolvedEffort = if ($overrideEffort) { $Effort.ToLowerInvariant() } elseif ($ReadOnly) { "max" } else { "low" }
+    $sandbox = if ($ReadOnly) { "read-only" } else { "workspace-write" }
+    $argList.AddRange([string[]]@(
+        "exec", "--json", "--sandbox", $sandbox, "--model", $resolvedModel,
+        "-c", "model_reasoning_effort=$resolvedEffort", "-c", "approval_policy=never",
+        "--disable", "multi_agent", "--disable", "multi_agent_v2"
+    ))
+    # Without a Windows sandbox mode, Codex silently runs with the whole drive read-only and rejects shell commands.
+    if ($isWindowsHost) { $argList.AddRange([string[]]@("-c", 'windows.sandbox="unelevated"')) }
+    if ($Session) { $argList.AddRange([string[]]@("resume", $Session)) }
+    $argList.Add("-")
+    $workerInstructions = @'
+あなたは作業を委任された実行担当です。指示の範囲で直接作業を完結させてください。追加のサブエージェントや AI CLI に再委任せず、確認が必要な点は報告してください。
+Git の履歴、ブランチ、作業ツリーを書き換える Git 操作は行わず、秘密情報を読み取らないでください。変更したファイル、検証の結果、未確認事項を報告してください。
+'@
+    if ($ReadOnly) {
+        $workerInstructions += "`n読み取り専用です。ファイルや外部サービスのデータを変更しないでください。"
     }
-}
-$defaultModel = if ($ReadOnly) { "openrouter/deepseek/deepseek-v4.1-flash-1017" } else { "openrouter/openai/gpt-6.1-terra" }
-$defaultVariant = if ($ReadOnly) { "high" } else { "low" }
-$resolvedModel = if ([string]::IsNullOrEmpty($Model)) { $defaultModel } else { $Model }
-$resolvedVariant = if ($PSBoundParameters.ContainsKey("Variant")) { $Variant } else { $defaultVariant }
-$modelSpec = if ($resolvedModel.Contains("#") -or [string]::IsNullOrEmpty($resolvedVariant)) {
-    $resolvedModel
+    $message = "$workerInstructions`n`n$message"
 } else {
-    "$resolvedModel#$resolvedVariant"
+    $resolvedModel = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    $resolvedEffort = "high"
+    $argList.AddRange([string[]]@("run", "--standalone", "--format", "json", "--agent", $agent, "--model", "$resolvedModel#$resolvedEffort"))
+    if ($Session) { $argList.AddRange([string[]]@("--session", $Session)) }
+    $argList.Add($message)
 }
-foreach ($a in @("run", "--standalone", "--format", "json", "--agent", $agent, "--model", $modelSpec)) {
-    $argList.Add($a)
-}
-if (-not [string]::IsNullOrEmpty($Session)) {
-    $argList.Add("--session")
-    $argList.Add($Session)
-}
-$argList.Add($message)
 
 $psi = [System.Diagnostics.ProcessStartInfo]::new()
+$processArgs = $argList
+if ($execFile -match '\.ps1$') {
+    $shellName = if ($PSVersionTable.PSEdition -eq "Desktop") {
+        "powershell.exe"
+    } elseif ($isWindowsHost) {
+        "pwsh.exe"
+    } else {
+        "pwsh"
+    }
+    $processArgs = @("-NoProfile", "-NonInteractive")
+    if ($isWindowsHost) { $processArgs += "-ExecutionPolicy", "Bypass" }
+    if ($useCodex) {
+        # Windows PowerShell's -File parser cannot forward Codex's lone "-" argument.
+        $psi.EnvironmentVariables["SCRIPTSABER_AI_SHIM_PATH"] = $execFile
+        $psi.EnvironmentVariables["SCRIPTSABER_AI_SHIM_ARGS"] = ConvertTo-Json -InputObject ($argList.ToArray()) -Compress
+        $processArgs += "-Command", '$shimArgs = ConvertFrom-Json $env:SCRIPTSABER_AI_SHIM_ARGS; & $env:SCRIPTSABER_AI_SHIM_PATH @shimArgs; exit $LASTEXITCODE'
+    } else {
+        $processArgs += @("-File", $execFile) + $argList.ToArray()
+    }
+    $execFile = Join-Path $PSHOME $shellName
+}
 $psi.FileName = $execFile
-$psi.Arguments = ($argList | ForEach-Object { Quote-WinArg $_ }) -join " "
+if ($psi.PSObject.Properties["ArgumentList"]) {
+    foreach ($argument in $processArgs) { $psi.ArgumentList.Add($argument) }
+} else {
+    $psi.Arguments = ($processArgs | ForEach-Object { Quote-WinArg $_ }) -join " "
+}
 $psi.WorkingDirectory = $repoRoot
 $psi.UseShellExecute = $false
 $psi.RedirectStandardInput = $true
@@ -130,31 +176,56 @@ $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.StandardOutputEncoding = $utf8NoBom
 $psi.StandardErrorEncoding = $utf8NoBom
-$psi.EnvironmentVariables["OPENCODE_CONFIG"] = $configPath
+if ($useCodex) {
+    if ($psi.PSObject.Properties["StandardInputEncoding"]) {
+        $psi.StandardInputEncoding = $utf8NoBom
+    } else {
+        [Console]::InputEncoding = $utf8NoBom
+    }
+} else {
+    $psi.EnvironmentVariables["OPENCODE_CONFIG"] = Join-Path $PSScriptRoot "ai-opencode.jsonc"
+}
 $psi.EnvironmentVariables["SCRIPTSABER_AI_ACTIVE"] = "1"
 
 $proc = [System.Diagnostics.Process]::new()
 $proc.StartInfo = $psi
 try {
     [void]$proc.Start()
-    $proc.StandardInput.Close()
 } catch {
-    [Console]::Error.WriteLine("error: failed to start opencode: $($_.Exception.Message)")
+    [Console]::Error.WriteLine("error: failed to start ${backendName}: $($_.Exception.Message)")
     exit 2
 }
 
+$timer = [System.Diagnostics.Stopwatch]::StartNew()
+$timeoutMs = $Timeout * 1000
 $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
 $stderrTask = $proc.StandardError.ReadToEndAsync()
-$timedOut = -not $proc.WaitForExit($Timeout * 1000)
+$timedOut = $false
+$inputError = $null
+try {
+    if ($useCodex) { $timedOut = -not $proc.StandardInput.WriteAsync($message).Wait($timeoutMs) }
+    if (-not $timedOut) { $proc.StandardInput.Close() }
+} catch {
+    $inputError = $_.Exception.GetBaseException().Message
+}
 
-if ($timedOut) {
-    & taskkill /T /F /PID $proc.Id 2>$null | Out-Null
+if (-not $timedOut) {
+    $remainingMs = [int][Math]::Max(0, $timeoutMs - $timer.ElapsedMilliseconds)
+    $timedOut = -not $proc.WaitForExit($remainingMs)
+}
+if ($timedOut -and -not $proc.HasExited) {
+    if ($isWindowsHost) {
+        & taskkill /T /F /PID $proc.Id 2>$null | Out-Null
+    } else {
+        try { $proc.Kill($true) } catch { if (-not $proc.HasExited) { throw } }
+    }
     [void]$proc.WaitForExit(5000)
 }
 
 $stdoutText = $stdoutTask.GetAwaiter().GetResult()
 $stderrText = $stderrTask.GetAwaiter().GetResult()
 $exitCode = if ($timedOut) { -1 } else { $proc.ExitCode }
+$proc.Dispose()
 
 $logDir = Join-Path $repoRoot "target\ai"
 [void](New-Item -ItemType Directory -Force -Path $logDir)
@@ -167,6 +238,9 @@ $sessionId = ""
 $cost = 0.0
 $stopMessageId = $null
 $texts = [System.Collections.Generic.List[object]]::new()
+$reply = ""
+$completed = $false
+$turnError = ""
 
 foreach ($line in ($stdoutText -split "`r?`n")) {
     $trimmed = $line.Trim()
@@ -174,6 +248,21 @@ foreach ($line in ($stdoutText -split "`r?`n")) {
     try {
         $ev = $trimmed | ConvertFrom-Json
     } catch {
+        continue
+    }
+    if ($useCodex) {
+        switch ($ev.type) {
+            "thread.started" { $sessionId = [string]$ev.thread_id }
+            "item.completed" {
+                if ($ev.item.type -eq "agent_message") { $reply = [string]$ev.item.text }
+            }
+            "turn.completed" { $completed = $true }
+            "turn.failed" {
+                $completed = $false
+                $turnError = [string]$ev.error.message
+            }
+            "error" { $turnError = [string]$ev.message }
+        }
         continue
     }
     if ($ev.PSObject.Properties["sessionID"] -and $ev.sessionID) {
@@ -200,12 +289,14 @@ foreach ($line in ($stdoutText -split "`r?`n")) {
     }
 }
 
-$reply = ""
-if ($null -ne $stopMessageId) {
-    $reply = (($texts | Where-Object { $_.MessageId -eq $stopMessageId } | ForEach-Object { $_.Text }) -join "")
-} elseif ($texts.Count -gt 0) {
-    $lastMid = $texts[$texts.Count - 1].MessageId
-    $reply = (($texts | Where-Object { $_.MessageId -eq $lastMid } | ForEach-Object { $_.Text }) -join "")
+if (-not $useCodex) {
+    $completed = $null -ne $stopMessageId
+    if ($completed) {
+        $reply = (($texts | Where-Object { $_.MessageId -eq $stopMessageId } | ForEach-Object { $_.Text }) -join "")
+    } elseif ($texts.Count -gt 0) {
+        $lastMid = $texts[$texts.Count - 1].MessageId
+        $reply = (($texts | Where-Object { $_.MessageId -eq $lastMid } | ForEach-Object { $_.Text }) -join "")
+    }
 }
 
 if ($reply.Length -gt 0) {
@@ -216,14 +307,24 @@ if ($reply.Length -gt 0) {
 if ($timedOut) {
     [Console]::Error.WriteLine("error: timed out after $Timeout seconds.")
 }
-if (-not [string]::IsNullOrWhiteSpace($stderrText) -and ($timedOut -or $exitCode -ne 0 -or $reply.Length -eq 0)) {
+if ($inputError -and -not $timedOut) {
+    [Console]::Error.WriteLine("error: could not send the prompt: $inputError")
+}
+if (-not [string]::IsNullOrWhiteSpace($stderrText) -and ($timedOut -or $exitCode -ne 0 -or -not $completed -or $reply.Length -eq 0)) {
     [Console]::Error.WriteLine($stderrText.TrimEnd())
 }
+if (-not $completed -and -not $timedOut) {
+    if ($turnError) {
+        [Console]::Error.WriteLine("error: $turnError")
+    } elseif ($exitCode -eq 0) {
+        [Console]::Error.WriteLine("error: $backendName did not report a completed turn.")
+    }
+}
 
-$costText = $cost.ToString("0.0000", [System.Globalization.CultureInfo]::InvariantCulture)
+$costLabel = if ($useCodex) { "-" } else { '$' + $cost.ToString("0.0000", [System.Globalization.CultureInfo]::InvariantCulture) }
 $sessionLabel = if ($sessionId) { $sessionId } else { "-" }
 [Console]::Out.WriteLine("---")
-[Console]::Out.WriteLine("[ai] mode=$agent model=$modelSpec session=$sessionLabel cost=`$$costText log=target/ai/last.jsonl")
+[Console]::Out.WriteLine("[ai] backend=$backendName mode=$agent model=$resolvedModel effort=$resolvedEffort session=$sessionLabel cost=$costLabel log=target/ai/last.jsonl")
 if ($ReadOnly) {
     [Console]::Out.WriteLine("[必須確認] これは下位モデルの出力です。根拠となるファイルや事実関係を必ず上位モデル自身で確認してください。")
 } else {
@@ -232,5 +333,5 @@ if ($ReadOnly) {
 
 if ($timedOut) { exit 1 }
 if ($exitCode -ne 0) { exit $exitCode }
-if ($null -eq $stopMessageId) { exit 1 }
+if (-not $completed -or $inputError) { exit 1 }
 exit 0

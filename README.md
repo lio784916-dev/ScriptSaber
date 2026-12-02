@@ -26,7 +26,7 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 
 | 構成 | 役割 |
 | --- | --- |
-| [ai.ps1](tools/ai.ps1) | opencode 経由で安い作業モデルをサブエージェントとして呼び出す薄い CLI。作業は原則としてこれで委任する。既定で書き込み・テスト実行可、`-ReadOnly` で読み取り専用。 [設定](tools/ai-opencode.jsonc) |
+| [ai.ps1](tools/ai.ps1) | 作業モデルに委任する CLI。 [使い方](#作業モデルへの委任) |
 | [TestHarness](tools/TestHarness) | Beat Saber の FPFC ソロプレイで PC Mod を計測し、ゲーム画面を取得する。 [検証手順](docs/test-harness.md) |
 | [WebHarness](tools/Studio/web/harness) | Studio Web の本番用静的ビルドを実ブラウザーで操作・計測する。 [検証手順](docs/studio-web.md#webharness-で検証する) |
 | [InteropSmoke](mod/InteropSmoke) | Windows のネイティブ DLL と C# の接続を検証する。 [検証手順](docs/windows-interop.md) |
@@ -34,6 +34,29 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 | [シェーダービルド用ツール](tools/BuildShaderBundle.ps1) | Unity Editor で PC Mod が使うシェーダーを 1 つのバンドルへビルドする。 [ビルド手順](docs/pc-mod.md) |
 
 [検証コマンドの一覧](docs/commands.md) · [公開・配布と互換性保証の範囲](docs/development-roadmap.md#公開製品と開発検証用コードの境界)
+
+## 作業モデルへの委任
+
+リポジトリのルートから PowerShell で `tools/ai.ps1` を実行します。既定のバックエンドは Codex です。Codex 自身の委任には、組み込みのサブエージェントを直接呼び出します。
+
+使うバックエンドの CLI を PowerShell から起動できるようにして、認証を済ませてください。実行ファイルのパスを指定するときは、`-Codex` または `-Opencode` を使います。
+
+```powershell
+.\tools\ai.ps1 -ReadOnly "<調査・計画の指示>"
+.\tools\ai.ps1 "<合意済みの実装指示>"
+.\tools\ai.ps1 -ReadOnly -Model gpt-6.2-sol -Effort high "<レビューの指示>"
+.\tools\ai.ps1 -File "<指示ファイル>"
+.\tools\ai.ps1 -Session "<セッション ID>" "<続きの指示>"
+.\tools\ai.ps1 -Backend OpenCode -ReadOnly "<調査の指示>"
+```
+
+- 通常は書き込みとテスト実行が可能です。`-ReadOnly` は読み取り専用の調査・計画に使います。
+- Windows では Codex に `windows.sandbox="unelevated"` を渡します。サンドボックスの方式が未設定だと、Codex は `workspace-write` を指定しても読み取り専用で動き、シェルコマンドも拒否するためです。
+- Codex は通常 `gpt-6.2-sol` / `low`、`-ReadOnly` では `gpt-6-luna` / `max` を使います。`-Model` と `-Effort` でモデルと推論レベルをそれぞれ上書きできます。
+- `-Backend OpenCode` は OpenRouter の `openrouter/deepseek/deepseek-v4.1-flash-1017` / `high` に固定され、`-Model` と `-Effort` は指定できません。[OpenCode の設定](tools/ai-opencode.jsonc)
+- 指示は位置引数または `-File` のどちらかで渡します。`-Timeout` は待機時間を秒で指定します（既定は 600 秒）。`-Session` には使用するバックエンドが発行したセッション ID を渡します。
+
+上位モデルは返答の根拠を確認し、実装は差分と検証結果を確認して受け入れてください。
 
 ## 動作する記述例
 
