@@ -26,7 +26,7 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
   - 内部で `sudo apt-get` を使い、パスワードを求める。
 - Windows の Rust（`x86_64-pc-windows-msvc`）、.NET SDK、Git Bash
 
-一般的な導入手順は [Studio Web の準備とビルド](../docs/studio-web.md#準備とビルド) にある。COMMANDS.md には書き写さない。
+一般的な導入手順は [Studio Web の準備とビルド](studio-web.md#準備とビルド) にある。この文書には書き写さない。
 
 ### エージェントが実行してよいもの
 
@@ -94,7 +94,7 @@ Windows 側では、`tools/Studio/web` で `npm ci` も `npm run` も実行し�
 
 ## 実機（Beat Saber FPFC、`device`）
 
-検証用のゲームのコピーは `target/harness/instance`（Git 管理外）にある。手順と引数の詳細は [docs/test-harness.md](../docs/test-harness.md) を参照。AGENTS.md の「PC 版の実機検証」に従う。
+検証用のゲームのコピーは `target/harness/instance`（Git 管理外）にある。手順と引数の詳細は [実機検証の手順](test-harness.md) を参照。AGENTS.md の「PC 版の実機検証」に従う。
 
 ```powershell
 # 単発：ビルド・配置・起動・1 ケース・終了

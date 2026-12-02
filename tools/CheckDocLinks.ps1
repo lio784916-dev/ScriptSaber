@@ -25,7 +25,6 @@ function Get-RelativePath([string]$full) {
 
 $broken = @()
 $files = & git ls-files -- '*.md' |
-    Where-Object { Test-Path -LiteralPath (Join-Path $root $_) } |
     ForEach-Object { Get-Item -LiteralPath (Join-Path $root $_) }
 foreach ($file in $files) {
     $text = [IO.File]::ReadAllText($file.FullName)

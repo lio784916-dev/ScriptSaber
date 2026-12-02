@@ -3,3 +3,5 @@
 /tools/Studio/web/dist/
 /tools/Studio/web/generated/
 /tools/Studio/web/node_modules/
+.env
+.env.*
