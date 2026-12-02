@@ -1,5 +1,5 @@
 use scriptsaber_core::SceneSection;
-use studio_engine::{Camera, RenderScene};
+use studio_engine::{Camera, RenderScene, Rotation, TrailPoints};
 
 const WIDTH: usize = 1040;
 const HEIGHT: usize = 384;
@@ -40,7 +40,10 @@ fn draw(scene: &RenderScene<'_>) -> Result<Image, String> {
     image.panel(SECTION, "SECTION XY");
     let camera = Projection::new(scene.camera);
     draw_mesh_grid(&mut image, &camera);
-    image.draw_meshes(scene, &camera)?;
+    let mut raster = MeshRaster::new();
+    raster.draw_meshes(scene, &camera)?;
+    raster.draw_trails(scene, &camera)?;
+    raster.composite(&mut image);
     draw_section_grid(&mut image);
     if let Some(section) = scene.section {
         draw_section(&mut image, section);
@@ -266,73 +269,6 @@ impl Image {
             }
         }
     }
-
-    fn draw_meshes(&mut self, scene: &RenderScene<'_>, camera: &Projection) -> Result<(), String> {
-        let visible = scene
-            .hands
-            .iter()
-            .filter(|hand| hand.pose.visible && !hand.meshes.is_empty());
-        let mut raster = None;
-        for hand in visible {
-            let raster = raster.get_or_insert_with(MeshRaster::new);
-            let rotation = Rotation::new(hand.pose.rotation_deg);
-            for part in &hand.meshes {
-                let mesh = part.mesh;
-                let color = part.color_srgb();
-                raster.spend(mesh.positions_m.len())?;
-                let vertices: Vec<_> = mesh
-                    .positions_m
-                    .iter()
-                    .map(|&position| {
-                        let local = rotation.apply(position.map(f64::from));
-                        let world = std::array::from_fn(|i| local[i] + hand.pose.position_m[i]);
-                        camera.project(world)
-                    })
-                    .collect();
-                let (triangles, remainder) = mesh.indices.as_chunks::<3>();
-                if !remainder.is_empty() {
-                    return Err("Studio mesh indices must describe triangles".into());
-                }
-                raster.spend(triangles.len())?;
-                for &[a, b, c] in triangles {
-                    let vertex = |index: u32| {
-                        vertices
-                            .get(index as usize)
-                            .copied()
-                            .ok_or_else(|| "Studio mesh refers to an invalid vertex".to_owned())
-                    };
-                    raster.triangle([vertex(a)?, vertex(b)?, vertex(c)?], color)?;
-                }
-            }
-        }
-        if let Some(raster) = raster {
-            raster.composite(self);
-        }
-        Ok(())
-    }
-}
-
-struct Rotation {
-    axes: [Vector; 3],
-}
-
-impl Rotation {
-    fn new(degrees: Vector) -> Self {
-        let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|angle| angle.to_radians().sin_cos());
-        // Rows of Rz * Ry * Rx, so the local point rotates around X, then Y,
-        // then Z before the saber is translated in world space.
-        Self {
-            axes: [
-                [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
-                [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
-                [-sy, cy * sx, cy * cx],
-            ],
-        }
-    }
-
-    fn apply(&self, point: Vector) -> Vector {
-        self.axes.map(|axis| dot(axis, point))
-    }
 }
 
 struct Projection {
@@ -378,6 +314,37 @@ impl Projection {
 
 fn dot(a: Vector, b: Vector) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vector, b: Vector) -> Vector {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn srgb_to_linear(value: f64) -> f64 {
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(value: f64) -> f64 {
+    if value <= 0.0031308 {
+        12.92 * value
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn add_linear(base: Color, additive: Vector) -> Color {
+    std::array::from_fn(|channel| {
+        let linear = srgb_to_linear(f64::from(base[channel]) / 255.0) + additive[channel];
+        (linear_to_srgb(linear).clamp(0.0, 1.0) * 255.0).round() as u8
+    })
 }
 
 fn draw_mesh_grid(image: &mut Image, camera: &Projection) {
@@ -550,6 +517,8 @@ struct Sample {
 struct MeshRaster {
     rect: Rect,
     samples: Vec<Sample>,
+    /// Additive Linear RGB accumulated by trail fragments in front of the mesh.
+    additive: Vec<Vector>,
     remaining: usize,
 }
 
@@ -565,6 +534,7 @@ impl MeshRaster {
                 };
                 rect.width() * rect.height()
             ],
+            additive: vec![[0.0; 3]; rect.width() * rect.height()],
             remaining: MESH_WORK_BUDGET,
         }
     }
@@ -574,6 +544,197 @@ impl MeshRaster {
             .remaining
             .checked_sub(work)
             .ok_or("Studio preview exceeds the mesh rendering budget")?;
+        Ok(())
+    }
+
+    fn draw_meshes(&mut self, scene: &RenderScene<'_>, camera: &Projection) -> Result<(), String> {
+        let visible = scene
+            .hands
+            .iter()
+            .filter(|hand| hand.pose.visible && !hand.meshes.is_empty());
+        for hand in visible {
+            let rotation = Rotation::new(hand.pose.rotation_deg);
+            for part in &hand.meshes {
+                let mesh = part.mesh;
+                let color = part.color_srgb();
+                self.spend(mesh.positions_m.len())?;
+                let vertices: Vec<_> = mesh
+                    .positions_m
+                    .iter()
+                    .map(|&position| {
+                        let local = rotation.apply(position.map(f64::from));
+                        let world = std::array::from_fn(|i| local[i] + hand.pose.position_m[i]);
+                        camera.project(world)
+                    })
+                    .collect();
+                let (triangles, remainder) = mesh.indices.as_chunks::<3>();
+                if !remainder.is_empty() {
+                    return Err("Studio mesh indices must describe triangles".into());
+                }
+                self.spend(triangles.len())?;
+                for &[a, b, c] in triangles {
+                    let vertex = |index: u32| {
+                        vertices
+                            .get(index as usize)
+                            .copied()
+                            .ok_or_else(|| "Studio mesh refers to an invalid vertex".to_owned())
+                    };
+                    self.triangle([vertex(a)?, vertex(b)?, vertex(c)?], color)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn draw_trails(&mut self, scene: &RenderScene<'_>, camera: &Projection) -> Result<(), String> {
+        for hand in scene.hands.iter().filter(|hand| hand.pose.visible) {
+            for trail in &hand.trails {
+                let color: Vector = std::array::from_fn(|channel| {
+                    srgb_to_linear(f64::from(trail.color_srgb[channel]) / 255.0)
+                        * f64::from(trail.emission)
+                });
+                match &trail.points {
+                    TrailPoints::Ribbon { bottom_m, top_m } => {
+                        let count = bottom_m.len().min(top_m.len()).min(trail.intensity.len());
+                        for index in 0..count.saturating_sub(1) {
+                            let [bottom, next_bottom] = [bottom_m[index], bottom_m[index + 1]]
+                                .map(|point| camera.project(point));
+                            let [top, next_top] =
+                                [top_m[index], top_m[index + 1]].map(|point| camera.project(point));
+                            let first = trail.intensity[index];
+                            let second = trail.intensity[index + 1];
+                            self.trail_triangle(
+                                [bottom, top, next_bottom],
+                                [first, first, second],
+                                color,
+                            )?;
+                            self.trail_triangle(
+                                [next_bottom, top, next_top],
+                                [second, first, second],
+                                color,
+                            )?;
+                        }
+                    }
+                    TrailPoints::Line { center_m, width_m } => {
+                        let count = center_m.len().min(trail.intensity.len());
+                        if count < 2 {
+                            continue;
+                        }
+                        let mut vertices = Vec::with_capacity(count * 2);
+                        for index in 0..count {
+                            let point = center_m[index];
+                            let before = if index > 0 {
+                                center_m[index - 1]
+                            } else {
+                                point
+                            };
+                            let after = if index + 1 < count {
+                                center_m[index + 1]
+                            } else {
+                                point
+                            };
+                            let mut direction = [
+                                after[0] - before[0],
+                                after[1] - before[1],
+                                after[2] - before[2],
+                            ];
+                            if dot(direction, direction) <= 1e-10 {
+                                direction = [0.0, 0.0, 1.0];
+                            }
+                            let mut side = cross(direction, camera.toward_viewer);
+                            if dot(side, side) <= 1e-10 {
+                                side = cross(direction, [0.0, 0.0, 1.0]);
+                            }
+                            if dot(side, side) <= 1e-10 {
+                                side = [1.0, 0.0, 0.0];
+                            }
+                            let scale = width_m * 0.5 / dot(side, side).sqrt();
+                            let side = side.map(|component| component * scale);
+                            vertices.push(camera.project([
+                                point[0] - side[0],
+                                point[1] - side[1],
+                                point[2] - side[2],
+                            ]));
+                            vertices.push(camera.project([
+                                point[0] + side[0],
+                                point[1] + side[1],
+                                point[2] + side[2],
+                            ]));
+                        }
+                        for index in 0..count - 1 {
+                            let base = index * 2;
+                            let [a, b, c] =
+                                [vertices[base], vertices[base + 1], vertices[base + 2]];
+                            let d = vertices[base + 3];
+                            let first = trail.intensity[index];
+                            let second = trail.intensity[index + 1];
+                            self.trail_triangle([a, b, c], [first, first, second], color)?;
+                            self.trail_triangle([c, b, d], [second, first, second], color)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn trail_triangle(
+        &mut self,
+        vertices: [[f64; 3]; 3],
+        intensity: [f64; 3],
+        color: Vector,
+    ) -> Result<(), String> {
+        let [a, b, c] = vertices.map(|v| v.map(|coordinate| coordinate * f64::from(MESH_SAMPLES)));
+        if self
+            .rect
+            .span(0, a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]))
+            .is_empty()
+        {
+            return Ok(());
+        }
+        let rows = self
+            .rect
+            .span(1, a[1].min(b[1]).min(c[1]), a[1].max(b[1]).max(c[1]));
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.spend(rows.len())?;
+        let u: [f64; 3] = std::array::from_fn(|i| b[i] - a[i]);
+        let v: [f64; 3] = std::array::from_fn(|i| c[i] - a[i]);
+        let normal = cross(u, v);
+        if normal[2] == 0.0 {
+            return Ok(());
+        }
+        let dx = -normal[0] / normal[2];
+        let dy = -normal[1] / normal[2];
+        let [first, second, third] = intensity;
+        let intensity_x = ((second - first) * v[1] - (third - first) * u[1]) / normal[2];
+        let intensity_y = (u[0] * (third - first) - v[0] * (second - first)) / normal[2];
+        let as_point = |[x, y, _]: [f64; 3]| [x, y];
+        let edges = [(a, b), (b, c), (c, a)].map(|(a, b)| (as_point(a), as_point(b)));
+        for y in rows {
+            let center = f64::from(y) + 0.5;
+            let mut crossings = edges.iter().filter_map(|&(a, b)| edge_x(a, b, center));
+            if let (Some(left), Some(right)) = (crossings.next(), crossings.next()) {
+                let pixels = self.rect.span(0, left.min(right), left.max(right));
+                self.spend(pixels.len())?;
+                for x in pixels {
+                    let px = f64::from(x) + 0.5;
+                    let depth = dx.mul_add(px - a[0], dy.mul_add(center - a[1], a[2]));
+                    let index = self.rect.index(x, y);
+                    if !depth.is_finite() || depth <= self.samples[index].depth {
+                        continue;
+                    }
+                    let weight = (first
+                        + intensity_x.mul_add(px - a[0], intensity_y * (center - a[1])))
+                    .clamp(0.0, 1.0);
+                    let additive = &mut self.additive[index];
+                    for (channel, value) in additive.iter_mut().zip(color) {
+                        *channel += value * weight;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -638,13 +799,20 @@ impl MeshRaster {
                 let mut sum = [0_u16; 3];
                 for sub_y in 0..MESH_SAMPLES {
                     for sub_x in 0..MESH_SAMPLES {
-                        let sample = self.samples[self
+                        let index = self
                             .rect
-                            .index(x * MESH_SAMPLES + sub_x, y * MESH_SAMPLES + sub_y)];
-                        let color = if sample.depth.is_finite() {
+                            .index(x * MESH_SAMPLES + sub_x, y * MESH_SAMPLES + sub_y);
+                        let sample = self.samples[index];
+                        let base = if sample.depth.is_finite() {
                             sample.color
                         } else {
                             *target
+                        };
+                        let additive = self.additive[index];
+                        let color = if additive == [0.0; 3] {
+                            base
+                        } else {
+                            add_linear(base, additive)
                         };
                         for (channel, value) in sum.iter_mut().zip(color) {
                             *channel += u16::from(value);

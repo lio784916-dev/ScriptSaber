@@ -123,6 +123,46 @@ fn assert_bounds(actual: Option<[[usize; 2]; 2]>, expected: [[usize; 2]; 2]) {
 }
 
 #[test]
+fn swing_trail_adds_color_in_front_of_the_mesh_without_changing_the_static_view() {
+    let studio = Studio::new();
+    studio.success(
+        &["example", "compact-prism-core"],
+        "step 3\nswing on\nswing time 0.25\nrender trail.png\nswing off\nrender static.png\n",
+    );
+    let trail = pixels(&studio, "trail.png");
+    let static_image = pixels(&studio, "static.png");
+
+    // At 0.25 s the swing angle is zero, so the mesh matches the static pose and
+    // every changed pixel comes from the additive trail.
+    let mut changed = 0;
+    let mut strongest_red = 0_u16;
+    for (index, (&trail, &static_pixel)) in trail.iter().zip(&static_image).enumerate() {
+        if trail == static_pixel {
+            continue;
+        }
+        let [x, y] = [index % WIDTH, index / WIDTH];
+        assert!(
+            (16..680).contains(&x),
+            "the section panel changed at {x},{y}"
+        );
+        assert!((50..368).contains(&y), "a border changed at {x},{y}");
+        for (after, before) in trail.into_iter().zip(static_pixel) {
+            assert!(
+                after >= before,
+                "the trail darkened a channel at {x},{y}: {trail:?} < {static_pixel:?}"
+            );
+        }
+        changed += 1;
+        strongest_red = strongest_red.max(u16::from(trail[0]) - u16::from(static_pixel[0]));
+    }
+    assert!(changed > 5_000, "only {changed} pixels received the trail");
+    assert!(
+        strongest_red > 64,
+        "the brightest trail pixel lifted red by only {strongest_red}"
+    );
+}
+
+#[test]
 fn render_uses_independent_poses_and_a_shared_orbit_camera() {
     let studio = Studio::new();
     studio.write(

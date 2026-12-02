@@ -7,7 +7,7 @@ use scriptsaber_core::{
 };
 use serde_json::{Value, json};
 
-use crate::{Camera, SaberView, Swing, ViewSettings, editing};
+use crate::{Camera, Rotation, SaberView, Swing, ViewSettings, editing};
 
 use super::{Session, cursor_position, preview::StopRequest};
 
@@ -449,29 +449,6 @@ fn build_trails(
             })
         })
         .collect()
-}
-
-struct Rotation {
-    axes: [[f64; 3]; 3],
-}
-
-impl Rotation {
-    fn new(degrees: [f64; 3]) -> Self {
-        let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|angle| angle.to_radians().sin_cos());
-        // Rows of Rz * Ry * Rx: the local point rotates around X, then Y, then Z.
-        Self {
-            axes: [
-                [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
-                [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
-                [-sy, cy * sx, cy * cx],
-            ],
-        }
-    }
-
-    fn apply(&self, point: [f64; 3]) -> [f64; 3] {
-        self.axes
-            .map(|axis| axis[0] * point[0] + axis[1] * point[1] + axis[2] * point[2])
-    }
 }
 
 impl RenderScene<'_> {

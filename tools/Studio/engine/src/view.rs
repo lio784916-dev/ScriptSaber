@@ -6,6 +6,32 @@ const POSITION_LIMIT_M: f64 = 1_000_000.0;
 const MIN_CAMERA_DISTANCE_M: f64 = 0.01;
 const ROTATION_LIMIT_DEG: f64 = 360.0;
 
+/// A rotation of a blade-local point by Euler angles in degrees.
+#[derive(Clone, Copy, Debug)]
+pub struct Rotation {
+    axes: [[f64; 3]; 3],
+}
+
+impl Rotation {
+    /// Rows of Rz * Ry * Rx: the local point rotates around X, then Y, then Z.
+    pub fn new(degrees: [f64; 3]) -> Self {
+        let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|angle| angle.to_radians().sin_cos());
+        Self {
+            axes: [
+                [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+                [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+                [-sy, cy * sx, cy * cx],
+            ],
+        }
+    }
+
+    /// Rotates a point around the saber origin in the same space as the angles.
+    pub fn apply(&self, point: [f64; 3]) -> [f64; 3] {
+        self.axes
+            .map(|axis| axis[0] * point[0] + axis[1] * point[1] + axis[2] * point[2])
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     pub target_m: [f64; 3],
