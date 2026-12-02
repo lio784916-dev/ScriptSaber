@@ -41,6 +41,11 @@ namespace ScriptSaber.TestHarness
             VertexUvs = uvs.Select(uv => new[] { uv.x, uv.y }).ToArray();
             int[] triangles = trail.Mesh != null ? trail.Mesh.triangles : Array.Empty<int>();
             IndexCount = triangles.Length;
+            if (trail.Definition.Kind == Interop.TrailKind.Plane && trail.Renderer != null)
+            {
+                PlaneIndices = triangles;
+                PlaneVertices = vertices.Select(trail.Renderer.transform.TransformPoint).ToArray();
+            }
             Vector4[] tangents = trail.Mesh != null ? trail.Mesh.tangents : Array.Empty<Vector4>();
             bool line = trail.Definition.Kind == Interop.TrailKind.Line;
             int sectionCount = vertices.Length / 2;
@@ -145,5 +150,7 @@ namespace ScriptSaber.TestHarness
         public float[] SampleTimes { get; }
         public float[][] VertexColors { get; }
         public float[][] VertexUvs { get; }
+        internal Vector3[] PlaneVertices { get; } = Array.Empty<Vector3>();
+        internal int[] PlaneIndices { get; } = Array.Empty<int>();
     }
 }

@@ -39,6 +39,7 @@ namespace ScriptSaber.TestHarness
         private readonly ControlledSaber right;
         private readonly Action<string, byte[]> writeImage;
         private readonly SaberExpectation? expectedSaber;
+        private readonly bool requireTrailOverlap;
         private readonly List<MotionFrame> frames = new List<MotionFrame>(ImageNames.Count);
         private readonly List<string> warnings = new List<string>();
         private readonly List<double> frameIntervals = new List<double>();
@@ -64,6 +65,7 @@ namespace ScriptSaber.TestHarness
             this.effect = effect;
             this.writeImage = writeImage;
             expectedSaber = expected;
+            requireTrailOverlap = expected != null && TrailOverlap.Applies(expected);
             originalCamera = LocalPose(camera.transform);
             var containers = Object.FindObjectsOfType<SaberModelContainer>();
             left = new ControlledSaber(sabers.leftSaber, containers);
@@ -354,7 +356,10 @@ namespace ScriptSaber.TestHarness
                 && HasCustomTrails(frame.Right, expectedCustom, expectedTrails));
             assertions["allFramesCustomTrails"] = customFrames;
             bool orderMatches = customFrames && frames.All(frame => TrailOrderMatches(frame, expectedTrails));
-            assertions["customTrailMeasurements"] = customFrames && orderMatches && frames.All(frame =>
+            TrailOverlap[] overlaps = frames.SelectMany(frame => frame.TrailOverlapPixels).ToArray();
+            bool overlapMatches = !requireTrailOverlap || (overlaps.Length >= TrailOverlap.MinimumSamples
+                && overlaps.All(sample => sample.Matches));
+            assertions["customTrailMeasurements"] = customFrames && orderMatches && overlapMatches && frames.All(frame =>
                 TrailMeasurementsMatch(frame.Left, frame.Left.GameBladeSpeedMetresPerSecond, expectedTrails)
                 && TrailMeasurementsMatch(frame.Right, frame.Right.GameBladeSpeedMetresPerSecond, expectedTrails));
         }
@@ -440,8 +445,7 @@ namespace ScriptSaber.TestHarness
                 FrameUpdate? update = frameUpdates.ElementAtOrDefault(index);
                 if (update is FrameUpdate current && current.ColorKind == 0)
                 {
-                    if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba)
-                        || !SolidCoverageMatches(trail, observed))
+                    if (!SolidTrailMatches(blade, trail, materials.ElementAtOrDefault(index), observed))
                         return false;
                 }
                 else if (update is FrameUpdate gradientUpdate)
@@ -458,8 +462,7 @@ namespace ScriptSaber.TestHarness
                         || !GradientTrailMatches(blade, trail, index, observed, null))
                         return false;
                 }
-                else if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba)
-                    || !SolidCoverageMatches(trail, observed))
+                else if (!SolidTrailMatches(blade, trail, materials.ElementAtOrDefault(index), observed))
                 {
                     return false;
                 }
@@ -476,18 +479,27 @@ namespace ScriptSaber.TestHarness
                 && observed.BloomPassEnabled == alpha;
         }
 
-        private static bool SolidCoverageMatches(
+        private static bool SolidTrailMatches(
+            SaberObservation blade,
             TrailDefinition trail,
+            MaterialExpectation? expectation,
             TrailObservation observed)
         {
+            Color? playerColor = blade.PlayerColorRgba is float[] player && player.Length >= 3
+                ? new Color(player[0], player[1], player[2]) : (Color?)null;
+            float[]? expected = expectation?.GetStoredMaterialColor(playerColor);
+            if (expected == null)
+                return false;
             if (trail.Blend != TrailBlend.Alpha)
-                return true;
+                return MaterialExpectation.Matches(observed.ColorRgba, expected);
+            float bloomAlpha = expected[3];
+            expected[3] = 1f;
             int expectedVertices = observed.SampleTimes.Length * 2;
-            if (observed.SampleTimes.Length < 2
+            if (!MaterialExpectation.Matches(observed.ColorRgba, expected)
+                || observed.SampleTimes.Length < 2
                 || observed.VertexColors.Length != expectedVertices
                 || observed.VertexUvs.Length != expectedVertices)
                 return false;
-            float bloomAlpha = observed.ColorRgba.Length >= 4 ? observed.ColorRgba[3] : -1f;
             for (int index = 0; index < observed.SampleTimes.Length; index++)
             {
                 float intensity = IntensityAt(trail, observed, index);
@@ -611,17 +623,6 @@ namespace ScriptSaber.TestHarness
             var color = new Color(rgba[0], rgba[1], rgba[2]);
             Color32 bytes = color;
             return ((uint)bytes.r << 16) | ((uint)bytes.g << 8) | bytes.b;
-        }
-
-        private static bool TrailColorMatches(
-            SaberObservation side,
-            MaterialExpectation? expectation,
-            float[] actual)
-        {
-            Color? playerColor = side.PlayerColorRgba is float[] player && player.Length >= 3
-                ? new Color(player[0], player[1], player[2]) : (Color?)null;
-            float[]? expected = expectation?.GetStoredMaterialColor(playerColor);
-            return MaterialExpectation.Matches(actual, expected);
         }
 
         public void Dispose()
@@ -779,6 +780,8 @@ namespace ScriptSaber.TestHarness
         {
             frame.AttachStripes();
             Color32[] pixels = screenshot.GetPixels32();
+            if (requireTrailOverlap && expectedSaber != null)
+                frame.TrailOverlapPixels = TrailOverlap.Measure(frame, expectedSaber, pixels);
             frame.Left.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
             frame.Right.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
 
@@ -888,6 +891,7 @@ namespace ScriptSaber.TestHarness
         public float[] CameraRotationWorld { get; }
         public SaberObservation Left { get; }
         public SaberObservation Right { get; }
+        public TrailOverlap[] TrailOverlapPixels { get; internal set; } = Array.Empty<TrailOverlap>();
         internal CameraSnapshot Camera { get; }
 
         internal void AttachStripes()

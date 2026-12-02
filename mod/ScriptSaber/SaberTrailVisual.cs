@@ -152,7 +152,7 @@ namespace ScriptSaber
                 ? ColorWriteMask.Red | ColorWriteMask.Green | ColorWriteMask.Blue
                 : ColorWriteMask.All));
             material.SetFloat("_BloomMask", alphaBlend ? (float)ColorWriteMask.Alpha : 0f);
-            material.SetColor("_Color", gradientStopCount == 0 ? color : GradientMaterialColor());
+            material.SetColor("_Color", gradientStopCount == 0 ? SolidMaterialColor() : GradientMaterialColor());
             material.renderQueue = (int)RenderQueue.Transparent;
 
             mesh = new Mesh { name = $"ScriptSaber trail {trail.Name}" };
@@ -204,7 +204,7 @@ namespace ScriptSaber
             gradientMaterial = false;
             Color fixedColor = SaberShaders.ColorFromSrgb(colorSrgb);
             color = SaberVisual.ApplyEmission(fixedColor, emission, usePlayerColor: false);
-            material.SetColor("_Color", color);
+            material.SetColor("_Color", SolidMaterialColor());
         }
 
         internal void SetFrameGradient(FrameUpdate update)
@@ -242,6 +242,15 @@ namespace ScriptSaber
                 gradientMaterial = true;
                 material.SetColor("_Color", GradientMaterialColor());
             }
+        }
+
+        private Color SolidMaterialColor()
+        {
+            Color value = color;
+            // The alpha color pass uses vertex coverage. Its Bloom alpha comes from the mesh UV.
+            if (alphaBlend)
+                value.a = 1f;
+            return value;
         }
 
         private Color GradientMaterialColor()

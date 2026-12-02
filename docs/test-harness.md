@@ -75,7 +75,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `handSpeedsDiffer` | `on frame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true`。入力を開けないときは `false` |
 | `requiredPartPixelsMeasured` | `-RequirePixels` で指定した各部品について、全フレームの両手で画素を採取できた。指定がなければ `true` |
 | `allFramesStripeContrast` | 縞の判定が適用される各部品が、全フレームの両手で合格する |
-| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`customTrailMeasurements` はさらに、`blend` ごとの材質（どちらも `ScriptSaber/Trail` の 2 パスで、Bloom パスの書き込みは `alpha` だけ）、`alpha` の頂点アルファ（`coverage = newness * opacity`）と Bloom 属性、両手をまたぐ `sortingOrder` の遠近順を比較する。`on frame` の更新があるトレイルは、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する。全描画断面で幅（`line` は 2 頂点が中心で一致し、単位長の接線と符号付き半幅の差が `width` であること）、時刻と頂点の有限性、頂点とインデックスの数・範囲を確認し、先頭とゲーム内の刃の距離は 1 mm 以下とする。結果には観測サンプル数と描画断面数も記録する。静的 gradient と更新 gradient は各描画断面の年齢で補間した頂点色・Bloom アルファと、`_Color` の emission 倍率を比較する。同じトレイルへの複数更新は最後の更新を比較する |
+| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`customTrailMeasurements` はさらに、`blend` ごとの材質（どちらも `ScriptSaber/Trail` の 2 パスで、Bloom パスの書き込みは `alpha` だけ）、`alpha` の頂点アルファ（`coverage = newness * opacity`）と Bloom 属性、両手をまたぐ `sortingOrder` の遠近順を比較する。`on frame` の単色更新は、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する。`alpha` の単色材質は `_Color.a = 1` とコアの材質・更新色から求めた UV の Bloom アルファを別々に検証する。全描画断面で幅（`line` は 2 頂点が中心で一致し、単位長の接線と符号付き半幅の差が `width` であること）、時刻と頂点の有限性、頂点とインデックスの数・範囲を確認し、先頭とゲーム内の刃の距離は 1 mm 以下とする。結果には観測サンプル数と描画断面数も記録する。静的 gradient と更新 gradient は各描画断面の年齢で補間した頂点色・Bloom アルファと、`_Color` の emission 倍率を比較する。同じトレイルへの複数更新は最後の更新を比較する。検査対象の黒い平板トレイルと白い不透明部品については画素判定も含む |
+
+トレイルの重なりは、入力が黒の単色平板 1 本（静的な黒、または速度 0 で評価した単色更新が黒、`opacity >= 0.24`）を定義し、`-RequirePixels` に発光倍率 1 の白い無加工部品を含むときに検査する。各フレームではコアが実測速度から導くトレイル色を使う。
+
+トレイルの三角形を画面へ投影して候補画素を選び、視線上の白い部品の手前に黒いトレイルが 1 層ある点を採る。実測サンプル時刻と入力の `duration`、`opacity` から被覆率を補間し、0.24 以上の点を測る。`alpha` は白の線形 RGB に `1 - coverage` を掛け、`additive` は白を期待値とする。表示色空間へ変換して実測 RGB と比較し、全フレームで計 6 点以上、各チャンネルの誤差 0.07 以下を合格とする。座標・被覆率・期待値・実測 RGB を `result.json` の `frames[].trailOverlapPixels` に記録する。トレイルなしの対照は同じ白い部品の `pixels.meanRgb` で確認できる。
 
 ## 画素を必須にする（`-RequirePixels`）
 

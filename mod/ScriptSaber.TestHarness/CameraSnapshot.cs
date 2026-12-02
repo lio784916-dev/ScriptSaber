@@ -13,6 +13,7 @@ namespace ScriptSaber.TestHarness
         private readonly Rect rect;
         private readonly Matrix4x4 worldToCamera;
         private readonly Matrix4x4 projection;
+        private readonly Matrix4x4 inverseProjection;
 
         internal CameraSnapshot(Camera camera)
         {
@@ -21,11 +22,20 @@ namespace ScriptSaber.TestHarness
             rect = camera.rect;
             worldToCamera = camera.worldToCameraMatrix;
             projection = camera.projectionMatrix;
+            inverseProjection = projection.inverse;
         }
 
         internal Vector3 Position => position;
         internal Quaternion Rotation => rotation;
         internal Rect Rect => rect;
+
+        internal Vector3 PixelDirection(int x, int y, int width, int height)
+        {
+            var clip = new Vector3(2f * ((x + 0.5f) / width - rect.x) / rect.width - 1f,
+                2f * ((y + 0.5f) / height - rect.y) / rect.height - 1f, 0f);
+            Vector3 view = inverseProjection.MultiplyPoint(clip);
+            return rotation * new Vector3(view.x, view.y, -view.z).normalized;
+        }
 
         /// <summary>Matches <see cref="Camera.WorldToViewportPoint"/>; only x and y are measured later.</summary>
         internal Vector3 WorldToViewportPoint(Vector3 point)

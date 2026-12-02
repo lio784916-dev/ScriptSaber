@@ -125,6 +125,9 @@ namespace ScriptSaber.TestHarness
 
         internal bool NeedsStripes => expected?.ExpectedSurface != null;
 
+        internal bool IsWhitePixelTarget => RendererShown && expected?.ExpectedSurface == null
+            && ExpectedColor == "#FFFFFF" && ExpectedEmission == 1f;
+
         internal int AppendTriangles(List<StripeProbe.Triangle> triangles)
         {
             int first = triangles.Count;

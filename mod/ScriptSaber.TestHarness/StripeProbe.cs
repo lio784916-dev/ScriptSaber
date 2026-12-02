@@ -235,7 +235,12 @@ namespace ScriptSaber.TestHarness
         }
 
         private static bool Hits(Vector3 origin, Vector3 direction, float limit, Triangle triangle)
+            => Intersect(origin, direction, triangle, out float distance, out _, out _) && distance < limit;
+
+        internal static bool Intersect(Vector3 origin, Vector3 direction, Triangle triangle,
+            out float distance, out float u, out float v)
         {
+            distance = u = v = 0f;
             Vector3 edge1 = triangle.B - triangle.A;
             Vector3 edge2 = triangle.C - triangle.A;
             Vector3 cross = Vector3.Cross(direction, edge2);
@@ -245,15 +250,15 @@ namespace ScriptSaber.TestHarness
 
             float inverse = 1f / determinant;
             Vector3 offset = origin - triangle.A;
-            float u = Vector3.Dot(offset, cross) * inverse;
+            u = Vector3.Dot(offset, cross) * inverse;
             if (u < 0f || u > 1f)
                 return false;
             Vector3 other = Vector3.Cross(offset, edge1);
-            float v = Vector3.Dot(direction, other) * inverse;
+            v = Vector3.Dot(direction, other) * inverse;
             if (v < 0f || u + v > 1f)
                 return false;
-            float distance = Vector3.Dot(edge2, other) * inverse;
-            return distance > SelfHitToleranceMetres && distance < limit;
+            distance = Vector3.Dot(edge2, other) * inverse;
+            return distance > SelfHitToleranceMetres;
         }
 
         private static double? MeasureLuma(Vector2 point, Color32[] pixels, int width, int height)
