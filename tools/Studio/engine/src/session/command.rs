@@ -154,6 +154,8 @@ impl Session {
             "pose" => self.pose_command(arg)?,
             "speed" => self.speed_command(arg)?,
             "frame" => self.frame_command(arg)?,
+            "swing" => self.swing_command(arg)?,
+            "motion" => self.motion_command(arg)?,
             "scene" => self.render_scene().to_json(),
             "examples" => Self::examples_json(),
             "example" => {

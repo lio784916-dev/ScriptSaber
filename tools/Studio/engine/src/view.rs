@@ -121,11 +121,49 @@ impl SaberView {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Swing {
+    pub enabled: bool,
+    pub ebpm: f64,
+    pub time_s: f64,
+}
+
+impl Default for Swing {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ebpm: 120.0,
+            time_s: 0.0,
+        }
+    }
+}
+
+impl Swing {
+    pub fn json(self) -> Value {
+        json!({
+            "enabled": self.enabled,
+            "ebpm": self.ebpm,
+            "timeS": self.time_s,
+        })
+    }
+
+    fn validate(self) -> Result<()> {
+        if !(30.0..=600.0).contains(&self.ebpm) {
+            return Err("swing eBPM must be finite and between 30 and 600".into());
+        }
+        if !(0.0..=3600.0).contains(&self.time_s) {
+            return Err("swing time must be finite and between 0 and 3600 seconds".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewSettings {
     pub camera: Camera,
     pub left: SaberView,
     pub right: SaberView,
     pub frame_enabled: bool,
+    pub swing: Swing,
 }
 
 impl Default for ViewSettings {
@@ -135,6 +173,7 @@ impl Default for ViewSettings {
             left: SaberView::default_for(SaberSide::Left),
             right: SaberView::default_for(SaberSide::Right),
             frame_enabled: false,
+            swing: Swing::default(),
         }
     }
 }
@@ -160,13 +199,15 @@ impl ViewSettings {
             "left": self.left.json(),
             "right": self.right.json(),
             "frameEnabled": self.frame_enabled,
+            "swing": self.swing.json(),
         })
     }
 
     pub(crate) fn validate(self) -> Result<()> {
         self.camera.validate()?;
         self.left.validate(SaberSide::Left)?;
-        self.right.validate(SaberSide::Right)
+        self.right.validate(SaberSide::Right)?;
+        self.swing.validate()
     }
 }
 

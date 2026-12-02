@@ -21,7 +21,10 @@ mod view_commands;
 pub use command::CommandOutput;
 pub use examples::{Example, builtin_examples};
 use preview::{Changes, Preview};
-pub use scene::{RenderHand, RenderMesh, RenderScene, SceneHalt, SceneOperation, SceneSource};
+pub use scene::{
+    RenderHand, RenderMesh, RenderScene, RenderTrail, SceneHalt, SceneOperation, SceneSource,
+    TrailPoints,
+};
 
 pub struct Session {
     name: String,

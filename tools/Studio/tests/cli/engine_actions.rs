@@ -71,7 +71,7 @@ fn restores_view_and_an_older_display_without_the_original_file() {
     ));
     let snapshot = fs::read_to_string(studio.path("view.toml")).unwrap();
     let state = table(&snapshot);
-    assert_eq!(state["version"].as_integer(), Some(4));
+    assert_eq!(state["version"].as_integer(), Some(5));
     assert_eq!(state["view"]["right"]["visible"].as_bool(), Some(false));
     assert_ne!(
         state["document"]["current"],
@@ -155,10 +155,10 @@ fn ai_can_copy_state_and_apply_source_in_one_undo() {
     assert!(render_state.contains("\"cursor\""));
     assert!(render_state.contains("\"displayedStop\""));
     assert!(render_state.contains("\"speedMps\": 3.0"));
-    assert!(render_state.contains("```toml\nformat = \"scriptsaber-studio-state\"\nversion = 4"));
+    assert!(render_state.contains("```toml\nformat = \"scriptsaber-studio-state\"\nversion = 5"));
 
     let fenced = json!(format!(
-        "First, some other data.\r\n```toml\r\nversion = 4\r\n```\r\n\r\n  ````ScriptSaber\r\n{changed}  ````\r\n"
+        "First, some other data.\r\n```toml\r\nversion = 5\r\n```\r\n\r\n  ````ScriptSaber\r\n{changed}  ````\r\n"
     ));
     let edited = studio.success(&["open", SOURCE], &format!("paste-source {fenced}\nshow\n"));
     assert_eq!(edited.split_once('\n').unwrap().1, changed);

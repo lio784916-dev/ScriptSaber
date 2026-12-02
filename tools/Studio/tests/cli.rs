@@ -113,7 +113,7 @@ fn unsaved_state_round_trips_in_a_new_process() {
     let state = table(&dump);
     assert!(dump.contains("source_1 = \"\"\"\n\u{feff}blade {\\r\n    // "));
     assert_eq!(state["format"].as_str(), Some("scriptsaber-studio-state"));
-    assert_eq!(state["version"].as_integer(), Some(4));
+    assert_eq!(state["version"].as_integer(), Some(5));
     assert_eq!(state["document"]["name"].as_str(), Some(SOURCE));
     assert_eq!(state["document"]["saved"].as_str(), Some("source_1"));
     assert_eq!(state["document"]["current"].as_str(), Some("source_2"));
@@ -281,7 +281,7 @@ fn geometry_step_and_cursor_restore_independently_from_unsaved_text() {
     assert_eq!(studio.source(), ORIGINAL.as_bytes());
     let snapshot = fs::read_to_string(studio.path("handoff.toml")).unwrap();
     let state = table(&snapshot);
-    assert_eq!(state["version"].as_integer(), Some(4));
+    assert_eq!(state["version"].as_integer(), Some(5));
     let execution = &state["execution"];
     assert_eq!(execution["displayed_source"].as_str(), Some("source_2"));
     assert_eq!(execution["displayed_stop"].as_integer(), Some(13));
@@ -551,7 +551,7 @@ fn restores_a_bom_prefixed_state_file_to_a_new_source() {
     let studio = Studio::new();
     let state = "\u{feff}\
         format = \"scriptsaber-studio-state\"\r\n\
-        version = 4\r\n\
+        version = 5\r\n\
         [document]\r\n\
         name = \"元の名前.scriptsaber\"\r\n\
         saved = \"old\"\r\n\
@@ -638,14 +638,14 @@ fn rejects_malformed_state_before_running_commands() {
         ),
         (without_execution, "state requires a [execution] table"),
         (
-            dump.replacen("version = 4\n", "version = 4\nview = true\n", 1),
+            dump.replacen("version = 5\n", "version = 5\nview = true\n", 1),
             "state requires a [view] table",
         ),
         (dump.replace("column = 1", "column = true"), "cursor column"),
     ];
-    let unsupported_versions = [1, 2, 3, 5].map(|version| {
+    let unsupported_versions = [1, 2, 3, 4, 6].map(|version| {
         (
-            dump.replacen("version = 4", &format!("version = {version}"), 1),
+            dump.replacen("version = 5", &format!("version = {version}"), 1),
             "unsupported state version",
         )
     });

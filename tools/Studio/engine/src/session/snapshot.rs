@@ -2,7 +2,7 @@ use std::{collections::HashSet, fmt::Write, ops::Range, sync::Arc};
 
 use toml::{Table, Value};
 
-use crate::{Camera, Result, SaberView, ViewSettings};
+use crate::{Camera, Result, SaberView, Swing, ViewSettings};
 
 use super::{
     Session,
@@ -10,7 +10,7 @@ use super::{
 };
 
 const FORMAT: &str = "scriptsaber-studio-state";
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 
 impl Session {
     pub fn restore(text: &str) -> Result<Self> {
@@ -162,12 +162,19 @@ fn write_view(out: &mut String, view: ViewSettings) {
         )
         .expect("write to String");
     }
+    let swing = view.swing;
+    writeln!(
+        out,
+        "[view.swing]\nenabled = {}\nebpm = {:?}\ntime_s = {:?}\n",
+        swing.enabled, swing.ebpm, swing.time_s,
+    )
+    .expect("write to String");
 }
 
 fn restore_view(view: &Table) -> Result<ViewSettings> {
     require_known_fields(
         view,
-        &["frame_enabled", "camera", "left", "right"],
+        &["frame_enabled", "camera", "left", "right", "swing"],
         "[view]",
     )?;
     let camera = table(view, "camera")?;
@@ -187,9 +194,19 @@ fn restore_view(view: &Table) -> Result<ViewSettings> {
         left: restore_saber(table(view, "left")?, "view.left")?,
         right: restore_saber(table(view, "right")?, "view.right")?,
         frame_enabled: bool_field(view, "frame_enabled", "view")?,
+        swing: restore_swing(table(view, "swing")?)?,
     };
     settings.validate()?;
     Ok(settings)
+}
+
+fn restore_swing(swing: &Table) -> Result<Swing> {
+    require_known_fields(swing, &["enabled", "ebpm", "time_s"], "[view.swing]")?;
+    Ok(Swing {
+        enabled: bool_field(swing, "enabled", "view.swing")?,
+        ebpm: numeric_field(swing, "ebpm", "view.swing")?,
+        time_s: numeric_field(swing, "time_s", "view.swing")?,
+    })
 }
 
 fn restore_saber(saber: &Table, section: &str) -> Result<SaberView> {

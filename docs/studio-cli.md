@@ -164,18 +164,24 @@ render target\without-guide.png
 | `pose SIDE set VISIBLE X_M Y_M Z_M RX_DEG RY_DEG RZ_DEG` | 片側の表示、セイバーの位置と回転を設定する。`VISIBLE` は `true` または `false` |
 | `speed SIDE [get\|reset\|MPS]` | 片側の `saber.speed` を読むか m/s で設定する。`reset` で 0 に戻す |
 | `frame [get\|on\|off\|reset]` | `on frame` の適用を読む、有効にする、無効にする。`reset` で既定値の `off` に戻す |
+| `swing [get\|on\|off\|reset\|ebpm BPM\|time SECONDS]` | スイング表示を読む、有効にする、無効にする。`ebpm` で毎分の振り回数を、`time` で表示時刻を秒で設定する。`reset` で既定値へ戻す |
+| `motion SECONDS` | 状態を変えずに、指定時刻のスイングのモーションフレームを JSON で取得する |
 | `scene` | 現在の描画シーンを JSON で取得する |
 
 `SIDE` は `left` または `right` です。`pose`、`speed`、`frame` の省略可能な動作引数は、指定しなければ `get` になります。数値は小数点を `.` で指定します。角度は度で −360〜360、注視点と位置の各軸は m で ±1,000,000、カメラ距離は 0.01〜1,000,000 m です。速度は単精度で表現できる有限の非負値を指定します。値が範囲外なら設定は適用されません。設定は本文編集、Undo・Redo、ステップ移動を通して保持されます。
 
 既定のカメラは `(0, 0, 0.3)` m を向き、yaw 約 18.435°、pitch 約 26.565°、roll 0°、距離 1 m です。左右とも表示し、左を `(0, 0.12, 0)` m、右を `(0, −0.12, 0)` m に置きます。左右の回転と速度は 0 です。フレームを有効にすると、表示中のソースと停止位置で利用できるプログラムを左右の速度で独立に評価します。
 
+スイング表示の既定値は `off`、毎分 120 振り（`ebpm = 120`）、時刻 `0` 秒です。`swing on` のときは 1 拍ごとに左右が同じ角度で X 軸まわりに ±60° を往復し、刃先速度から `on frame` の色を評価します。`swing` の `ebpm` は 30〜600、`time` は 0〜3600 秒の有限値です。`motion` は状態を変えず、スイングが `off` なら静止状態と空のトレイルを返します。
+
 ### シーン JSON と PNG の座標・色
 
 - `source` は表示中と編集中の版、停止位置とその要求を示します。`highlight` は現在の停止に対応する操作です。`evaluationStopped` には現在の編集の評価が止まった理由を示します。ソース範囲は指定された版の 0 始まりの半開 UTF-8 バイト範囲です。
+- `swing` は `enabled`、`ebpm`、`timeS` を持ちます。スイング中は `hands` の姿勢・速度・フレーム色・`trails` を `timeS` の時刻で計算します。`motion SECONDS` も同じ手ごとの計算を共有し、`timeS`、各手の `pose`、`frameColors`、`frameError`、`trails` を返します。`frameColors` は `creationStop` と `colorSrgb` の組です。
 - `camera` と `hands.left.pose` / `hands.right.pose` は構図・配置・表示・速度を示します。`meshes` は手ごとの描画対象です。`positionsM` はセイバー座標の m、`normals` は同じ座標系の単位ベクトル、`uvs` は無次元、`indices` は頂点配列への 0 始まりの三角形インデックスです。XY が断面、+Z が刃先方向です。姿勢はセイバー座標の X、Y、Z の順に回転し、プレビュー空間で位置を加えます。非表示の手のメッシュと解析結果も JSON で確認できます。
 - `baseColorSrgb` と `frameColorSrgb` は RGB 各 0〜255 の sRGB 色です。`colorSrgb` がその手の描画で使う色です。フレームで更新がなければ基本色を使います。片手のフレーム評価に失敗した場合は、その手の `frameError` に理由が入り、基本色で描画します。`emission` は発光倍率です。
 - `surface` の縞は UV 軸と UV 一単位当たりの繰り返し回数、3D ノイズはセイバー座標での格子間隔 `scaleM`、`seed`、色倍率の範囲を持ちます。法線摂動の `heightM` は m です。MatCap 灯の `direction` は視点座標の単位ベクトルで、+X が右、+Y が上、+Z が視点方向です。`cosWidth` は角度幅の余弦、`intensity` は強度です。材質の色も sRGB のバイト値です。CPU PNG は形状、配置、基本色とフレーム色を確認するための描画です。縞・ノイズ・法線摂動・MatCap と発光表現の描画は WebGL2 の実装範囲です。
+- `trails` はスイング表示が `on` のときだけ手ごとに並びます。各要素は `name`、`kind`（`plane`、`stock`、`line`）、`colorSrgb`、`emission`、`bloomAlpha`、古い順の `intensity` を持ちます。`plane` と `stock` は `bottomM` と `topM`、`line` は `centerM` と `widthM` をプレビュー空間の m で持ちます。サンプルが 2 個未満のトレイルは含みません。
 - `section` はセイバー座標の XY 輪郭を m で保持し、制御点の位置、編集可能範囲、操作の由来を含みます。PNG の左は左右のメッシュを描く正投影、右は固定の XY 断面です。左では注視点がパネル中央になり、距離 1 m で 660 px/m、距離を増やすと縮小します。右の格子は 10 mm 間隔で、カメラと左右の姿勢の変更から独立しています。
 
 ## 断面の制御点を動かして戻す
@@ -244,11 +250,11 @@ quit
 
 `--source` を省略したセッションでも本文の確認や書き出しができます。`help` は利用できるコマンドを表示します。コマンドをパイプで実行した場合は、エラーが起きた時点で終了コード `1` を返します。
 
-`dump` と `restore` は `format = "scriptsaber-studio-state"`、`version = 4` の形式を使います。`[document]` にはファイル名と `saved`、`current` の参照、`[cursor]` には行と列、`[sources]` には参照された本文が入ります。本文が同じなら 1 件を共有します。本文は複数行の文字列で出力します。CRLF は CR を `\r` として表し、LF は実際の改行として残します。
+`dump` と `restore` は `format = "scriptsaber-studio-state"`、`version = 5` の形式を使います。`[document]` にはファイル名と `saved`、`current` の参照、`[cursor]` には行と列、`[sources]` には参照された本文が入ります。本文が同じなら 1 件を共有します。本文は複数行の文字列で出力します。CRLF は CR を `\r` として表し、LF は実際の改行として残します。
 
 `[execution]` には表示中の本文の参照 `displayed_source` と停止位置 `displayed_stop` が入ります。操作への停止要求があれば、`[execution.requested]` の `source`、`stop`、`operation`、`target` が要求の由来を記録します。`name_range` と `call_range` は、その操作の名前と呼び出しを `current` 上に対応付けた半開バイト範囲を TOML の 2 要素配列 `[start, end]` として保持します。名前の範囲は呼び出しの範囲に含まれます。`[execution.requested]` を省略すると停止要求は 0 になります。停止 0 に戻った理由を保持する場合は `reset_reason` に `missing-operation` または `ambiguous-operation` が入ります。復元時は本文ごとに対応する停止を評価し直します。
 
-カメラ・姿勢・速度・フレームがすべて既定値の場合、`[view]` は省略されます。`[view]` は `frame_enabled`、`[view.camera]` は `target_m`、`yaw_deg`、`pitch_deg`、`roll_deg`、`distance_m` を記録します。`[view.left]` と `[view.right]` の項目は `visible`、`position_m`、`rotation_deg`、`speed_mps` です。復元時は `[view]` がなければ既定値を使用し、値の単位・値域はコマンドと共通です。
+カメラ・姿勢・速度・フレーム・スイングがすべて既定値の場合、`[view]` は省略されます。`[view]` は `frame_enabled`、`[view.camera]` は `target_m`、`yaw_deg`、`pitch_deg`、`roll_deg`、`distance_m` を記録します。`[view.left]` と `[view.right]` の項目は `visible`、`position_m`、`rotation_deg`、`speed_mps` です。`[view.swing]` は `enabled`、`ebpm`、`time_s` を記録します。復元時は `[view]` がなければ既定値を使用し、値の単位・値域はコマンドと共通です。
 
 ## テスト
 

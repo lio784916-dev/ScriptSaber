@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::{Camera, Result, SaberSide, ViewSettings};
+use crate::{Camera, Result, SaberSide, Swing, ViewSettings};
 
 use super::Session;
 
@@ -86,6 +86,35 @@ impl Session {
         };
         self.set_view_settings(view)?;
         Ok(json!({"enabled": view.frame_enabled}))
+    }
+
+    pub(super) fn swing_command(&mut self, args: &str) -> Result<Value> {
+        let fields: Vec<_> = args.split_whitespace().collect();
+        let mut view = self.view;
+        match fields.as_slice() {
+            [] | ["get"] => return Ok(view.swing.json()),
+            ["on"] => view.swing.enabled = true,
+            ["off"] => view.swing.enabled = false,
+            ["reset"] => view.swing = Swing::default(),
+            ["ebpm", value] => view.swing.ebpm = number(value, "swing eBPM")?,
+            ["time", value] => view.swing.time_s = number(value, "swing time in seconds")?,
+            _ => {
+                return Err("swing accepts get, on, off, reset, ebpm BPM, or time SECONDS".into());
+            }
+        }
+        self.set_view_settings(view)?;
+        Ok(view.swing.json())
+    }
+
+    pub(super) fn motion_command(&self, args: &str) -> Result<Value> {
+        let time_s: f64 = args
+            .trim()
+            .parse()
+            .map_err(|_| "motion requires a time in seconds")?;
+        if !time_s.is_finite() {
+            return Err("motion time must be finite seconds".into());
+        }
+        Ok(self.motion(time_s))
     }
 }
 

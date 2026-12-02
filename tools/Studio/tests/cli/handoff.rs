@@ -19,7 +19,7 @@ fn snapshot(studio: &Studio) -> String {
 
 fn assert_sources(snapshot: &str, sources: &[&str]) -> Table {
     let state = table(snapshot);
-    assert_eq!(state["version"].as_integer(), Some(4));
+    assert_eq!(state["version"].as_integer(), Some(5));
     assert_eq!(state["sources"].as_table().unwrap().len(), sources.len());
     for (index, source) in sources.iter().enumerate() {
         let id = format!("source_{}", index + 1);

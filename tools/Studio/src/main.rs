@@ -48,6 +48,9 @@ pose SIDE set VISIBLE X_M Y_M Z_M RX_DEG RY_DEG RZ_DEG
                                    Set visibility (true/false), position, and rotation
 speed SIDE [get|reset|MPS]         Read or set one hand's saber.speed in meters per second
 frame [get|on|off|reset]           Read or set on frame evaluation
+swing [get|on|off|reset|ebpm BPM|time SECONDS]
+                                   Read or set the swing preview
+motion SECONDS                     Write one swing motion frame as JSON
 scene                              Write the structured scene as JSON
 examples                           List built-in example names as JSON
 example NAME                       Open a built-in example as a new document

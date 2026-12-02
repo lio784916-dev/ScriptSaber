@@ -1,16 +1,20 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use scriptsaber_core::{
-    BladeColor, ColorTexture, FrameColor, FrameEvaluationError, GeometryHalt, GeometryStep,
-    SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, Surface, TextureAxis,
+    BladeColor, ColorTexture, FrameColor, FrameEvaluationError, GeometryHalt, GeometryScene,
+    GeometryStep, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, Surface, TextureAxis,
+    TrailKind,
 };
 use serde_json::{Value, json};
 
-use crate::{Camera, SaberView, editing};
+use crate::{Camera, SaberView, Swing, ViewSettings, editing};
 
 use super::{Session, cursor_position, preview::StopRequest};
 
 const PLAYER_COLORS_SRGB: [[u8; 3]; 2] = [[255, 50, 65], [45, 127, 255]];
+const SWING_ANGLE_DEG: f64 = 120.0;
+const SWING_SAMPLE_INTERVAL_S: f64 = 1.0 / 120.0;
+const SWING_MAX_SAMPLES: usize = 240;
 
 /// A renderable read of the active Studio preview in saber-local meters.
 pub struct RenderScene<'a> {
@@ -18,6 +22,7 @@ pub struct RenderScene<'a> {
     pub camera: Camera,
     /// Left hand, then right hand. Hidden hands retain their meshes for inspection.
     pub hands: [RenderHand<'a>; 2],
+    pub swing: Swing,
     pub frame_enabled: bool,
     pub frame_program_available: bool,
     pub section: Option<&'a SceneSection>,
@@ -63,6 +68,30 @@ pub struct RenderHand<'a> {
     pub meshes: Vec<RenderMesh<'a>>,
     /// On failure the hand uses its static colors.
     pub frame_error: Option<FrameEvaluationError>,
+    /// Swing ribbons sampled from the trail definitions at the displayed time.
+    pub trails: Vec<RenderTrail>,
+}
+
+/// A sampled trail ribbon in preview space.
+pub struct RenderTrail {
+    pub name: String,
+    pub kind: TrailKind,
+    pub color_srgb: [u8; 3],
+    pub emission: f32,
+    pub bloom_alpha: f32,
+    pub intensity: Vec<f64>,
+    pub points: TrailPoints,
+}
+
+pub enum TrailPoints {
+    Ribbon {
+        bottom_m: Vec<[f64; 3]>,
+        top_m: Vec<[f64; 3]>,
+    },
+    Line {
+        center_m: Vec<[f64; 3]>,
+        width_m: f64,
+    },
 }
 
 pub struct RenderMesh<'a> {
@@ -128,16 +157,10 @@ impl Session {
             .collect();
         let frame = displayed.geometry.frame.as_ref();
         let settings = self.view_settings();
+        let blade_length = blade_length(geometry);
+        let swing_time = settings.swing.enabled.then_some(settings.swing.time_s);
         let hands = std::array::from_fn(|index| {
-            let pose = [settings.left, settings.right][index];
-            let colors = frame
-                .filter(|_| settings.frame_enabled)
-                .map(|frame| frame_colors(frame, pose.speed_mps))
-                .transpose();
-            let (colors, frame_error) = match colors {
-                Ok(colors) => (colors, None),
-                Err(error) => (None, Some(error)),
-            };
+            let hand = evaluate_hand(index, settings, frame, geometry, swing_time, blade_length);
             let meshes = geometry
                 .meshes
                 .iter()
@@ -148,16 +171,18 @@ impl Session {
                         BladeColor::PlayerColor => PLAYER_COLORS_SRGB[index],
                         BladeColor::FixedSrgb(color) => color,
                     },
-                    frame_color_srgb: colors
+                    frame_color_srgb: hand
+                        .frame_colors
                         .as_ref()
                         .and_then(|colors| colors.get(&mesh.creation_stop).copied()),
                     provenance: provenance.clone(),
                 })
                 .collect();
             RenderHand {
-                pose,
+                pose: hand.pose,
                 meshes,
-                frame_error,
+                frame_error: hand.frame_error,
+                trails: hand.trails,
             }
         });
         let (requested_revision, stop_reset_reason) = match &preview.request {
@@ -189,6 +214,7 @@ impl Session {
             },
             camera: settings.camera,
             hands,
+            swing: settings.swing,
             frame_enabled: settings.frame_enabled,
             frame_program_available: frame.is_some(),
             section: geometry.section.as_ref(),
@@ -216,6 +242,238 @@ fn frame_colors(
         .collect())
 }
 
+impl Session {
+    /// The swing frame at a given time without modifying the session.
+    pub fn motion(&self, time_s: f64) -> Value {
+        let preview = self.active_preview();
+        let geometry = &preview.displayed.geometry.scene;
+        let frame = preview.displayed.geometry.frame.as_ref();
+        let settings = self.view_settings();
+        let blade_length = blade_length(geometry);
+        let swing_time = settings.swing.enabled.then_some(time_s);
+        let hands: [Value; 2] = std::array::from_fn(|index| {
+            let hand = evaluate_hand(index, settings, frame, geometry, swing_time, blade_length);
+            let frame_colors: Vec<_> = geometry
+                .meshes
+                .iter()
+                .filter_map(|mesh| {
+                    let color = hand
+                        .frame_colors
+                        .as_ref()
+                        .and_then(|colors| colors.get(&mesh.creation_stop))?;
+                    Some(json!({"creationStop": mesh.creation_stop, "colorSrgb": color}))
+                })
+                .collect();
+            json!({
+                "pose": hand.pose.json(),
+                "frameColors": frame_colors,
+                "frameError": hand.frame_error.map(|error| error.to_string()),
+                "trails": hand.trails.iter().map(RenderTrail::to_json).collect::<Vec<_>>(),
+            })
+        });
+        json!({
+            "timeS": time_s,
+            "hands": {"left": hands[0], "right": hands[1]},
+        })
+    }
+}
+
+struct HandEvaluation {
+    pose: SaberView,
+    frame_error: Option<FrameEvaluationError>,
+    frame_colors: Option<HashMap<usize, [u8; 3]>>,
+    trails: Vec<RenderTrail>,
+}
+
+fn evaluate_hand(
+    index: usize,
+    settings: &ViewSettings,
+    frame: Option<&SceneFrameProgram>,
+    geometry: &GeometryScene,
+    swing_time: Option<f64>,
+    blade_length: f64,
+) -> HandEvaluation {
+    let saber = [settings.left, settings.right][index];
+    let (pose, speed_mps) = match swing_time {
+        Some(time) => {
+            let (theta_deg, angular_rad_s) = swing_angle(time, settings.swing.ebpm);
+            let mut pose = saber;
+            pose.rotation_deg[0] += theta_deg;
+            pose.speed_mps = (blade_length * angular_rad_s.abs()) as f32;
+            (pose, pose.speed_mps)
+        }
+        None => (saber, saber.speed_mps),
+    };
+    let colors = frame
+        .filter(|_| settings.frame_enabled)
+        .map(|frame| frame_colors(frame, speed_mps))
+        .transpose();
+    let (frame_colors, frame_error) = match colors {
+        Ok(colors) => (colors, None),
+        Err(error) => (None, Some(error)),
+    };
+    let trails = swing_time.map_or_else(Vec::new, |time| {
+        build_trails(
+            geometry,
+            time,
+            settings.swing.ebpm,
+            blade_length,
+            index,
+            saber,
+        )
+    });
+    HandEvaluation {
+        pose,
+        frame_error,
+        frame_colors,
+        trails,
+    }
+}
+
+fn blade_length(geometry: &GeometryScene) -> f64 {
+    let length = geometry
+        .meshes
+        .iter()
+        .flat_map(|mesh| &mesh.positions_m)
+        .map(|position| f64::from(position[2]))
+        .fold(f64::NEG_INFINITY, f64::max);
+    if length > 0.0 { length } else { 1.0 }
+}
+
+fn swing_angle(time_s: f64, ebpm: f64) -> (f64, f64) {
+    let period = 60.0 / ebpm;
+    let phase = time_s / period;
+    let cycle = phase.floor();
+    let u = phase - cycle;
+    let sweep = (1.0 - (std::f64::consts::PI * u).cos()) / 2.0;
+    let half_angle = SWING_ANGLE_DEG / 2.0;
+    let theta_deg = if cycle.rem_euclid(2.0) < 1.0 {
+        half_angle - SWING_ANGLE_DEG * sweep
+    } else {
+        -half_angle + SWING_ANGLE_DEG * sweep
+    };
+    let angular_rad_s = SWING_ANGLE_DEG.to_radians() * std::f64::consts::PI / (2.0 * period)
+        * (std::f64::consts::PI * u).sin();
+    (theta_deg, angular_rad_s)
+}
+
+fn build_trails(
+    geometry: &GeometryScene,
+    time_s: f64,
+    ebpm: f64,
+    blade_length: f64,
+    hand_index: usize,
+    saber: SaberView,
+) -> Vec<RenderTrail> {
+    geometry
+        .trails
+        .iter()
+        .filter_map(|definition| {
+            let duration = f64::from(definition.duration_s());
+            let count = if duration > 0.0 {
+                ((duration / SWING_SAMPLE_INTERVAL_S) + 1e-9).floor() as usize + 1
+            } else {
+                1
+            }
+            .min(SWING_MAX_SAMPLES);
+            if count < 2 {
+                return None;
+            }
+            let mut intensity = Vec::with_capacity(count);
+            let mut bottom = Vec::new();
+            let mut top = Vec::new();
+            let mut center = Vec::new();
+            for step in 0..count {
+                let sample_time = time_s - step as f64 * SWING_SAMPLE_INTERVAL_S;
+                let (theta_deg, _) = swing_angle(sample_time, ebpm);
+                let rotation = Rotation::new([
+                    saber.rotation_deg[0] + theta_deg,
+                    saber.rotation_deg[1],
+                    saber.rotation_deg[2],
+                ]);
+                let point = |z| {
+                    let local = rotation.apply([0.0, 0.0, z]);
+                    [
+                        local[0] + saber.position_m[0],
+                        local[1] + saber.position_m[1],
+                        local[2] + saber.position_m[2],
+                    ]
+                };
+                let age = if duration > 0.0 {
+                    ((sample_time - (time_s - duration)) / duration).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                intensity.push(age * f64::from(definition.opacity()));
+                match definition.kind() {
+                    TrailKind::Line => center.push(point(f64::from(definition.z_m()))),
+                    TrailKind::Stock => {
+                        bottom.push(point(0.0));
+                        top.push(point(blade_length));
+                    }
+                    TrailKind::Plane => {
+                        bottom.push(point(f64::from(definition.bottom_m())));
+                        top.push(point(f64::from(definition.top_m())));
+                    }
+                }
+            }
+            intensity.reverse();
+            bottom.reverse();
+            top.reverse();
+            center.reverse();
+            let (color_srgb, bloom_alpha) = match definition.color() {
+                BladeColor::PlayerColor => (
+                    PLAYER_COLORS_SRGB[hand_index],
+                    definition.emission().clamp(0.0, 1.0),
+                ),
+                BladeColor::FixedSrgb(color) => (color, 0.0),
+            };
+            let points = match definition.kind() {
+                TrailKind::Line => TrailPoints::Line {
+                    center_m: center,
+                    width_m: f64::from(definition.width_m()),
+                },
+                TrailKind::Plane | TrailKind::Stock => TrailPoints::Ribbon {
+                    bottom_m: bottom,
+                    top_m: top,
+                },
+            };
+            Some(RenderTrail {
+                name: definition.name().to_owned(),
+                kind: definition.kind(),
+                color_srgb,
+                emission: definition.emission(),
+                bloom_alpha,
+                intensity,
+                points,
+            })
+        })
+        .collect()
+}
+
+struct Rotation {
+    axes: [[f64; 3]; 3],
+}
+
+impl Rotation {
+    fn new(degrees: [f64; 3]) -> Self {
+        let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|angle| angle.to_radians().sin_cos());
+        // Rows of Rz * Ry * Rx: the local point rotates around X, then Y, then Z.
+        Self {
+            axes: [
+                [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+                [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+                [-sy, cy * sx, cy * cx],
+            ],
+        }
+    }
+
+    fn apply(&self, point: [f64; 3]) -> [f64; 3] {
+        self.axes
+            .map(|axis| axis[0] * point[0] + axis[1] * point[1] + axis[2] * point[2])
+    }
+}
+
 impl RenderScene<'_> {
     /// JSON view of the same scene consumed by native renderers.
     pub fn to_json(&self) -> Value {
@@ -237,6 +495,7 @@ impl RenderScene<'_> {
             },
             "camera": self.camera.json(),
             "hands": {"left": left.to_json(), "right": right.to_json()},
+            "swing": self.swing.json(),
             "frameEnabled": self.frame_enabled,
             "frameProgramAvailable": self.frame_program_available,
             "section": self.section.map(|section| json!({
@@ -258,7 +517,37 @@ impl RenderHand<'_> {
             "pose": self.pose.json(),
             "frameError": self.frame_error.map(|error| error.to_string()),
             "meshes": self.meshes.iter().map(RenderMesh::to_json).collect::<Vec<_>>(),
+            "trails": self.trails.iter().map(RenderTrail::to_json).collect::<Vec<_>>(),
         })
+    }
+}
+
+impl RenderTrail {
+    fn to_json(&self) -> Value {
+        let kind = match self.kind {
+            TrailKind::Stock => "stock",
+            TrailKind::Plane => "plane",
+            TrailKind::Line => "line",
+        };
+        let mut value = json!({
+            "name": self.name,
+            "kind": kind,
+            "colorSrgb": self.color_srgb,
+            "emission": self.emission,
+            "bloomAlpha": self.bloom_alpha,
+            "intensity": self.intensity,
+        });
+        match &self.points {
+            TrailPoints::Ribbon { bottom_m, top_m } => {
+                value["bottomM"] = json!(bottom_m);
+                value["topM"] = json!(top_m);
+            }
+            TrailPoints::Line { center_m, width_m } => {
+                value["centerM"] = json!(center_m);
+                value["widthM"] = json!(width_m);
+            }
+        }
+        value
     }
 }
 
