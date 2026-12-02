@@ -328,6 +328,43 @@ fn separate_cli_updates_the_same_visible_session_and_saves_source() {
     });
     assert_eq!(camera["uploads"], auto["uploads"]);
 
+    read("swing on");
+    read("swing time 0.2");
+    let swing = desktop.wait_for(&observation, "static swing trail", |ui| {
+        ui["swing"] == true && ui["additiveDraws"].as_u64() > Some(0) && ui["glError"] == 0
+    });
+    read("swing ebpm 90");
+    let paused = desktop.wait_for(&observation, "swing playback paused", |ui| {
+        ui["swingPlayback"] == "paused"
+    });
+    let added =
+        paused["additiveDraws"].as_u64().unwrap() - swing["additiveDraws"].as_u64().unwrap();
+    assert!(
+        added >= 30,
+        "swing playback added {added} trail draws: {paused:#}"
+    );
+    assert!(
+        paused["draws"].as_u64() > swing["draws"].as_u64(),
+        "{paused:#}"
+    );
+    let saved_swing = serde_json::from_str::<Value>(&read("swing get")).unwrap();
+    assert_eq!(saved_swing["enabled"].as_bool(), Some(true));
+    assert_eq!(saved_swing["ebpm"].as_f64(), Some(90.0));
+    let time_s = saved_swing["timeS"].as_f64().unwrap();
+    assert!(
+        time_s != 0.2 && (0.0..2.0 * 60.0 / 90.0).contains(&time_s),
+        "{saved_swing:#}"
+    );
+
+    read("swing off");
+    let off = desktop.wait_for(&observation, "swing disabled", |ui| ui["swing"] == false);
+    let draws = off["draws"].as_u64().unwrap();
+    let additive_draws = off["additiveDraws"].as_u64().unwrap();
+    read("camera set 10 20 30 2");
+    desktop.wait_for(&observation, "swing off redraw", |ui| {
+        ui["draws"].as_u64() > Some(draws) && ui["additiveDraws"].as_u64() == Some(additive_draws)
+    });
+
     let preview = json!("pose right set true 0 -0.12 0 0 35 0\nstep 4");
     read(&format!("paste-commands {preview}"));
     desktop.wait_for(&observation, "2D stop and preview controls", |ui| {

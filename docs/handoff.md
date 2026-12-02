@@ -14,7 +14,7 @@
 
 不具合：
 
-- **実機の判定がときどき不合格になる。** `examples/blade-and-grip.scriptsaber` で `allFramesCustomTrails`・`customTrailMeasurements` が不合格になることがある（最後のサンプルで `tipLine` が `rendererShown: false`・`sampleCount: 1`。harness `b5eb114845f849b6a4186eddae43615b`、`6018f1e588f94374b321a8fa68bd6398`）。再実行では合格する。
+- **実機の判定がときどき不合格になる。** `examples/blade-and-grip.scriptsaber` で `allFramesCustomTrails`・`customTrailMeasurements` が不合格になることがある（harness `b5eb114845f849b6a4186eddae43615b`）。撮影処理の引っかかり（363 ms）でトレイルの履歴（150 ms）がすべて期限切れになるのが原因。TestHarness で、引っかかりがあれば視点の振りをやり直し、重い計測を振りの後へ回す方針で修正中。
 
 機能：
 

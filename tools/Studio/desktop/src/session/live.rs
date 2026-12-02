@@ -8,7 +8,7 @@ use super::{BridgeError, FileKind, NativeSession, Reply, split_command};
 pub(crate) fn changes_session(input: &str) -> bool {
     let (command, args) = split_command(input);
     match command {
-        "camera" | "frame" => !matches!(args.trim(), "" | "get"),
+        "camera" | "frame" | "swing" => !matches!(args.trim(), "" | "get"),
         "pose" | "speed" => {
             let mut fields = args.split_whitespace();
             fields.next();

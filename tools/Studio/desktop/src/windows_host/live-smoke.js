@@ -4,12 +4,14 @@ bridge => {
     const gl = canvas.getContext("webgl2");
     let draws = 0;
     let uploads = 0;
+    let additiveDraws = 0;
     let matrix = null;
     let fit = null;
     let glError = gl.NO_ERROR;
     const drawElements = gl.drawElements.bind(gl);
     gl.drawElements = (...args) => {
         draws += 1;
+        if (gl.isEnabled(gl.BLEND)) additiveDraws += 1;
         drawElements(...args);
     };
     const bufferData = gl.bufferData.bind(gl);
@@ -43,6 +45,42 @@ bridge => {
         read("share-close").click();
     };
     bridge.addEventListener("message", closeShare);
+    const swingPlay = read("swing-play-toggle");
+    let swingPlayback = "idle";
+    let playbackStartDraws = 0;
+    let pausing = false;
+    let nextRequestId = 1_000_000_000;
+    const execute = command => new Promise((resolve, reject) => {
+        const id = nextRequestId++;
+        const timeout = setTimeout(() => {
+            bridge.removeEventListener("message", receive);
+            reject(new Error(`Timed out reading ${command}.`));
+        }, 2000);
+        const receive = event => {
+            if (event.data?.id !== id) return;
+            bridge.removeEventListener("message", receive);
+            clearTimeout(timeout);
+            resolve(event.data);
+        };
+        bridge.addEventListener("message", receive);
+        bridge.postMessage({id, method: "execute", params: {command}});
+    });
+    const confirmPause = async () => {
+        const deadline = performance.now() + 8000;
+        while (performance.now() < deadline) {
+            try {
+                const response = await execute("swing get");
+                const timeS = response?.ok === true ? response.result?.value?.timeS : null;
+                if (typeof timeS === "number" && Number.isFinite(timeS) && timeS !== 0.2) {
+                    swingPlayback = "paused";
+                    return;
+                }
+            } catch {
+                // The session may still be storing the pause time.
+            }
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+    };
     let openedShare = false;
     let previous;
     const inspect = () => {
@@ -62,6 +100,18 @@ bridge => {
             caretColumn = [...prefix.toString().replace(/^\uFEFF/, "")].length + 1;
         }
         glError ||= gl.getError();
+        const swingEnabled = read("swing-enabled-toggle").checked;
+        if (swingPlayback === "idle" && swingEnabled && read("swing-ebpm-input").value === "90"
+            && !swingPlay.disabled) {
+            swingPlayback = "playing";
+            playbackStartDraws = additiveDraws;
+            swingPlay.click();
+        } else if (swingPlayback === "playing" && !pausing
+            && additiveDraws - playbackStartDraws >= 30) {
+            pausing = true;
+            swingPlay.click();
+            void confirmPause();
+        }
         const observation = {
             revision: Number(revision), displayedRevision: Number(displayedRevision), stop: Number(stop),
             example: example ?? null, caretColumn,
@@ -72,6 +122,8 @@ bridge => {
             undo: !read("undo").disabled,
             redo: !read("redo").disabled,
             frame: read("frame-enabled-toggle").checked,
+            swing: read("swing-enabled-toggle").checked,
+            swingPlayback,
             rightSpeed: read("speed-right-value").textContent,
             rightYaw: read("pose-right-rot-y").value,
             diagnostics: document.querySelectorAll('[data-testid="diagnostic-row"]').length,
@@ -81,7 +133,7 @@ bridge => {
             mode: read("preview-stage").dataset.viewMode,
             section: read("section-2d-svg").dataset.sectionState,
             sectionGeometry: read("section-2d-svg").querySelectorAll("polyline, polygon").length,
-            canvas: canvas.dataset.renderState, draws, uploads, matrix, fit, glError,
+            canvas: canvas.dataset.renderState, draws, additiveDraws, uploads, matrix, fit, glError,
         };
         const encoded = JSON.stringify(observation);
         if (encoded !== previous) bridge.postMessage({studioDesktopLive: observation});
