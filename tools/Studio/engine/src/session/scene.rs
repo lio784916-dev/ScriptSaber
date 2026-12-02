@@ -65,6 +65,8 @@ pub struct SceneHalt<'a> {
 
 pub struct RenderHand<'a> {
     pub pose: SaberView,
+    /// The configured view settings, independent of the swing time.
+    pub configured_pose: SaberView,
     pub meshes: Vec<RenderMesh<'a>>,
     /// On failure the hand uses its static colors.
     pub frame_error: Option<FrameEvaluationError>,
@@ -180,6 +182,7 @@ impl Session {
                 .collect();
             RenderHand {
                 pose: hand.pose,
+                configured_pose: [settings.left, settings.right][index],
                 meshes,
                 frame_error: hand.frame_error,
                 trails: hand.trails,
@@ -492,6 +495,7 @@ impl RenderHand<'_> {
     fn to_json(&self) -> Value {
         json!({
             "pose": self.pose.json(),
+            "configuredPose": self.configured_pose.json(),
             "frameError": self.frame_error.map(|error| error.to_string()),
             "meshes": self.meshes.iter().map(RenderMesh::to_json).collect::<Vec<_>>(),
             "trails": self.trails.iter().map(RenderTrail::to_json).collect::<Vec<_>>(),

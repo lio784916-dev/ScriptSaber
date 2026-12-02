@@ -1,4 +1,13 @@
-import type { CameraState, RenderHand, RenderScene, RgbSrgb, SaberPose, Vector3 } from "./protocol";
+import type {
+  CameraState,
+  MotionResponse,
+  RenderHand,
+  RenderScene,
+  RenderTrail,
+  RgbSrgb,
+  SaberPose,
+  Vector3,
+} from "./protocol";
 
 export const DEFAULT_BASE_AZIMUTH_DEG = -50;
 export const MIN_PITCH_DEG = -85;
@@ -24,6 +33,8 @@ export interface HandDynamicState {
   pose: SaberPose;
   /** Keyed by SceneMesh.creationStop. */
   frameColorsSrgb: ReadonlyMap<number, RgbSrgb>;
+  /** Swing ribbons sampled by the Engine, oldest first. */
+  trails: readonly RenderTrail[];
   /** Reserved per-part local transform overrides (column-major 4x4) for future animated/jiggle parts. */
   partTransforms?: ReadonlyMap<number, Mat4>;
 }
@@ -122,13 +133,14 @@ function extractHandDynamicState(hand: RenderHand): HandDynamicState {
   return {
     pose: hand.pose,
     frameColorsSrgb,
+    trails: hand.trails,
   };
 }
 
 export function extractDynamicFrame(
   scene: RenderScene,
   view: PreviewViewState,
-  timeSec = 0,
+  timeSec = scene.swing.timeS,
 ): PreviewDynamicFrame {
   return {
     view,
@@ -139,6 +151,45 @@ export function extractDynamicFrame(
     frameEnabled: scene.frameEnabled,
     timeSec,
   };
+}
+
+function extractMotionHand(hand: MotionResponse["hands"]["left"]): HandDynamicState {
+  const frameColorsSrgb = new Map<number, RgbSrgb>();
+  for (const { creationStop, colorSrgb } of hand.frameColors) {
+    frameColorsSrgb.set(creationStop, colorSrgb);
+  }
+  return {
+    pose: hand.pose,
+    frameColorsSrgb,
+    trails: hand.trails,
+  };
+}
+
+/** Builds the same dynamic-frame shape from a stateless `motion` response. */
+export function extractMotionFrame(
+  response: MotionResponse,
+  view: PreviewViewState,
+  frameEnabled: boolean,
+): PreviewDynamicFrame {
+  return {
+    view,
+    hands: {
+      left: extractMotionHand(response.hands.left),
+      right: extractMotionHand(response.hands.right),
+    },
+    frameEnabled,
+    timeSec: response.timeS,
+  };
+}
+
+/** Swing motion repeats every two beats. */
+export function swingTimeSeconds(startTimeS: number, elapsedS: number, ebpm: number): number {
+  if (!Number.isFinite(startTimeS) || !Number.isFinite(elapsedS) || !Number.isFinite(ebpm) || ebpm <= 0) {
+    return 0;
+  }
+  const period = (2 * 60) / ebpm;
+  const time = (startTimeS + elapsedS) % period;
+  return time < 0 ? time + period : time;
 }
 
 export function handRotationBasis(degrees: Vector3): Basis3 {

@@ -31,6 +31,7 @@ import {
   type SurfaceUniformPack,
 } from "./surface-shader";
 import { createProgram, uniformLocation } from "./webgl-program";
+import { TrailRenderer } from "./trail";
 
 export type { RenderScene } from "./protocol";
 
@@ -83,6 +84,7 @@ export class WebGlPreview {
   private readonly program: WebGLProgram;
   private readonly uniforms: UniformLocations;
   private readonly bloom: BloomPipeline;
+  private readonly trail: TrailRenderer;
   private readonly resizeObserver: ResizeObserver;
   private readonly inputListeners = new AbortController();
 
@@ -105,16 +107,20 @@ export class WebGlPreview {
     if (!gl) throw new Error("This browser could not start WebGL2.");
 
     const program = createProgram(gl, SURFACE_VERTEX_SHADER, SURFACE_FRAGMENT_SHADER);
+    let bloom: BloomPipeline | null = null;
     try {
       this.uniforms = resolveUniforms(gl, program);
-      this.bloom = new BloomPipeline(gl);
+      bloom = new BloomPipeline(gl);
+      this.trail = new TrailRenderer(gl);
     } catch (error) {
+      bloom?.dispose();
       gl.deleteProgram(program);
       throw error;
     }
 
     this.gl = gl;
     this.program = program;
+    this.bloom = bloom;
     gl.clearColor(0, 0, 0, 0);
 
     this.resizeObserver = new ResizeObserver(() => this.requestDraw());
@@ -231,6 +237,7 @@ export class WebGlPreview {
     this.clear();
     this.gl.useProgram(null);
     this.bloom.dispose();
+    this.trail.dispose();
     this.gl.deleteProgram(this.program);
   }
 
@@ -492,6 +499,29 @@ export class WebGlPreview {
       }
     }
 
+    const trailHands = hands.flatMap((side) => {
+      const hand = frame.hands[side];
+      return hand.pose.visible && hand.trails.length > 0 ? [hand] : [];
+    });
+    let trailModelToView: Float32Array | null = null;
+    if (trailHands.length > 0) {
+      // Trail samples are already in preview space, so only the view and pivot apply.
+      trailModelToView = buildModelMatrices(
+        viewBasis, handRotationBasis([0, 0, 0]), [0, 0, 0], pivot,
+      ).modelToView;
+      for (const hand of trailHands) {
+        for (const trail of hand.trails) {
+          const points = trail.kind === "line" ? trail.centerM : [...trail.bottomM, ...trail.topM];
+          for (const [x, y, z] of points) {
+            const depth = trailModelToView[2] * x + trailModelToView[6] * y
+              + trailModelToView[10] * z + trailModelToView[14];
+            near = Math.min(near, depth);
+            far = Math.max(far, depth);
+          }
+        }
+      }
+    }
+
     const targets = this.bloom.beginScene(width, height);
     gl.useProgram(this.program);
     gl.uniform1i(this.uniforms.packedSrgb, Number(targets.format === "rgba8"));
@@ -514,6 +544,19 @@ export class WebGlPreview {
         gl.bindVertexArray(mesh.vao);
         gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
       }
+    }
+
+    const fit: [number, number] = [(2 * pixelsPerUnit) / width, (2 * pixelsPerUnit) / height];
+    if (trailModelToView) {
+      hasBloom ||= this.trail.draw(trailHands.flatMap(hand => hand.trails), {
+        modelToView: trailModelToView,
+        frameScale,
+        fit,
+        zoom: this.view.zoom,
+        depthToClip: depthToClip(trailModelToView, near, far),
+        viewDirection: viewBasis[2],
+        packedSrgb: targets.format === "rgba8",
+      });
     }
 
     this.bloom.finishScene(targets, hasBloom);

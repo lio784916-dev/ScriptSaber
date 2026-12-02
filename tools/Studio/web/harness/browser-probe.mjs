@@ -196,6 +196,33 @@ export function installBrowserProbe() {
     return Math.round(srgb * 255);
   }
 
+  function measureBackgroundIncrease(frame, reference) {
+    if (!frame || !reference) return null;
+    const sameSize = frame.metrics.width === reference.metrics.width &&
+      frame.metrics.height === reference.metrics.height;
+    if (!sameSize) return { sameSize, backgroundPixels: null, brighterPixels: null, maxIncrease: null };
+    const current = new Uint8Array(frame.pixels.buffer);
+    const saved = new Uint8Array(reference.pixels.buffer);
+    let backgroundPixels = 0;
+    let brighterPixels = 0;
+    let maxIncrease = 0;
+    for (let index = 0; index < saved.length; index += 4) {
+      // Only pixels that were background in the reference can show the trail.
+      if (saved[index + 3] > 2) continue;
+      // Opaque pixels are the mesh itself, not the additive trail halo.
+      if (current[index + 3] === 255) continue;
+      backgroundPixels += 1;
+      const increase = Math.max(
+        current[index] - saved[index],
+        current[index + 1] - saved[index + 1],
+        current[index + 2] - saved[index + 2],
+      );
+      if (increase >= 4) brighterPixels += 1;
+      maxIncrease = Math.max(maxIncrease, increase);
+    }
+    return { sameSize, backgroundPixels, brighterPixels, maxIncrease };
+  }
+
   function measureSilhouette(frame, start, end) {
     const { width, height } = frame.metrics;
     const pixels = new Uint8Array(frame.pixels.buffer);
@@ -347,7 +374,7 @@ export function installBrowserProbe() {
   Object.defineProperty(globalThis, Symbol.for("ScriptSaber.WebHarness"), {
     value: {
       read(canvas, { saveAs, compareTo, measureSilhouettes, measureProjection, regions, measureBladeColor,
-        measureBloom: inspectBloom } = {}) {
+        measureBloom: inspectBloom, measureBackgroundIncrease: inspectTrail } = {}) {
         const gl = canvasContexts.get(canvas);
         if (!gl) return { wasmInstances, gl: null };
 
@@ -357,6 +384,8 @@ export function installBrowserProbe() {
         const error = gl.getError();
         const comparison = compareTo ?
           compareFrames(frame, referenceFrames.get(compareTo), compareTo, regions, measureBladeColor) : null;
+        const backgroundIncrease = inspectTrail && compareTo ?
+          measureBackgroundIncrease(frame, referenceFrames.get(compareTo)) : null;
         if (saveAs && frame) referenceFrames.set(saveAs, frame);
         const width = frame?.metrics.width ?? 0;
         const middle = Math.floor(width / 2);
@@ -375,7 +404,8 @@ export function installBrowserProbe() {
         return {
           wasmInstances, silhouettes,
           gl: { version, lost, error, errors, links, draws, frames, frame: frame?.metrics ?? null,
-            comparison, uploads, projection, bloom: inspectBloom ? measureBloom(gl, frame, sceneFramebuffer) : null },
+            comparison, backgroundIncrease, uploads, projection,
+            bloom: inspectBloom ? measureBloom(gl, frame, sceneFramebuffer) : null },
         };
       },
     },

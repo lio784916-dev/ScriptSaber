@@ -1,6 +1,6 @@
 import type { SaberSide } from "./protocol";
 
-export type PreviewControl = "camera" | "frame" | `speed ${SaberSide}` | `pose ${SaberSide}`;
+export type PreviewControl = "camera" | "frame" | "swing" | `speed ${SaberSide}` | `pose ${SaberSide}`;
 
 interface PreviewCommandOptions {
   schedule(update: () => Promise<void>): Promise<void>;

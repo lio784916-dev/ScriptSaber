@@ -735,6 +735,33 @@ body, h1, h2, p {
   min-width: 0;
 }
 
+.quickbar-swing {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.swing-ebpm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 11px var(--mono);
+  color: #d5dee6;
+  white-space: nowrap;
+}
+
+.swing-ebpm input {
+  width: 56px;
+  min-width: 0;
+  font: 11px var(--mono);
+}
+
+#swing-play-toggle {
+  font: 11px var(--mono);
+}
+
 .speed-control {
   display: flex;
   flex: 1 1 110px;

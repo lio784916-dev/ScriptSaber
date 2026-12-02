@@ -22,6 +22,37 @@ export interface SaberPose {
   speedMps: number;
 }
 
+export type TrailKind = "plane" | "stock" | "line";
+
+interface TrailBase {
+  name: string;
+  colorSrgb: RgbSrgb;
+  emission: number;
+  bloomAlpha: number;
+  /** Older samples first. */
+  intensity: number[];
+}
+
+export interface RibbonTrail extends TrailBase {
+  kind: "plane" | "stock";
+  bottomM: Vector3[];
+  topM: Vector3[];
+}
+
+export interface LineTrail extends TrailBase {
+  kind: "line";
+  centerM: Vector3[];
+  widthM: number;
+}
+
+export type RenderTrail = RibbonTrail | LineTrail;
+
+export interface SwingState {
+  enabled: boolean;
+  ebpm: number;
+  timeS: number;
+}
+
 export interface SurfaceStripes {
   kind: "stripes";
   axis: "u" | "v";
@@ -182,8 +213,30 @@ export interface SceneMesh {
 
 export interface RenderHand {
   pose: SaberPose;
+  configuredPose: SaberPose;
   frameError: string | null;
   meshes: SceneMesh[];
+  trails: RenderTrail[];
+}
+
+export interface MotionFrameColor {
+  creationStop: number;
+  colorSrgb: RgbSrgb;
+}
+
+export interface MotionHand {
+  pose: SaberPose;
+  frameColors: MotionFrameColor[];
+  frameError: string | null;
+  trails: RenderTrail[];
+}
+
+export interface MotionResponse {
+  timeS: number;
+  hands: {
+    left: MotionHand;
+    right: MotionHand;
+  };
 }
 
 export interface SceneSource {
@@ -230,6 +283,7 @@ export interface RenderScene {
   };
   frameEnabled: boolean;
   frameProgramAvailable: boolean;
+  swing: SwingState;
   section: RenderSection | null;
   highlight: SceneOperation | null;
   evaluationStopped: SceneHalt | null;
@@ -323,6 +377,27 @@ export function formatSpeedCommand(side: SaberSide, speedMps: number): string {
 
 export function formatFrameCommand(enabled: boolean): string {
   return enabled ? "frame on" : "frame off";
+}
+
+export function formatSwingEnabledCommand(enabled: boolean): string {
+  return enabled ? "swing on" : "swing off";
+}
+
+export function formatSwingEbpmCommand(ebpm: number): string {
+  assertBounded(ebpm, 30, 600, "swing eBPM");
+  return `swing ebpm ${formatNumber(ebpm, "swing eBPM")}`;
+}
+
+export function formatSwingTimeCommand(timeS: number): string {
+  assertBounded(timeS, 0, 3600, "swing time");
+  return `swing time ${formatNumber(timeS, "swing time")}`;
+}
+
+export function formatMotionCommand(timeS: number): string {
+  if (!Number.isFinite(timeS) || timeS < 0) {
+    throw new RangeError("motion time must be finite and nonnegative.");
+  }
+  return `motion ${formatNumber(timeS, "motion time")}`;
 }
 
 function assertNonnegativeInt(value: number, label: string): number {

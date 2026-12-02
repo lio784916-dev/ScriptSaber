@@ -177,7 +177,7 @@ render target\without-guide.png
 ### シーン JSON と PNG の座標・色
 
 - `source` は表示中と編集中の版、停止位置とその要求を示します。`highlight` は現在の停止に対応する操作です。`evaluationStopped` には現在の編集の評価が止まった理由を示します。ソース範囲は指定された版の 0 始まりの半開 UTF-8 バイト範囲です。
-- `swing` は `enabled`、`ebpm`、`timeS` を持ちます。スイング中は `hands` の姿勢・速度・フレーム色・`trails` を `timeS` の時刻で計算します。`motion SECONDS` も同じ手ごとの計算を共有し、`timeS`、各手の `pose`、`frameColors`、`frameError`、`trails` を返します。`frameColors` は `creationStop` と `colorSrgb` の組です。
+- `swing` は `enabled`、`ebpm`、`timeS` を持ちます。スイング中は `hands` の姿勢・速度・フレーム色・`trails` を `timeS` の時刻で計算します。`motion SECONDS` も同じ手ごとの計算を共有し、`timeS`、各手の `pose`、`frameColors`、`frameError`、`trails` を返します。`frameColors` は `creationStop` と `colorSrgb` の組です。各手の `configuredPose` は表示設定そのままの姿勢で、スイング中も `pose` と独立です。
 - `camera` と `hands.left.pose` / `hands.right.pose` は構図・配置・表示・速度を示します。`meshes` は手ごとの描画対象です。`positionsM` はセイバー座標の m、`normals` は同じ座標系の単位ベクトル、`uvs` は無次元、`indices` は頂点配列への 0 始まりの三角形インデックスです。XY が断面、+Z が刃先方向です。姿勢はセイバー座標の X、Y、Z の順に回転し、プレビュー空間で位置を加えます。非表示の手のメッシュと解析結果も JSON で確認できます。
 - `baseColorSrgb` と `frameColorSrgb` は RGB 各 0〜255 の sRGB 色です。`colorSrgb` がその手の描画で使う色です。フレームで更新がなければ基本色を使います。片手のフレーム評価に失敗した場合は、その手の `frameError` に理由が入り、基本色で描画します。`emission` は発光倍率です。
 - `surface` の縞は UV 軸と UV 一単位当たりの繰り返し回数、3D ノイズはセイバー座標での格子間隔 `scaleM`、`seed`、色倍率の範囲を持ちます。法線摂動の `heightM` は m です。MatCap 灯の `direction` は視点座標の単位ベクトルで、+X が右、+Y が上、+Z が視点方向です。`cosWidth` は角度幅の余弦、`intensity` は強度です。材質の色も sRGB のバイト値です。CPU PNG は形状、配置、基本色とフレーム色、スイング中のトレイルを確認するための描画です。縞・ノイズ・法線摂動・MatCap とメッシュの発光表現の描画は WebGL2 の実装範囲です。

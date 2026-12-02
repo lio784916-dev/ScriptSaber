@@ -15,6 +15,7 @@ import {
 import { previewExportArtifact, previewExportGates, runPreviewExportScenarios } from "./preview-export-scenarios.mjs";
 import { serveDist } from "./static-server.mjs";
 import { runSurfaceScenarios, surfaceGates, surfaceScreenshots } from "./surface-scenarios.mjs";
+import { runSwingScenario, swingGates, swingScreenshots } from "./swing-scenarios.mjs";
 
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
 const runs = fileURLToPath(new URL("../../../../target/web-harness/runs/", import.meta.url));
@@ -32,6 +33,7 @@ const screenshotTargets = {
   ...steppingScreenshots,
   ...sectionDragScreenshots,
   ...sharingScreenshots,
+  ...swingScreenshots,
 };
 const requiredImages = [...Object.keys(screenshotTargets), previewExportArtifact];
 const requiredGates = {
@@ -45,6 +47,7 @@ const requiredGates = {
   ...sectionDragGates,
   ...sharingGates,
   ...previewExportGates,
+  ...swingGates,
   "webgl2-errors": "gl.getError() returns 0 and no WebGL2 errors were observed",
   screenshots: "All required screenshots and the original downloaded preview PNG",
   "page-errors": "0 uncaught page errors or crashes",
@@ -295,6 +298,7 @@ async function run() {
       await runSurfaceScenarios(page, enter, gate, capture);
       await runBloomScenarios(page, enter, gate, capture);
       await runPreviewControlsScenarios(page, enter, gate, capture, speedUploads);
+      await runSwingScenario(page, enter, gate, capture);
 
       enter("stepping-start");
       const stepping = await newPage();

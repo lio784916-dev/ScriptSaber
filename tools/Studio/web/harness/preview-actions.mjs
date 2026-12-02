@@ -8,7 +8,7 @@ export function settlePreview(page) {
 export async function previewFrame(page, options) {
   const { gl, silhouettes } = await readBrowserProbe(page, options);
   return { ...gl.frame, frames: gl.frames, uploads: gl.uploads, projection: gl.projection,
-    comparison: gl.comparison, silhouettes };
+    comparison: gl.comparison, backgroundIncrease: gl.backgroundIncrease, silhouettes };
 }
 
 export async function nextPreviewFrame(page, frame, options) {

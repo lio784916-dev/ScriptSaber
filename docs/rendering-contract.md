@@ -127,7 +127,7 @@ RGB = RGB * lighting
 | 表面効果・発光 | UV 縞、3D ノイズ、法線摂動、MatCap、`emission` | UV 縞、3D ノイズ、法線摂動、MatCap、`emission` | 簡易の面照明のみ |
 | 表面設定が空のとき | 既定のプレイヤー色・倍率 1・フレーム色更新対象外なら `Unlit/Color`（使えなければ `Sprites/Default`）。その他は `Hidden/Internal-Colored` | 視点法線に応じた基本照明 | 同じ簡易の面照明 |
 | Bloom | Beat Saber のポストエフェクトへアルファを渡す | 専用の半解像度ぼかしと加算合成 | なし |
-| トレイル | `stock` はゲーム標準、`plane`/`line` は履歴から独自メッシュを毎フレーム生成する。`_Color` に `emission` と Bloom アルファを適用した色、頂点色に `opacity` と時間フェードを持つ。加算・裏面描画・Unlit | なし | スイング表示中だけ、表示中の手について Engine が作った帯をメッシュの後に加算する。`plane` と `stock` は隣接サンプルを四角形でつなぎ、`line` は接線と視線方向の外積で幅を付ける。両面を描き、メッシュの深度より手前の部分だけ加算し、深度は書き込まない。`stock` は刃の全長の `plane` で近似する。Bloom なし |
+| トレイル | `stock` はゲーム標準、`plane`/`line` は履歴から独自メッシュを毎フレーム生成する。`_Color` に `emission` と Bloom アルファを適用した色、頂点色に `opacity` と時間フェードを持つ。加算・裏面描画・Unlit | スイング表示中だけ、表示中の手の履歴を加算・両面・深度テストあり・深度書き込みなしで描く。`plane` と `stock` は隣接サンプルを四角形でつなぎ、`line` は接線と視線方向の外積で幅を付ける。色は `srgbToLinear(colorSrgb) * emission * intensity` をシーンと Bloom に出力し、Bloom には `bloomAlpha` を掛ける。シーン色のアルファは 0 のまま加算する | スイング表示中だけ、表示中の手について Engine が作った帯をメッシュの後に加算する。`plane` と `stock` は隣接サンプルを四角形でつなぎ、`line` は接線と視線方向の外積で幅を付ける。両面を描き、メッシュの深度より手前の部分だけ加算し、深度は書き込まない。`stock` は刃の全長の `plane` で近似する。Bloom なし |
 
 CPU PNG の面照明は、投影後の三角形の外積を正規化し、その Z が正になる向きを `N` とする。sRGB の各バイトに `0.50 + 0.50 * max(0, dot(N, (-0.32,-0.45,0.82)))` を掛けて整数に丸め、画素あたり 2×2 のサンプルの RGB を平均する。[PC の配置と材質](../mod/ScriptSaber/SaberVisual.cs) · [WebGL2 のメッシュ描画](../tools/Studio/web/src/preview.ts) · [CPU の投影とラスタライズ](../tools/Studio/src/render.rs)
 

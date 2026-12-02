@@ -107,6 +107,7 @@ fn swing_motion_reciprocates_with_the_tip_speed() {
     assert_eq!(scene.swing, settings.swing);
     assert!(close(scene.hands[0].pose.rotation_deg[0], -60.0));
     assert!(close(scene.hands[1].pose.rotation_deg[0], -60.0));
+    assert_eq!(scene.hands[0].configured_pose.rotation_deg, [0.0, 0.0, 0.0]);
 }
 
 #[test]

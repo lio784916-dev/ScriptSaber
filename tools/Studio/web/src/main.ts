@@ -8,21 +8,27 @@ import {
   formatCancelEditCommand,
   formatCommitEditCommand,
   formatFrameCommand,
+  formatMotionCommand,
   formatPasteCommandsCommand,
   formatPasteSourceCommand,
   formatPoseSetCommand,
   formatPreviewDragCommand,
   formatSpeedCommand,
   formatStepCommand,
+  formatSwingEbpmCommand,
+  formatSwingEnabledCommand,
+  formatSwingTimeCommand,
   type BeginDragResponse,
   type CameraState,
   type CommitEditResponse,
+  type MotionResponse,
   type PasteCommandsResponse,
   type PreviewDragResponse,
   type RenderScene,
   type SectionControl,
   type StepsResponse,
 } from "./protocol";
+import { extractMotionFrame, swingTimeSeconds } from "./preview-state";
 import { Section2dView } from "./section2d";
 import { isSessionTomlFile, type AiPromptSnapshot } from "./sharing-format";
 import { SharingPanel } from "./sharing-panel";
@@ -81,6 +87,13 @@ class Studio {
   private contextLost = false;
   private sourceIssue: string | null = null;
   private diagnosticRows: HTMLButtonElement[] = [];
+  private swingPlaying = false;
+  private swingStartTimeS = 0;
+  private swingStartedAtMs = 0;
+  private swingAnchorEbpm = 120;
+  private swingFrame: number | null = null;
+  private motionInFlight = false;
+  private sceneGeneration = 0;
 
   constructor(private readonly host: StudioHost, private readonly preview: WebGlPreview) {
     const nativeHost = this.nativeHost = host instanceof NativeHost ? host : null;
@@ -93,6 +106,9 @@ class Studio {
       onSpeedChange: (side, speedMps) => this.queueSimulationCommand(`speed ${side}`, () => formatSpeedCommand(side, speedMps)),
       onPoseChange: (side, pose) => this.queueSimulationCommand(`pose ${side}`, () => formatPoseSetCommand(side, pose)),
       onPoseReset: (side) => this.queueSimulationCommand(`pose ${side}`, () => `pose ${side} reset`),
+      onSwingEnabledChange: (enabled) => this.setSwingEnabled(enabled),
+      onSwingEbpmChange: (ebpm) => this.queueSimulationCommand("swing", () => formatSwingEbpmCommand(ebpm)),
+      onSwingPlayToggle: () => this.toggleSwingPlayback(),
     });
     this.stepControls = new StepControls({
       onSelectStop: (stop) => this.selectStop(stop),
@@ -376,6 +392,7 @@ class Studio {
   }
 
   private prepareOpenedDocument(kind: "source" | "session" | "live") {
+    this.stopSwingLoop();
     this.initializeStopOnNextSnapshot = kind === "source";
     this.stepControls.setUserViewMode("auto");
     if (kind !== "source") {
@@ -452,6 +469,90 @@ class Studio {
 
   private queueSimulationCommand(control: PreviewControl, command: () => string): void {
     if (this.snapshot && this.action === null && !this.liveUpdate) this.simulation.set(control, command);
+  }
+
+  private setSwingEnabled(enabled: boolean) {
+    if (!enabled) this.stopSwingLoop();
+    this.queueSimulationCommand("swing", () => formatSwingEnabledCommand(enabled));
+  }
+
+  private toggleSwingPlayback() {
+    if (this.swingPlaying) {
+      this.pauseSwing();
+      return;
+    }
+    const scene = this.latestScene;
+    if (!scene?.swing.enabled) return;
+    this.swingPlaying = true;
+    this.swingStartTimeS = scene.swing.timeS;
+    this.swingStartedAtMs = performance.now();
+    this.swingAnchorEbpm = scene.swing.ebpm;
+    this.controls.setPlaying(true);
+    this.scheduleSwingFrame();
+  }
+
+  private pauseSwing() {
+    if (!this.swingPlaying) return;
+    const time = this.currentSwingTime(performance.now());
+    this.stopSwingLoop();
+    this.queueSimulationCommand("swing", () => formatSwingTimeCommand(time));
+  }
+
+  private stopSwingLoop() {
+    this.swingPlaying = false;
+    if (this.swingFrame !== null) {
+      cancelAnimationFrame(this.swingFrame);
+      this.swingFrame = null;
+    }
+    this.controls.setPlaying(false);
+  }
+
+  private currentSwingTime(nowMs: number): number {
+    const elapsed = Math.max(0, (nowMs - this.swingStartedAtMs) / 1000);
+    return swingTimeSeconds(this.swingStartTimeS, elapsed, this.swingAnchorEbpm);
+  }
+
+  private reanchorSwing(ebpm: number, nowMs: number) {
+    this.swingStartTimeS = this.currentSwingTime(nowMs);
+    this.swingStartedAtMs = nowMs;
+    this.swingAnchorEbpm = ebpm;
+  }
+
+  private scheduleSwingFrame() {
+    if (this.swingFrame !== null) return;
+    this.swingFrame = requestAnimationFrame(this.stepSwing);
+  }
+
+  private readonly stepSwing = () => {
+    this.swingFrame = null;
+    if (!this.swingPlaying) return;
+    const scene = this.latestScene;
+    if (!scene?.swing.enabled) {
+      this.stopSwingLoop();
+      return;
+    }
+    const time = this.currentSwingTime(performance.now());
+    if (!this.motionInFlight) void this.sendSwingMotion(time);
+    this.scheduleSwingFrame();
+  };
+
+  private async sendSwingMotion(time: number) {
+    const generation = this.sceneGeneration;
+    this.motionInFlight = true;
+    try {
+      const motion = await executeJson<MotionResponse>(this.host, formatMotionCommand(time));
+      if (!this.swingPlaying || generation !== this.sceneGeneration) return;
+      this.preview.setDynamicFrame(extractMotionFrame(
+        motion, this.preview.getViewState(), this.latestScene?.frameEnabled ?? false,
+      ));
+    } catch (error) {
+      if (this.swingPlaying) {
+        this.stopSwingLoop();
+        showNotice("error", errorMessage("Swing playback stopped", error));
+      }
+    } finally {
+      this.motionInFlight = false;
+    }
   }
 
   private canEditSection(): boolean {
@@ -592,7 +693,12 @@ class Studio {
   }
 
   private renderScene(scene: RenderScene, steps: StepsResponse) {
+    this.sceneGeneration += 1;
     this.previewError = null;
+    if (this.swingPlaying) {
+      if (!scene.swing.enabled) this.stopSwingLoop();
+      else if (scene.swing.ebpm !== this.swingAnchorEbpm) this.reanchorSwing(scene.swing.ebpm, performance.now());
+    }
     if (this.latestScene?.source.stop !== scene.source.stop) {
       this.section2d.clearSelection();
       this.editor.setProvenanceHighlight([]);
@@ -647,6 +753,7 @@ class Studio {
   }
 
   private setPreviewError(message: string) {
+    this.stopSwingLoop();
     this.preview.clear();
     this.previewError = message;
     ui.canvas.dataset.renderState = "error";

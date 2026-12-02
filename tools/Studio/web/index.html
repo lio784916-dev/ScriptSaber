@@ -111,6 +111,17 @@
                 <output id="speed-right-value" data-testid="speed-right-value" for="speed-right-input">8.0 m/s</output>
               </label>
             </div>
+            <div class="quickbar-swing" data-testid="swing-controls">
+              <label class="quickbar-toggle" for="swing-enabled-toggle">
+                <input type="checkbox" id="swing-enabled-toggle" data-testid="swing-enabled-toggle" disabled />
+                <span>swing</span>
+              </label>
+              <label class="swing-ebpm" for="swing-ebpm-input">
+                <span>eBPM</span>
+                <input type="number" id="swing-ebpm-input" data-testid="swing-ebpm-input" aria-label="Swings per minute" min="30" max="600" step="1" value="120" disabled />
+              </label>
+              <button type="button" id="swing-play-toggle" data-testid="swing-play-toggle" disabled>Play</button>
+            </div>
           </div>
           <div class="preview-controls-drawer" id="preview-controls-drawer" data-testid="preview-controls-drawer" hidden>
             <div class="pose-group" data-testid="pose-left-controls">
