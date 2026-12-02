@@ -1,6 +1,9 @@
 use std::{mem::size_of, panic::catch_unwind, ptr, slice};
 
-use crate::{BladeColor, TrailKind, build_mesh, open};
+use crate::{
+    BladeColor, GradientStop, MAX_GRADIENT_STOPS, TrailColor, TrailKind, TrailSample, build_mesh,
+    open,
+};
 
 mod definition;
 mod frame_api;
@@ -67,6 +70,44 @@ fn color_code(color: BladeColor) -> u32 {
         BladeColor::PlayerColor => PLAYER_COLOR,
         BladeColor::FixedSrgb([red, green, blue]) => u32::from_be_bytes([0, red, green, blue]),
     }
+}
+
+fn trail_color_code(color: &TrailColor) -> u32 {
+    match color {
+        TrailColor::Solid(color) => color_code(*color),
+        TrailColor::Gradient(stops) => color_code(stops[0].color),
+    }
+}
+
+fn decode_color(code: u32) -> Option<BladeColor> {
+    match code {
+        PLAYER_COLOR => Some(BladeColor::PlayerColor),
+        fixed @ 0..=0x00FF_FFFF => {
+            let [_, red, green, blue] = fixed.to_be_bytes();
+            Some(BladeColor::FixedSrgb([red, green, blue]))
+        }
+        _ => None,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct TrailStop {
+    position: f32,
+    color_srgb: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct TrailGradientResult {
+    stop_count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct TrailColorSample {
+    color_srgb: u32,
+    bloom_alpha: f32,
 }
 
 #[repr(C)]
@@ -328,7 +369,7 @@ unsafe extern "C" fn scriptsaber_trail_info_v1(
         result.write(TrailInfoResult {
             name_bytes: trail_name.len(),
             kind,
-            color_srgb: color_code(trail.color()),
+            color_srgb: trail_color_code(trail.color()),
             emission: trail.emission(),
             duration: trail.duration_s(),
             opacity: trail.opacity(),
@@ -343,6 +384,143 @@ unsafe extern "C" fn scriptsaber_trail_info_v1(
     }
     // SAFETY: Validated trail names are nonempty and the caller provides disjoint space.
     unsafe { ptr::copy_nonoverlapping(trail_name.as_ptr(), name, trail_name.len()) };
+    Status::Ok
+}
+
+/// Reads a static trail gradient's ordered stops.
+///
+/// # Safety
+///
+/// Nonempty ranges must be live for the call and inside a single allocation.
+/// Definition bytes must be initialized. Ranges must be disjoint, and both
+/// outputs exclusively writable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_trail_gradient_v1(
+    definition: *const u8,
+    definition_len: usize,
+    index: u32,
+    stops: *mut TrailStop,
+    stop_capacity: usize,
+    result: *mut TrailGradientResult,
+) -> Status {
+    if !valid_buffer(result, 1) {
+        return Status::InvalidArgument;
+    }
+    // SAFETY: The caller provides a writable result record.
+    unsafe { result.write(TrailGradientResult::default()) };
+    if !valid_buffer(definition, definition_len) || !valid_buffer(stops, stop_capacity) {
+        return Status::InvalidArgument;
+    }
+
+    // SAFETY: The checked input range is initialized for the call.
+    let bytes = unsafe { input_bytes(definition, definition_len) };
+    let value = match catch_unwind(|| decode_definition(bytes)) {
+        Ok(Some(value)) => value,
+        Ok(None) => return Status::InvalidDefinition,
+        Err(_) => return Status::InternalError,
+    };
+    let Some(trail) = value.trails().get(index as usize) else {
+        return Status::PartMissing;
+    };
+    let TrailColor::Gradient(trail_stops) = trail.color() else {
+        return Status::PartMissing;
+    };
+    // SAFETY: The caller provides a writable result record.
+    unsafe { (*result).stop_count = trail_stops.len() };
+    if stop_capacity < trail_stops.len() {
+        return Status::BufferTooSmall;
+    }
+    for (slot, stop) in trail_stops.iter().enumerate() {
+        // SAFETY: The caller supplies enough writable, disjoint space for all stops.
+        unsafe {
+            stops.add(slot).write(TrailStop {
+                position: stop.position,
+                color_srgb: color_code(stop.color),
+            });
+        }
+    }
+    Status::Ok
+}
+
+/// Samples a gradient for an array of ages. Colors are sRGB bytes and Bloom
+/// alphas are resolved from the stop color sources and emission.
+///
+/// # Safety
+///
+/// Nonempty ranges must be live for the call and inside a single allocation.
+/// Ranges must be disjoint, and outputs exclusively writable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_trail_colors_v1(
+    stops: *const TrailStop,
+    stop_count: u32,
+    ages: *const f32,
+    age_count: usize,
+    player_color_srgb: u32,
+    emission: f32,
+    samples: *mut TrailColorSample,
+    sample_capacity: usize,
+    count: *mut usize,
+) -> Status {
+    if !valid_buffer(count, 1) {
+        return Status::InvalidArgument;
+    }
+    // SAFETY: The caller provides a writable count.
+    unsafe { count.write(0) };
+    if !valid_buffer(stops, stop_count as usize)
+        || !valid_buffer(ages, age_count)
+        || !valid_buffer(samples, sample_capacity)
+        || !(2..=MAX_GRADIENT_STOPS as u32).contains(&stop_count)
+        || !(0.0..=crate::MAX_EMISSION as f32).contains(&emission)
+    {
+        return Status::InvalidArgument;
+    }
+    let Some(BladeColor::FixedSrgb(player_color)) = decode_color(player_color_srgb) else {
+        return Status::InvalidArgument;
+    };
+
+    // SAFETY: The checked input ranges are initialized for the call.
+    let stop_slice = unsafe { slice::from_raw_parts(stops, stop_count as usize) };
+    let age_slice = unsafe { slice::from_raw_parts(ages, age_count) };
+    let mut trail_stops = Vec::with_capacity(stop_slice.len());
+    let mut previous = f32::NEG_INFINITY;
+    for stop in stop_slice {
+        if !stop.position.is_finite()
+            || !(0.0..=1.0).contains(&stop.position)
+            || stop.position < previous
+        {
+            return Status::InvalidDefinition;
+        }
+        let Some(color) = decode_color(stop.color_srgb) else {
+            return Status::InvalidDefinition;
+        };
+        previous = stop.position;
+        trail_stops.push(GradientStop {
+            position: stop.position,
+            color,
+        });
+    }
+    if !age_slice.iter().all(|age| age.is_finite()) {
+        return Status::InvalidArgument;
+    }
+    // SAFETY: The caller provides a writable count.
+    unsafe { count.write(age_count) };
+    if sample_capacity < age_count {
+        return Status::BufferTooSmall;
+    }
+    let gradient = TrailColor::Gradient(trail_stops);
+    for (slot, age) in age_slice.iter().enumerate() {
+        let TrailSample {
+            color_srgb,
+            bloom_alpha,
+        } = gradient.sample(*age, player_color, emission);
+        // SAFETY: The caller supplies enough writable, disjoint space for all samples.
+        unsafe {
+            samples.add(slot).write(TrailColorSample {
+                color_srgb: u32::from_be_bytes([0, color_srgb[0], color_srgb[1], color_srgb[2]]),
+                bloom_alpha,
+            });
+        }
+    }
     Status::Ok
 }
 
@@ -662,7 +840,15 @@ mod tests {
     }
 
     fn next_trail(bytes: &[u8], record: usize) -> usize {
-        trail_params(bytes, record) + 6 * size_of::<f32>() + 2 * size_of::<u32>()
+        let params = trail_params(bytes, record);
+        let color_kind = u32::from_le_bytes(bytes[params + 24..params + 28].try_into().unwrap());
+        if color_kind == 1 {
+            let stops =
+                u32::from_le_bytes(bytes[params + 28..params + 32].try_into().unwrap()) as usize;
+            params + 36 + stops * 8
+        } else {
+            params + 36
+        }
     }
 
     fn with_bytes(bytes: &[u8], offset: usize, value: &[u8]) -> Vec<u8> {
@@ -733,6 +919,55 @@ mod tests {
             let corrupted = with_bytes(&bytes, offset, &value);
             assert!(decode_definition(&corrupted).is_none(), "field at {offset}");
         }
+    }
+
+    #[test]
+    fn trail_gradient_abi_returns_stops_and_samples() {
+        let definition = open(b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let sheet = plane(bottom = 0mm, top = 5mm, color = gradient(0 context.playerColor, 0.5 #00FF00, 1 #FF0000)) } on frame {}").unwrap();
+        let bytes = encode_definition(&definition);
+        let mut stops = [TrailStop::default(); 4];
+        let mut gradient = TrailGradientResult::default();
+        // SAFETY: All supplied ranges are live and disjoint.
+        let status = unsafe {
+            scriptsaber_trail_gradient_v1(
+                bytes.as_ptr(),
+                bytes.len(),
+                0,
+                stops.as_mut_ptr(),
+                stops.len(),
+                &mut gradient,
+            )
+        };
+        assert!(matches!(status, Status::Ok));
+        assert_eq!(gradient.stop_count, 3);
+        assert_eq!(stops[0].position, 0.0);
+        assert_eq!(stops[0].color_srgb, PLAYER_COLOR);
+        assert_eq!(stops[1].color_srgb, 0x0000_FF00);
+
+        let ages = [0.0f32, 0.5, 1.0];
+        let mut samples = [TrailColorSample::default(); 3];
+        let mut count = 0;
+        // SAFETY: All supplied ranges are live and disjoint.
+        let status = unsafe {
+            scriptsaber_trail_colors_v1(
+                stops.as_ptr(),
+                3,
+                ages.as_ptr(),
+                ages.len(),
+                0x0000_0302,
+                1.0,
+                samples.as_mut_ptr(),
+                samples.len(),
+                &mut count,
+            )
+        };
+        assert!(matches!(status, Status::Ok));
+        assert_eq!(count, 3);
+        assert_eq!(samples[0].color_srgb, 0x0000_0302);
+        assert_eq!(samples[0].bloom_alpha, 1.0);
+        assert_eq!(samples[1].color_srgb, 0x0000_FF00);
+        assert_eq!(samples[1].bloom_alpha, 0.0);
+        assert_eq!(samples[2].color_srgb, 0x00FF_0000);
     }
 
     #[test]

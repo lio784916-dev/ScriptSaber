@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::{
-    BladeColor, DEFAULT_TRAIL_DURATION, MAX_EMISSION, MAX_TRAILS, MeshDefinition, TrailDefinition,
-    TrailKind, analysis::Dimension,
+    BladeColor, DEFAULT_TRAIL_DURATION, GradientStop, MAX_EMISSION, MAX_GRADIENT_STOPS, MAX_TRAILS,
+    MeshDefinition, TrailColor, TrailDefinition, TrailKind, analysis::Dimension,
 };
 
 use super::{
@@ -24,7 +24,7 @@ struct TrailArguments {
 struct SharedArguments {
     duration: Option<f32>,
     opacity: Option<f32>,
-    color: Option<BladeColor>,
+    color: Option<TrailColor>,
     emission: Option<f32>,
 }
 
@@ -126,7 +126,7 @@ impl<'a> Parser<'a> {
                 width: 0.0,
                 duration: DEFAULT_TRAIL_DURATION,
                 opacity: 1.0,
-                color: BladeColor::PlayerColor,
+                color: TrailColor::Solid(BladeColor::PlayerColor),
                 emission: 1.0,
             });
         }
@@ -155,7 +155,9 @@ impl<'a> Parser<'a> {
                     width: 0.0,
                     duration: shared.duration.unwrap_or(DEFAULT_TRAIL_DURATION),
                     opacity: shared.opacity.unwrap_or(1.0),
-                    color: shared.color.unwrap_or(BladeColor::PlayerColor),
+                    color: shared
+                        .color
+                        .unwrap_or(TrailColor::Solid(BladeColor::PlayerColor)),
                     emission: shared.emission.unwrap_or(1.0),
                 })
             }
@@ -173,7 +175,9 @@ impl<'a> Parser<'a> {
                     width,
                     duration: shared.duration.unwrap_or(DEFAULT_TRAIL_DURATION),
                     opacity: shared.opacity.unwrap_or(1.0),
-                    color: shared.color.unwrap_or(BladeColor::PlayerColor),
+                    color: shared
+                        .color
+                        .unwrap_or(TrailColor::Solid(BladeColor::PlayerColor)),
                     emission: shared.emission.unwrap_or(1.0),
                 })
             }
@@ -205,7 +209,15 @@ impl<'a> Parser<'a> {
             self.skip_trivia();
             let value_start = self.offset;
             if argument == "color" {
-                shared.color = Some(self.named_color(globals, |_| false)?);
+                let head = self.take_word();
+                self.skip_trivia();
+                if head == "gradient" && self.rest().starts_with('(') {
+                    shared.color =
+                        Some(TrailColor::Gradient(self.gradient_stops(resolve, globals)?));
+                } else {
+                    self.offset = value_start;
+                    shared.color = Some(TrailColor::Solid(self.named_color(globals, |_| false)?));
+                }
             } else {
                 let number = self.number_expression(resolve)?.number;
                 match argument {
@@ -308,6 +320,51 @@ impl<'a> Parser<'a> {
             TrailKind::Stock => {}
         }
         Ok((arguments, shared))
+    }
+
+    fn gradient_stops(
+        &mut self,
+        resolve: &ResolveNumber<'_>,
+        globals: &HashMap<&'a str, GlobalValue>,
+    ) -> Result<Vec<GradientStop>, Diagnostic> {
+        self.punctuation('(')?;
+        let mut stops: Vec<GradientStop> = Vec::new();
+        loop {
+            self.skip_trivia();
+            if self.consume(')') {
+                break;
+            }
+            if stops.len() == MAX_GRADIENT_STOPS {
+                return Err(self.error(self.offset, "`gradient` supports at most 4 stops"));
+            }
+            let start = self.offset;
+            let number = self.number_expression(resolve)?.number;
+            if number.dimension != Dimension::Scalar {
+                return Err(self.error(start, "gradient positions must be unitless numbers"));
+            }
+            let position = number.value as f32;
+            if !position.is_finite() || !(0.0..=1.0).contains(&position) {
+                return Err(self.error(start, "gradient positions must be between 0 and 1"));
+            }
+            if let Some(previous) = stops.last()
+                && position < previous.position
+            {
+                return Err(self.error(start, "gradient positions must not decrease"));
+            }
+            self.skip_trivia();
+            let color = self.named_color(globals, |_| false)?;
+            stops.push(GradientStop { position, color });
+            self.skip_trivia();
+            if self.consume(',') {
+                continue;
+            }
+            self.punctuation(')')?;
+            break;
+        }
+        if stops.len() < 2 {
+            return Err(self.error(self.offset, "`gradient` requires 2 to 4 stops"));
+        }
+        Ok(stops)
     }
 
     fn trail_length(&self, number: Number, start: usize, name: &str) -> Result<f32, Diagnostic> {

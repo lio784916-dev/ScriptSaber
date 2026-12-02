@@ -589,13 +589,19 @@ impl MeshRaster {
     fn draw_trails(&mut self, scene: &RenderScene<'_>, camera: &Projection) -> Result<(), String> {
         for hand in scene.hands.iter().filter(|hand| hand.pose.visible) {
             for trail in &hand.trails {
-                let color: Vector = std::array::from_fn(|channel| {
-                    srgb_to_linear(f64::from(trail.color_srgb[channel]) / 255.0)
-                        * f64::from(trail.emission)
-                });
+                let color = |index: usize| -> Vector {
+                    std::array::from_fn(|channel| {
+                        srgb_to_linear(f64::from(trail.colors_srgb[index][channel]) / 255.0)
+                            * f64::from(trail.emission)
+                    })
+                };
                 match &trail.points {
                     TrailPoints::Ribbon { bottom_m, top_m } => {
-                        let count = bottom_m.len().min(top_m.len()).min(trail.intensity.len());
+                        let count = bottom_m
+                            .len()
+                            .min(top_m.len())
+                            .min(trail.intensity.len())
+                            .min(trail.colors_srgb.len());
                         for index in 0..count.saturating_sub(1) {
                             let [bottom, next_bottom] = [bottom_m[index], bottom_m[index + 1]]
                                 .map(|point| camera.project(point));
@@ -603,20 +609,25 @@ impl MeshRaster {
                                 [top_m[index], top_m[index + 1]].map(|point| camera.project(point));
                             let first = trail.intensity[index];
                             let second = trail.intensity[index + 1];
+                            let first_color = color(index);
+                            let second_color = color(index + 1);
                             self.trail_triangle(
                                 [bottom, top, next_bottom],
                                 [first, first, second],
-                                color,
+                                [first_color, first_color, second_color],
                             )?;
                             self.trail_triangle(
                                 [next_bottom, top, next_top],
                                 [second, first, second],
-                                color,
+                                [second_color, first_color, second_color],
                             )?;
                         }
                     }
                     TrailPoints::Line { center_m, width_m } => {
-                        let count = center_m.len().min(trail.intensity.len());
+                        let count = center_m
+                            .len()
+                            .min(trail.intensity.len())
+                            .min(trail.colors_srgb.len());
                         if count < 2 {
                             continue;
                         }
@@ -668,8 +679,18 @@ impl MeshRaster {
                             let d = vertices[base + 3];
                             let first = trail.intensity[index];
                             let second = trail.intensity[index + 1];
-                            self.trail_triangle([a, b, c], [first, first, second], color)?;
-                            self.trail_triangle([c, b, d], [second, first, second], color)?;
+                            let first_color = color(index);
+                            let second_color = color(index + 1);
+                            self.trail_triangle(
+                                [a, b, c],
+                                [first, first, second],
+                                [first_color, first_color, second_color],
+                            )?;
+                            self.trail_triangle(
+                                [c, b, d],
+                                [second, first, second],
+                                [second_color, first_color, second_color],
+                            )?;
                         }
                     }
                 }
@@ -682,7 +703,7 @@ impl MeshRaster {
         &mut self,
         vertices: [[f64; 3]; 3],
         intensity: [f64; 3],
-        color: Vector,
+        colors: [Vector; 3],
     ) -> Result<(), String> {
         let [a, b, c] = vertices.map(|v| v.map(|coordinate| coordinate * f64::from(MESH_SAMPLES)));
         if self
@@ -710,6 +731,17 @@ impl MeshRaster {
         let [first, second, third] = intensity;
         let intensity_x = ((second - first) * v[1] - (third - first) * u[1]) / normal[2];
         let intensity_y = (u[0] * (third - first) - v[0] * (second - first)) / normal[2];
+        let [first_color, second_color, third_color] = colors;
+        let color_x: Vector = std::array::from_fn(|channel| {
+            ((second_color[channel] - first_color[channel]) * v[1]
+                - (third_color[channel] - first_color[channel]) * u[1])
+                / normal[2]
+        });
+        let color_y: Vector = std::array::from_fn(|channel| {
+            (u[0] * (third_color[channel] - first_color[channel])
+                - v[0] * (second_color[channel] - first_color[channel]))
+                / normal[2]
+        });
         let as_point = |[x, y, _]: [f64; 3]| [x, y];
         let edges = [(a, b), (b, c), (c, a)].map(|(a, b)| (as_point(a), as_point(b)));
         for y in rows {
@@ -729,8 +761,11 @@ impl MeshRaster {
                         + intensity_x.mul_add(px - a[0], intensity_y * (center - a[1])))
                     .clamp(0.0, 1.0);
                     let additive = &mut self.additive[index];
-                    for (channel, value) in additive.iter_mut().zip(color) {
-                        *channel += value * weight;
+                    for channel in 0..3 {
+                        let value = first_color[channel]
+                            + color_x[channel]
+                                .mul_add(px - a[0], color_y[channel] * (center - a[1]));
+                        additive[channel] += value * weight;
                     }
                 }
             }

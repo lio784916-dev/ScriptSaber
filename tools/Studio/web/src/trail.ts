@@ -2,10 +2,10 @@ import type { RenderTrail, Vector3 } from "./protocol";
 import { LINEAR_TO_SRGB_GLSL, applyEmissionLinear } from "./surface-shader.ts";
 import { createProgram, uniformLocation } from "./webgl-program.ts";
 
-const FLOATS_PER_VERTEX = 4;
+const FLOATS_PER_VERTEX = 8;
 
 export interface TrailMesh {
-  /** Interleaved position and intensity, both in preview space. */
+  /** Interleaved position, intensity, linear color, and Bloom alpha. */
   vertices: Float32Array;
   indices: Uint32Array;
   indexCount: number;
@@ -57,26 +57,47 @@ export function lineRibbonEdges(
 export function buildTrailMesh(trail: RenderTrail, viewDirection: Vector3): TrailMesh | null {
   const vertices: number[] = [];
   const indices: number[] = [];
-  const push = (point: Vector3, intensity: number) => {
-    vertices.push(point[0], point[1], point[2], intensity);
+  const push = (point: Vector3, intensity: number, sample: number) => {
+    const color = applyEmissionLinear(trail.colorsSrgb[sample], trail.emission);
+    vertices.push(
+      point[0],
+      point[1],
+      point[2],
+      intensity,
+      color[0],
+      color[1],
+      color[2],
+      trail.bloomAlphas[sample],
+    );
   };
 
   let count: number;
   if (trail.kind === "line") {
-    count = Math.min(trail.centerM.length, trail.intensity.length);
+    count = Math.min(
+      trail.centerM.length,
+      trail.intensity.length,
+      trail.colorsSrgb.length,
+      trail.bloomAlphas.length,
+    );
     if (count < 2) return null;
     const edges = lineRibbonEdges(trail.centerM.slice(0, count), trail.widthM, viewDirection);
     for (let index = 0; index < count; index += 1) {
       const [first, second] = edges[index];
-      push(first, trail.intensity[index]);
-      push(second, trail.intensity[index]);
+      push(first, trail.intensity[index], index);
+      push(second, trail.intensity[index], index);
     }
   } else {
-    count = Math.min(trail.bottomM.length, trail.topM.length, trail.intensity.length);
+    count = Math.min(
+      trail.bottomM.length,
+      trail.topM.length,
+      trail.intensity.length,
+      trail.colorsSrgb.length,
+      trail.bloomAlphas.length,
+    );
     if (count < 2) return null;
     for (let index = 0; index < count; index += 1) {
-      push(trail.bottomM[index], trail.intensity[index]);
-      push(trail.topM[index], trail.intensity[index]);
+      push(trail.bottomM[index], trail.intensity[index], index);
+      push(trail.topM[index], trail.intensity[index], index);
     }
   }
 
@@ -104,6 +125,8 @@ export interface TrailDrawOptions {
 const VERTEX_SHADER = `#version 300 es
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in float aIntensity;
+layout(location = 2) in vec3 aColor;
+layout(location = 3) in float aBloomAlpha;
 
 uniform mat4 uWorldToView;
 uniform float uFrameScale;
@@ -112,6 +135,8 @@ uniform float uZoom;
 uniform vec4 uDepthToClip;
 
 out float vIntensity;
+out vec3 vColor;
+out float vBloomAlpha;
 
 void main() {
   vec4 objectPosition = vec4(aPosition, 1.0);
@@ -120,15 +145,17 @@ void main() {
   float ndcZ = dot(uDepthToClip, objectPosition);
   gl_Position = vec4(ndcXy, ndcZ, 1.0);
   vIntensity = aIntensity;
+  vColor = aColor;
+  vBloomAlpha = aBloomAlpha;
 }`;
 
 const FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 
 in float vIntensity;
+in vec3 vColor;
+in float vBloomAlpha;
 
-uniform vec3 uColor;
-uniform float uBloomAlpha;
 uniform bool uPackedSrgb;
 
 layout(location = 0) out vec4 sceneColor;
@@ -137,9 +164,9 @@ layout(location = 1) out vec4 bloomColor;
 ${LINEAR_TO_SRGB_GLSL}
 
 void main() {
-  vec3 rgb = uColor * max(vIntensity, 0.0);
+  vec3 rgb = vColor * max(vIntensity, 0.0);
   sceneColor = vec4(uPackedSrgb ? linearToSrgb(rgb) : rgb, 0.0);
-  bloomColor = vec4(rgb * uBloomAlpha, 0.0);
+  bloomColor = vec4(rgb * vBloomAlpha, 0.0);
 }`;
 
 export class TrailRenderer {
@@ -154,8 +181,6 @@ export class TrailRenderer {
   private readonly zoom: WebGLUniformLocation;
   private readonly depthToClip: WebGLUniformLocation;
   private readonly packedSrgb: WebGLUniformLocation;
-  private readonly color: WebGLUniformLocation;
-  private readonly bloomAlpha: WebGLUniformLocation;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -177,8 +202,6 @@ export class TrailRenderer {
       this.zoom = uniformLocation(gl, program, "uZoom");
       this.depthToClip = uniformLocation(gl, program, "uDepthToClip");
       this.packedSrgb = uniformLocation(gl, program, "uPackedSrgb");
-      this.color = uniformLocation(gl, program, "uColor");
-      this.bloomAlpha = uniformLocation(gl, program, "uBloomAlpha");
     } catch (error) {
       if (program) gl.deleteProgram(program);
       gl.deleteVertexArray(vao);
@@ -194,6 +217,10 @@ export class TrailRenderer {
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 1, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 16);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, stride, 28);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
@@ -227,10 +254,7 @@ export class TrailRenderer {
     for (const trail of trails) {
       const mesh = buildTrailMesh(trail, options.viewDirection);
       if (!mesh) continue;
-      const color = applyEmissionLinear(trail.colorSrgb, trail.emission);
-      gl.uniform3f(this.color, color[0], color[1], color[2]);
-      gl.uniform1f(this.bloomAlpha, trail.bloomAlpha);
-      blooms ||= trail.bloomAlpha > 0;
+      blooms ||= trail.bloomAlphas.some((alpha) => alpha > 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
       gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.DYNAMIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);

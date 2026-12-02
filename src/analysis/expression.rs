@@ -206,6 +206,22 @@ impl<'a, 's> Infer<'a, 's> {
             return Ok(Value::typed(ValueType::Trail));
         }
 
+        if token.text == "gradient" && self.scope == Scope::Trail && self.consume('(') {
+            let mut depth = 1usize;
+            while let Some(next) = self.current() {
+                self.index += 1;
+                if next.kind == TokenKind::Symbol('(') {
+                    depth += 1;
+                } else if next.kind == TokenKind::Symbol(')') {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(Value::typed(ValueType::Color));
+                    }
+                }
+            }
+            return Err(self.expected("expected a closing parenthesis"));
+        }
+
         let namespace = match token.text {
             "texture" => {
                 let member = self.tokens.get(self.index + 1).map(|token| token.text);

@@ -26,9 +26,10 @@ export type TrailKind = "plane" | "stock" | "line";
 
 interface TrailBase {
   name: string;
-  colorSrgb: RgbSrgb;
+  /** Older samples first. */
+  colorsSrgb: RgbSrgb[];
   emission: number;
-  bloomAlpha: number;
+  bloomAlphas: number[];
   /** Older samples first. */
   intensity: number[];
 }

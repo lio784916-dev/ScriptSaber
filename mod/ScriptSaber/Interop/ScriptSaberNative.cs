@@ -113,10 +113,46 @@ namespace ScriptSaber.Interop
                         MeshNameEncoding.GetString(name, 0, NativeMethods.Length(info.NameBytes)),
                         (TrailKind)info.Kind,
                         info.Bottom, info.Top, info.Z, info.Width, info.Duration, info.Opacity,
-                        DecodeMaterial(info.ColorSrgb, info.Emission)));
+                        DecodeMaterial(info.ColorSrgb, info.Emission), ReadTrailGradientLocked(index)));
                 }
                 return trails;
             }
+        }
+
+        private unsafe IReadOnlyList<TrailStop>? ReadTrailGradientLocked(uint index)
+        {
+            NativeMethods.TrailGradientStop[] buffer = new NativeMethods.TrailGradientStop[4];
+            NativeMethods.TrailGradientResult result;
+            NativeMethods.Status status;
+            fixed (byte* definitionPtr = definition)
+            fixed (NativeMethods.TrailGradientStop* values = buffer)
+            {
+                status = NativeMethods.TrailGradient(definitionPtr, new UIntPtr((uint)definitionLength),
+                    index, values, new UIntPtr((uint)buffer.Length), out result);
+            }
+            if (status == NativeMethods.Status.PartMissing)
+                return null;
+            int count = NativeMethods.Length(result.StopCount);
+            if (status != NativeMethods.Status.Ok || count < 2 || count > buffer.Length)
+                throw new InvalidOperationException($"Native TrailGradient returned an unexpected result: {status}.");
+            var stops = new TrailStop[count];
+            for (int slot = 0; slot < count; slot++)
+            {
+                NativeMethods.TrailGradientStop stop = buffer[slot];
+                if (!Finite(stop.Position) || stop.Position < 0f || stop.Position > 1f
+                    || !(stop.ColorSrgb == 0x01000000 || stop.ColorSrgb <= 0x00FFFFFF))
+                    throw new InvalidOperationException("Native TrailGradient returned invalid stops.");
+                stops[slot] = DecodeTrailStop(stop);
+            }
+            return stops;
+        }
+
+        private static TrailStop DecodeTrailStop(NativeMethods.TrailGradientStop stop)
+        {
+            if (stop.ColorSrgb == 0x01000000)
+                return new TrailStop(stop.Position, BladeColorSource.PlayerColor, 0, 0, 0);
+            return new TrailStop(stop.Position, BladeColorSource.FixedSrgb,
+                (byte)(stop.ColorSrgb >> 16), (byte)(stop.ColorSrgb >> 8), (byte)stop.ColorSrgb);
         }
 
         private unsafe MeshSurface? ReadSurfaceLocked(uint index)
@@ -240,10 +276,28 @@ namespace ScriptSaber.Interop
         Line = 2,
     }
 
+    internal readonly struct TrailStop
+    {
+        internal TrailStop(float position, BladeColorSource colorSource, byte red, byte green, byte blue)
+        {
+            Position = position;
+            ColorSource = colorSource;
+            Red = red;
+            Green = green;
+            Blue = blue;
+        }
+
+        internal float Position { get; }
+        internal BladeColorSource ColorSource { get; }
+        internal byte Red { get; }
+        internal byte Green { get; }
+        internal byte Blue { get; }
+    }
+
     internal readonly struct TrailDefinition
     {
         internal TrailDefinition(string name, TrailKind kind, float bottom, float top, float z, float width,
-            float duration, float opacity, BladeMaterial material)
+            float duration, float opacity, BladeMaterial material, IReadOnlyList<TrailStop>? gradient)
         {
             Name = name;
             Kind = kind;
@@ -254,6 +308,7 @@ namespace ScriptSaber.Interop
             Duration = duration;
             Opacity = opacity;
             Material = material;
+            Gradient = gradient;
         }
 
         internal string Name { get; }
@@ -265,6 +320,7 @@ namespace ScriptSaber.Interop
         internal float Duration { get; }
         internal float Opacity { get; }
         internal BladeMaterial Material { get; }
+        internal IReadOnlyList<TrailStop>? Gradient { get; }
     }
 
     internal enum MeshKind : uint
@@ -533,6 +589,26 @@ namespace ScriptSaber.Interop
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal struct TrailGradientStop
+        {
+            internal float Position;
+            internal uint ColorSrgb;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct TrailGradientResult
+        {
+            internal UIntPtr StopCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct TrailColorSample
+        {
+            internal uint ColorSrgb;
+            internal float BloomAlpha;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal struct FrameProgramResult
         {
             internal UIntPtr ProgramBytes;
@@ -572,6 +648,19 @@ namespace ScriptSaber.Interop
         internal static extern Status TrailInfo(
             byte* definition, UIntPtr definitionLength, uint trailIndex,
             byte* name, UIntPtr nameCapacity, out TrailInfoResult result);
+
+        [DllImport(Library, EntryPoint = "scriptsaber_trail_gradient_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern Status TrailGradient(
+            byte* definition, UIntPtr definitionLength, uint trailIndex,
+            TrailGradientStop* stops, UIntPtr stopCapacity, out TrailGradientResult result);
+
+        [DllImport(Library, EntryPoint = "scriptsaber_trail_colors_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern Status TrailColors(
+            TrailGradientStop* stops, uint stopCount,
+            float* ages, UIntPtr ageCount,
+            uint playerColorSrgb, float emission,
+            TrailColorSample* samples, UIntPtr sampleCapacity,
+            out UIntPtr count);
 
         [DllImport(Library, EntryPoint = "scriptsaber_build_mesh_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status BuildMesh(

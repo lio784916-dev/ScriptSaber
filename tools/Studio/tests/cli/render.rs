@@ -182,16 +182,45 @@ fn swing_trail_uses_frame_color_updates() {
     let mut lines = output.lines().filter(|line| !line.is_empty()).rev();
     let moving: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
     let start: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
-    let start_color = start["hands"]["left"]["trails"][0]["colorSrgb"]
+    let start_color = start["hands"]["left"]["trails"][0]["colorsSrgb"][0]
         .as_array()
         .unwrap();
-    let moving_color = moving["hands"]["left"]["trails"][0]["colorSrgb"]
+    let moving_color = moving["hands"]["left"]["trails"][0]["colorsSrgb"][0]
         .as_array()
         .unwrap();
     assert_eq!(start_color, &vec![json!(0x11), json!(0x22), json!(0x33)]);
     assert_ne!(start_color, moving_color);
     assert_eq!(
-        moving["hands"]["left"]["trails"][0]["bloomAlpha"],
+        moving["hands"]["left"]["trails"][0]["bloomAlphas"][0],
+        json!(0.0)
+    );
+}
+
+#[test]
+fn swing_trail_uses_static_gradient_colors() {
+    let studio = Studio::new();
+    studio.write(
+        "trail-gradient.scriptsaber",
+        "blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }\n\
+         grip {}\n\
+         trail { let ribbon = plane(bottom = 100mm, top = 500mm, color = gradient(0 #112233, 1 #AABBCC)) }\n\
+         on frame {}\n",
+    );
+    let output = studio.success(
+        &["open", "trail-gradient.scriptsaber"],
+        "step 3\nswing on\nmotion 0\nmotion 0.25\n",
+    );
+    let mut lines = output.lines().filter(|line| !line.is_empty()).rev();
+    let _moving: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let start: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let start_colors = start["hands"]["left"]["trails"][0]["colorsSrgb"]
+        .as_array()
+        .unwrap();
+    assert_eq!(start_colors.first().unwrap(), &json!([170, 187, 204]));
+    assert_eq!(start_colors.last().unwrap(), &json!([17, 34, 51]));
+    assert_ne!(start_colors.first(), start_colors.last());
+    assert_eq!(
+        start["hands"]["left"]["trails"][0]["bloomAlphas"][0],
         json!(0.0)
     );
 }

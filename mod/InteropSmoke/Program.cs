@@ -213,6 +213,22 @@ internal static class Program
         Near(surviving[1].Z, 0.65f, "line z");
         Near(surviving[1].Width, 0.012f, "line width");
 
+        byte[] gradientSource = Encoding.UTF8.GetBytes(
+            "blade { let body = box(52mm, 32mm, 700mm) }\n"
+            + "grip {}\n"
+            + "trail { let sheet = plane(bottom = 0mm, top = 600mm, color = gradient(0 context.playerColor, 0.5 #00FF00, 1 #FF0000)) }\n"
+            + "on frame {}");
+        var gradientDefinition = new SaberDefinitionBuffer();
+        Require(gradientDefinition.Open(gradientSource) is null, "Open rejected the static gradient.");
+        TrailDefinition gradient = gradientDefinition.ReadTrails()[0];
+        Require(gradient.Gradient != null && gradient.Gradient.Count == 3
+            && gradient.Gradient[0].ColorSource == BladeColorSource.PlayerColor
+            && gradient.Gradient[1].Green == 0xFF
+            && gradient.Gradient[2].Red == 0xFF,
+            "TrailGradient did not round-trip the static gradient.");
+        Require(Marshal.SizeOf<NativeMethods.TrailGradientStop>() == 8,
+            "The trail gradient stop has the wrong managed layout.");
+
         Require(Marshal.SizeOf<NativeMethods.TrailInfoResult>() == 48,
             "The trail info result has the wrong managed layout.");
         NativeMethods.OpenResult open;

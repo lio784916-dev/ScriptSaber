@@ -62,11 +62,7 @@ namespace ScriptSaber.TestHarness
             return materials;
         }
 
-        /// <summary>
-        /// The stored color of every trail at one hand's measured speed. A trail updated by the frame
-        /// program uses that update as a fixed color; every other trail keeps its base material.
-        /// </summary>
-        internal MaterialExpectation?[] TrailMaterialsAt(float? speed)
+        internal uint?[] TrailFrameColorsAt(float? speed)
         {
             var frameColors = new uint?[Trails.Count];
             if (FrameProgram != null && speed.HasValue && FrameProgram.ValidSpeed(speed.Value))
@@ -83,7 +79,31 @@ namespace ScriptSaber.TestHarness
                     frameColors[trailIndex] = updates[index].ColorSrgb;
                 }
             }
+            return frameColors;
+        }
 
+        /// <summary>
+        /// Samples a static trail gradient at the given ages. Player color is supplied as sRGB bytes.
+        /// </summary>
+        internal NativeMethods.TrailColorSample[]? TrailSamplesAt(
+            int trailIndex,
+            float[] ages,
+            uint playerColorSrgb)
+        {
+            IReadOnlyList<TrailStop>? gradient = Trails[trailIndex].Gradient;
+            return gradient == null
+                ? null
+                : TrailSampling.Sample(gradient, ages, playerColorSrgb,
+                    Trails[trailIndex].Material.Emission);
+        }
+
+        /// <summary>
+        /// The stored color of every trail at one hand's measured speed. A trail updated by the frame
+        /// program uses that update as a fixed color; every other trail keeps its base material.
+        /// </summary>
+        internal MaterialExpectation?[] TrailMaterialsAt(float? speed)
+        {
+            uint?[] frameColors = TrailFrameColorsAt(speed);
             var materials = new MaterialExpectation?[Trails.Count];
             for (int index = 0; index < Trails.Count; index++)
             {

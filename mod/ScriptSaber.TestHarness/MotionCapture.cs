@@ -378,6 +378,8 @@ namespace ScriptSaber.TestHarness
                 return false;
             MaterialExpectation?[] materials = expectedSaber?.TrailMaterialsAt(speed)
                 ?? Array.Empty<MaterialExpectation?>();
+            uint?[] frameColors = expectedSaber?.TrailFrameColorsAt(speed)
+                ?? Array.Empty<uint?>();
             for (int index = 0; index < expected.Count; index++)
             {
                 TrailDefinition trail = expected[index];
@@ -391,10 +393,95 @@ namespace ScriptSaber.TestHarness
                     : (trail.Top - trail.Bottom) * 1000f;
                 if (Math.Abs(observed.WidthMm - widthMm) > Math.Max(0.1f, widthMm * 0.01f))
                     return false;
-                if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba))
+                if (frameColors.ElementAtOrDefault(index) is uint)
+                {
+                    if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba))
+                        return false;
+                }
+                else if (trail.Gradient != null)
+                {
+                    if (!GradientTrailMatches(blade, trail, index, observed))
+                        return false;
+                }
+                else if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba))
+                {
                     return false;
+                }
             }
             return true;
+        }
+
+        private bool GradientTrailMatches(
+            SaberObservation blade,
+            TrailDefinition trail,
+            int trailIndex,
+            TrailObservation observed)
+        {
+            bool line = trail.Kind == Interop.TrailKind.Line;
+            int expectedVertices = line
+                ? observed.SampleTimes.Length * 2
+                : (observed.SampleTimes.Length - 1) * 4;
+            if (expectedSaber == null || observed.SampleTimes.Length < 2
+                || observed.VertexColors.Length != expectedVertices)
+                return false;
+            var ages = new float[observed.SampleTimes.Length];
+            for (int index = 0; index < ages.Length; index++)
+            {
+                float newness = trail.Duration > 0f
+                    ? Mathf.Clamp01((observed.SampleTimes[index] - (observed.Now - trail.Duration)) / trail.Duration)
+                    : 1f;
+                ages[index] = 1f - newness;
+            }
+            uint playerColorSrgb = PlayerColorSrgb(blade.PlayerColorRgba);
+            NativeMethods.TrailColorSample[]? samples = expectedSaber.TrailSamplesAt(
+                trailIndex, ages, playerColorSrgb);
+            if (samples == null)
+                return false;
+            var expected = new float[samples.Length][];
+            for (int index = 0; index < samples.Length; index++)
+            {
+                float intensity = (1f - ages[index]) * trail.Opacity;
+                Color color = new Color(
+                    (samples[index].ColorSrgb >> 16 & 0xFF) / 255f,
+                    (samples[index].ColorSrgb >> 8 & 0xFF) / 255f,
+                    (samples[index].ColorSrgb & 0xFF) / 255f).linear;
+                color.r *= intensity;
+                color.g *= intensity;
+                color.b *= intensity;
+                color.a = samples[index].BloomAlpha * intensity;
+                expected[index] = new[] { color.r, color.g, color.b, color.a };
+            }
+            if (line)
+            {
+                for (int index = 0; index < expected.Length; index++)
+                {
+                    if (!MaterialExpectation.Matches(observed.VertexColors[index * 2], expected[index])
+                        || !MaterialExpectation.Matches(observed.VertexColors[index * 2 + 1], expected[index]))
+                        return false;
+                }
+            }
+            else
+            {
+                for (int index = 0; index + 1 < expected.Length; index++)
+                {
+                    int baseIndex = index * 4;
+                    if (!MaterialExpectation.Matches(observed.VertexColors[baseIndex], expected[index])
+                        || !MaterialExpectation.Matches(observed.VertexColors[baseIndex + 1], expected[index])
+                        || !MaterialExpectation.Matches(observed.VertexColors[baseIndex + 2], expected[index + 1])
+                        || !MaterialExpectation.Matches(observed.VertexColors[baseIndex + 3], expected[index + 1]))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        private static uint PlayerColorSrgb(float[]? rgba)
+        {
+            if (rgba == null || rgba.Length < 3)
+                return 0;
+            var color = new Color(rgba[0], rgba[1], rgba[2]);
+            Color32 bytes = color;
+            return ((uint)bytes.r << 16) | ((uint)bytes.g << 8) | bytes.b;
         }
 
         private static bool TrailColorMatches(

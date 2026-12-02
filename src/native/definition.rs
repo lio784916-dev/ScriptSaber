@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
 use crate::{
-    BladeColor, BladeMaterial, Geometry, MAX_EMISSION, MAX_MESHES, MAX_TRAILS, MAX_VERTICES,
-    MeshDefinition, MeshKind, SaberDefinition, TrailDefinition, TrailKind,
+    BladeColor, BladeMaterial, Geometry, MAX_EMISSION, MAX_GRADIENT_STOPS, MAX_MESHES, MAX_TRAILS,
+    MAX_VERTICES, MeshDefinition, MeshKind, SaberDefinition, TrailColor, TrailDefinition,
+    TrailKind,
     extrusion::{Extrusion, MAX_SECTION_POINTS, Section, SectionPoint, VERTICES_PER_SECTION_POINT},
     frame::FrameProgram,
     valid_dimension,
@@ -13,12 +14,14 @@ use super::{
     surface_api::{SURFACE_BYTES, decode_surface, encode_surface},
 };
 
-pub(super) const DEFINITION_HEADER: [u8; 4] = *b"SSB\x0A";
+pub(super) const DEFINITION_HEADER: [u8; 4] = *b"SSB\x0B";
 const DIMENSION_BYTES: usize = 3 * size_of::<f32>();
 const MATERIAL_BYTES: usize = 2 * size_of::<u32>();
 const POINT_BYTES: usize = 2 * size_of::<f32>() + size_of::<u32>();
-const TRAIL_BYTES: usize =
-    size_of::<u32>() + size_of::<u64>() + 6 * size_of::<f32>() + 2 * size_of::<u32>();
+const MIN_TRAIL_BYTES: usize =
+    size_of::<u32>() + size_of::<u64>() + 6 * size_of::<f32>() + 3 * size_of::<u32>();
+const SOLID: u32 = 0;
+const GRADIENT: u32 = 1;
 
 const BOX: u32 = 0;
 const CYLINDER: u32 = 1;
@@ -92,7 +95,20 @@ fn encode_trails(definition: &SaberDefinition) -> Vec<u8> {
                 trail.opacity(),
             ],
         );
-        bytes.extend(color_code(trail.color()).to_le_bytes());
+        match trail.color() {
+            TrailColor::Solid(color) => {
+                bytes.extend(SOLID.to_le_bytes());
+                bytes.extend(color_code(*color).to_le_bytes());
+            }
+            TrailColor::Gradient(stops) => {
+                bytes.extend(GRADIENT.to_le_bytes());
+                bytes.extend((stops.len() as u32).to_le_bytes());
+                for stop in stops {
+                    bytes.extend(stop.position.to_le_bytes());
+                    bytes.extend(color_code(stop.color).to_le_bytes());
+                }
+            }
+        }
         bytes.extend(trail.emission().to_le_bytes());
     }
     bytes
@@ -232,7 +248,7 @@ impl<'a> Reader<'a> {
 
     fn trails(&mut self) -> Option<Vec<TrailDefinition>> {
         let count = self.u32()? as usize;
-        if count > MAX_TRAILS || count > self.bytes.len() / TRAIL_BYTES {
+        if count > MAX_TRAILS || count > self.bytes.len() / MIN_TRAIL_BYTES {
             return None;
         }
         let mut trails = Vec::new();
@@ -253,7 +269,33 @@ impl<'a> Reader<'a> {
                 return None;
             }
             let [bottom, top, z, width, duration, opacity] = self.floats()?;
-            let color = self.color()?;
+            let color = match self.u32()? {
+                SOLID => TrailColor::Solid(self.color()?),
+                GRADIENT => {
+                    let stop_count = self.u32()? as usize;
+                    if !(2..=MAX_GRADIENT_STOPS).contains(&stop_count) {
+                        return None;
+                    }
+                    let mut stops = Vec::with_capacity(stop_count);
+                    let mut previous = f32::NEG_INFINITY;
+                    for _ in 0..stop_count {
+                        let [position] = self.floats()?;
+                        if !position.is_finite()
+                            || !(0.0..=1.0).contains(&position)
+                            || position < previous
+                        {
+                            return None;
+                        }
+                        previous = position;
+                        stops.push(crate::GradientStop {
+                            position,
+                            color: self.color()?,
+                        });
+                    }
+                    TrailColor::Gradient(stops)
+                }
+                _ => return None,
+            };
             let [emission] = self.floats()?;
             if !bottom.is_finite()
                 || !top.is_finite()

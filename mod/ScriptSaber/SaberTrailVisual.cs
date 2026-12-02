@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ScriptSaber.Interop;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -21,8 +22,14 @@ namespace ScriptSaber
 
         private readonly TrailDefinition definition;
         private readonly float emission;
+        private readonly uint playerColorSrgb;
+        private readonly float[] gradientAges = new float[MaximumSamples];
+        private readonly NativeMethods.TrailColorSample[] gradientSamples =
+            new NativeMethods.TrailColorSample[MaximumSamples];
+        private NativeMethods.TrailGradientStop[]? gradientStops;
         private Color color;
         private readonly List<Sample> samples = new List<Sample>();
+        private float now;
         private readonly List<Vector3> positions = new List<Vector3>();
         private readonly List<Color> colors = new List<Color>();
         private readonly List<int> triangles = new List<int>();
@@ -40,6 +47,11 @@ namespace ScriptSaber
                 ? playerColor
                 : (Color)new Color32(settings.Red, settings.Green, settings.Blue, 255);
             emission = settings.Emission;
+            Color32 playerBytes = playerColor;
+            playerColorSrgb = ((uint)playerBytes.r << 16) | ((uint)playerBytes.g << 8) | playerBytes.b;
+            gradientStops = trail.Gradient != null && trail.Gradient.Count >= 2
+                ? trail.Gradient.Select(ToNativeStop).ToArray()
+                : null;
             color = SaberVisual.ApplyEmission(baseColor, emission, usePlayerColor);
 
             Shader shader = Shader.Find("Hidden/Internal-Colored");
@@ -54,7 +66,7 @@ namespace ScriptSaber
             material.SetInt("_ZWrite", 0);
             material.SetInt("_Cull", (int)CullMode.Off);
             material.SetInt("_ZTest", (int)CompareFunction.LessEqual);
-            material.SetColor("_Color", color);
+            material.SetColor("_Color", gradientStops == null ? color : GradientMaterialColor());
             material.renderQueue = (int)RenderQueue.Transparent;
 
             mesh = new Mesh { name = $"ScriptSaber trail {trail.Name}" };
@@ -82,13 +94,59 @@ namespace ScriptSaber
         internal MeshRenderer Renderer => renderer;
         internal Material Material => material;
         internal int SampleCount => samples.Count;
+        internal float SampleTime(int index) => samples[index].Time;
+        internal float Now => now;
         internal Color Color => color;
 
         internal void SetFrameColor(uint colorSrgb)
         {
+            gradientStops = null;
             Color fixedColor = SaberSurfaceShader.ColorFromSrgb(colorSrgb);
             color = SaberVisual.ApplyEmission(fixedColor, emission, usePlayerColor: false);
             material.SetColor("_Color", color);
+        }
+
+        private Color GradientMaterialColor()
+        {
+            Color value = SaberVisual.ApplyEmission(Color.white, emission, usePlayerColor: false);
+            value.a = 1f;
+            return value;
+        }
+
+        private unsafe void SampleGradient(float now)
+        {
+            NativeMethods.TrailGradientStop[] stops = gradientStops!;
+            for (int index = 0; index < samples.Count; index++)
+            {
+                float newness = definition.Duration > 0f
+                    ? Mathf.Clamp01((samples[index].Time - (now - definition.Duration)) / definition.Duration)
+                    : 1f;
+                gradientAges[index] = 1f - newness;
+            }
+            NativeMethods.Status status;
+            UIntPtr count;
+            fixed (NativeMethods.TrailGradientStop* stopPtr = stops)
+            fixed (float* agePtr = gradientAges)
+            fixed (NativeMethods.TrailColorSample* samplePtr = gradientSamples)
+            {
+                status = NativeMethods.TrailColors(stopPtr, (uint)stops.Length,
+                    agePtr, new UIntPtr((uint)samples.Count), playerColorSrgb, emission,
+                    samplePtr, new UIntPtr((uint)samples.Count), out count);
+            }
+            if (status != NativeMethods.Status.Ok || count != new UIntPtr((uint)samples.Count))
+                throw new InvalidOperationException($"Native TrailColors returned an unexpected result: {status}.");
+        }
+
+        private static NativeMethods.TrailGradientStop ToNativeStop(TrailStop stop)
+        {
+            uint colorSrgb = stop.ColorSource == BladeColorSource.PlayerColor
+                ? 0x01000000
+                : ((uint)stop.Red << 16) | ((uint)stop.Green << 8) | stop.Blue;
+            return new NativeMethods.TrailGradientStop
+            {
+                Position = stop.Position,
+                ColorSrgb = colorSrgb,
+            };
         }
 
         internal void SetVisible(bool visible)
@@ -102,6 +160,7 @@ namespace ScriptSaber
             if (!Finite(bottom) || !Finite(tip) || (tip - bottom).sqrMagnitude <= 1e-8f)
                 return;
 
+            now = time;
             samples.Add(new Sample { Time = time, Bottom = bottom, Tip = tip });
             float oldest = time - definition.Duration;
             int expired = 0;
@@ -120,6 +179,8 @@ namespace ScriptSaber
             positions.Clear();
             colors.Clear();
             triangles.Clear();
+            if (gradientStops != null)
+                SampleGradient(time);
             if (samples.Count >= 2 && definition.Kind == TrailKind.Plane)
                 BuildPlane(time);
             else if (samples.Count >= 2 && definition.Kind == TrailKind.Line)
@@ -145,10 +206,10 @@ namespace ScriptSaber
                 positions.Add(PointAt(first, definition.Top));
                 positions.Add(PointAt(second, definition.Bottom));
                 positions.Add(PointAt(second, definition.Top));
-                AddFadedColor(first.Time, time);
-                AddFadedColor(first.Time, time);
-                AddFadedColor(second.Time, time);
-                AddFadedColor(second.Time, time);
+                AddSampleColor(first, index, time);
+                AddSampleColor(first, index, time);
+                AddSampleColor(second, index + 1, time);
+                AddSampleColor(second, index + 1, time);
                 triangles.Add(baseIndex);
                 triangles.Add(baseIndex + 1);
                 triangles.Add(baseIndex + 2);
@@ -178,8 +239,8 @@ namespace ScriptSaber
                 side = side.normalized * halfWidth;
                 positions.Add(point - side);
                 positions.Add(point + side);
-                AddFadedColor(samples[index].Time, time);
-                AddFadedColor(samples[index].Time, time);
+                AddSampleColor(samples[index], index, time);
+                AddSampleColor(samples[index], index, time);
             }
             for (int index = 0; index < samples.Count - 1; index++)
             {
@@ -191,6 +252,26 @@ namespace ScriptSaber
                 triangles.Add(baseIndex + 1);
                 triangles.Add(baseIndex + 3);
             }
+        }
+
+        private void AddSampleColor(Sample sample, int index, float now)
+        {
+            if (gradientStops == null)
+            {
+                AddFadedColor(sample.Time, now);
+                return;
+            }
+            float newness = definition.Duration > 0f
+                ? Mathf.Clamp01((sample.Time - (now - definition.Duration)) / definition.Duration)
+                : 1f;
+            float intensity = newness * definition.Opacity;
+            NativeMethods.TrailColorSample sampled = gradientSamples[index];
+            Color value = SaberSurfaceShader.ColorFromSrgb(sampled.ColorSrgb).linear;
+            value.r *= intensity;
+            value.g *= intensity;
+            value.b *= intensity;
+            value.a = sampled.BloomAlpha * intensity;
+            colors.Add(value);
         }
 
         private void AddFadedColor(float sampleTime, float now)

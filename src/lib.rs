@@ -35,6 +35,7 @@ pub use syntax::{
 const MAX_EMISSION: u32 = 8;
 const MAX_MESHES: usize = 32;
 const MAX_TRAILS: usize = 32;
+const MAX_GRADIENT_STOPS: usize = 4;
 const MAX_VERTICES: usize = 20_000;
 const DEFAULT_TRAIL_DURATION: f32 = 0.15;
 
@@ -70,8 +71,95 @@ pub struct TrailDefinition {
     width: f32,
     duration: f32,
     opacity: f32,
-    color: BladeColor,
+    color: TrailColor,
     emission: f32,
+}
+
+/// A trail color at one age. The color is sRGB and the Bloom alpha is already
+/// resolved from the color source and emission.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrailSample {
+    pub color_srgb: [u8; 3],
+    pub bloom_alpha: f32,
+}
+
+/// A position and color in a trail gradient. Positions use 0 for the newest
+/// sample and 1 for the oldest sample.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GradientStop {
+    pub position: f32,
+    pub color: BladeColor,
+}
+
+/// The static color of a trail.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TrailColor {
+    Solid(BladeColor),
+    Gradient(Vec<GradientStop>),
+}
+
+impl TrailColor {
+    /// Samples the color at a normalized age. The age is clamped to 0..=1.
+    /// Equal positions use the later stop.
+    pub fn sample(&self, age: f32, player_color_srgb: [u8; 3], emission: f32) -> TrailSample {
+        match self {
+            Self::Solid(color) => resolved_color(*color, player_color_srgb, emission),
+            Self::Gradient(stops) => sample_gradient(stops, age, player_color_srgb, emission),
+        }
+    }
+}
+
+fn resolved_color(color: BladeColor, player_color_srgb: [u8; 3], emission: f32) -> TrailSample {
+    let (color_srgb, bloom_alpha) = match color {
+        BladeColor::PlayerColor => (player_color_srgb, emission.clamp(0.0, 1.0)),
+        BladeColor::FixedSrgb(color) => (color, 0.0),
+    };
+    TrailSample {
+        color_srgb,
+        bloom_alpha,
+    }
+}
+
+fn sample_gradient(
+    stops: &[GradientStop],
+    age: f32,
+    player_color_srgb: [u8; 3],
+    emission: f32,
+) -> TrailSample {
+    let age = age.clamp(0.0, 1.0);
+    let first = stops.first().expect("validated gradients have stops");
+    let last = stops.last().expect("validated gradients have stops");
+    if age <= first.position {
+        return resolved_color(first.color, player_color_srgb, emission);
+    }
+    if age >= last.position {
+        return resolved_color(last.color, player_color_srgb, emission);
+    }
+    let index = stops
+        .iter()
+        .rposition(|stop| stop.position <= age)
+        .unwrap_or(0);
+    let from = stops[index];
+    let to = stops[index + 1];
+    let amount = f64::from((age - from.position) / (to.position - from.position));
+    let from_resolved = resolved_color(from.color, player_color_srgb, emission);
+    let to_resolved = resolved_color(to.color, player_color_srgb, emission);
+    TrailSample {
+        color_srgb: mix_srgb(from_resolved.color_srgb, to_resolved.color_srgb, amount),
+        bloom_alpha: mix_alpha(from_resolved.bloom_alpha, to_resolved.bloom_alpha, amount),
+    }
+}
+
+fn mix_srgb(from: [u8; 3], to: [u8; 3], amount: f64) -> [u8; 3] {
+    std::array::from_fn(|index| {
+        let from = f64::from(from[index]);
+        let to = f64::from(to[index]);
+        (from + (to - from) * amount).round() as u8
+    })
+}
+
+fn mix_alpha(from: f32, to: f32, amount: f64) -> f32 {
+    (f64::from(from) + (f64::from(to) - f64::from(from)) * amount) as f32
 }
 
 impl TrailDefinition {
@@ -115,9 +203,9 @@ impl TrailDefinition {
         self.opacity
     }
 
-    /// The source of the trail color.
-    pub fn color(&self) -> BladeColor {
-        self.color
+    /// The static trail color.
+    pub fn color(&self) -> &TrailColor {
+        &self.color
     }
 
     /// The constant emission multiplier, from 0 through 8.

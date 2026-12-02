@@ -1,6 +1,6 @@
 use scriptsaber_core::analysis::{Scope, ValueType, analyze};
 use scriptsaber_core::{
-    FrameTarget, GeometryChange, TrailKind, geometry_scene, geometry_steps, open,
+    FrameTarget, GeometryChange, TrailColor, TrailKind, geometry_scene, geometry_steps, open,
 };
 
 const BODY: &str = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\n";
@@ -25,7 +25,10 @@ fn plane_and_line_apply_defaults_and_named_arguments_in_any_order() {
     assert_eq!((sheet.bottom_m(), sheet.top_m()), (0.0, 0.7));
     assert_eq!((sheet.duration_s(), sheet.opacity()), (0.15, 1.0));
     assert_eq!(sheet.emission(), 1.0);
-    assert_eq!(sheet.color(), scriptsaber_core::BladeColor::PlayerColor);
+    assert_eq!(
+        sheet.color(),
+        &TrailColor::Solid(scriptsaber_core::BladeColor::PlayerColor)
+    );
     assert_eq!((edge.name(), edge.kind()), ("edge", TrailKind::Line));
     assert_eq!((edge.z_m(), edge.width_m()), (0.65, 0.008));
 
@@ -42,7 +45,7 @@ fn plane_and_line_apply_defaults_and_named_arguments_in_any_order() {
     assert_eq!(edge.emission(), 2.5);
     assert_eq!(
         edge.color(),
-        scriptsaber_core::BladeColor::FixedSrgb([0x12, 0x56, 0xFF])
+        &TrailColor::Solid(scriptsaber_core::BladeColor::FixedSrgb([0x12, 0x56, 0xFF]))
     );
 }
 
@@ -360,6 +363,83 @@ fn rejects_stock_removed_unknown_later_and_player_colored_trail_updates() {
 }
 
 #[test]
+fn static_gradients_accept_stops_and_sample_srgb_colors() {
+    let text = format!(
+        "{BODY}trail {{ let sheet = plane(bottom = 0mm, top = 700mm, emission = 2, color = gradient(0 #FF0000, 0.5 #00FF00, 1 #0000FF)) }}\non frame {{}}"
+    );
+    let analysis = analyze(&text);
+    assert!(
+        analysis.diagnostics().is_empty(),
+        "{:?}",
+        analysis.diagnostics()
+    );
+    let definition = open(text.as_bytes()).unwrap();
+    let TrailColor::Gradient(stops) = definition.trails()[0].color() else {
+        panic!("expected a gradient");
+    };
+    assert_eq!(stops.len(), 3);
+    assert_eq!(stops[1].position, 0.5);
+    let color = definition.trails()[0].color();
+    assert_eq!(
+        color.sample(0.0, [10, 20, 30], 2.0),
+        scriptsaber_core::TrailSample {
+            color_srgb: [0xFF, 0, 0],
+            bloom_alpha: 0.0,
+        }
+    );
+    assert_eq!(
+        color.sample(0.25, [10, 20, 30], 2.0).color_srgb,
+        [0x80, 0x80, 0]
+    );
+    assert_eq!(
+        color.sample(1.0, [10, 20, 30], 2.0).color_srgb,
+        [0, 0, 0xFF]
+    );
+}
+
+#[test]
+fn gradients_allow_equal_positions_and_player_color_bloom() {
+    let text = format!(
+        "{BODY}trail {{ let sheet = line(z = 0mm, width = 1mm, emission = 1.5, color = gradient(0 context.playerColor, 0.5 #FF0000, 0.5 #00FF00, 1 #0000FF)) }}\non frame {{}}"
+    );
+    let definition = open(text.as_bytes()).unwrap();
+    let color = definition.trails()[0].color();
+    assert_eq!(
+        color.sample(0.0, [10, 20, 30], 1.5),
+        scriptsaber_core::TrailSample {
+            color_srgb: [10, 20, 30],
+            bloom_alpha: 1.0,
+        }
+    );
+    assert_eq!(
+        color.sample(0.5, [10, 20, 30], 1.5).color_srgb,
+        [0, 0xFF, 0]
+    );
+    assert_eq!(
+        color.sample(0.75, [10, 20, 30], 1.5).color_srgb,
+        [0, 0x80, 0x80]
+    );
+}
+
+#[test]
+fn static_gradients_reject_invalid_stop_counts_positions_and_order() {
+    let cases = [
+        "gradient(0 #FF0000)",
+        "gradient(0 #FF0000, 0.5 #00FF00, 1 #0000FF, 1 #FFFFFF, 1 #000000)",
+        "gradient(-0.1 #FF0000, 1 #00FF00)",
+        "gradient(0 #FF0000, 1.1 #00FF00)",
+        "gradient(0.5 #FF0000, 0.25 #00FF00)",
+        "gradient(0 1mm, 1 #00FF00)",
+    ];
+    for gradient in cases {
+        let text = format!(
+            "{BODY}trail {{ let sheet = plane(bottom = 0mm, top = 1mm, color = {gradient}) }}\non frame {{}}"
+        );
+        assert!(open(text.as_bytes()).is_err(), "{gradient}");
+    }
+}
+
+#[test]
 fn plane_and_line_accept_player_color_and_global_numeric_bindings() {
     let text = "\
 let low = 0mm
@@ -377,10 +457,16 @@ on frame {}
         panic!("expected two trails");
     };
     assert_eq!((sheet.bottom_m(), sheet.top_m()), (0.0, 0.55));
-    assert_eq!(sheet.color(), scriptsaber_core::BladeColor::PlayerColor);
+    assert_eq!(
+        sheet.color(),
+        &TrailColor::Solid(scriptsaber_core::BladeColor::PlayerColor)
+    );
     assert_eq!(sheet.emission(), 1.5);
     assert_eq!((edge.z_m(), edge.width_m()), (0.6, 0.008));
-    assert_eq!(edge.color(), scriptsaber_core::BladeColor::PlayerColor);
+    assert_eq!(
+        edge.color(),
+        &TrailColor::Solid(scriptsaber_core::BladeColor::PlayerColor)
+    );
 
     let analysis = analyze(text);
     assert!(

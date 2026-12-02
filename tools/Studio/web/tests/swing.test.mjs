@@ -19,9 +19,9 @@ test("builds a dynamic frame from a motion response", () => {
   const leftTrail = {
     name: "standard",
     kind: "stock",
-    colorSrgb: [255, 50, 65],
+    colorsSrgb: [[255, 50, 65], [255, 50, 65]],
     emission: 1,
-    bloomAlpha: 1,
+    bloomAlphas: [1, 1],
     intensity: [0, 0.5],
     bottomM: [[0, 0, 0], [0, 0, 0.1]],
     topM: [[0, 0, 1], [0, 0, 1.1]],
@@ -29,9 +29,9 @@ test("builds a dynamic frame from a motion response", () => {
   const rightTrail = {
     name: "glow",
     kind: "line",
-    colorSrgb: [45, 127, 255],
+    colorsSrgb: [[45, 127, 255], [45, 127, 255]],
     emission: 2,
-    bloomAlpha: 0,
+    bloomAlphas: [0, 0],
     intensity: [0, 0.5],
     centerM: [[0, 0, 0], [0, 0, 0.1]],
     widthM: 0.02,
@@ -87,9 +87,9 @@ test("keeps preview-space ribbon points and builds both quad triangles", () => {
   const trail = {
     name: "sheet",
     kind: "plane",
-    colorSrgb: [17, 34, 51],
+    colorsSrgb: [[17, 34, 51], [17, 34, 51]],
     emission: 2,
-    bloomAlpha: 0,
+    bloomAlphas: [0, 0],
     intensity: [1, 0.5],
     bottomM: [[0, 0, 0], [0, 0, 0.1]],
     topM: [[0, 0, 1], [0, 0, 1.1]],
@@ -98,6 +98,6 @@ test("keeps preview-space ribbon points and builds both quad triangles", () => {
   assert.ok(mesh);
   assert.equal(mesh.indexCount, 6);
   assert.deepEqual([...mesh.vertices.slice(0, 4)], [0, 0, 0, 1]);
-  assert.deepEqual([...mesh.vertices.slice(4, 8)], [0, 0, 1, 1]);
+  assert.deepEqual([...mesh.vertices.slice(8, 12)], [0, 0, 1, 1]);
   assert.deepEqual([...mesh.indices], [0, 1, 2, 2, 1, 3]);
 });

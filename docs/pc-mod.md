@@ -106,6 +106,20 @@ trail {
 
 `duration` は履歴を残す時間（既定 150ms、`0 < duration <= 2s`）、`opacity` は 0〜1（既定 1）、`color` は既定 `context.playerColor`、`emission` は 0〜8（既定 1）。トレイルは常に加算で描画し、古い側へ向かって `opacity` から 0 へ線形にフェードする。`trail` 内でも `delete 名前` で束縛を解除できる。
 
+`color` には静的なグラデーションも書ける。位置は 0 が新しい側、1 が古い側で、2〜4 個の停止色を前の位置以上に並べる。
+
+```text
+trail {
+    let ribbon = plane(
+        bottom = 0mm,
+        top = 700mm,
+        color = gradient(0 context.playerColor, 0.5 #00FF00, 1 #FF0000)
+    )
+}
+```
+
+停止色は固定 sRGB または `context.playerColor`。色は既存の sRGB の `mix` と同じ規則でサンプルし、Bloom アルファも停止色ごとの規則（プレイヤー色は `clamp(emission, 0, 1)`、固定色は 0）で補間する。位置が等しい場合は後ろの停止色を優先する。最初と最後の位置は 0 と 1 でなくてもよく、範囲外の年齢は端の色へクランプする。1 個・5 個以上・範囲外・減少は読み込みエラー。`stock` はグラデーションを使えない。`on frame` の `.color(gradient(...))` は未実装。
+
 `on frame` では `plane` と `line` のトレイル色を `trail.名前.color(...)` で更新できる。`stock`、未宣言、削除済み、`on frame` より後に宣言されたトレイルは読み込みエラーになる。更新色は固定 sRGB だけで、`context.playerColor` は使えない。`mix` は使える。更新色の Bloom アルファは 0 になり、更新は手ごと・記述順に適用される。フレーム評価で例外が発生した場合、PC はゲーム標準モデルへ戻る。
 
 ```text

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -18,6 +19,12 @@ namespace ScriptSaber.TestHarness
                 && trail.Mesh != null && trail.Mesh.vertexCount > 0;
             Color stored = trail.Material != null ? trail.Material.color : trail.Color;
             ColorRgba = new[] { stored.r, stored.g, stored.b, stored.a };
+            Now = trail.Now;
+            SampleTimes = new float[trail.SampleCount];
+            for (int index = 0; index < SampleTimes.Length; index++)
+                SampleTimes[index] = trail.SampleTime(index);
+            Color[] meshColors = trail.Mesh != null ? trail.Mesh.colors : Array.Empty<Color>();
+            VertexColors = meshColors.Select(color => new[] { color.r, color.g, color.b, color.a }).ToArray();
 
             Vector3[] vertices = trail.Mesh != null ? trail.Mesh.vertices : Array.Empty<Vector3>();
             bool line = trail.Definition.Kind == Interop.TrailKind.Line;
@@ -72,5 +79,8 @@ namespace ScriptSaber.TestHarness
         public float LengthMm { get; }
         public float WidthMm { get; }
         public float[] ColorRgba { get; }
+        public float Now { get; }
+        public float[] SampleTimes { get; }
+        public float[][] VertexColors { get; }
     }
 }

@@ -111,6 +111,33 @@ fn swing_motion_reciprocates_with_the_tip_speed() {
 }
 
 #[test]
+fn static_gradient_samples_age_and_per_stop_bloom() {
+    let source = "blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }
+grip {}
+trail {
+    let ribbon = plane(bottom = 100mm, top = 500mm, duration = 200ms, emission = 2,
+        color = gradient(0 context.playerColor, 1 #AABBCC))
+}
+on frame {}";
+    let mut session = swing_session(source);
+    finish(&mut session);
+    let mut settings = *session.view_settings();
+    settings.swing.time_s = 0.2;
+    session.set_view_settings(settings).unwrap();
+    let scene = session.render_scene();
+    let ribbon = scene.hands[0]
+        .trails
+        .iter()
+        .find(|trail| trail.name == "ribbon")
+        .unwrap();
+    assert_eq!(ribbon.colors_srgb.last(), Some(&[255, 50, 65]));
+    assert_eq!(ribbon.bloom_alphas.last(), Some(&1.0));
+    assert!(ribbon.colors_srgb.first().unwrap()[2] > 100);
+    assert!(ribbon.colors_srgb.first().unwrap()[0] > 100);
+    assert_eq!(ribbon.bloom_alphas.first(), Some(&0.0));
+}
+
+#[test]
 fn frame_updates_trail_color_and_clears_its_bloom_alpha() {
     let source = "blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }
 grip {}
@@ -131,8 +158,13 @@ on frame {
         .iter()
         .find(|trail| trail.name == "ribbon")
         .unwrap();
-    assert_eq!(start_ribbon.color_srgb, [0x11, 0x22, 0x33]);
-    assert_eq!(start_ribbon.bloom_alpha, 0.0);
+    assert!(
+        start_ribbon
+            .colors_srgb
+            .iter()
+            .all(|color| *color == [0x11, 0x22, 0x33])
+    );
+    assert!(start_ribbon.bloom_alphas.iter().all(|alpha| *alpha == 0.0));
 
     settings.swing.time_s = 0.25;
     session.set_view_settings(settings).unwrap();
@@ -142,8 +174,13 @@ on frame {
         .iter()
         .find(|trail| trail.name == "ribbon")
         .unwrap();
-    assert_ne!(moving_ribbon.color_srgb, [0x11, 0x22, 0x33]);
-    assert_eq!(moving_ribbon.bloom_alpha, 0.0);
+    assert!(
+        moving_ribbon
+            .colors_srgb
+            .iter()
+            .any(|color| *color != [0x11, 0x22, 0x33])
+    );
+    assert!(moving_ribbon.bloom_alphas.iter().all(|alpha| *alpha == 0.0));
 }
 
 #[test]
@@ -159,9 +196,14 @@ fn swing_trails_sample_every_ribbon_kind_from_newest_to_oldest() {
     assert_eq!(trails.len(), 3);
 
     let plane = trails.iter().find(|trail| trail.name == "ribbon").unwrap();
-    assert_eq!(plane.color_srgb, [0x11, 0x22, 0x33]);
+    assert!(
+        plane
+            .colors_srgb
+            .iter()
+            .all(|color| *color == [0x11, 0x22, 0x33])
+    );
     assert_eq!(plane.emission, 2.0);
-    assert_eq!(plane.bloom_alpha, 0.0);
+    assert!(plane.bloom_alphas.iter().all(|alpha| *alpha == 0.0));
     assert_eq!(plane.intensity.len(), 13);
     assert!(plane.intensity.last().unwrap() - 0.5 < 1e-6);
     assert!(*plane.intensity.first().unwrap() < 1e-6);
@@ -178,8 +220,8 @@ fn swing_trails_sample_every_ribbon_kind_from_newest_to_oldest() {
     assert!(bottom_m[0] != bottom_m[1]);
 
     let line = trails.iter().find(|trail| trail.name == "glow").unwrap();
-    assert_eq!(line.color_srgb, [255, 50, 65]);
-    assert_eq!(line.bloom_alpha, 1.0);
+    assert!(line.colors_srgb.iter().all(|color| *color == [255, 50, 65]));
+    assert!(line.bloom_alphas.iter().all(|alpha| *alpha == 1.0));
     assert_eq!(line.intensity.len(), 13);
     let TrailPoints::Line { center_m, width_m } = &line.points else {
         panic!("line trails expose centers");
@@ -191,8 +233,13 @@ fn swing_trails_sample_every_ribbon_kind_from_newest_to_oldest() {
         .iter()
         .find(|trail| trail.name == "standard")
         .unwrap();
-    assert_eq!(stock.color_srgb, [255, 50, 65]);
-    assert_eq!(stock.bloom_alpha, 1.0);
+    assert!(
+        stock
+            .colors_srgb
+            .iter()
+            .all(|color| *color == [255, 50, 65])
+    );
+    assert!(stock.bloom_alphas.iter().all(|alpha| *alpha == 1.0));
     assert_eq!(stock.intensity.len(), 19);
     let TrailPoints::Ribbon { bottom_m, top_m } = &stock.points else {
         panic!("stock trails are ribbons");
@@ -219,7 +266,7 @@ fn swing_trails_sample_every_ribbon_kind_from_newest_to_oldest() {
         .find(|trail| trail["name"] == "ribbon")
         .unwrap();
     assert_eq!(plane["kind"], "plane");
-    assert_eq!(plane["colorSrgb"], json!([0x11, 0x22, 0x33]));
+    assert_eq!(plane["colorsSrgb"][0], json!([0x11, 0x22, 0x33]));
     assert_eq!(plane["bottomM"].as_array().unwrap().len(), 13);
     let line = trails.iter().find(|trail| trail["name"] == "glow").unwrap();
     assert_eq!(line["kind"], "line");

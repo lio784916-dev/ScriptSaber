@@ -78,9 +78,9 @@ pub struct RenderHand<'a> {
 pub struct RenderTrail {
     pub name: String,
     pub kind: TrailKind,
-    pub color_srgb: [u8; 3],
+    pub colors_srgb: Vec<[u8; 3]>,
     pub emission: f32,
-    pub bloom_alpha: f32,
+    pub bloom_alphas: Vec<f32>,
     pub intensity: Vec<f64>,
     pub points: TrailPoints,
 }
@@ -395,6 +395,8 @@ fn build_trails(
             if count < 2 {
                 return None;
             }
+            let mut colors_srgb = Vec::with_capacity(count);
+            let mut bloom_alphas = Vec::with_capacity(count);
             let mut intensity = Vec::with_capacity(count);
             let mut bottom = Vec::new();
             let mut top = Vec::new();
@@ -415,12 +417,20 @@ fn build_trails(
                         local[2] + saber.position_m[2],
                     ]
                 };
-                let age = if duration > 0.0 {
+                let newness = if duration > 0.0 {
                     ((sample_time - (time_s - duration)) / duration).clamp(0.0, 1.0)
                 } else {
                     1.0
                 };
-                intensity.push(age * f64::from(definition.opacity()));
+                let age = 1.0 - newness;
+                let sample = definition.color().sample(
+                    age as f32,
+                    PLAYER_COLORS_SRGB[hand_index],
+                    definition.emission(),
+                );
+                colors_srgb.push(sample.color_srgb);
+                bloom_alphas.push(sample.bloom_alpha);
+                intensity.push(newness * f64::from(definition.opacity()));
                 match definition.kind() {
                     TrailKind::Line => center.push(point(f64::from(definition.z_m()))),
                     TrailKind::Stock => {
@@ -433,21 +443,16 @@ fn build_trails(
                     }
                 }
             }
+            colors_srgb.reverse();
+            bloom_alphas.reverse();
             intensity.reverse();
             bottom.reverse();
             top.reverse();
             center.reverse();
-            let (color_srgb, bloom_alpha) =
-                match frame_trail_colors.and_then(|colors| colors.get(creation_stop)) {
-                    Some(color) => (*color, 0.0),
-                    None => match definition.color() {
-                        BladeColor::PlayerColor => (
-                            PLAYER_COLORS_SRGB[hand_index],
-                            definition.emission().clamp(0.0, 1.0),
-                        ),
-                        BladeColor::FixedSrgb(color) => (color, 0.0),
-                    },
-                };
+            if let Some(color) = frame_trail_colors.and_then(|colors| colors.get(creation_stop)) {
+                colors_srgb.fill(*color);
+                bloom_alphas.fill(0.0);
+            }
             let points = match definition.kind() {
                 TrailKind::Line => TrailPoints::Line {
                     center_m: center,
@@ -461,9 +466,9 @@ fn build_trails(
             Some(RenderTrail {
                 name: definition.name().to_owned(),
                 kind: definition.kind(),
-                color_srgb,
+                colors_srgb,
                 emission: definition.emission(),
-                bloom_alpha,
+                bloom_alphas,
                 intensity,
                 points,
             })
@@ -530,9 +535,9 @@ impl RenderTrail {
         let mut value = json!({
             "name": self.name,
             "kind": kind,
-            "colorSrgb": self.color_srgb,
+            "colorsSrgb": self.colors_srgb,
             "emission": self.emission,
-            "bloomAlpha": self.bloom_alpha,
+            "bloomAlphas": self.bloom_alphas,
             "intensity": self.intensity,
         });
         match &self.points {
