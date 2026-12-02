@@ -72,8 +72,10 @@ pub enum ValueType {
     Saber,
     Context,
     FrameMesh,
+    FrameTrail,
     BladeGroup,
     GripGroup,
+    TrailGroup,
     Trail,
 }
 
@@ -98,7 +100,9 @@ impl ValueType {
             Self::Saber => "saber input",
             Self::Context => "color context",
             Self::FrameMesh => "frame mesh",
+            Self::FrameTrail => "frame trail",
             Self::BladeGroup | Self::GripGroup => "mesh group",
+            Self::TrailGroup => "trail group",
             Self::Trail => "trail",
         }
     }

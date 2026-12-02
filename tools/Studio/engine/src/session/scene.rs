@@ -1,9 +1,9 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use scriptsaber_core::{
-    BladeColor, ColorTexture, FrameColor, FrameEvaluationError, GeometryHalt, GeometryScene,
-    GeometryStep, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, Surface, TextureAxis,
-    TrailKind,
+    BladeColor, ColorTexture, FrameColor, FrameEvaluationError, FrameTarget, GeometryHalt,
+    GeometryScene, GeometryStep, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, Surface,
+    TextureAxis, TrailKind,
 };
 use serde_json::{Value, json};
 
@@ -228,21 +228,25 @@ impl Session {
     }
 }
 
-fn frame_colors(
+fn frame_updates(
     frame: &SceneFrameProgram,
     speed_mps: f32,
-) -> Result<HashMap<usize, [u8; 3]>, FrameEvaluationError> {
+) -> Result<FrameUpdates, FrameEvaluationError> {
     let mut updates = vec![FrameColor::default(); frame.program.update_count()];
     let count = frame.program.evaluate(speed_mps, &mut updates)?;
-    Ok(updates[..count]
-        .iter()
-        .map(|update| {
-            (
-                frame.target_creation_stops[update.mesh_index],
-                update.color_srgb,
-            )
-        })
-        .collect())
+    let mut meshes = HashMap::new();
+    let mut trails = HashMap::new();
+    for update in &updates[..count] {
+        match update.target {
+            FrameTarget::Mesh(index) => {
+                meshes.insert(frame.target_creation_stops[index], update.color_srgb);
+            }
+            FrameTarget::Trail(index) => {
+                trails.insert(frame.trail_target_creation_stops[index], update.color_srgb);
+            }
+        }
+    }
+    Ok(FrameUpdates { meshes, trails })
 }
 
 impl Session {
@@ -288,6 +292,11 @@ struct HandEvaluation {
     trails: Vec<RenderTrail>,
 }
 
+struct FrameUpdates {
+    meshes: HashMap<usize, [u8; 3]>,
+    trails: HashMap<usize, [u8; 3]>,
+}
+
 fn evaluate_hand(
     index: usize,
     settings: &ViewSettings,
@@ -307,13 +316,14 @@ fn evaluate_hand(
         }
         None => (saber, saber.speed_mps),
     };
-    let colors = frame
+    let updates = frame
         .filter(|_| settings.frame_enabled)
-        .map(|frame| frame_colors(frame, speed_mps))
+        .map(|frame| frame_updates(frame, speed_mps))
         .transpose();
-    let (frame_colors, frame_error) = match colors {
-        Ok(colors) => (colors, None),
-        Err(error) => (None, Some(error)),
+    let (frame_colors, frame_trail_colors, frame_error) = match updates {
+        Ok(Some(updates)) => (Some(updates.meshes), Some(updates.trails), None),
+        Ok(None) => (None, None, None),
+        Err(error) => (None, None, Some(error)),
     };
     let trails = swing_time.map_or_else(Vec::new, |time| {
         build_trails(
@@ -323,6 +333,7 @@ fn evaluate_hand(
             blade_length,
             index,
             saber,
+            frame_trail_colors.as_ref(),
         )
     });
     HandEvaluation {
@@ -367,11 +378,13 @@ fn build_trails(
     blade_length: f64,
     hand_index: usize,
     saber: SaberView,
+    frame_trail_colors: Option<&HashMap<usize, [u8; 3]>>,
 ) -> Vec<RenderTrail> {
     geometry
         .trails
         .iter()
-        .filter_map(|definition| {
+        .zip(&geometry.trail_creation_stops)
+        .filter_map(|(definition, creation_stop)| {
             let duration = f64::from(definition.duration_s());
             let count = if duration > 0.0 {
                 ((duration / SWING_SAMPLE_INTERVAL_S) + 1e-9).floor() as usize + 1
@@ -424,13 +437,17 @@ fn build_trails(
             bottom.reverse();
             top.reverse();
             center.reverse();
-            let (color_srgb, bloom_alpha) = match definition.color() {
-                BladeColor::PlayerColor => (
-                    PLAYER_COLORS_SRGB[hand_index],
-                    definition.emission().clamp(0.0, 1.0),
-                ),
-                BladeColor::FixedSrgb(color) => (color, 0.0),
-            };
+            let (color_srgb, bloom_alpha) =
+                match frame_trail_colors.and_then(|colors| colors.get(creation_stop)) {
+                    Some(color) => (*color, 0.0),
+                    None => match definition.color() {
+                        BladeColor::PlayerColor => (
+                            PLAYER_COLORS_SRGB[hand_index],
+                            definition.emission().clamp(0.0, 1.0),
+                        ),
+                        BladeColor::FixedSrgb(color) => (color, 0.0),
+                    },
+                };
             let points = match definition.kind() {
                 TrailKind::Line => TrailPoints::Line {
                     center_m: center,

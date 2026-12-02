@@ -41,7 +41,9 @@ namespace ScriptSaber.TestHarness
                 int updateCount = FrameProgram.Evaluate(speed.Value, updates);
                 for (int index = 0; index < updateCount; index++)
                 {
-                    uint meshIndex = updates[index].MeshIndex;
+                    if (updates[index].TargetKind != 0)
+                        continue;
+                    uint meshIndex = updates[index].TargetIndex;
                     if (meshIndex >= frameColors.Length)
                         throw new InvalidOperationException("Native EvaluateFrame returned an invalid mesh color.");
                     frameColors[meshIndex] = updates[index].ColorSrgb;
@@ -52,6 +54,40 @@ namespace ScriptSaber.TestHarness
             for (int index = 0; index < Parts.Count; index++)
             {
                 BladeMaterial material = Parts[index].Material;
+                materials[index] = frameColors[index] is uint color
+                    ? new MaterialExpectation(BladeColorSource.FixedSrgb, (int)((color >> 16) & 0xFF),
+                        (int)((color >> 8) & 0xFF), (int)(color & 0xFF), material.Emission)
+                    : new MaterialExpectation(material);
+            }
+            return materials;
+        }
+
+        /// <summary>
+        /// The stored color of every trail at one hand's measured speed. A trail updated by the frame
+        /// program uses that update as a fixed color; every other trail keeps its base material.
+        /// </summary>
+        internal MaterialExpectation?[] TrailMaterialsAt(float? speed)
+        {
+            var frameColors = new uint?[Trails.Count];
+            if (FrameProgram != null && speed.HasValue && FrameProgram.ValidSpeed(speed.Value))
+            {
+                FrameColor[] updates = FrameProgram.CreateUpdateBuffer();
+                int updateCount = FrameProgram.Evaluate(speed.Value, updates);
+                for (int index = 0; index < updateCount; index++)
+                {
+                    if (updates[index].TargetKind != 1)
+                        continue;
+                    uint trailIndex = updates[index].TargetIndex;
+                    if (trailIndex >= frameColors.Length)
+                        throw new InvalidOperationException("Native EvaluateFrame returned an invalid trail color.");
+                    frameColors[trailIndex] = updates[index].ColorSrgb;
+                }
+            }
+
+            var materials = new MaterialExpectation?[Trails.Count];
+            for (int index = 0; index < Trails.Count; index++)
+            {
+                BladeMaterial material = Trails[index].Material;
                 materials[index] = frameColors[index] is uint color
                     ? new MaterialExpectation(BladeColorSource.FixedSrgb, (int)((color >> 16) & 0xFF),
                         (int)((color >> 8) & 0xFF), (int)(color & 0xFF), material.Emission)
@@ -75,18 +111,32 @@ namespace ScriptSaber.TestHarness
                 return null;
 
             FrameProgram? program = definition.ReadFrameProgram();
+            IReadOnlyList<TrailDefinition> trails = definition.ReadTrails();
             var frameTargets = new bool[meshes.Count];
             if (program != null)
             {
-                // Every evaluation writes the same mesh indices, including at zero speed.
+                // Every evaluation writes the same targets, including at zero speed.
                 FrameColor[] updates = program.CreateUpdateBuffer();
                 int updateCount = program.Evaluate(0f, updates);
                 for (int index = 0; index < updateCount; index++)
                 {
-                    uint target = updates[index].MeshIndex;
-                    if (target >= meshes.Count)
-                        throw new InvalidOperationException("A frame update targets an unknown mesh.");
-                    frameTargets[target] = true;
+                    uint kind = updates[index].TargetKind;
+                    uint target = updates[index].TargetIndex;
+                    if (kind == 0)
+                    {
+                        if (target >= meshes.Count)
+                            throw new InvalidOperationException("A frame update targets an unknown mesh.");
+                        frameTargets[target] = true;
+                    }
+                    else if (kind == 1)
+                    {
+                        if (target >= trails.Count || trails[(int)target].Kind == TrailKind.Stock)
+                            throw new InvalidOperationException("A frame update targets an unknown trail.");
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException("A frame update has an unknown target kind.");
+                    }
                 }
             }
 
@@ -98,7 +148,7 @@ namespace ScriptSaber.TestHarness
                 if (!parts.Any(part => part.Kind == required.Kind && string.Equals(part.Name, required.Name, StringComparison.Ordinal)))
                     throw new InvalidDataException($"RequirePixels names a part this script does not contain: {required}");
             }
-            return new SaberExpectation(parts, program, definition.ReadTrails(), requirePixels);
+            return new SaberExpectation(parts, program, trails, requirePixels);
         }
 
         /// <summary>

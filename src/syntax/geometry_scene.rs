@@ -24,6 +24,8 @@ pub struct GeometryScene {
     /// Trail definitions surviving immediately after the selected operation,
     /// in source creation order.
     pub trails: Vec<TrailDefinition>,
+    /// One-based creation steps parallel to `trails`.
+    pub trail_creation_stops: Vec<usize>,
 }
 
 /// The sampled outline and source controls of the active path.
@@ -58,6 +60,8 @@ pub struct SceneFrameProgram {
     /// Maps each mesh index from `program.evaluate` to its unique creation step.
     /// A target is visible only when it occurs among the selected scene's meshes.
     pub target_creation_stops: Vec<usize>,
+    /// Maps each trail index from `program.evaluate` to its unique creation step.
+    pub trail_target_creation_stops: Vec<usize>,
 }
 
 /// An explicitly supplied point in a section operation.
@@ -243,6 +247,7 @@ pub(super) struct SceneCapture<'a> {
     step: usize,
     result: GeometryScene,
     live_mesh_stops: HashMap<(MeshKind, &'a str), usize>,
+    live_trail_stops: HashMap<String, usize>,
     live_trails: Vec<TrailDefinition>,
     frame: Option<SceneFrameProgram>,
 }
@@ -256,14 +261,21 @@ impl SceneCapture<'_> {
                 section: None,
                 meshes: Vec::new(),
                 trails: Vec::new(),
+                trail_creation_stops: Vec::new(),
             },
             live_mesh_stops: HashMap::new(),
+            live_trail_stops: HashMap::new(),
             live_trails: Vec::new(),
             frame: None,
         }
     }
 
     fn capture_meshes<'a>(&mut self, meshes: impl IntoIterator<Item = &'a MeshDefinition>) {
+        self.result.trail_creation_stops = self
+            .live_trails
+            .iter()
+            .map(|trail| self.live_trail_stops[trail.name()])
+            .collect();
         self.result.trails = self.live_trails.clone();
         self.result.meshes = meshes
             .into_iter()
@@ -309,16 +321,21 @@ impl<'a> Parser<'a> {
     pub(super) fn record_scene_frame(
         &mut self,
         meshes: &[MeshDefinition],
+        trails: &[TrailDefinition],
         instructions: &[Instruction],
     ) {
         if let Some(capture) = &mut self.scene {
-            let program = FrameProgram::compile(meshes.len(), instructions);
+            let program = FrameProgram::compile(meshes.len(), trails.len(), instructions);
             if program.update_count() != 0 {
                 capture.frame = Some(SceneFrameProgram {
                     program,
                     target_creation_stops: meshes
                         .iter()
                         .map(|mesh| capture.live_mesh_stops[&(mesh.kind(), mesh.name())])
+                        .collect(),
+                    trail_target_creation_stops: trails
+                        .iter()
+                        .map(|trail| capture.live_trail_stops[trail.name()])
                         .collect(),
                 });
             }
@@ -346,6 +363,16 @@ impl<'a> Parser<'a> {
         if let Some(capture) = &mut self.scene {
             capture.live_trails = trails.to_vec();
             capture.step += 1;
+            let step = capture.step;
+            capture
+                .live_trail_stops
+                .retain(|name, _| trails.iter().any(|trail| trail.name() == name));
+            for trail in trails {
+                capture
+                    .live_trail_stops
+                    .entry(trail.name().to_owned())
+                    .or_insert(step);
+            }
             if capture.step == capture.stop {
                 capture.capture_meshes(meshes);
             }

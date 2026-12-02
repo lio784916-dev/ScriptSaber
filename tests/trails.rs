@@ -1,5 +1,7 @@
 use scriptsaber_core::analysis::{Scope, ValueType, analyze};
-use scriptsaber_core::{GeometryChange, TrailKind, geometry_scene, geometry_steps, open};
+use scriptsaber_core::{
+    FrameTarget, GeometryChange, TrailKind, geometry_scene, geometry_steps, open,
+};
 
 const BODY: &str = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\n";
 
@@ -213,6 +215,9 @@ on frame {}
     let after_grip = trails_at(5);
     assert_eq!(after_grip, edge);
     assert_eq!(after_grip, open(text.as_bytes()).unwrap().trails());
+
+    let scene = geometry_scene(text.as_bytes(), 4).unwrap();
+    assert_eq!(scene.trail_creation_stops, vec![4]);
 }
 
 #[test]
@@ -296,13 +301,62 @@ fn requires_each_top_level_block_exactly_once_in_any_order() {
 }
 
 #[test]
-fn rejects_trail_updates_inside_on_frame() {
+fn updates_live_plane_and_line_trails_inside_on_frame() {
     let text = format!(
-        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\non frame {{ trail.a.color(#FFFFFF) }}"
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) let b = plane(bottom = 0mm, top = 1mm) }}\n\
+         on frame {{ trail.a.color(#FFFFFF) trail.b.color(mix(#000000, #102030, saber.speed / (1m / 1s))) }}"
     );
-    let error = open(text.as_bytes()).unwrap_err();
-    assert!(error.message.contains("expected `let`"), "{error}");
-    assert_eq!(error.byte_offset, text.find("trail.a").unwrap(), "{error}");
+    let definition = open(text.as_bytes()).unwrap();
+    let program = definition.frame_program().unwrap();
+    let mut updates = [scriptsaber_core::FrameColor::default(); 2];
+    assert_eq!(program.evaluate(0.5, &mut updates), Ok(2));
+    assert_eq!(updates[0].target, FrameTarget::Trail(0));
+    assert_eq!(updates[0].color_srgb, [0xFF, 0xFF, 0xFF]);
+    assert_eq!(updates[1].target, FrameTarget::Trail(1));
+    assert_eq!(updates[1].color_srgb, [0x08, 0x10, 0x18]);
+}
+
+#[test]
+fn rejects_stock_removed_unknown_later_and_player_colored_trail_updates() {
+    for (text, message, target) in [
+        (
+            format!(
+                "{BODY}trail {{ let standard = stock }}\non frame {{ trail.standard.color(#FFFFFF) }}"
+            ),
+            "stock",
+            "standard.color",
+        ),
+        (
+            format!(
+                "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) delete a }}\non frame {{ trail.a.color(#FFFFFF) }}"
+            ),
+            "surviving trail",
+            "a.color",
+        ),
+        (
+            format!("{BODY}trail {{}}\non frame {{ trail.a.color(#FFFFFF) }}"),
+            "unknown frame target",
+            "a.color",
+        ),
+        (
+            format!(
+                "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\non frame {{ trail.a.color(context.playerColor) }}"
+            ),
+            "fixed sRGB",
+            "context",
+        ),
+        (
+            format!(
+                "on frame {{ trail.a.color(#FFFFFF) }}\n{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}"
+            ),
+            "surviving trail",
+            "a.color",
+        ),
+    ] {
+        let error = open(text.as_bytes()).unwrap_err();
+        assert!(error.message.contains(message), "{error}");
+        assert_eq!(error.byte_offset, text.find(target).unwrap(), "{error}");
+    }
 }
 
 #[test]

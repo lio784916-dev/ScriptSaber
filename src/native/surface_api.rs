@@ -330,7 +330,7 @@ mod tests {
     fn opens_the_full_design_with_surface_snapshots_and_motion() {
         let definition = open(FULL).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x09");
+        assert_eq!(&encoded[..4], b"SSB\x0A");
         let round_trip = decode_definition(&encoded).unwrap();
         assert_eq!(round_trip, definition);
         let names: Vec<_> = definition.meshes().iter().map(|mesh| mesh.name()).collect();
@@ -413,11 +413,11 @@ mod tests {
             updates,
             [
                 FrameColor {
-                    mesh_index: 0,
+                    target: crate::FrameTarget::Mesh(0),
                     color_srgb: [0x3D, 0xAC, 0xD6],
                 },
                 FrameColor {
-                    mesh_index: 1,
+                    target: crate::FrameTarget::Mesh(1),
                     color_srgb: [0x54, 0xA3, 0xBD],
                 },
             ]
@@ -447,7 +447,7 @@ mod tests {
         "#;
         let definition = open(source).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x09");
+        assert_eq!(&encoded[..4], b"SSB\x0A");
         let decoded = decode_definition(&encoded).unwrap();
         assert_eq!(decoded, definition);
         assert!(decoded.frame.is_none());

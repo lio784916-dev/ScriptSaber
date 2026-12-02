@@ -64,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `handSpeedsDiffer` | `on frame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true`。入力を開けないときは `false` |
 | `requiredPartPixelsMeasured` | `-RequirePixels` で指定した各部品について、全フレームの両手で画素を採取できた。指定がなければ `true` |
 | `allFramesStripeContrast` | 縞の判定が適用される各部品が、全フレームの両手で合格する |
-| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色 |
+| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`on frame` の更新があるトレイルは、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する |
 
 ## 画素を必須にする（`-RequirePixels`）
 

@@ -177,8 +177,8 @@ impl<'a> Parser<'a> {
                     if has_frame {
                         return Err(self.error(start, "duplicate `on frame` block"));
                     }
-                    let instructions = self.frame_block(&meshes, &globals)?;
-                    self.record_scene_frame(&meshes, &instructions);
+                    let instructions = self.frame_block(&meshes, &trails, &globals)?;
+                    self.record_scene_frame(&meshes, &trails, &instructions);
                     frame = Some(instructions);
                     has_frame = true;
                 }
@@ -213,7 +213,7 @@ impl<'a> Parser<'a> {
                     .iter()
                     .any(|op| matches!(op, crate::frame::Instruction::Color { .. }))
             })
-            .map(|instructions| FrameProgram::compile(meshes.len(), &instructions));
+            .map(|instructions| FrameProgram::compile(meshes.len(), trails.len(), &instructions));
         Ok(SaberDefinition {
             meshes,
             trails,

@@ -1,8 +1,8 @@
 use std::{error::Error, fmt};
 
-use crate::MAX_MESHES;
+use crate::{MAX_MESHES, MAX_TRAILS};
 
-const PROGRAM_HEADER: [u8; 4] = *b"SSF\x01";
+const PROGRAM_HEADER: [u8; 4] = *b"SSF\x02";
 pub(crate) const MAX_FRAME_STEPS: usize = 128;
 pub(crate) const MAX_FRAME_DEPTH: usize = 16;
 const MAX_RGB: u32 = 0x00FF_FFFF;
@@ -13,6 +13,23 @@ const CLAMP: u8 = 2;
 const COLOR: u8 = 3;
 const CONSTANT: u8 = 0;
 const REGISTER: u8 = 1;
+const MESH: u8 = 0;
+const TRAIL: u8 = 1;
+
+/// The object changed by one frame color update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameTarget {
+    /// Zero-based index into [`crate::SaberDefinition::meshes`].
+    Mesh(usize),
+    /// Zero-based index into [`crate::SaberDefinition::trails`].
+    Trail(usize),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Target {
+    Mesh(u8),
+    Trail(u8),
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Operand {
@@ -32,7 +49,7 @@ pub(crate) enum Instruction {
         max: f64,
     },
     Color {
-        mesh: u8,
+        target: Target,
         from: u32,
         to: u32,
         amount: Operand,
@@ -86,7 +103,11 @@ impl FrameProgram {
         Ok(count)
     }
 
-    pub(crate) fn compile(mesh_count: usize, instructions: &[Instruction]) -> Self {
+    pub(crate) fn compile(
+        mesh_count: usize,
+        trail_count: usize,
+        instructions: &[Instruction],
+    ) -> Self {
         let update_count = instructions
             .iter()
             .filter(|op| matches!(op, Instruction::Color { .. }))
@@ -94,6 +115,7 @@ impl FrameProgram {
         let mut bytes = PROGRAM_HEADER.to_vec();
         bytes.extend([
             mesh_count as u8,
+            trail_count as u8,
             instructions.len() as u8,
             update_count as u8,
         ]);
@@ -110,12 +132,16 @@ impl FrameProgram {
                     bytes.extend(max.to_le_bytes());
                 }
                 Instruction::Color {
-                    mesh,
+                    target,
                     from,
                     to,
                     amount,
                 } => {
-                    bytes.extend([COLOR, mesh]);
+                    let (kind, index) = match target {
+                        Target::Mesh(index) => (MESH, index),
+                        Target::Trail(index) => (TRAIL, index),
+                    };
+                    bytes.extend([COLOR, kind, index]);
                     bytes.extend(from.to_le_bytes());
                     bytes.extend(to.to_le_bytes());
                     match amount {
@@ -135,9 +161,11 @@ impl FrameProgram {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn decode(bytes: &[u8], mesh_count: usize) -> Option<Self> {
-        let (&[program_mesh_count, _, _], _) = read_header(bytes)?;
-        if usize::from(program_mesh_count) != mesh_count {
+    pub(crate) fn decode(bytes: &[u8], mesh_count: usize, trail_count: usize) -> Option<Self> {
+        let (&[program_mesh_count, program_trail_count, _, _], _) = read_header(bytes)?;
+        if usize::from(program_mesh_count) != mesh_count
+            || usize::from(program_trail_count) != trail_count
+        {
             return None;
         }
         let mut scratch = [FrameColor::default(); MAX_FRAME_STEPS];
@@ -162,13 +190,22 @@ impl fmt::Debug for FrameProgram {
     }
 }
 
-/// A replacement color for one mesh on the evaluated hand.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// A replacement color for one mesh or trail on the evaluated hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameColor {
-    /// Zero-based index into [`crate::SaberDefinition::meshes`].
-    pub mesh_index: usize,
+    /// The mesh or trail receiving the color.
+    pub target: FrameTarget,
     /// Opaque sRGB channels in red, green, blue order, each in 0 through 255.
     pub color_srgb: [u8; 3],
+}
+
+impl Default for FrameColor {
+    fn default() -> Self {
+        Self {
+            target: FrameTarget::Mesh(0),
+            color_srgb: [0; 3],
+        }
+    }
 }
 
 /// A failed evaluation of an [`on frame` program](FrameProgram).
@@ -210,11 +247,13 @@ pub(crate) fn evaluate_program(
     speed: f32,
     output: &mut [FrameColor; MAX_FRAME_STEPS],
 ) -> Option<usize> {
-    let (&[mesh_count, steps, max_updates], mut bytes) = read_header(bytes)?;
+    let (&[mesh_count, trail_count, steps, max_updates], mut bytes) = read_header(bytes)?;
     let mesh_count = usize::from(mesh_count);
+    let trail_count = usize::from(trail_count);
     let steps = usize::from(steps);
     let max_updates = usize::from(max_updates);
     if !(1..=MAX_MESHES).contains(&mesh_count)
+        || trail_count > MAX_TRAILS
         || steps > MAX_FRAME_STEPS
         || !(1..=steps).contains(&max_updates)
     {
@@ -249,14 +288,20 @@ pub(crate) fn evaluate_program(
                 value.clamp(min, max)
             }
             COLOR => {
-                let mesh = take_byte(&mut bytes)?;
+                let kind = take_byte(&mut bytes)?;
+                let index = take_byte(&mut bytes)?;
                 let from = u32::from_le_bytes(take(&mut bytes)?);
                 let to = u32::from_le_bytes(take(&mut bytes)?);
-                if usize::from(mesh) >= mesh_count
-                    || from > MAX_RGB
-                    || to > MAX_RGB
-                    || updates == max_updates
-                {
+                let target = match kind {
+                    MESH if usize::from(index) < mesh_count => {
+                        FrameTarget::Mesh(usize::from(index))
+                    }
+                    TRAIL if usize::from(index) < trail_count => {
+                        FrameTarget::Trail(usize::from(index))
+                    }
+                    _ => return None,
+                };
+                if from > MAX_RGB || to > MAX_RGB || updates == max_updates {
                     return None;
                 }
                 let amount = match take_byte(&mut bytes)? {
@@ -265,7 +310,7 @@ pub(crate) fn evaluate_program(
                     _ => return None,
                 };
                 output[updates] = FrameColor {
-                    mesh_index: usize::from(mesh),
+                    target,
                     color_srgb: mix(from, to, amount),
                 };
                 updates += 1;
@@ -290,7 +335,7 @@ fn mix(from: u32, to: u32, amount: f64) -> [u8; 3] {
     [channel(ar, br), channel(ag, bg), channel(ab, bb)]
 }
 
-fn read_header(bytes: &[u8]) -> Option<(&[u8; 3], &[u8])> {
+fn read_header(bytes: &[u8]) -> Option<(&[u8; 4], &[u8])> {
     bytes.strip_prefix(&PROGRAM_HEADER)?.split_first_chunk()
 }
 

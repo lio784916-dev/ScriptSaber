@@ -155,8 +155,16 @@ impl Parser<'_, '_> {
                         self.delete(cursor, next, range, owner, scope)
                     }
                     "blade" | "grip" if scope == Scope::Frame => {
-                        self.frame_update(cursor, next, range, owner)
+                        self.frame_update(cursor, next, range, owner, ValueType::FrameMesh, "mesh")
                     }
+                    "trail" if scope == Scope::Frame => self.frame_update(
+                        cursor,
+                        next,
+                        range,
+                        owner,
+                        ValueType::FrameTrail,
+                        "trail",
+                    ),
                     _ => self.issue(
                         range,
                         Problem::new(
@@ -328,7 +336,15 @@ impl Parser<'_, '_> {
         );
     }
 
-    fn frame_update(&mut self, start: usize, end: usize, statement: Range<usize>, owner: usize) {
+    fn frame_update(
+        &mut self,
+        start: usize,
+        end: usize,
+        statement: Range<usize>,
+        owner: usize,
+        expected: ValueType,
+        kind: &str,
+    ) {
         let mut infer = Infer::new(
             &self.tokens[start..end],
             self.tokens[end - 1].range.end,
@@ -339,12 +355,12 @@ impl Parser<'_, '_> {
         let result = infer.finish();
         self.document.references.extend(infer.references);
         match result {
-            Ok(value) if value.ty == ValueType::FrameMesh && self.word(start + 4, "color") => {}
+            Ok(value) if value.ty == expected && self.word(start + 4, "color") => {}
             Ok(_) => self.issue(
                 statement,
                 Problem::new(
                     self.tokens[start].range.clone(),
-                    "expected a frame mesh color update",
+                    format!("expected a frame {kind} color update"),
                 ),
             ),
             Err(problem) => self.issue(statement, problem),

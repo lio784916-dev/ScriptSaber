@@ -129,8 +129,15 @@ impl<'a, 's> Infer<'a, 's> {
         let mut seen = HashSet::new();
         while self.consume('.') {
             let member = self.word("expected an operation after `.`")?;
-            if matches!(value.ty, ValueType::BladeGroup | ValueType::GripGroup) {
-                value = self.frame_mesh(value.ty, member)?;
+            if matches!(
+                value.ty,
+                ValueType::BladeGroup | ValueType::GripGroup | ValueType::TrailGroup
+            ) {
+                value = if value.ty == ValueType::TrailGroup {
+                    self.frame_trail(member)?
+                } else {
+                    self.frame_mesh(value.ty, member)?
+                };
                 continue;
             }
             let op = operation(Some(value.ty), member.text).ok_or_else(|| {
@@ -208,6 +215,7 @@ impl<'a, 's> Infer<'a, 's> {
             "context" if self.scope != Scope::Frame => Some(ValueType::Context),
             "blade" if self.scope == Scope::Frame => Some(ValueType::BladeGroup),
             "grip" if self.scope == Scope::Frame => Some(ValueType::GripGroup),
+            "trail" if self.scope == Scope::Frame => Some(ValueType::TrailGroup),
             _ => None,
         };
         if let Some(ty) = namespace.filter(|ty| {
@@ -289,6 +297,32 @@ impl<'a, 's> Infer<'a, 's> {
             _ => Err(Problem::new(
                 token.range.clone(),
                 format!("`{}` is not a mesh", token.text),
+            )),
+        }
+    }
+
+    fn frame_trail(&mut self, token: &Token<'_>) -> Result<Value, Problem> {
+        let Some(binding) = self.bindings.iter().rev().find(|binding| {
+            binding.scope == Scope::Trail
+                && binding.name == token.text
+                && binding.expression.end <= token.range.start
+                && binding.deleted_at.is_none_or(|end| end > token.range.start)
+        }) else {
+            return Err(Problem::new(
+                token.range.clone(),
+                format!("unknown frame trail `{}`", token.text),
+            ));
+        };
+        self.references.push(Reference {
+            range: token.range.clone(),
+            declaration: binding.range.clone(),
+        });
+        match binding.value_type {
+            ValueType::Trail => Ok(Value::typed(ValueType::FrameTrail)),
+            ValueType::Unknown => Err(Problem::cascade(token.range.clone())),
+            _ => Err(Problem::new(
+                token.range.clone(),
+                format!("`{}` is not a trail", token.text),
             )),
         }
     }

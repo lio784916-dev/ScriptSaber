@@ -106,6 +106,19 @@ trail {
 
 `duration` は履歴を残す時間（既定 150ms、`0 < duration <= 2s`）、`opacity` は 0〜1（既定 1）、`color` は既定 `context.playerColor`、`emission` は 0〜8（既定 1）。トレイルは常に加算で描画し、古い側へ向かって `opacity` から 0 へ線形にフェードする。`trail` 内でも `delete 名前` で束縛を解除できる。
 
+`on frame` では `plane` と `line` のトレイル色を `trail.名前.color(...)` で更新できる。`stock`、未宣言、削除済み、`on frame` より後に宣言されたトレイルは読み込みエラーになる。更新色は固定 sRGB だけで、`context.playerColor` は使えない。`mix` は使える。更新色の Bloom アルファは 0 になり、更新は手ごと・記述順に適用される。フレーム評価で例外が発生した場合、PC はゲーム標準モデルへ戻る。
+
+```text
+trail {
+    let ribbon = plane(bottom = 0mm, top = 700mm)
+}
+
+on frame {
+    let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+    trail.ribbon.color(mix(#2050FF, #FFD040, t))
+}
+```
+
 ### 左右の速度でリブの色を更新する
 
 `on frame` では `saber.speed` を各手のゲーム内速度（m/s）として読み、`blade.rib` と `blade.body` の材質色を更新できる。次の記述は 0 m/s で `ribRest`、8 m/s 以上で `ribFast` を使い、中間では sRGB の各成分を補間する。

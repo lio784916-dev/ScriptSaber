@@ -180,8 +180,10 @@ fn type_name(value_type: ValueType) -> &'static str {
         ValueType::Saber => "Saber",
         ValueType::Context => "Context",
         ValueType::FrameMesh => "FrameMesh",
+        ValueType::FrameTrail => "FrameTrail",
         ValueType::BladeGroup => "BladeGroup",
         ValueType::GripGroup => "GripGroup",
+        ValueType::TrailGroup => "TrailGroup",
         ValueType::Trail => "Trail",
     }
 }

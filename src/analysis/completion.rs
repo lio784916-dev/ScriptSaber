@@ -270,8 +270,8 @@ const TRAIL_LINE: &[ParameterHint] = &[
 ];
 
 use ValueType::{
-    Axis, ClosedPath2, Color, ColorPair, ColorTexture, Context, FrameMesh, MatCap, Material, Mesh,
-    Noise, NormalTexture, Number, Path2, Point2, Saber, TextureNamespace, Trail,
+    Axis, ClosedPath2, Color, ColorPair, ColorTexture, Context, FrameMesh, FrameTrail, MatCap,
+    Material, Mesh, Noise, NormalTexture, Number, Path2, Point2, Saber, TextureNamespace, Trail,
 };
 
 const OPERATIONS: &[Operation] = &[
@@ -413,6 +413,7 @@ const OPERATIONS: &[Operation] = &[
         &[positive(named("height", LENGTH), None)],
     ),
     call(Some(FrameMesh), "color", FrameMesh, COLOR),
+    call(Some(FrameTrail), "color", FrameTrail, COLOR),
     call(
         Some(SCALAR),
         "clamp",
@@ -559,14 +560,15 @@ impl Analysis<'_> {
         candidates: &mut Candidates<'_>,
     ) {
         let group = match receiver {
-            ValueType::BladeGroup => Some(Scope::Blade),
-            ValueType::GripGroup => Some(Scope::Grip),
+            ValueType::BladeGroup => Some((Scope::Blade, Mesh, FrameMesh)),
+            ValueType::GripGroup => Some((Scope::Grip, Mesh, FrameMesh)),
+            ValueType::TrailGroup => Some((Scope::Trail, Trail, FrameTrail)),
             _ => None,
         };
-        if let Some(group) = group {
+        if let Some((group, value_type, frame_type)) = group {
             for declaration in self.declarations().iter().filter(|declaration| {
                 declaration.scope == group
-                    && declaration.value_type == Mesh
+                    && declaration.value_type == value_type
                     && declaration.expression.end <= offset
                     && declaration
                         .deleted_at
@@ -576,7 +578,7 @@ impl Analysis<'_> {
                     &declaration.name,
                     &declaration.name,
                     CompletionKind::Binding,
-                    FrameMesh,
+                    frame_type,
                 );
             }
         } else {

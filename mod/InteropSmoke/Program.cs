@@ -259,11 +259,12 @@ internal static class Program
             + "  let body = box(40mm, 12mm, 700mm)\n"
             + "}\n"
             + "grip {}\n"
-            + "trail {}\n"
+            + "trail { let ribbon = plane(bottom = 0mm, top = 700mm) }\n"
             + "on frame {\n"
             + "  let amount = (saber.speed / (8m / 1s)).clamp(0, 1)\n"
             + "  blade.body.color(#112233)\n"
             + "  blade.rib.color(mix(ribRest, ribFast, amount))\n"
+            + "  trail.ribbon.color(mix(ribRest, ribFast, amount))\n"
             + "}");
         Require(definition.Open(script) is null, "Open rejected the frame color definition.");
         FrameProgram program = definition.ReadFrameProgram()
@@ -271,12 +272,18 @@ internal static class Program
 
         var left = program.CreateUpdateBuffer();
         var right = program.CreateUpdateBuffer();
-        Require(program.Evaluate(0f, left) == 2 && left[0].MeshIndex == 1 && left[0].ColorSrgb == 0x112233
-            && left[1].MeshIndex == 0 && left[1].ColorSrgb == 0x275D88, "Frame color writes did not preserve statement order.");
-        Require(program.Evaluate(4f, right) == 2 && right[1].ColorSrgb == 0x54A3BD,
+        Require(program.Evaluate(0f, left) == 3
+            && left[0].TargetKind == 0 && left[0].TargetIndex == 1 && left[0].ColorSrgb == 0x112233
+            && left[1].TargetKind == 0 && left[1].TargetIndex == 0 && left[1].ColorSrgb == 0x275D88
+            && left[2].TargetKind == 1 && left[2].TargetIndex == 0 && left[2].ColorSrgb == 0x275D88,
+            "Frame color writes did not preserve statement order.");
+        Require(program.Evaluate(4f, right) == 3 && right[1].ColorSrgb == 0x54A3BD
+            && right[2].ColorSrgb == 0x54A3BD,
             "The half-speed frame color did not round sRGB channels up at the midpoint.");
-        Require(program.Evaluate(12f, right) == 2 && right[1].ColorSrgb == 0x80E8F2
-            && left[1].ColorSrgb == 0x275D88, "Frame colors did not clamp or keep hand buffers independent.");
+        Require(program.Evaluate(12f, right) == 3 && right[1].ColorSrgb == 0x80E8F2
+            && right[2].ColorSrgb == 0x80E8F2 && left[1].ColorSrgb == 0x275D88
+            && left[2].ColorSrgb == 0x275D88,
+            "Frame colors did not clamp or keep hand buffers independent.");
 
         FrameProgram second = definition.ReadFrameProgram()
             ?? throw new InvalidOperationException("The second frame program was unavailable.");
@@ -292,7 +299,7 @@ internal static class Program
             Require(started.Wait(TimeSpan.FromSeconds(5)), "The competing frame evaluation did not start.");
             Require(!competingEvaluation.Wait(TimeSpan.FromMilliseconds(100)) && left[1].ColorSrgb == 0x275D88,
                 "A different frame program bypassed the caller's output lock.");
-            Require(program.Evaluate(4f, left) == 2 && left[1].ColorSrgb == 0x54A3BD,
+            Require(program.Evaluate(4f, left) == 3 && left[1].ColorSrgb == 0x54A3BD,
                 "The caller could not evaluate and read while holding the output lock.");
         }
         Require(competingEvaluation.Wait(TimeSpan.FromSeconds(5)) && left[1].ColorSrgb == 0x80E8F2,
@@ -300,7 +307,7 @@ internal static class Program
 
         Require(definition.Open(staticSample) is null && definition.ReadFrameProgram() is null,
             "Opening a static source left a stale frame program.");
-        Require(program.Evaluate(4f, left) == 2 && left[1].ColorSrgb == 0x54A3BD,
+        Require(program.Evaluate(4f, left) == 3 && left[1].ColorSrgb == 0x54A3BD,
             "Opening other source changed the extracted frame program.");
     }
 

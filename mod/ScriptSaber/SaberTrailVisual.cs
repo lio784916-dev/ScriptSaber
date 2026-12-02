@@ -20,7 +20,8 @@ namespace ScriptSaber
         }
 
         private readonly TrailDefinition definition;
-        private readonly Color color;
+        private readonly float emission;
+        private Color color;
         private readonly List<Sample> samples = new List<Sample>();
         private readonly List<Vector3> positions = new List<Vector3>();
         private readonly List<Color> colors = new List<Color>();
@@ -38,7 +39,8 @@ namespace ScriptSaber
             Color baseColor = usePlayerColor
                 ? playerColor
                 : (Color)new Color32(settings.Red, settings.Green, settings.Blue, 255);
-            color = SaberVisual.ApplyEmission(baseColor, settings.Emission, usePlayerColor);
+            emission = settings.Emission;
+            color = SaberVisual.ApplyEmission(baseColor, emission, usePlayerColor);
 
             Shader shader = Shader.Find("Hidden/Internal-Colored");
             if (!shader || !shader.isSupported)
@@ -81,6 +83,13 @@ namespace ScriptSaber
         internal Material Material => material;
         internal int SampleCount => samples.Count;
         internal Color Color => color;
+
+        internal void SetFrameColor(uint colorSrgb)
+        {
+            Color fixedColor = SaberSurfaceShader.ColorFromSrgb(colorSrgb);
+            color = SaberVisual.ApplyEmission(fixedColor, emission, usePlayerColor: false);
+            material.SetColor("_Color", color);
+        }
 
         internal void SetVisible(bool visible)
         {

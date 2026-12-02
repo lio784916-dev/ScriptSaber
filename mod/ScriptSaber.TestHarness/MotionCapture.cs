@@ -354,8 +354,8 @@ namespace ScriptSaber.TestHarness
                 && HasCustomTrails(frame.Right, expectedCustom, expectedTrails));
             assertions["allFramesCustomTrails"] = customFrames;
             assertions["customTrailMeasurements"] = customFrames && frames.All(frame =>
-                TrailMeasurementsMatch(frame.Left, expectedTrails)
-                && TrailMeasurementsMatch(frame.Right, expectedTrails));
+                TrailMeasurementsMatch(frame.Left, frame.Left.GameBladeSpeedMetresPerSecond, expectedTrails)
+                && TrailMeasurementsMatch(frame.Right, frame.Right.GameBladeSpeedMetresPerSecond, expectedTrails));
         }
 
         private static bool HasCustomTrails(SaberObservation blade, int count, IReadOnlyList<TrailDefinition> expected)
@@ -369,12 +369,20 @@ namespace ScriptSaber.TestHarness
                     && observed.RendererShown && observed.SampleCount >= 2 && observed.LengthMm > 20f));
         }
 
-        private static bool TrailMeasurementsMatch(SaberObservation blade, IReadOnlyList<TrailDefinition> expected)
+        private bool TrailMeasurementsMatch(
+            SaberObservation blade,
+            float? speed,
+            IReadOnlyList<TrailDefinition> expected)
         {
             if (blade.Trails == null)
                 return false;
-            foreach (var trail in expected.Where(trail => trail.Kind != Interop.TrailKind.Stock))
+            MaterialExpectation?[] materials = expectedSaber?.TrailMaterialsAt(speed)
+                ?? Array.Empty<MaterialExpectation?>();
+            for (int index = 0; index < expected.Count; index++)
             {
+                TrailDefinition trail = expected[index];
+                if (trail.Kind == Interop.TrailKind.Stock)
+                    continue;
                 TrailObservation? observed = blade.Trails.FirstOrDefault(candidate => candidate.Name == trail.Name);
                 if (observed == null)
                     return false;
@@ -383,17 +391,20 @@ namespace ScriptSaber.TestHarness
                     : (trail.Top - trail.Bottom) * 1000f;
                 if (Math.Abs(observed.WidthMm - widthMm) > Math.Max(0.1f, widthMm * 0.01f))
                     return false;
-                if (!TrailColorMatches(blade, trail, observed.ColorRgba))
+                if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba))
                     return false;
             }
             return true;
         }
 
-        private static bool TrailColorMatches(SaberObservation side, TrailDefinition trail, float[] actual)
+        private static bool TrailColorMatches(
+            SaberObservation side,
+            MaterialExpectation? expectation,
+            float[] actual)
         {
             Color? playerColor = side.PlayerColorRgba is float[] player && player.Length >= 3
                 ? new Color(player[0], player[1], player[2]) : (Color?)null;
-            float[]? expected = new MaterialExpectation(trail.Material).GetStoredMaterialColor(playerColor);
+            float[]? expected = expectation?.GetStoredMaterialColor(playerColor);
             return MaterialExpectation.Matches(actual, expected);
         }
 

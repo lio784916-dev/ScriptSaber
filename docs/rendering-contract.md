@@ -43,7 +43,7 @@ ScriptSaber のメッシュは `scriptsaber-core` が生成する。PC Mod は U
 
 固定色と `on frame` の更新色は sRGB の RGB 各 8 bit。`context.playerColor` は PC の各手のゲーム設定色で、Studio では左 `(255,50,65)` と右 `(45,127,255)`。既定の材質は `playerColor` と `emission = 1` で、表面効果は空。`emission` は 0〜8 の定数で、更新色にも同じ倍率を使う。[材質の既定値](../src/lib.rs) · [発光の値域](../src/syntax.rs) · [Studio Engine の色](../tools/Studio/engine/src/session/scene.rs)
 
-`on frame` の `mix` は補間係数を 0〜1 に収め、sRGB バイトを成分ごとに補間する。最も近い整数へ丸め、整数の中間なら大きい方を使う。Studio は左右の速度で個別に評価し、更新がなければ基本色を使う。片手の評価に失敗した場合も、その手は基本色を使う。PC は各手のゲームの刃の速度で更新し、評価で例外が発生した場合はゲーム標準モデルへ戻る。[色の補間](../src/frame.rs) · [Studio Engine のフレーム評価](../tools/Studio/engine/src/session/scene.rs) · [PC のフレーム更新](../mod/ScriptSaber/Plugin.cs)
+`on frame` の `mix` は補間係数を 0〜1 に収め、sRGB バイトを成分ごとに補間する。最も近い整数へ丸め、整数の中間なら大きい方を使う。Studio は左右の速度で個別に評価し、更新がなければ基本色を使う。片手の評価に失敗した場合も、その手のメッシュとトレイルは基本色を使う。PC は各手のゲームの刃の速度で更新し、評価で例外が発生した場合はメッシュとトレイルを含めてゲーム標準モデルへ戻る。トレイルの更新色は固定色として扱い、Bloom アルファは 0 になる。[色の補間](../src/frame.rs) · [Studio Engine のフレーム評価](../tools/Studio/engine/src/session/scene.rs) · [PC のフレーム更新](../mod/ScriptSaber/Plugin.cs)
 
 WebGL2 の色変換は RGB 各成分に次の式を適用する。`s` は sRGB バイトを 255 で割った値。`v` は Linear RGB の成分で、sRGB へ戻す前に `max(v, 0)` にする。キャンバス合成の出力 RGB は 0〜1 に収める。[WebGL2 の色変換](../tools/Studio/web/src/surface-shader.ts) · [合成](../tools/Studio/web/src/bloom.ts)
 
@@ -127,7 +127,7 @@ RGB = RGB * lighting
 | 表面効果・発光 | UV 縞、3D ノイズ、法線摂動、MatCap、`emission` | UV 縞、3D ノイズ、法線摂動、MatCap、`emission` | 簡易の面照明のみ |
 | 表面設定が空のとき | 既定のプレイヤー色・倍率 1・フレーム色更新対象外なら `Unlit/Color`（使えなければ `Sprites/Default`）。その他は `Hidden/Internal-Colored` | 視点法線に応じた基本照明 | 同じ簡易の面照明 |
 | Bloom | Beat Saber のポストエフェクトへアルファを渡す | 専用の半解像度ぼかしと加算合成 | なし |
-| トレイル | `stock` はゲーム標準、`plane`/`line` は履歴から独自メッシュを毎フレーム生成する。`_Color` に `emission` と Bloom アルファを適用した色、頂点色に `opacity` と時間フェードを持つ。加算・裏面描画・Unlit | スイング表示中だけ、表示中の手の履歴を加算・両面・深度テストあり・深度書き込みなしで描く。`plane` と `stock` は隣接サンプルを四角形でつなぎ、`line` は接線と視線方向の外積で幅を付ける。色は `srgbToLinear(colorSrgb) * emission * intensity` をシーンと Bloom に出力し、Bloom には `bloomAlpha` を掛ける。シーン色のアルファは 0 のまま加算する | スイング表示中だけ、表示中の手について Engine が作った帯をメッシュの後に加算する。`plane` と `stock` は隣接サンプルを四角形でつなぎ、`line` は接線と視線方向の外積で幅を付ける。両面を描き、メッシュの深度より手前の部分だけ加算し、深度は書き込まない。`stock` は刃の全長の `plane` で近似する。Bloom なし |
+| トレイル | `stock` はゲーム標準、`plane`/`line` は履歴から独自メッシュを毎フレーム生成する。`_Color` に `emission` と Bloom アルファを適用した色、頂点色に `opacity` と時間フェードを持つ。`on frame` の更新色は固定色として `_Color` に適用し、Bloom アルファを 0 にする。加算・裏面描画・Unlit | スイング表示中だけ、表示中の手の履歴を加算・両面・深度テストあり・深度書き込みなしで描く。`plane` と `stock` は隣接サンプルを四角形でつなぎ、`line` は接線と視線方向の外積で幅を付ける。色は `srgbToLinear(colorSrgb) * emission * intensity` をシーンと Bloom に出力し、Bloom には `bloomAlpha` を掛ける。`on frame` の更新色は `bloomAlpha` を 0 にする。シーン色のアルファは 0 のまま加算する | スイング表示中だけ、表示中の手について Engine が作った帯をメッシュの後に加算する。`plane` と `stock` は隣接サンプルを四角形でつなぎ、`line` は接線と視線方向の外積で幅を付ける。両面を描き、メッシュの深度より手前の部分だけ加算し、深度は書き込まない。`stock` は刃の全長の `plane` で近似する。Bloom なし |
 
 CPU PNG の面照明は、投影後の三角形の外積を正規化し、その Z が正になる向きを `N` とする。sRGB の各バイトに `0.50 + 0.50 * max(0, dot(N, (-0.32,-0.45,0.82)))` を掛けて整数に丸め、画素あたり 2×2 のサンプルの RGB を平均する。[PC の配置と材質](../mod/ScriptSaber/SaberVisual.cs) · [WebGL2 のメッシュ描画](../tools/Studio/web/src/preview.ts) · [CPU の投影とラスタライズ](../tools/Studio/src/render.rs)
 

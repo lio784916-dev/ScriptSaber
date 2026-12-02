@@ -1,5 +1,6 @@
 use scriptsaber_core::{
-    FrameColor, MeshKind, build_mesh, evaluate_geometry, geometry_scene, geometry_steps, open,
+    FrameColor, FrameTarget, MeshKind, build_mesh, evaluate_geometry, geometry_scene,
+    geometry_steps, open,
 };
 
 const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
@@ -138,7 +139,10 @@ fn frame_bindings_identify_the_surviving_mesh_lifetime_and_survive_later_parse_e
     let mut updates = [FrameColor::default()];
     assert_eq!(frame.program.evaluate(0.0, &mut updates), Ok(1));
     assert_eq!(updates[0].color_srgb, [255, 0, 0]);
-    assert_eq!(frame.target_creation_stops[updates[0].mesh_index], 3);
+    let FrameTarget::Mesh(index) = updates[0].target else {
+        panic!("expected a mesh target");
+    };
+    assert_eq!(frame.target_creation_stops[index], 3);
     assert_eq!(before_delete.scene.meshes[0].creation_stop, 1);
     assert_eq!(latest.scene.meshes[0].creation_stop, 3);
     assert_eq!(latest.scene.meshes[1].creation_stop, 4);

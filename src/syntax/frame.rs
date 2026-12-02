@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::{
-    BladeColor, MeshDefinition, MeshKind,
-    frame::{Instruction, MAX_FRAME_DEPTH, MAX_FRAME_STEPS, Operand},
+    BladeColor, MeshDefinition, MeshKind, TrailDefinition, TrailKind,
+    frame::{Instruction, MAX_FRAME_DEPTH, MAX_FRAME_STEPS, Operand, Target},
 };
 
 use super::{Diagnostic, GlobalValue, Parser};
@@ -66,6 +66,7 @@ impl<'a> Parser<'a> {
     pub(super) fn frame_block(
         &mut self,
         meshes: &[MeshDefinition],
+        trails: &[TrailDefinition],
         globals: &HashMap<&'a str, GlobalValue>,
     ) -> Result<Vec<Instruction>, Diagnostic> {
         FrameCompiler {
@@ -76,12 +77,16 @@ impl<'a> Parser<'a> {
             numeric_slots: 0,
             steps: 0,
         }
-        .block(meshes)
+        .block(meshes, trails)
     }
 }
 
 impl FrameCompiler<'_, '_> {
-    fn block(mut self, meshes: &[MeshDefinition]) -> Result<Vec<Instruction>, Diagnostic> {
+    fn block(
+        mut self,
+        meshes: &[MeshDefinition],
+        trails: &[TrailDefinition],
+    ) -> Result<Vec<Instruction>, Diagnostic> {
         self.parser.punctuation('{')?;
         loop {
             self.parser.skip_trivia();
@@ -109,45 +114,72 @@ impl FrameCompiler<'_, '_> {
                     self.locals.insert(name, value);
                     self.parser.restore_operation(previous);
                 }
-                group @ ("blade" | "grip") => self.color_update(group, meshes)?,
+                group @ ("blade" | "grip" | "trail") => {
+                    self.color_update(group, meshes, trails)?;
+                }
                 _ => {
                     return Err(self.parser.error(
                         start,
-                        "expected `let`, a `blade` or `grip` color update, or `}`",
+                        "expected `let`, a mesh or trail color update, or `}`",
                     ));
                 }
             }
         }
     }
 
-    fn color_update(&mut self, group: &str, meshes: &[MeshDefinition]) -> Result<(), Diagnostic> {
-        let kind = if group == "blade" {
-            MeshKind::Blade
-        } else {
-            MeshKind::Grip
-        };
+    fn color_update(
+        &mut self,
+        group: &str,
+        meshes: &[MeshDefinition],
+        trails: &[TrailDefinition],
+    ) -> Result<(), Diagnostic> {
         self.parser.punctuation('.')?;
         let (name, start) = self.parser.identifier()?;
-        let index = meshes
-            .iter()
-            .position(|mesh| mesh.kind() == kind && mesh.name() == name)
-            .ok_or_else(|| {
-                self.parser.error(
-                    start,
-                    format!(
-                        "unknown frame target `{group}.{name}`; declare a surviving mesh first"
-                    ),
-                )
-            })?;
+        let (target, trace_target) = if group == "trail" {
+            let index = trails
+                .iter()
+                .position(|trail| trail.name() == name)
+                .ok_or_else(|| {
+                    self.parser.error(
+                        start,
+                        format!(
+                            "unknown frame target `{group}.{name}`; declare a surviving trail first"
+                        ),
+                    )
+                })?;
+            if trails[index].kind() == TrailKind::Stock {
+                return Err(self
+                    .parser
+                    .error(start, "`stock` trails cannot be updated in `on frame`"));
+            }
+            (Target::Trail(index as u8), None)
+        } else {
+            let kind = if group == "blade" {
+                MeshKind::Blade
+            } else {
+                MeshKind::Grip
+            };
+            let index = meshes
+                .iter()
+                .position(|mesh| mesh.kind() == kind && mesh.name() == name)
+                .ok_or_else(|| {
+                    self.parser.error(
+                        start,
+                        format!(
+                            "unknown frame target `{group}.{name}`; declare a surviving mesh first"
+                        ),
+                    )
+                })?;
+            (Target::Mesh(index as u8), Some((kind, name)))
+        };
         self.parser.punctuation('.')?;
         let dot_end = self.parser.offset;
-        let target = Some((kind, name));
-        let previous = self.parser.replace_operation(dot_end, "", target);
+        let previous = self.parser.replace_operation(dot_end, "", trace_target);
         self.parser.skip_trivia();
         let color_start = self.parser.offset;
         let method = self.parser.take_word();
         self.parser
-            .mark_method(dot_end, color_start, method, target);
+            .mark_method(dot_end, color_start, method, trace_target);
         if method != "color" {
             return Err(self.parser.error(color_start, "expected `color`"));
         }
@@ -182,7 +214,7 @@ impl FrameCompiler<'_, '_> {
         self.parser.punctuation(')')?;
         self.parser.restore_operation(previous);
         self.instructions.push(Instruction::Color {
-            mesh: index as u8,
+            target,
             from,
             to,
             amount,

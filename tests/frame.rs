@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use scriptsaber_core::{FrameColor, FrameEvaluationError, open};
+use scriptsaber_core::{FrameColor, FrameEvaluationError, FrameTarget, open};
 
 const RIB_MOTION: &str = "let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n}\n\ngrip {}\n\ntrail {}\n\non frame {\n    let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n    blade.rib.color(mix(ribRest, ribFast, t))\n}\n";
 const COMPACT: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
@@ -10,7 +10,7 @@ const BLADE: &str = "blade { let rib = cylinder(1.5mm, 680mm) }\ngrip {}\ntrail 
 #[test]
 fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
     let sentinel = FrameColor {
-        mesh_index: usize::MAX,
+        target: FrameTarget::Mesh(usize::MAX),
         color_srgb: [255; 3],
     };
     for (source, update_count) in [(RIB_MOTION.as_bytes(), 1), (FULL, 2)] {
@@ -28,7 +28,10 @@ fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
             assert_eq!(program.evaluate(speed, &mut updates), Ok(update_count));
             let expected = [("body", body), ("rib", rib)];
             for (update, (name, color)) in updates.iter().zip(&expected[2 - update_count..]) {
-                assert_eq!(definition.meshes()[update.mesh_index].name(), *name);
+                let FrameTarget::Mesh(index) = update.target else {
+                    panic!("expected a mesh target");
+                };
+                assert_eq!(definition.meshes()[index].name(), *name);
                 assert_eq!(update.color_srgb, *color);
             }
             assert_eq!(updates[update_count..], [sentinel; 3][update_count..]);
@@ -60,7 +63,7 @@ fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
         let definition = open(source.as_bytes()).unwrap();
         let program = definition.frame_program().unwrap();
         let sentinel = FrameColor {
-            mesh_index: usize::MAX,
+            target: FrameTarget::Mesh(usize::MAX),
             color_srgb: [255; 3],
         };
         let mut updates = [sentinel; 2];

@@ -258,10 +258,23 @@ namespace ScriptSaber
                 int updateCount = program.Evaluate(0f, updates);
                 for (int index = 0; index < updateCount; index++)
                 {
-                    uint target = updates[index].MeshIndex;
-                    if (target >= meshes.Count)
-                        throw new InvalidOperationException("A frame update targets an unknown mesh.");
-                    frameTargets[target] = true;
+                    uint kind = updates[index].TargetKind;
+                    uint target = updates[index].TargetIndex;
+                    if (kind == 0)
+                    {
+                        if (target >= meshes.Count)
+                            throw new InvalidOperationException("A frame update targets an unknown mesh.");
+                        frameTargets[target] = true;
+                    }
+                    else if (kind == 1)
+                    {
+                        if (target >= trails.Count || trails[(int)target].Kind == TrailKind.Stock)
+                            throw new InvalidOperationException("A frame update targets an unknown trail.");
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException("A frame update has an unknown target kind.");
+                    }
                 }
             }
             var parts = new List<SaberPart>(meshes.Count);

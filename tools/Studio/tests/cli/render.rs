@@ -163,6 +163,40 @@ fn swing_trail_adds_color_in_front_of_the_mesh_without_changing_the_static_view(
 }
 
 #[test]
+fn swing_trail_uses_frame_color_updates() {
+    let studio = Studio::new();
+    studio.write(
+        "trail-color.scriptsaber",
+        "blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }\n\
+         grip {}\n\
+         trail { let ribbon = plane(bottom = 100mm, top = 500mm, color = #112233) }\n\
+         on frame {\n\
+             let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n\
+             trail.ribbon.color(mix(#112233, #AABBCC, t))\n\
+         }\n",
+    );
+    let output = studio.success(
+        &["open", "trail-color.scriptsaber"],
+        "step 3\nframe on\nswing on\nmotion 0\nmotion 0.25\n",
+    );
+    let mut lines = output.lines().filter(|line| !line.is_empty()).rev();
+    let moving: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let start: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let start_color = start["hands"]["left"]["trails"][0]["colorSrgb"]
+        .as_array()
+        .unwrap();
+    let moving_color = moving["hands"]["left"]["trails"][0]["colorSrgb"]
+        .as_array()
+        .unwrap();
+    assert_eq!(start_color, &vec![json!(0x11), json!(0x22), json!(0x33)]);
+    assert_ne!(start_color, moving_color);
+    assert_eq!(
+        moving["hands"]["left"]["trails"][0]["bloomAlpha"],
+        json!(0.0)
+    );
+}
+
+#[test]
 fn render_uses_independent_poses_and_a_shared_orbit_camera() {
     let studio = Studio::new();
     studio.write(

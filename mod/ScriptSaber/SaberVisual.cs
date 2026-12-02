@@ -23,6 +23,8 @@ namespace ScriptSaber
         private readonly bool keepStockTrail;
         private readonly FrameColor[]? frameColors;
         private readonly uint?[]? lastFrameColors;
+        private readonly uint?[]? lastTrailColors;
+        private readonly int[]? trailTargets;
         private GameObject? root;
         private Behaviour? stockTrail;
         private bool stockTrailWasEnabled;
@@ -39,6 +41,13 @@ namespace ScriptSaber
             {
                 frameColors = frameProgram.CreateUpdateBuffer();
                 lastFrameColors = new uint?[meshes.Count];
+                lastTrailColors = new uint?[trailDefinitions.Count(trail => trail.Kind != TrailKind.Stock)];
+                trailTargets = new int[trailDefinitions.Count];
+                int trailIndex = 0;
+                for (int index = 0; index < trailDefinitions.Count; index++)
+                {
+                    trailTargets[index] = trailDefinitions[index].Kind == TrailKind.Stock ? -1 : trailIndex++;
+                }
             }
             standardRenderers = model.GetComponentsInChildren<MeshRenderer>(true)
                 .Where(renderer => !renderer.forceRenderingOff && !IsReplacementRenderer(renderer))
@@ -178,19 +187,42 @@ namespace ScriptSaber
             {
                 FrameColor update = frameColors[index];
                 uint colorSrgb = update.ColorSrgb;
-                if (update.MeshIndex >= parts.Count || colorSrgb > 0x00FFFFFF)
-                    throw new InvalidOperationException("Native EvaluateFrame returned an invalid mesh color.");
+                if (colorSrgb > 0x00FFFFFF)
+                    throw new InvalidOperationException("Native EvaluateFrame returned an invalid color.");
 
-                int meshIndex = (int)update.MeshIndex;
-                SaberPartVisual part = parts[meshIndex];
-                if (!part.UsesFrameColor)
-                    throw new InvalidOperationException("Native EvaluateFrame targeted an unexpected mesh.");
-                if (lastFrameColors[meshIndex] == colorSrgb)
-                    continue;
+                if (update.TargetKind == 0)
+                {
+                    if (update.TargetIndex >= parts.Count)
+                        throw new InvalidOperationException("Native EvaluateFrame targeted an unknown mesh.");
+                    int meshIndex = (int)update.TargetIndex;
+                    SaberPartVisual part = parts[meshIndex];
+                    if (!part.UsesFrameColor)
+                        throw new InvalidOperationException("Native EvaluateFrame targeted an unexpected mesh.");
+                    if (lastFrameColors[meshIndex] == colorSrgb)
+                        continue;
 
-                Color color = SaberSurfaceShader.ColorFromSrgb(colorSrgb);
-                part.Material.color = ApplyEmission(color, part.Emission, usePlayerColor: false);
-                lastFrameColors[meshIndex] = colorSrgb;
+                    Color color = SaberSurfaceShader.ColorFromSrgb(colorSrgb);
+                    part.Material.color = ApplyEmission(color, part.Emission, usePlayerColor: false);
+                    lastFrameColors[meshIndex] = colorSrgb;
+                }
+                else if (update.TargetKind == 1)
+                {
+                    if (trailTargets == null || lastTrailColors == null
+                        || update.TargetIndex >= trailTargets.Length)
+                        throw new InvalidOperationException("Native EvaluateFrame targeted an unknown trail.");
+                    int trailIndex = trailTargets[update.TargetIndex];
+                    if (trailIndex < 0 || trailIndex >= trails.Count)
+                        throw new InvalidOperationException("Native EvaluateFrame targeted an unexpected trail.");
+                    if (lastTrailColors[trailIndex] == colorSrgb)
+                        continue;
+
+                    trails[trailIndex].SetFrameColor(colorSrgb);
+                    lastTrailColors[trailIndex] = colorSrgb;
+                }
+                else
+                {
+                    throw new InvalidOperationException("Native EvaluateFrame returned an unknown target kind.");
+                }
             }
         }
 

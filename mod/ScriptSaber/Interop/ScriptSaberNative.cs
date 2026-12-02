@@ -385,7 +385,8 @@ namespace ScriptSaber.Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct FrameColor
     {
-        internal uint MeshIndex;
+        internal uint TargetKind;
+        internal uint TargetIndex;
         internal uint ColorSrgb;
     }
 
@@ -579,12 +580,12 @@ namespace ScriptSaber.Interop
             uint* indices, UIntPtr indexCapacity,
             out BuildResult result);
 
-        [DllImport(Library, EntryPoint = "scriptsaber_frame_program_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Library, EntryPoint = "scriptsaber_frame_program_v2", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status GetFrameProgram(
             byte* definition, UIntPtr definitionLength,
             byte* program, UIntPtr programCapacity, out FrameProgramResult result);
 
-        [DllImport(Library, EntryPoint = "scriptsaber_evaluate_frame_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Library, EntryPoint = "scriptsaber_evaluate_frame_v2", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status EvaluateFrame(
             byte* program, UIntPtr programLength, float speed,
             FrameColor* updates, UIntPtr updateCapacity, out UIntPtr updateCount);

@@ -111,6 +111,42 @@ fn swing_motion_reciprocates_with_the_tip_speed() {
 }
 
 #[test]
+fn frame_updates_trail_color_and_clears_its_bloom_alpha() {
+    let source = "blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }
+grip {}
+trail { let ribbon = plane(bottom = 100mm, top = 500mm, color = #112233, emission = 2) }
+on frame {
+    let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+    trail.ribbon.color(mix(#112233, #AABBCC, t))
+}";
+    let mut session = swing_session(source);
+    finish(&mut session);
+    let mut settings = *session.view_settings();
+    settings.frame_enabled = true;
+    settings.swing.time_s = 0.0;
+    session.set_view_settings(settings).unwrap();
+    let start = session.render_scene();
+    let start_ribbon = start.hands[0]
+        .trails
+        .iter()
+        .find(|trail| trail.name == "ribbon")
+        .unwrap();
+    assert_eq!(start_ribbon.color_srgb, [0x11, 0x22, 0x33]);
+    assert_eq!(start_ribbon.bloom_alpha, 0.0);
+
+    settings.swing.time_s = 0.25;
+    session.set_view_settings(settings).unwrap();
+    let moving = session.render_scene();
+    let moving_ribbon = moving.hands[0]
+        .trails
+        .iter()
+        .find(|trail| trail.name == "ribbon")
+        .unwrap();
+    assert_ne!(moving_ribbon.color_srgb, [0x11, 0x22, 0x33]);
+    assert_eq!(moving_ribbon.bloom_alpha, 0.0);
+}
+
+#[test]
 fn swing_trails_sample_every_ribbon_kind_from_newest_to_oldest() {
     let mut session = swing_session(TRAILS);
     finish(&mut session);

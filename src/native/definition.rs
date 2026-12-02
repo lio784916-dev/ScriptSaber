@@ -13,7 +13,7 @@ use super::{
     surface_api::{SURFACE_BYTES, decode_surface, encode_surface},
 };
 
-pub(super) const DEFINITION_HEADER: [u8; 4] = *b"SSB\x09";
+pub(super) const DEFINITION_HEADER: [u8; 4] = *b"SSB\x0A";
 const DIMENSION_BYTES: usize = 3 * size_of::<f32>();
 const MATERIAL_BYTES: usize = 2 * size_of::<u32>();
 const POINT_BYTES: usize = 2 * size_of::<f32>() + size_of::<u32>();
@@ -161,7 +161,7 @@ pub(super) fn decode_definition(bytes: &[u8]) -> Option<SaberDefinition> {
     let frame = if frame.is_empty() {
         None
     } else {
-        Some(FrameProgram::decode(frame, meshes.len())?)
+        Some(FrameProgram::decode(frame, meshes.len(), trails.len())?)
     };
     Some(SaberDefinition {
         meshes,
