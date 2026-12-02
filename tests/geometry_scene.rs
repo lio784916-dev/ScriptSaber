@@ -1,5 +1,5 @@
 use scriptsaber_core::{
-    FrameColor, FrameTarget, MeshKind, build_mesh, evaluate_geometry, geometry_scene,
+    FramePaint, FrameTarget, FrameUpdate, MeshKind, build_mesh, evaluate_geometry, geometry_scene,
     geometry_steps, open,
 };
 
@@ -136,9 +136,12 @@ fn frame_bindings_identify_the_surviving_mesh_lifetime_and_survive_later_parse_e
     let before_delete = evaluate_geometry(source, 1).unwrap();
     let latest = evaluate_geometry(source, usize::MAX).unwrap();
     let frame = latest.frame.as_ref().unwrap();
-    let mut updates = [FrameColor::default()];
+    let mut updates = [FrameUpdate::default()];
     assert_eq!(frame.program.evaluate(0.0, &mut updates), Ok(1));
-    assert_eq!(updates[0].color_srgb, [255, 0, 0]);
+    let FramePaint::Solid(color) = updates[0].paint else {
+        panic!("expected a solid update");
+    };
+    assert_eq!(color, [255, 0, 0]);
     let FrameTarget::Mesh(index) = updates[0].target else {
         panic!("expected a mesh target");
     };

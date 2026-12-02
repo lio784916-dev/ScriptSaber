@@ -27,6 +27,7 @@ namespace ScriptSaber
         private readonly NativeMethods.TrailColorSample[] gradientSamples =
             new NativeMethods.TrailColorSample[MaximumSamples];
         private NativeMethods.TrailGradientStop[]? gradientStops;
+        private bool gradientMaterial;
         private Color color;
         private readonly List<Sample> samples = new List<Sample>();
         private float now;
@@ -52,6 +53,7 @@ namespace ScriptSaber
             gradientStops = trail.Gradient != null && trail.Gradient.Count >= 2
                 ? trail.Gradient.Select(ToNativeStop).ToArray()
                 : null;
+            gradientMaterial = gradientStops != null;
             color = SaberVisual.ApplyEmission(baseColor, emission, usePlayerColor);
 
             Shader shader = Shader.Find("Hidden/Internal-Colored");
@@ -101,9 +103,20 @@ namespace ScriptSaber
         internal void SetFrameColor(uint colorSrgb)
         {
             gradientStops = null;
+            gradientMaterial = false;
             Color fixedColor = SaberSurfaceShader.ColorFromSrgb(colorSrgb);
             color = SaberVisual.ApplyEmission(fixedColor, emission, usePlayerColor: false);
             material.SetColor("_Color", color);
+        }
+
+        internal void SetFrameGradient(NativeMethods.TrailGradientStop[] stops)
+        {
+            gradientStops = stops;
+            if (!gradientMaterial)
+            {
+                gradientMaterial = true;
+                material.SetColor("_Color", GradientMaterialColor());
+            }
         }
 
         private Color GradientMaterialColor()

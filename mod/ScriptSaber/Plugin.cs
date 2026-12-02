@@ -254,7 +254,7 @@ namespace ScriptSaber
             if (program != null)
             {
                 // Every evaluation writes the same mesh indices, including at zero speed.
-                FrameColor[] updates = program.CreateUpdateBuffer();
+                FrameUpdate[] updates = program.CreateUpdateBuffer();
                 int updateCount = program.Evaluate(0f, updates);
                 for (int index = 0; index < updateCount; index++)
                 {

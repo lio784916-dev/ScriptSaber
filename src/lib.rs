@@ -21,7 +21,9 @@ mod surface;
 mod syntax;
 
 pub use analysis::Dimension;
-pub use frame::{FrameColor, FrameEvaluationError, FrameProgram, FrameTarget};
+pub use frame::{
+    FrameEvaluationError, FrameGradient, FramePaint, FrameProgram, FrameTarget, FrameUpdate,
+};
 pub use mesh::{Mesh, build, build_handle, build_mesh};
 pub use surface::{
     ColorTexture, MatCap, MatCapLight, Noise, NormalMap, Stripes, Surface, TextureAxis,

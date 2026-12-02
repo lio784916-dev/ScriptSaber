@@ -184,6 +184,34 @@ on frame {
 }
 
 #[test]
+fn on_frame_gradient_samples_dynamic_positions_and_player_color() {
+    let source = "blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }
+grip {}
+trail { let ribbon = plane(bottom = 100mm, top = 500mm, emission = 2) }
+on frame {
+    let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+    trail.ribbon.color(gradient(t context.playerColor, 1 #FF0000))
+}";
+    let mut session = swing_session(source);
+    finish(&mut session);
+    let mut settings = *session.view_settings();
+    settings.frame_enabled = true;
+    settings.swing.time_s = 0.25;
+    session.set_view_settings(settings).unwrap();
+    let scene = session.render_scene();
+    let ribbon = scene.hands[0]
+        .trails
+        .iter()
+        .find(|trail| trail.name == "ribbon")
+        .unwrap();
+    assert_ne!(ribbon.colors_srgb.first(), ribbon.colors_srgb.last());
+    assert_eq!(ribbon.colors_srgb.last(), Some(&[255, 50, 65]));
+    assert_eq!(ribbon.bloom_alphas.last(), Some(&1.0));
+    assert_eq!(ribbon.colors_srgb.first(), Some(&[0xFF, 0, 0]));
+    assert!(*ribbon.bloom_alphas.first().unwrap() < 1e-5);
+}
+
+#[test]
 fn swing_trails_sample_every_ribbon_kind_from_newest_to_oldest() {
     let mut session = swing_session(TRAILS);
     finish(&mut session);

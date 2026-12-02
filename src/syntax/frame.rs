@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::{
     BladeColor, MeshDefinition, MeshKind, TrailDefinition, TrailKind,
-    frame::{Instruction, MAX_FRAME_DEPTH, MAX_FRAME_STEPS, Operand, Target},
+    frame::{GradientStopOperand, Instruction, MAX_FRAME_DEPTH, MAX_FRAME_STEPS, Operand, Target},
 };
 
 use super::{Diagnostic, GlobalValue, Parser};
@@ -188,6 +188,22 @@ impl FrameCompiler<'_, '_> {
         let start = self.parser.offset;
         let head = self.parser.take_word();
         self.parser.skip_trivia();
+        if head == "gradient" {
+            if group != "trail" {
+                return Err(self
+                    .parser
+                    .error(start, "gradients are only supported on trail color updates"));
+            }
+            let (stops, count) = self.gradient_operands()?;
+            self.parser.punctuation(')')?;
+            self.parser.restore_operation(previous);
+            self.instructions.push(Instruction::Gradient {
+                target,
+                stops,
+                count,
+            });
+            return Ok(());
+        }
         let (from, to, amount) = if head == "mix" && self.parser.consume('(') {
             let color = self.parser.begin_suboperation(start, "mix");
             self.step(start)?;
@@ -236,6 +252,77 @@ impl FrameCompiler<'_, '_> {
                 .parser
                 .error(start, "frame colors must be fixed sRGB colors")),
         }
+    }
+
+    fn gradient_operands(&mut self) -> Result<([GradientStopOperand; 4], u8), Diagnostic> {
+        self.parser.punctuation('(')?;
+        let empty = GradientStopOperand {
+            position: Operand::Constant(0.0),
+            color: BladeColor::FixedSrgb([0, 0, 0]),
+        };
+        let mut stops = [empty; 4];
+        let mut count = 0usize;
+        let mut previous_constant = None;
+        loop {
+            self.parser.skip_trivia();
+            if self.parser.consume(')') {
+                break;
+            }
+            if count == 4 {
+                return Err(self
+                    .parser
+                    .error(self.parser.offset, "`gradient` supports at most 4 stops"));
+            }
+            let position_start = self.parser.offset;
+            let position = self.expression(0)?;
+            if position.dimension != Dimension::Scalar {
+                return Err(self.parser.error(
+                    position_start,
+                    "gradient positions must be unitless numbers",
+                ));
+            }
+            if let Some(value) = position.constant() {
+                if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                    return Err(self
+                        .parser
+                        .error(position_start, "gradient positions must be between 0 and 1"));
+                }
+                if let Some(previous) = previous_constant
+                    && value < previous
+                {
+                    return Err(self
+                        .parser
+                        .error(position_start, "gradient positions must not decrease"));
+                }
+                previous_constant = Some(value);
+            } else {
+                previous_constant = None;
+            }
+            let color = self.gradient_color()?;
+            stops[count] = GradientStopOperand {
+                position: position.operand,
+                color,
+            };
+            count += 1;
+            self.parser.skip_trivia();
+            if self.parser.consume(',') {
+                continue;
+            }
+            self.parser.punctuation(')')?;
+            break;
+        }
+        if count < 2 {
+            return Err(self
+                .parser
+                .error(self.parser.offset, "`gradient` requires 2 to 4 stops"));
+        }
+        Ok((stops, count as u8))
+    }
+
+    fn gradient_color(&mut self) -> Result<BladeColor, Diagnostic> {
+        self.parser.skip_trivia();
+        self.parser
+            .named_color(self.globals, |name| self.locals.contains_key(name))
     }
 
     fn expression(&mut self, depth: usize) -> Result<Number, Diagnostic> {

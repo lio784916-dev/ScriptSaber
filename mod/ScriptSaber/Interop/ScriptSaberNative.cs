@@ -405,13 +405,13 @@ namespace ScriptSaber.Interop
             this.updateCount = updateCount;
         }
 
-        internal FrameColor[] CreateUpdateBuffer() => new FrameColor[updateCount];
+        internal FrameUpdate[] CreateUpdateBuffer() => new FrameUpdate[updateCount];
 
         internal static bool ValidSpeed(float speed) => speed >= 0f && !float.IsInfinity(speed);
 
         // Evaluations sharing an output are serialized. Callers sharing an output must hold the
         // same lock while reading it, and across evaluation and reading to keep both together.
-        internal unsafe int Evaluate(float speed, FrameColor[] updates)
+        internal unsafe int Evaluate(float speed, FrameUpdate[] updates)
         {
             if (!ValidSpeed(speed))
                 throw new ArgumentOutOfRangeException(nameof(speed));
@@ -425,7 +425,7 @@ namespace ScriptSaber.Interop
             lock (updates)
             {
                 fixed (byte* program = bytes)
-                fixed (FrameColor* output = updates)
+                fixed (FrameUpdate* output = updates)
                 {
                     status = NativeMethods.EvaluateFrame(program, new UIntPtr((uint)length), speed,
                         output, new UIntPtr((uint)updates.Length), out count);
@@ -439,11 +439,20 @@ namespace ScriptSaber.Interop
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct FrameColor
+    internal struct FrameUpdate
     {
         internal uint TargetKind;
         internal uint TargetIndex;
-        internal uint ColorSrgb;
+        internal uint ColorKind;
+        internal uint StopCount;
+        internal uint Color0;
+        internal uint Color1;
+        internal uint Color2;
+        internal uint Color3;
+        internal float Position0;
+        internal float Position1;
+        internal float Position2;
+        internal float Position3;
     }
 
     internal enum BladeColorSource
@@ -669,15 +678,15 @@ namespace ScriptSaber.Interop
             uint* indices, UIntPtr indexCapacity,
             out BuildResult result);
 
-        [DllImport(Library, EntryPoint = "scriptsaber_frame_program_v2", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Library, EntryPoint = "scriptsaber_frame_program_v3", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status GetFrameProgram(
             byte* definition, UIntPtr definitionLength,
             byte* program, UIntPtr programCapacity, out FrameProgramResult result);
 
-        [DllImport(Library, EntryPoint = "scriptsaber_evaluate_frame_v2", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Library, EntryPoint = "scriptsaber_evaluate_frame_v3", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status EvaluateFrame(
             byte* program, UIntPtr programLength, float speed,
-            FrameColor* updates, UIntPtr updateCapacity, out UIntPtr updateCount);
+            FrameUpdate* updates, UIntPtr updateCapacity, out UIntPtr updateCount);
 
         [DllImport(Library, EntryPoint = "scriptsaber_mesh_surface_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status MeshSurface(

@@ -12,11 +12,23 @@ struct FrameProgramResult {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct FrameColor {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct FrameUpdate {
     target_kind: u32,
     target_index: u32,
-    color_srgb: u32,
+    color_kind: u32,
+    stop_count: u32,
+    colors: [u32; 4],
+    positions: [f32; 4],
+}
+
+fn color_code(color: crate::BladeColor) -> u32 {
+    match color {
+        crate::BladeColor::PlayerColor => 0x0100_0000,
+        crate::BladeColor::FixedSrgb([red, green, blue]) => {
+            u32::from_be_bytes([0, red, green, blue])
+        }
+    }
 }
 
 /// Copies the immutable frame program into caller-owned storage.
@@ -27,7 +39,7 @@ struct FrameColor {
 /// Definition bytes must be initialized. Ranges must be disjoint and both
 /// outputs exclusively writable.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_frame_program_v2(
+unsafe extern "C" fn scriptsaber_frame_program_v3(
     definition: *const u8,
     definition_len: usize,
     program: *mut u8,
@@ -76,11 +88,11 @@ unsafe extern "C" fn scriptsaber_frame_program_v2(
 /// Program bytes must be initialized. Ranges must be disjoint and both outputs
 /// exclusively writable.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_evaluate_frame_v2(
+unsafe extern "C" fn scriptsaber_evaluate_frame_v3(
     program: *const u8,
     program_len: usize,
     speed: f32,
-    updates: *mut FrameColor,
+    updates: *mut FrameUpdate,
     update_capacity: usize,
     count: *mut usize,
 ) -> Status {
@@ -99,7 +111,7 @@ unsafe extern "C" fn scriptsaber_evaluate_frame_v2(
     // SAFETY: The checked input range is initialized for the call.
     let bytes = unsafe { input_bytes(program, program_len) };
     let (scratch, updates_written) = match catch_unwind(|| {
-        let mut scratch = [crate::FrameColor::default(); MAX_FRAME_STEPS];
+        let mut scratch = [crate::FrameUpdate::default(); MAX_FRAME_STEPS];
         let written = evaluate_program(bytes, speed, &mut scratch)?;
         Some((scratch, written))
     }) {
@@ -113,17 +125,37 @@ unsafe extern "C" fn scriptsaber_evaluate_frame_v2(
         return Status::BufferTooSmall;
     }
     for (index, update) in scratch[..updates_written].iter().enumerate() {
-        let [red, green, blue] = update.color_srgb;
         let (target_kind, target_index) = match update.target {
             crate::FrameTarget::Mesh(index) => (0, index as u32),
             crate::FrameTarget::Trail(index) => (1, index as u32),
         };
+        let (color_kind, stop_count, colors, positions) = match update.paint {
+            crate::FramePaint::Solid([red, green, blue]) => (
+                0,
+                1,
+                [u32::from_be_bytes([0, red, green, blue]), 0, 0, 0],
+                [0.0; 4],
+            ),
+            crate::FramePaint::Gradient(gradient) => {
+                let stops = gradient.stops();
+                let mut colors = [0; 4];
+                let mut positions = [0.0; 4];
+                for (slot, stop) in stops.iter().enumerate() {
+                    colors[slot] = color_code(stop.color);
+                    positions[slot] = stop.position;
+                }
+                (1, stops.len() as u32, colors, positions)
+            }
+        };
         // SAFETY: The caller supplies enough writable, disjoint space for all updates.
         unsafe {
-            updates.add(index).write(FrameColor {
+            updates.add(index).write(FrameUpdate {
                 target_kind,
                 target_index,
-                color_srgb: u32::from_be_bytes([0, red, green, blue]),
+                color_kind,
+                stop_count,
+                colors,
+                positions,
             });
         }
     }
@@ -136,6 +168,17 @@ mod tests {
 
     use super::*;
 
+    fn solid(target_index: u32, color_srgb: u32) -> FrameUpdate {
+        FrameUpdate {
+            target_kind: 0,
+            target_index,
+            color_kind: 0,
+            stop_count: 1,
+            colors: [color_srgb, 0, 0, 0],
+            positions: [0.0; 4],
+        }
+    }
+
     const RIB_MOTION: &[u8] = b"let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n}\n\ngrip {}\n\ntrail {}\n\non frame {\n    let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n    blade.rib.color(mix(ribRest, ribFast, t))\n}\n";
     const COMPACT: &[u8] = include_bytes!("../../examples/compact-prism-core.scriptsaber");
 
@@ -146,8 +189,8 @@ mod tests {
         assert_eq!(&encoded[..4], b"SSB\x0B");
         assert_eq!(decode_definition(&encoded), Some(definition));
         let program = read_program(&encoded, 1);
-        let mut left = [FrameColor::default()];
-        let mut right = [FrameColor::default()];
+        let mut left = [FrameUpdate::default()];
+        let mut right = [FrameUpdate::default()];
         for (speed, tint) in [
             (0.0, 0x275D88),
             (4.0, 0x54A3BD),
@@ -157,22 +200,8 @@ mod tests {
         ] {
             run_abi(&program, speed, &mut left, 1);
             run_abi(&program, 8.0, &mut right, 1);
-            assert_eq!(
-                left,
-                [FrameColor {
-                    target_kind: 0,
-                    target_index: 1,
-                    color_srgb: tint
-                }]
-            );
-            assert_eq!(
-                right,
-                [FrameColor {
-                    target_kind: 0,
-                    target_index: 1,
-                    color_srgb: 0x80E8F2
-                }]
-            );
+            assert_eq!(left, [solid(1, tint)]);
+            assert_eq!(right, [solid(1, 0x80E8F2)]);
         }
         assert_eq!(program, read_program(&encoded, 1));
     }
@@ -198,31 +227,15 @@ mod tests {
         "#;
         let definition = open(source).unwrap();
         let program = read_program(&encode_definition(&definition), 3);
-        let mut output = [FrameColor::default(); 3];
+        let mut output = [FrameUpdate::default(); 3];
         run_abi(&program, 4.0, &mut output, 3);
         assert_eq!(
             output,
-            [
-                FrameColor {
-                    target_kind: 0,
-                    target_index: 1,
-                    color_srgb: 0xA36943
-                },
-                FrameColor {
-                    target_kind: 0,
-                    target_index: 0,
-                    color_srgb: 0x010002
-                },
-                FrameColor {
-                    target_kind: 0,
-                    target_index: 1,
-                    color_srgb: 0x523623
-                },
-            ]
+            [solid(1, 0xA36943), solid(0, 0x010002), solid(1, 0x523623)]
         );
         let rust_program = definition.frame_program().unwrap();
         assert_eq!(rust_program.update_count(), output.len());
-        let mut rust_output = [crate::FrameColor::default(); 3];
+        let mut rust_output = [crate::FrameUpdate::default(); 3];
         assert_eq!(rust_program.evaluate(4.0, &mut rust_output), Ok(3));
         for (native, rust) in output.iter().zip(rust_output) {
             assert_eq!(
@@ -232,10 +245,14 @@ mod tests {
                     crate::FrameTarget::Trail(index) => (1, index as u32),
                 }
             );
-            assert_eq!(native.color_srgb.to_be_bytes()[1..], rust.color_srgb);
+            let rust_color = match rust.paint {
+                crate::FramePaint::Solid(color) => color,
+                crate::FramePaint::Gradient(_) => panic!("expected a solid update"),
+            };
+            assert_eq!(native.colors[0].to_be_bytes()[1..], rust_color);
         }
         run_abi(&program, 16.0, &mut output, 3);
-        assert_eq!(output[2].color_srgb, 0xA36943);
+        assert_eq!(output[2].colors[0], 0xA36943);
 
         let early =
             b"grip { let h = box(1mm, 1mm, 1mm) } trail {} on frame { grip.h.color(#010203) }
@@ -243,30 +260,26 @@ mod tests {
         let definition = encode_definition(&open(early).unwrap());
         let program = read_program(&definition, 1);
         run_abi(&program, 0.0, &mut output, 1);
-        assert_eq!(
-            output[0],
-            FrameColor {
-                target_kind: 0,
-                target_index: 0,
-                color_srgb: 0x010203
-            }
-        );
+        assert_eq!(output[0], solid(0, 0x010203));
     }
 
     #[test]
     fn rejects_invalid_wire_and_speed_without_writing_update_buffers() {
         let encoded = encode_definition(&open(RIB_MOTION).unwrap());
         let program = read_program(&encoded, 1);
-        let sentinel = FrameColor {
+        let sentinel = FrameUpdate {
             target_kind: 0,
             target_index: 99,
-            color_srgb: u32::MAX,
+            color_kind: 0,
+            stop_count: 1,
+            colors: [u32::MAX; 4],
+            positions: [0.0; 4],
         };
         let mut output = [sentinel];
         let mut count = usize::MAX;
         // SAFETY: The input ranges and the two output ranges used here are live and disjoint.
         unsafe {
-            let status = scriptsaber_evaluate_frame_v2(
+            let status = scriptsaber_evaluate_frame_v3(
                 program.as_ptr(),
                 program.len(),
                 0.0,
@@ -283,7 +296,7 @@ mod tests {
                 (f32::NEG_INFINITY, 1),
                 (f32::NAN, 0),
             ] {
-                let status = scriptsaber_evaluate_frame_v2(
+                let status = scriptsaber_evaluate_frame_v3(
                     program.as_ptr(),
                     program.len(),
                     speed,
@@ -296,7 +309,7 @@ mod tests {
                 assert_eq!(output, [sentinel]);
             }
             for shortened in 0..program.len() {
-                let status = scriptsaber_evaluate_frame_v2(
+                let status = scriptsaber_evaluate_frame_v3(
                     program.as_ptr(),
                     shortened,
                     0.0,
@@ -325,7 +338,7 @@ mod tests {
             ] {
                 let mut invalid = program.clone();
                 invalid[offset..offset + value.len()].copy_from_slice(value);
-                let status = scriptsaber_evaluate_frame_v2(
+                let status = scriptsaber_evaluate_frame_v3(
                     invalid.as_ptr(),
                     invalid.len(),
                     0.0,
@@ -362,14 +375,17 @@ mod tests {
             on frame { trail.ribbon.color(#123456) }"#;
         let definition = open(source).unwrap();
         let program = read_program(&encode_definition(&definition), 1);
-        let mut output = [FrameColor::default()];
+        let mut output = [FrameUpdate::default()];
         run_abi(&program, 0.0, &mut output, 1);
         assert_eq!(
             output[0],
-            FrameColor {
+            FrameUpdate {
                 target_kind: 1,
                 target_index: 0,
-                color_srgb: 0x123456,
+                color_kind: 0,
+                stop_count: 1,
+                colors: [0x123456, 0, 0, 0],
+                positions: [0.0; 4],
             }
         );
     }
@@ -384,11 +400,11 @@ mod tests {
         let program = read_program(&encoded, 1);
         let mut old_program = program.clone();
         old_program[..4].copy_from_slice(b"SSF\x01");
-        let mut output = [FrameColor::default()];
+        let mut output = [FrameUpdate::default()];
         let mut count = 0;
         // SAFETY: All supplied ranges are live and disjoint.
         let status = unsafe {
-            scriptsaber_evaluate_frame_v2(
+            scriptsaber_evaluate_frame_v3(
                 old_program.as_ptr(),
                 old_program.len(),
                 0.0,
@@ -414,7 +430,7 @@ mod tests {
             let mut result = FrameProgramResult::default();
             // SAFETY: The input and output record are live and disjoint. The empty buffer is null.
             let status = unsafe {
-                scriptsaber_frame_program_v2(
+                scriptsaber_frame_program_v3(
                     definition.as_ptr(),
                     definition.len(),
                     ptr::null_mut(),
@@ -442,17 +458,20 @@ mod tests {
             );
             let definition = encode_definition(&open(source.as_bytes()).unwrap());
             let program = read_program(&definition, 2);
-            let sentinel = FrameColor {
+            let sentinel = FrameUpdate {
                 target_kind: 0,
                 target_index: 99,
-                color_srgb: u32::MAX,
+                color_kind: 0,
+                stop_count: 1,
+                colors: [u32::MAX; 4],
+                positions: [0.0; 4],
             };
             let mut output = [sentinel; 2];
             let mut count = usize::MAX;
             for capacity in [output.len(), output.len() - 1] {
                 // SAFETY: All supplied ranges are live and disjoint.
                 let status = unsafe {
-                    scriptsaber_evaluate_frame_v2(
+                    scriptsaber_evaluate_frame_v3(
                         program.as_ptr(),
                         program.len(),
                         speed,
@@ -466,7 +485,7 @@ mod tests {
                 assert_eq!(output, [sentinel; 2]);
             }
             run_abi(&program, 0.0, &mut output, 2);
-            assert_eq!(output[1].color_srgb, 0);
+            assert_eq!(output[1].colors[0], 0);
         }
     }
 
@@ -474,7 +493,7 @@ mod tests {
         let mut result = FrameProgramResult::default();
         // SAFETY: The input and result are disjoint live allocations; the empty output is null.
         let status = unsafe {
-            scriptsaber_frame_program_v2(
+            scriptsaber_frame_program_v3(
                 definition.as_ptr(),
                 definition.len(),
                 ptr::null_mut(),
@@ -487,7 +506,7 @@ mod tests {
         let mut program = vec![0; result.program_bytes];
         // SAFETY: All supplied ranges are valid, live and disjoint.
         let status = unsafe {
-            scriptsaber_frame_program_v2(
+            scriptsaber_frame_program_v3(
                 definition.as_ptr(),
                 definition.len(),
                 program.as_mut_ptr(),
@@ -500,11 +519,11 @@ mod tests {
         program
     }
 
-    fn run_abi(program: &[u8], speed: f32, output: &mut [FrameColor], expected_count: usize) {
+    fn run_abi(program: &[u8], speed: f32, output: &mut [FrameUpdate], expected_count: usize) {
         let mut count = 0;
         // SAFETY: All supplied ranges are valid, live and disjoint.
         let status = unsafe {
-            scriptsaber_evaluate_frame_v2(
+            scriptsaber_evaluate_frame_v3(
                 program.as_ptr(),
                 program.len(),
                 speed,

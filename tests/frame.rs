@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use scriptsaber_core::{FrameColor, FrameEvaluationError, FrameTarget, open};
+use scriptsaber_core::{FrameEvaluationError, FramePaint, FrameTarget, FrameUpdate, open};
 
 const RIB_MOTION: &str = "let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n}\n\ngrip {}\n\ntrail {}\n\non frame {\n    let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n    blade.rib.color(mix(ribRest, ribFast, t))\n}\n";
 const COMPACT: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
@@ -9,9 +9,9 @@ const BLADE: &str = "blade { let rib = cylinder(1.5mm, 680mm) }\ngrip {}\ntrail 
 
 #[test]
 fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
-    let sentinel = FrameColor {
+    let sentinel = FrameUpdate {
         target: FrameTarget::Mesh(usize::MAX),
-        color_srgb: [255; 3],
+        paint: FramePaint::Solid([255; 3]),
     };
     for (source, update_count) in [(RIB_MOTION.as_bytes(), 1), (FULL, 2)] {
         let definition = open(source).unwrap();
@@ -32,7 +32,10 @@ fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
                     panic!("expected a mesh target");
                 };
                 assert_eq!(definition.meshes()[index].name(), *name);
-                assert_eq!(update.color_srgb, *color);
+                let FramePaint::Solid(actual) = update.paint else {
+                    panic!("expected a solid update");
+                };
+                assert_eq!(actual, *color);
             }
             assert_eq!(updates[update_count..], [sentinel; 3][update_count..]);
         }
@@ -62,9 +65,9 @@ fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
         );
         let definition = open(source.as_bytes()).unwrap();
         let program = definition.frame_program().unwrap();
-        let sentinel = FrameColor {
+        let sentinel = FrameUpdate {
             target: FrameTarget::Mesh(usize::MAX),
-            color_srgb: [255; 3],
+            paint: FramePaint::Solid([255; 3]),
         };
         let mut updates = [sentinel; 2];
         for capacity in [updates.len(), updates.len() - 1] {
@@ -94,7 +97,10 @@ fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
         assert_eq!(updates, [sentinel; 2]);
         assert_eq!(program.evaluate(0.0, &mut updates), Ok(2));
         assert_eq!(
-            updates.map(|update| update.color_srgb),
+            updates.map(|update| match update.paint {
+                FramePaint::Solid(color) => color,
+                FramePaint::Gradient(_) => panic!("expected solid updates"),
+            }),
             [[0xAB, 0xCD, 0xEF], [0, 0, 0]]
         );
     }

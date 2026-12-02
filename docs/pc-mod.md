@@ -118,9 +118,11 @@ trail {
 }
 ```
 
-停止色は固定 sRGB または `context.playerColor`。色は既存の sRGB の `mix` と同じ規則でサンプルし、Bloom アルファも停止色ごとの規則（プレイヤー色は `clamp(emission, 0, 1)`、固定色は 0）で補間する。位置が等しい場合は後ろの停止色を優先する。最初と最後の位置は 0 と 1 でなくてもよく、範囲外の年齢は端の色へクランプする。1 個・5 個以上・範囲外・減少は読み込みエラー。`stock` はグラデーションを使えない。`on frame` の `.color(gradient(...))` は未実装。
+停止色は固定 sRGB または `context.playerColor`。色は既存の sRGB の `mix` と同じ規則でサンプルし、Bloom アルファも停止色ごとの規則（プレイヤー色は `clamp(emission, 0, 1)`、固定色は 0）で補間する。位置が等しい場合は後ろの停止色を優先する。最初と最後の位置は 0 と 1 でなくてもよく、範囲外の年齢は端の色へクランプする。1 個・5 個以上・範囲外・減少は読み込みエラー。`stock` はグラデーションを使えない。
 
-`on frame` では `plane` と `line` のトレイル色を `trail.名前.color(...)` で更新できる。`stock`、未宣言、削除済み、`on frame` より後に宣言されたトレイルは読み込みエラーになる。更新色は固定 sRGB だけで、`context.playerColor` は使えない。`mix` は使える。更新色の Bloom アルファは 0 になり、更新は手ごと・記述順に適用される。フレーム評価で例外が発生した場合、PC はゲーム標準モデルへ戻る。
+`on frame` では `plane` と `line` のトレイル色を `trail.名前.color(...)` で更新できる。`stock`、未宣言、削除済み、`on frame` より後に宣言されたトレイルは読み込みエラーになる。単色の更新色は固定 sRGB だけで、`context.playerColor` は使えない。`mix` は使える。更新色の Bloom アルファは 0 になり、更新は手ごと・記述順に適用され、同じトレイルへの複数の更新は最後が勝つ。単色とグラデーションは合成しない。フレーム評価で例外が発生した場合、PC はゲーム標準モデルへ戻る。
+
+更新にも `color(gradient(...))` を書ける。停止色は 2〜4 個で、`context.playerColor` を使える。位置には `saber.speed` などの動的な値を使え、評価時に 0〜1 に収め、前の位置より小さければ前の位置にそろえる。停止色ごとの Bloom アルファは、プレイヤー色なら `clamp(emission, 0, 1)`、固定色なら 0 として色と同じく補間する。
 
 ```text
 trail {
@@ -130,6 +132,7 @@ trail {
 on frame {
     let t = (saber.speed / (8m / 1s)).clamp(0, 1)
     trail.ribbon.color(mix(#2050FF, #FFD040, t))
+    trail.ribbon.color(gradient(0 context.playerColor, t #00FF00, 1 #FF0000))
 }
 ```
 

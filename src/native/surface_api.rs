@@ -320,7 +320,7 @@ unsafe extern "C" fn scriptsaber_mesh_surface_v1(
 
 #[cfg(test)]
 mod tests {
-    use crate::{BladeColor, FrameColor, native::encode_definition, open};
+    use crate::{BladeColor, FramePaint, FrameUpdate, native::encode_definition, open};
 
     use super::*;
 
@@ -407,18 +407,18 @@ mod tests {
         );
 
         let frame = round_trip.frame_program().unwrap();
-        let mut updates = [FrameColor::default(); 2];
+        let mut updates = [FrameUpdate::default(); 2];
         assert_eq!(frame.evaluate(4.0, &mut updates), Ok(2));
         assert_eq!(
             updates,
             [
-                FrameColor {
+                FrameUpdate {
                     target: crate::FrameTarget::Mesh(0),
-                    color_srgb: [0x3D, 0xAC, 0xD6],
+                    paint: FramePaint::Solid([0x3D, 0xAC, 0xD6]),
                 },
-                FrameColor {
+                FrameUpdate {
                     target: crate::FrameTarget::Mesh(1),
-                    color_srgb: [0x54, 0xA3, 0xBD],
+                    paint: FramePaint::Solid([0x54, 0xA3, 0xBD]),
                 },
             ]
         );

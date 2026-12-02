@@ -1,6 +1,7 @@
 use scriptsaber_core::analysis::{Scope, ValueType, analyze};
 use scriptsaber_core::{
-    FrameTarget, GeometryChange, TrailColor, TrailKind, geometry_scene, geometry_steps, open,
+    FramePaint, FrameTarget, GeometryChange, TrailColor, TrailKind, geometry_scene, geometry_steps,
+    open,
 };
 
 const BODY: &str = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\n";
@@ -311,12 +312,70 @@ fn updates_live_plane_and_line_trails_inside_on_frame() {
     );
     let definition = open(text.as_bytes()).unwrap();
     let program = definition.frame_program().unwrap();
-    let mut updates = [scriptsaber_core::FrameColor::default(); 2];
+    let mut updates = [scriptsaber_core::FrameUpdate::default(); 2];
     assert_eq!(program.evaluate(0.5, &mut updates), Ok(2));
     assert_eq!(updates[0].target, FrameTarget::Trail(0));
-    assert_eq!(updates[0].color_srgb, [0xFF, 0xFF, 0xFF]);
+    let scriptsaber_core::FramePaint::Solid(first) = updates[0].paint else {
+        panic!("expected a solid update");
+    };
+    assert_eq!(first, [0xFF, 0xFF, 0xFF]);
     assert_eq!(updates[1].target, FrameTarget::Trail(1));
-    assert_eq!(updates[1].color_srgb, [0x08, 0x10, 0x18]);
+    let scriptsaber_core::FramePaint::Solid(second) = updates[1].paint else {
+        panic!("expected a solid update");
+    };
+    assert_eq!(second, [0x08, 0x10, 0x18]);
+}
+
+#[test]
+fn on_frame_gradients_accept_player_stops_and_clamp_dynamic_positions() {
+    let text = format!(
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\n\
+         on frame {{ trail.a.color(gradient(saber.speed / (8m / 1s) context.playerColor, 0.2 #00FF00, 1 #FF0000)) }}"
+    );
+    let definition = open(text.as_bytes()).unwrap();
+    let program = definition.frame_program().unwrap();
+    let mut updates = [scriptsaber_core::FrameUpdate::default(); 1];
+    assert_eq!(program.evaluate(4.0, &mut updates), Ok(1));
+    let FramePaint::Gradient(gradient) = updates[0].paint else {
+        panic!("expected a gradient");
+    };
+    assert_eq!(gradient.stops().len(), 3);
+    assert_eq!(
+        gradient.stops()[0].color,
+        scriptsaber_core::BladeColor::PlayerColor
+    );
+    assert_eq!(gradient.stops()[1].position, 0.5);
+    assert_eq!(
+        gradient.stops()[2].color,
+        scriptsaber_core::BladeColor::FixedSrgb([0xFF, 0, 0])
+    );
+
+    assert_eq!(program.evaluate(8.0, &mut updates), Ok(1));
+    let FramePaint::Gradient(gradient) = updates[0].paint else {
+        panic!("expected a gradient");
+    };
+    assert_eq!(gradient.stops()[0].position, 1.0);
+    assert_eq!(gradient.stops()[1].position, 1.0);
+
+    let toolate = format!(
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\n\
+         on frame {{ trail.a.color(gradient(0.5 #FFFFFF, 0.4 #000000)) }}"
+    );
+    assert!(open(toolate.as_bytes()).is_err());
+
+    let mixed = format!(
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\n\
+         on frame {{ trail.a.color(#FFFFFF) trail.a.color(gradient(0 #000000, 1 #FFFFFF)) }}"
+    );
+    let definition = open(mixed.as_bytes()).unwrap();
+    let program = definition.frame_program().unwrap();
+    let mut updates = [scriptsaber_core::FrameUpdate::default(); 2];
+    assert_eq!(program.evaluate(0.0, &mut updates), Ok(2));
+    assert!(matches!(
+        updates[0].paint,
+        FramePaint::Solid([0xFF, 0xFF, 0xFF])
+    ));
+    assert!(matches!(updates[1].paint, FramePaint::Gradient(_)));
 }
 
 #[test]

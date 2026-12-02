@@ -21,7 +21,7 @@ namespace ScriptSaber
         private readonly List<SaberPartVisual> parts;
         private readonly List<SaberTrailVisual> trails = new List<SaberTrailVisual>();
         private readonly bool keepStockTrail;
-        private readonly FrameColor[]? frameColors;
+        private readonly FrameUpdate[]? frameColors;
         private readonly uint?[]? lastFrameColors;
         private readonly uint?[]? lastTrailColors;
         private readonly int[]? trailTargets;
@@ -185,25 +185,24 @@ namespace ScriptSaber
             int updateCount = program.Evaluate(speed, frameColors);
             for (int index = 0; index < updateCount; index++)
             {
-                FrameColor update = frameColors[index];
-                uint colorSrgb = update.ColorSrgb;
-                if (colorSrgb > 0x00FFFFFF)
+                FrameUpdate update = frameColors[index];
+                if (update.ColorKind == 0 && update.Color0 > 0x00FFFFFF)
                     throw new InvalidOperationException("Native EvaluateFrame returned an invalid color.");
 
                 if (update.TargetKind == 0)
                 {
-                    if (update.TargetIndex >= parts.Count)
+                    if (update.TargetIndex >= parts.Count || update.ColorKind != 0)
                         throw new InvalidOperationException("Native EvaluateFrame targeted an unknown mesh.");
                     int meshIndex = (int)update.TargetIndex;
                     SaberPartVisual part = parts[meshIndex];
                     if (!part.UsesFrameColor)
                         throw new InvalidOperationException("Native EvaluateFrame targeted an unexpected mesh.");
-                    if (lastFrameColors[meshIndex] == colorSrgb)
+                    if (lastFrameColors[meshIndex] == update.Color0)
                         continue;
 
-                    Color color = SaberSurfaceShader.ColorFromSrgb(colorSrgb);
+                    Color color = SaberSurfaceShader.ColorFromSrgb(update.Color0);
                     part.Material.color = ApplyEmission(color, part.Emission, usePlayerColor: false);
-                    lastFrameColors[meshIndex] = colorSrgb;
+                    lastFrameColors[meshIndex] = update.Color0;
                 }
                 else if (update.TargetKind == 1)
                 {
@@ -213,11 +212,22 @@ namespace ScriptSaber
                     int trailIndex = trailTargets[update.TargetIndex];
                     if (trailIndex < 0 || trailIndex >= trails.Count)
                         throw new InvalidOperationException("Native EvaluateFrame targeted an unexpected trail.");
-                    if (lastTrailColors[trailIndex] == colorSrgb)
-                        continue;
-
-                    trails[trailIndex].SetFrameColor(colorSrgb);
-                    lastTrailColors[trailIndex] = colorSrgb;
+                    if (update.ColorKind == 0)
+                    {
+                        if (lastTrailColors[trailIndex] == update.Color0)
+                            continue;
+                        trails[trailIndex].SetFrameColor(update.Color0);
+                        lastTrailColors[trailIndex] = update.Color0;
+                    }
+                    else if (update.ColorKind == 1 && update.StopCount >= 2 && update.StopCount <= 4)
+                    {
+                        trails[trailIndex].SetFrameGradient(GradientStops(update));
+                        lastTrailColors[trailIndex] = null;
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException("Native EvaluateFrame returned an invalid trail gradient.");
+                    }
                 }
                 else
                 {
@@ -237,6 +247,26 @@ namespace ScriptSaber
             // Beat Saber uses the framebuffer alpha for bloom. Each part is drawn opaquely.
             color.a = usePlayerColor ? Mathf.Clamp01(emission) : 0f;
             return color;
+        }
+
+        private static NativeMethods.TrailGradientStop[] GradientStops(FrameUpdate update)
+        {
+            var stops = new NativeMethods.TrailGradientStop[update.StopCount];
+            uint[] colors = { update.Color0, update.Color1, update.Color2, update.Color3 };
+            float[] positions = { update.Position0, update.Position1, update.Position2, update.Position3 };
+            for (int index = 0; index < stops.Length; index++)
+            {
+                if (colors[index] > 0x01000000
+                    || (colors[index] > 0x00FFFFFF && colors[index] != 0x01000000)
+                    || !(positions[index] >= 0f && positions[index] <= 1f))
+                    throw new InvalidOperationException("Native EvaluateFrame returned an invalid trail gradient.");
+                stops[index] = new NativeMethods.TrailGradientStop
+                {
+                    Position = positions[index],
+                    ColorSrgb = colors[index],
+                };
+            }
+            return stops;
         }
 
         internal void UpdateTrails()

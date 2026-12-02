@@ -37,16 +37,16 @@ namespace ScriptSaber.TestHarness
             var frameColors = new uint?[Parts.Count];
             if (FrameProgram != null && speed.HasValue && FrameProgram.ValidSpeed(speed.Value))
             {
-                FrameColor[] updates = FrameProgram.CreateUpdateBuffer();
+                FrameUpdate[] updates = FrameProgram.CreateUpdateBuffer();
                 int updateCount = FrameProgram.Evaluate(speed.Value, updates);
                 for (int index = 0; index < updateCount; index++)
                 {
-                    if (updates[index].TargetKind != 0)
+                    if (updates[index].TargetKind != 0 || updates[index].ColorKind != 0)
                         continue;
                     uint meshIndex = updates[index].TargetIndex;
                     if (meshIndex >= frameColors.Length)
                         throw new InvalidOperationException("Native EvaluateFrame returned an invalid mesh color.");
-                    frameColors[meshIndex] = updates[index].ColorSrgb;
+                    frameColors[meshIndex] = updates[index].Color0;
                 }
             }
 
@@ -62,24 +62,24 @@ namespace ScriptSaber.TestHarness
             return materials;
         }
 
-        internal uint?[] TrailFrameColorsAt(float? speed)
+        internal FrameUpdate?[] TrailUpdatesAt(float? speed)
         {
-            var frameColors = new uint?[Trails.Count];
+            var frameUpdates = new FrameUpdate?[Trails.Count];
             if (FrameProgram != null && speed.HasValue && FrameProgram.ValidSpeed(speed.Value))
             {
-                FrameColor[] updates = FrameProgram.CreateUpdateBuffer();
+                FrameUpdate[] updates = FrameProgram.CreateUpdateBuffer();
                 int updateCount = FrameProgram.Evaluate(speed.Value, updates);
                 for (int index = 0; index < updateCount; index++)
                 {
                     if (updates[index].TargetKind != 1)
                         continue;
                     uint trailIndex = updates[index].TargetIndex;
-                    if (trailIndex >= frameColors.Length)
-                        throw new InvalidOperationException("Native EvaluateFrame returned an invalid trail color.");
-                    frameColors[trailIndex] = updates[index].ColorSrgb;
+                    if (trailIndex >= frameUpdates.Length)
+                        throw new InvalidOperationException("Native EvaluateFrame returned an invalid trail update.");
+                    frameUpdates[trailIndex] = updates[index];
                 }
             }
-            return frameColors;
+            return frameUpdates;
         }
 
         /// <summary>
@@ -88,13 +88,32 @@ namespace ScriptSaber.TestHarness
         internal NativeMethods.TrailColorSample[]? TrailSamplesAt(
             int trailIndex,
             float[] ages,
-            uint playerColorSrgb)
+            uint playerColorSrgb,
+            IReadOnlyList<TrailStop>? gradient = null)
         {
-            IReadOnlyList<TrailStop>? gradient = Trails[trailIndex].Gradient;
+            gradient ??= Trails[trailIndex].Gradient;
             return gradient == null
                 ? null
                 : TrailSampling.Sample(gradient, ages, playerColorSrgb,
                     Trails[trailIndex].Material.Emission);
+        }
+
+        internal static IReadOnlyList<TrailStop>? TrailStops(FrameUpdate update)
+        {
+            if (update.ColorKind != 1 || update.StopCount < 2 || update.StopCount > 4)
+                return null;
+            uint[] colors = { update.Color0, update.Color1, update.Color2, update.Color3 };
+            float[] positions = { update.Position0, update.Position1, update.Position2, update.Position3 };
+            var stops = new TrailStop[update.StopCount];
+            for (int index = 0; index < stops.Length; index++)
+            {
+                uint color = colors[index];
+                stops[index] = color == 0x01000000
+                    ? new TrailStop(positions[index], BladeColorSource.PlayerColor, 0, 0, 0)
+                    : new TrailStop(positions[index], BladeColorSource.FixedSrgb,
+                        (byte)(color >> 16), (byte)(color >> 8), (byte)color);
+            }
+            return stops;
         }
 
         /// <summary>
@@ -103,14 +122,14 @@ namespace ScriptSaber.TestHarness
         /// </summary>
         internal MaterialExpectation?[] TrailMaterialsAt(float? speed)
         {
-            uint?[] frameColors = TrailFrameColorsAt(speed);
+            FrameUpdate?[] frameUpdates = TrailUpdatesAt(speed);
             var materials = new MaterialExpectation?[Trails.Count];
             for (int index = 0; index < Trails.Count; index++)
             {
                 BladeMaterial material = Trails[index].Material;
-                materials[index] = frameColors[index] is uint color
-                    ? new MaterialExpectation(BladeColorSource.FixedSrgb, (int)((color >> 16) & 0xFF),
-                        (int)((color >> 8) & 0xFF), (int)(color & 0xFF), material.Emission)
+                materials[index] = frameUpdates[index] is FrameUpdate update && update.ColorKind == 0
+                    ? new MaterialExpectation(BladeColorSource.FixedSrgb, (int)((update.Color0 >> 16) & 0xFF),
+                        (int)((update.Color0 >> 8) & 0xFF), (int)(update.Color0 & 0xFF), material.Emission)
                     : new MaterialExpectation(material);
             }
             return materials;
@@ -136,7 +155,7 @@ namespace ScriptSaber.TestHarness
             if (program != null)
             {
                 // Every evaluation writes the same targets, including at zero speed.
-                FrameColor[] updates = program.CreateUpdateBuffer();
+                FrameUpdate[] updates = program.CreateUpdateBuffer();
                 int updateCount = program.Evaluate(0f, updates);
                 for (int index = 0; index < updateCount; index++)
                 {

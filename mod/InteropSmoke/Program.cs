@@ -289,16 +289,16 @@ internal static class Program
         var left = program.CreateUpdateBuffer();
         var right = program.CreateUpdateBuffer();
         Require(program.Evaluate(0f, left) == 3
-            && left[0].TargetKind == 0 && left[0].TargetIndex == 1 && left[0].ColorSrgb == 0x112233
-            && left[1].TargetKind == 0 && left[1].TargetIndex == 0 && left[1].ColorSrgb == 0x275D88
-            && left[2].TargetKind == 1 && left[2].TargetIndex == 0 && left[2].ColorSrgb == 0x275D88,
+            && left[0].TargetKind == 0 && left[0].TargetIndex == 1 && left[0].Color0 == 0x112233
+            && left[1].TargetKind == 0 && left[1].TargetIndex == 0 && left[1].Color0 == 0x275D88
+            && left[2].TargetKind == 1 && left[2].TargetIndex == 0 && left[2].Color0 == 0x275D88,
             "Frame color writes did not preserve statement order.");
-        Require(program.Evaluate(4f, right) == 3 && right[1].ColorSrgb == 0x54A3BD
-            && right[2].ColorSrgb == 0x54A3BD,
+        Require(program.Evaluate(4f, right) == 3 && right[1].Color0 == 0x54A3BD
+            && right[2].Color0 == 0x54A3BD,
             "The half-speed frame color did not round sRGB channels up at the midpoint.");
-        Require(program.Evaluate(12f, right) == 3 && right[1].ColorSrgb == 0x80E8F2
-            && right[2].ColorSrgb == 0x80E8F2 && left[1].ColorSrgb == 0x275D88
-            && left[2].ColorSrgb == 0x275D88,
+        Require(program.Evaluate(12f, right) == 3 && right[1].Color0 == 0x80E8F2
+            && right[2].Color0 == 0x80E8F2 && left[1].Color0 == 0x275D88
+            && left[2].Color0 == 0x275D88,
             "Frame colors did not clamp or keep hand buffers independent.");
 
         FrameProgram second = definition.ReadFrameProgram()
@@ -313,18 +313,45 @@ internal static class Program
                 second.Evaluate(12f, left);
             });
             Require(started.Wait(TimeSpan.FromSeconds(5)), "The competing frame evaluation did not start.");
-            Require(!competingEvaluation.Wait(TimeSpan.FromMilliseconds(100)) && left[1].ColorSrgb == 0x275D88,
+            Require(!competingEvaluation.Wait(TimeSpan.FromMilliseconds(100)) && left[1].Color0 == 0x275D88,
                 "A different frame program bypassed the caller's output lock.");
-            Require(program.Evaluate(4f, left) == 3 && left[1].ColorSrgb == 0x54A3BD,
+            Require(program.Evaluate(4f, left) == 3 && left[1].Color0 == 0x54A3BD,
                 "The caller could not evaluate and read while holding the output lock.");
         }
-        Require(competingEvaluation.Wait(TimeSpan.FromSeconds(5)) && left[1].ColorSrgb == 0x80E8F2,
+        Require(competingEvaluation.Wait(TimeSpan.FromSeconds(5)) && left[1].Color0 == 0x80E8F2,
             "The queued frame evaluation did not complete after the caller released its output lock.");
 
         Require(definition.Open(staticSample) is null && definition.ReadFrameProgram() is null,
             "Opening a static source left a stale frame program.");
-        Require(program.Evaluate(4f, left) == 3 && left[1].ColorSrgb == 0x54A3BD,
+        Require(program.Evaluate(4f, left) == 3 && left[1].Color0 == 0x54A3BD,
             "Opening other source changed the extracted frame program.");
+
+        byte[] gradientScript = Encoding.UTF8.GetBytes(
+            "blade { let body = box(1mm, 1mm, 1mm) }\n"
+            + "grip {}\n"
+            + "trail { let ribbon = plane(bottom = 0mm, top = 10mm) }\n"
+            + "on frame {\n"
+            + "  let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n"
+            + "  trail.ribbon.color(gradient(t context.playerColor, 1 #FF0000))\n"
+            + "}");
+        var gradientDefinition = new SaberDefinitionBuffer();
+        Require(gradientDefinition.Open(gradientScript) is null,
+            "Open rejected the gradient frame definition.");
+        FrameProgram gradientProgram = gradientDefinition.ReadFrameProgram()
+            ?? throw new InvalidOperationException("The gradient frame program was unavailable.");
+        Require(Marshal.SizeOf<FrameUpdate>() == 48,
+            "The frame update record has the wrong managed layout.");
+        var gradientUpdates = gradientProgram.CreateUpdateBuffer();
+        Require(gradientProgram.Evaluate(8f, gradientUpdates) == 1
+            && gradientUpdates[0].TargetKind == 1
+            && gradientUpdates[0].TargetIndex == 0
+            && gradientUpdates[0].ColorKind == 1
+            && gradientUpdates[0].StopCount == 2
+            && gradientUpdates[0].Color0 == 0x01000000
+            && gradientUpdates[0].Color1 == 0xFF0000
+            && gradientUpdates[0].Position0 == 1f
+            && gradientUpdates[0].Position1 == 1f,
+            "Gradient frame updates did not preserve the player marker or clamped positions.");
     }
 
     private static void CheckMeshSurfaces(byte[] staticSample)

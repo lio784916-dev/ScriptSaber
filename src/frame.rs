@@ -1,16 +1,18 @@
 use std::{error::Error, fmt};
 
-use crate::{MAX_MESHES, MAX_TRAILS};
+use crate::{BladeColor, GradientStop, MAX_GRADIENT_STOPS, MAX_MESHES, MAX_TRAILS};
 
-const PROGRAM_HEADER: [u8; 4] = *b"SSF\x02";
+const PROGRAM_HEADER: [u8; 4] = *b"SSF\x03";
 pub(crate) const MAX_FRAME_STEPS: usize = 128;
 pub(crate) const MAX_FRAME_DEPTH: usize = 16;
 const MAX_RGB: u32 = 0x00FF_FFFF;
+const PLAYER_COLOR: u32 = 0x0100_0000;
 
 const SPEED: u8 = 0;
 const DIVIDE: u8 = 1;
 const CLAMP: u8 = 2;
 const COLOR: u8 = 3;
+const GRADIENT: u8 = 4;
 const CONSTANT: u8 = 0;
 const REGISTER: u8 = 1;
 const MESH: u8 = 0;
@@ -25,10 +27,73 @@ pub enum FrameTarget {
     Trail(usize),
 }
 
+/// A fixed-capacity gradient payload in a frame update.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameGradient {
+    stops: [GradientStop; MAX_GRADIENT_STOPS],
+    count: usize,
+}
+
+impl FrameGradient {
+    pub(crate) fn new(stops: &[GradientStop]) -> Option<Self> {
+        if !(2..=MAX_GRADIENT_STOPS).contains(&stops.len()) {
+            return None;
+        }
+        let mut values = [GradientStop {
+            position: 0.0,
+            color: BladeColor::FixedSrgb([0, 0, 0]),
+        }; MAX_GRADIENT_STOPS];
+        values[..stops.len()].copy_from_slice(stops);
+        Some(Self {
+            stops: values,
+            count: stops.len(),
+        })
+    }
+
+    pub fn stops(&self) -> &[GradientStop] {
+        &self.stops[..self.count]
+    }
+}
+
+/// The color payload of one frame update.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FramePaint {
+    Solid([u8; 3]),
+    Gradient(FrameGradient),
+}
+
+impl Default for FramePaint {
+    fn default() -> Self {
+        Self::Solid([0; 3])
+    }
+}
+
+/// One ordered color update for a mesh or trail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameUpdate {
+    pub target: FrameTarget,
+    pub paint: FramePaint,
+}
+
+impl Default for FrameUpdate {
+    fn default() -> Self {
+        Self {
+            target: FrameTarget::Mesh(0),
+            paint: FramePaint::Solid([0; 3]),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Target {
     Mesh(u8),
     Trail(u8),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct GradientStopOperand {
+    pub position: Operand,
+    pub color: BladeColor,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +118,11 @@ pub(crate) enum Instruction {
         from: u32,
         to: u32,
         amount: Operand,
+    },
+    Gradient {
+        target: Target,
+        stops: [GradientStopOperand; MAX_GRADIENT_STOPS],
+        count: u8,
     },
 }
 
@@ -88,12 +158,12 @@ impl FrameProgram {
     pub fn evaluate(
         &self,
         speed_mps: f32,
-        updates: &mut [FrameColor],
+        updates: &mut [FrameUpdate],
     ) -> Result<usize, FrameEvaluationError> {
         if !valid_speed(speed_mps) {
             return Err(FrameEvaluationError::InvalidSpeed);
         }
-        let mut scratch = [FrameColor::default(); MAX_FRAME_STEPS];
+        let mut scratch = [FrameUpdate::default(); MAX_FRAME_STEPS];
         let count = evaluate_program(&self.bytes, speed_mps, &mut scratch)
             .ok_or(FrameEvaluationError::UnrepresentableNumber)?;
         let output = updates
@@ -110,7 +180,7 @@ impl FrameProgram {
     ) -> Self {
         let update_count = instructions
             .iter()
-            .filter(|op| matches!(op, Instruction::Color { .. }))
+            .filter(|op| matches!(op, Instruction::Color { .. } | Instruction::Gradient { .. }))
             .count();
         let mut bytes = PROGRAM_HEADER.to_vec();
         bytes.extend([
@@ -152,6 +222,27 @@ impl FrameProgram {
                         Operand::Register(index) => bytes.extend([REGISTER, index]),
                     }
                 }
+                Instruction::Gradient {
+                    target,
+                    stops,
+                    count,
+                } => {
+                    let (kind, index) = match target {
+                        Target::Mesh(index) => (MESH, index),
+                        Target::Trail(index) => (TRAIL, index),
+                    };
+                    bytes.extend([GRADIENT, kind, index, count]);
+                    for stop in &stops[..usize::from(count)] {
+                        match stop.position {
+                            Operand::Constant(value) => {
+                                bytes.push(CONSTANT);
+                                bytes.extend(value.to_le_bytes());
+                            }
+                            Operand::Register(index) => bytes.extend([REGISTER, index]),
+                        }
+                        bytes.extend(color_code(stop.color).to_le_bytes());
+                    }
+                }
             }
         }
         Self {
@@ -168,7 +259,7 @@ impl FrameProgram {
         {
             return None;
         }
-        let mut scratch = [FrameColor::default(); MAX_FRAME_STEPS];
+        let mut scratch = [FrameUpdate::default(); MAX_FRAME_STEPS];
         let update_count = evaluate_program(bytes, 0.0, &mut scratch)?;
         Some(Self {
             bytes: bytes.to_vec(),
@@ -187,24 +278,6 @@ impl fmt::Debug for FrameProgram {
         f.debug_struct("FrameProgram")
             .field("update_count", &self.update_count)
             .finish_non_exhaustive()
-    }
-}
-
-/// A replacement color for one mesh or trail on the evaluated hand.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FrameColor {
-    /// The mesh or trail receiving the color.
-    pub target: FrameTarget,
-    /// Opaque sRGB channels in red, green, blue order, each in 0 through 255.
-    pub color_srgb: [u8; 3],
-}
-
-impl Default for FrameColor {
-    fn default() -> Self {
-        Self {
-            target: FrameTarget::Mesh(0),
-            color_srgb: [0; 3],
-        }
     }
 }
 
@@ -245,7 +318,7 @@ pub(crate) fn valid_speed(speed: f32) -> bool {
 pub(crate) fn evaluate_program(
     bytes: &[u8],
     speed: f32,
-    output: &mut [FrameColor; MAX_FRAME_STEPS],
+    output: &mut [FrameUpdate; MAX_FRAME_STEPS],
 ) -> Option<usize> {
     let (&[mesh_count, trail_count, steps, max_updates], mut bytes) = read_header(bytes)?;
     let mesh_count = usize::from(mesh_count);
@@ -309,9 +382,53 @@ pub(crate) fn evaluate_program(
                     REGISTER => register(&mut bytes, &values[..value_count])?,
                     _ => return None,
                 };
-                output[updates] = FrameColor {
+                output[updates] = FrameUpdate {
                     target,
-                    color_srgb: mix(from, to, amount),
+                    paint: FramePaint::Solid(mix(from, to, amount)),
+                };
+                updates += 1;
+                continue;
+            }
+            GRADIENT => {
+                let kind = take_byte(&mut bytes)?;
+                let index = take_byte(&mut bytes)?;
+                let count = take_byte(&mut bytes)?;
+                if !(2..=MAX_GRADIENT_STOPS as u8).contains(&count) || updates == max_updates {
+                    return None;
+                }
+                let target = match kind {
+                    MESH if usize::from(index) < mesh_count => {
+                        FrameTarget::Mesh(usize::from(index))
+                    }
+                    TRAIL if usize::from(index) < trail_count => {
+                        FrameTarget::Trail(usize::from(index))
+                    }
+                    _ => return None,
+                };
+                let mut stops = [GradientStop {
+                    position: 0.0,
+                    color: BladeColor::FixedSrgb([0, 0, 0]),
+                }; MAX_GRADIENT_STOPS];
+                let mut previous = 0.0f64;
+                for stop in &mut stops[..usize::from(count)] {
+                    let position = match take_byte(&mut bytes)? {
+                        CONSTANT => take_finite(&mut bytes)?,
+                        REGISTER => register(&mut bytes, &values[..value_count])?,
+                        _ => return None,
+                    };
+                    if !position.is_finite() {
+                        return None;
+                    }
+                    let position = position.clamp(0.0, 1.0).max(previous);
+                    previous = position;
+                    let color = decode_color(u32::from_le_bytes(take(&mut bytes)?))?;
+                    stop.position = position as f32;
+                    stop.color = color;
+                }
+                let paint = FrameGradient::new(&stops[..usize::from(count)])?;
+                output[updates] = FrameUpdate {
+                    target,
+                    paint: FramePaint::Gradient(paint),
                 };
                 updates += 1;
                 continue;
@@ -322,6 +439,24 @@ pub(crate) fn evaluate_program(
         value_count += 1;
     }
     (updates == max_updates && bytes.is_empty()).then_some(updates)
+}
+
+fn color_code(color: BladeColor) -> u32 {
+    match color {
+        BladeColor::PlayerColor => PLAYER_COLOR,
+        BladeColor::FixedSrgb([red, green, blue]) => u32::from_be_bytes([0, red, green, blue]),
+    }
+}
+
+fn decode_color(code: u32) -> Option<BladeColor> {
+    match code {
+        PLAYER_COLOR => Some(BladeColor::PlayerColor),
+        fixed @ 0..=MAX_RGB => {
+            let [_, red, green, blue] = fixed.to_be_bytes();
+            Some(BladeColor::FixedSrgb([red, green, blue]))
+        }
+        _ => None,
+    }
 }
 
 fn mix(from: u32, to: u32, amount: f64) -> [u8; 3] {

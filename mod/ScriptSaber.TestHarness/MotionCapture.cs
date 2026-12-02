@@ -378,8 +378,8 @@ namespace ScriptSaber.TestHarness
                 return false;
             MaterialExpectation?[] materials = expectedSaber?.TrailMaterialsAt(speed)
                 ?? Array.Empty<MaterialExpectation?>();
-            uint?[] frameColors = expectedSaber?.TrailFrameColorsAt(speed)
-                ?? Array.Empty<uint?>();
+            FrameUpdate?[] frameUpdates = expectedSaber?.TrailUpdatesAt(speed)
+                ?? Array.Empty<FrameUpdate?>();
             for (int index = 0; index < expected.Count; index++)
             {
                 TrailDefinition trail = expected[index];
@@ -393,14 +393,24 @@ namespace ScriptSaber.TestHarness
                     : (trail.Top - trail.Bottom) * 1000f;
                 if (Math.Abs(observed.WidthMm - widthMm) > Math.Max(0.1f, widthMm * 0.01f))
                     return false;
-                if (frameColors.ElementAtOrDefault(index) is uint)
+                FrameUpdate? update = frameUpdates.ElementAtOrDefault(index);
+                if (update is FrameUpdate current && current.ColorKind == 0)
                 {
                     if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba))
                         return false;
                 }
+                else if (update is FrameUpdate gradientUpdate)
+                {
+                    IReadOnlyList<TrailStop>? stops = SaberExpectation.TrailStops(gradientUpdate);
+                    if (stops == null
+                        || !GradientMaterialMatches(blade, trail, observed)
+                        || !GradientTrailMatches(blade, trail, index, observed, stops))
+                        return false;
+                }
                 else if (trail.Gradient != null)
                 {
-                    if (!GradientTrailMatches(blade, trail, index, observed))
+                    if (!GradientMaterialMatches(blade, trail, observed)
+                        || !GradientTrailMatches(blade, trail, index, observed, null))
                         return false;
                 }
                 else if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba))
@@ -411,11 +421,28 @@ namespace ScriptSaber.TestHarness
             return true;
         }
 
+        private static bool GradientMaterialMatches(
+            SaberObservation blade,
+            TrailDefinition trail,
+            TrailObservation observed)
+        {
+            Color? playerColor = blade.PlayerColorRgba is float[] player && player.Length >= 3
+                ? new Color(player[0], player[1], player[2]) : (Color?)null;
+            float[]? expected = new MaterialExpectation(
+                BladeColorSource.FixedSrgb, 255, 255, 255, trail.Material.Emission)
+                .GetStoredMaterialColor(playerColor);
+            if (expected == null)
+                return false;
+            expected[3] = 1f;
+            return MaterialExpectation.Matches(observed.ColorRgba, expected);
+        }
+
         private bool GradientTrailMatches(
             SaberObservation blade,
             TrailDefinition trail,
             int trailIndex,
-            TrailObservation observed)
+            TrailObservation observed,
+            IReadOnlyList<TrailStop>? stops)
         {
             bool line = trail.Kind == Interop.TrailKind.Line;
             int expectedVertices = line
@@ -434,7 +461,7 @@ namespace ScriptSaber.TestHarness
             }
             uint playerColorSrgb = PlayerColorSrgb(blade.PlayerColorRgba);
             NativeMethods.TrailColorSample[]? samples = expectedSaber.TrailSamplesAt(
-                trailIndex, ages, playerColorSrgb);
+                trailIndex, ages, playerColorSrgb, stops);
             if (samples == null)
                 return false;
             var expected = new float[samples.Length][];

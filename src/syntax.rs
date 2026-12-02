@@ -209,9 +209,13 @@ impl<'a> Parser<'a> {
         }
         let frame = frame
             .filter(|instructions| {
-                instructions
-                    .iter()
-                    .any(|op| matches!(op, crate::frame::Instruction::Color { .. }))
+                instructions.iter().any(|op| {
+                    matches!(
+                        op,
+                        crate::frame::Instruction::Color { .. }
+                            | crate::frame::Instruction::Gradient { .. }
+                    )
+                })
             })
             .map(|instructions| FrameProgram::compile(meshes.len(), trails.len(), &instructions));
         Ok(SaberDefinition {
