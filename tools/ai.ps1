@@ -5,7 +5,8 @@ param(
     [string]$File,
     [switch]$ReadOnly,
     [string]$Session,
-    [string]$Model = "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    [string]$Model = "",
+    [string]$Variant = "",
     [int]$Timeout = 600,
     [string]$Opencode = "opencode"
 )
@@ -43,7 +44,7 @@ function Quote-WinArg([string]$Value) {
 }
 
 if ([string]::IsNullOrEmpty($Prompt) -and [string]::IsNullOrEmpty($File)) {
-    [Console]::Error.WriteLine("Usage: .\tools\ai.ps1 [-ReadOnly] [-Session <id>] [-Model <provider/model>] [-Timeout <sec>] (<prompt> | -File <path>)")
+    [Console]::Error.WriteLine("Usage: .\tools\ai.ps1 [-ReadOnly] [-Session <id>] [-Model <provider/model[#variant]>] [-Variant <name>] [-Timeout <sec>] (<prompt> | -File <path>)")
     exit 2
 }
 if (-not [string]::IsNullOrEmpty($Prompt) -and -not [string]::IsNullOrEmpty($File)) {
@@ -101,7 +102,16 @@ if ($execFile -match '\.ps1$') {
         $argList.Add($a)
     }
 }
-foreach ($a in @("run", "--standalone", "--format", "json", "--agent", $agent, "--model", $Model)) {
+$defaultModel = if ($ReadOnly) { "openrouter/deepseek/deepseek-v4.1-flash-1017" } else { "openrouter/openai/gpt-6.1-terra" }
+$defaultVariant = if ($ReadOnly) { "high" } else { "low" }
+$resolvedModel = if ([string]::IsNullOrEmpty($Model)) { $defaultModel } else { $Model }
+$resolvedVariant = if ($PSBoundParameters.ContainsKey("Variant")) { $Variant } else { $defaultVariant }
+$modelSpec = if ($resolvedModel.Contains("#") -or [string]::IsNullOrEmpty($resolvedVariant)) {
+    $resolvedModel
+} else {
+    "$resolvedModel#$resolvedVariant"
+}
+foreach ($a in @("run", "--standalone", "--format", "json", "--agent", $agent, "--model", $modelSpec)) {
     $argList.Add($a)
 }
 if (-not [string]::IsNullOrEmpty($Session)) {
@@ -213,7 +223,7 @@ if (-not [string]::IsNullOrWhiteSpace($stderrText) -and ($timedOut -or $exitCode
 $costText = $cost.ToString("0.0000", [System.Globalization.CultureInfo]::InvariantCulture)
 $sessionLabel = if ($sessionId) { $sessionId } else { "-" }
 [Console]::Out.WriteLine("---")
-[Console]::Out.WriteLine("[ai] mode=$agent session=$sessionLabel cost=`$$costText log=target/ai/last.jsonl")
+[Console]::Out.WriteLine("[ai] mode=$agent model=$modelSpec session=$sessionLabel cost=`$$costText log=target/ai/last.jsonl")
 if ($ReadOnly) {
     [Console]::Out.WriteLine("[必須確認] これは下位モデルの出力です。根拠となるファイルや事実関係を必ず上位モデル自身で確認してください。")
 } else {
