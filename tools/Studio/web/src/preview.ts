@@ -548,7 +548,7 @@ export class WebGlPreview {
 
     const fit: [number, number] = [(2 * pixelsPerUnit) / width, (2 * pixelsPerUnit) / height];
     if (trailModelToView) {
-      hasBloom ||= this.trail.draw(trailHands.flatMap(hand => hand.trails), {
+      const trailBlooms = this.trail.draw(trailHands.flatMap(hand => hand.trails), {
         modelToView: trailModelToView,
         frameScale,
         fit,
@@ -557,6 +557,7 @@ export class WebGlPreview {
         viewDirection: viewBasis[2],
         packedSrgb: targets.format === "rgba8",
       });
+      hasBloom = hasBloom || trailBlooms;
     }
 
     this.bloom.finishScene(targets, hasBloom);

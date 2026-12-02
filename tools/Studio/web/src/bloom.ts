@@ -44,15 +44,20 @@ ${SRGB_TO_LINEAR_GLSL}
 void main() {
   vec4 scene = texelFetch(uScene, ivec2(gl_FragCoord.xy), 0);
   vec3 glow = uHasBloom ? texture(uBloom, vUv).rgb * 0.5 : vec3(0.0);
-  vec3 surface = scene.a > 0.0 ? scene.rgb / scene.a : vec3(0.0);
+  float coverage = clamp(scene.a, 0.0, 1.0);
+  vec3 surface = coverage > 0.0 ? scene.rgb / coverage : vec3(0.0);
   if (uPackedSrgb) {
     surface = srgbToLinear(surface);
   }
+  vec3 backgroundGlow = glow;
+  if (coverage <= 0.0) {
+    backgroundGlow += uPackedSrgb ? srgbToLinear(scene.rgb) : scene.rgb;
+  }
   vec3 litSurface = clamp(linearToSrgb(surface + glow), 0.0, 1.0);
-  vec3 halo = clamp(linearToSrgb(glow), 0.0, 1.0);
+  vec3 halo = clamp(linearToSrgb(backgroundGlow), 0.0, 1.0);
   float haloAlpha = max(halo.r, max(halo.g, halo.b));
   // Preserve opaque surfaces and transparent background in the premultiplied canvas.
-  fragment = vec4(mix(halo, litSurface, scene.a), mix(haloAlpha, 1.0, scene.a));
+  fragment = vec4(mix(halo, litSurface, coverage), mix(haloAlpha, 1.0, coverage));
 }`;
 
 export class BloomPipeline {
