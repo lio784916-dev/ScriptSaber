@@ -32,7 +32,7 @@ pub use syntax::{
     CoordinateProvenance, CoordinateReference, Diagnostic, EditableCoordinate, GeometryChange,
     GeometryHalt, GeometryOperation, GeometryScene, GeometryStep, PartialGeometry,
     SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, evaluate_geometry, geometry_scene,
-    geometry_steps, open,
+    geometry_steps, open, open_with_parameters,
 };
 const MAX_EMISSION: u32 = 8;
 const MAX_MESHES: usize = 32;
@@ -47,6 +47,19 @@ pub struct SaberDefinition {
     meshes: Vec<MeshDefinition>,
     trails: Vec<TrailDefinition>,
     frame: Option<FrameProgram>,
+    parameters: Vec<ParameterDefinition>,
+}
+
+/// A user-adjustable numeric parameter in canonical units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParameterDefinition {
+    pub name: String,
+    pub label: String,
+    pub dimension: Dimension,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
 }
 
 /// The source of a trail's rendering.
@@ -291,6 +304,11 @@ enum Geometry {
 }
 
 impl SaberDefinition {
+    /// Returns parameter declarations in source order.
+    pub fn parameters(&self) -> &[ParameterDefinition] {
+        &self.parameters
+    }
+
     /// Returns surviving meshes in the order in which the source created them.
     pub fn meshes(&self) -> &[MeshDefinition] {
         &self.meshes

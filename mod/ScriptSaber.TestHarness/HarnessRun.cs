@@ -155,7 +155,21 @@ namespace ScriptSaber.TestHarness
             using (var stream = File.OpenRead(inputPath!))
             using (var hash = SHA256.Create())
                 expectedInputSha256 = FormatHash(hash.ComputeHash(stream));
-            SaberExpectation? expectedSaber = SaberExpectation.Open(File.ReadAllBytes(inputPath!), requirePixels);
+            byte[] input = File.ReadAllBytes(inputPath!);
+            string? menuProbeMode = Environment.GetEnvironmentVariable("SCRIPTSABER_VERIFY_MENU");
+            double[]? menuValues = null;
+            SaberMenuProbe.Measurements? menuMeasurements = null;
+            if (!string.IsNullOrEmpty(menuProbeMode))
+            {
+                phase = "menuProbe";
+                var menuSteps = SaberMenuProbe.OpenSolo(deadline);
+                while (menuSteps.MoveNext()) yield return menuSteps.Current;
+                menuValues = SaberMenuProbe.Run(menuProbeMode!, input, out var measured);
+                menuMeasurements = measured;
+                var previewSteps = SaberMenuProbe.VerifyPreview(menuProbeMode!, input, menuValues, measured);
+                while (previewSteps.MoveNext()) yield return previewSteps.Current;
+            }
+            SaberExpectation? expectedSaber = SaberExpectation.Open(input, requirePixels, menuValues);
             IReadOnlyList<TrailDefinition>? expectedTrails = expectedSaber?.Trails;
 
             phase = "levelLoad";
@@ -290,6 +304,10 @@ namespace ScriptSaber.TestHarness
                 processId,
                 inputSha256,
                 expectedInputSha256,
+                menuCheck = menuValues == null ? null : new { mode = menuProbeMode, value = menuValues[0], values = menuValues,
+                    horizontalGaps = menuMeasurements!.HorizontalGaps, verticalGaps = menuMeasurements.VerticalGaps,
+                    preview = new { partCount = menuMeasurements.PreviewPartCount, restored = menuMeasurements.PreviewRestored,
+                        laserPreserved = menuMeasurements.LaserPreserved } },
                 appliedInputSha256,
                 sourceReads,
                 expectedParts = expectedSaber?.ExpectedPartsJson,

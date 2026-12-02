@@ -5,6 +5,7 @@ pub(super) enum TokenKind {
     Word,
     Number,
     Color,
+    String,
     Comment,
     Symbol(char),
     Invalid,
@@ -57,7 +58,7 @@ pub(crate) fn missing_before_statement(
     let mut following =
         tokens_from(source, diagnostic_offset).filter(|token| token.kind != TokenKind::Comment);
     match following.next()?.text {
-        "let" => {
+        "let" | "param" => {
             if following.next()?.kind != TokenKind::Word
                 || following.next()?.kind != TokenKind::Symbol('=')
             {
@@ -85,6 +86,16 @@ fn classify(rest: &str, ch: char) -> (TokenKind, usize) {
             prefix_len(rest, |ch| ch.is_ascii_alphanumeric() || ch == '_'),
         ),
         ch if ch.is_ascii_digit() => (TokenKind::Number, number_len(rest)),
+        '"' => {
+            let len = rest[1..].find(['"', '\r', '\n']).map_or(rest.len(), |end| {
+                if rest.as_bytes()[end + 1] == b'"' {
+                    end + 2
+                } else {
+                    end + 1
+                }
+            });
+            (TokenKind::String, len)
+        }
         '#' => (
             TokenKind::Color,
             1 + prefix_len(&rest[1..], |ch| ch.is_ascii_alphanumeric() || ch == '_'),

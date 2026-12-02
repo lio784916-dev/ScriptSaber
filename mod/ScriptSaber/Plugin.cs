@@ -22,7 +22,6 @@ namespace ScriptSaber
     {
         private const string StandardGameplayScene = "StandardGameplay";
         private const string SoloGameMode = "Solo";
-        private const int MaximumSourceBytes = 65_536;
         private const int MaximumTrailsPerHand = 32; // Matches scriptsaber_core::MAX_TRAILS.
         private static Plugin? activePlugin;
 
@@ -37,6 +36,8 @@ namespace ScriptSaber
         internal static event Action<ReadOnlyCollection<byte>>? GameplaySourceRead;
 
         private readonly Logger logger;
+        private SaberSettingsMenu? menu;
+        internal SaberLibrary Library { get; private set; } = null!;
         private readonly Harmony harmony = new Harmony("ScriptSaber");
         private readonly SaberShaders shaders = new SaberShaders();
         private readonly TrailOrderEntry[] trailOrderEntries =
@@ -62,6 +63,9 @@ namespace ScriptSaber
         {
             try
             {
+                Library = new SaberLibrary(Path.Combine(UnityGame.UserDataPath, "ScriptSaber"), message => logger.Warn(message));
+                menu = new SaberSettingsMenu(Library, shaders, logger);
+                menu.Start();
                 bladeBottom = AccessTools.DeclaredField(typeof(Saber), "_saberBladeBottomTransform")
                     ?? throw new MissingFieldException(nameof(Saber), "_saberBladeBottomTransform");
                 bladeTop = AccessTools.DeclaredField(typeof(Saber), "_saberBladeTopTransform")
@@ -93,6 +97,8 @@ namespace ScriptSaber
         [OnExit]
         public void Stop()
         {
+            menu?.Dispose();
+            menu = null;
             activePlugin = null;
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             ClearSaber();
@@ -284,39 +290,29 @@ namespace ScriptSaber
 
         private List<SaberPart>? LoadSaber(out FrameProgram? loadedProgram, out List<TrailDefinition>? loadedTrails)
         {
-            const string relativePath = "UserData/ScriptSaber/active.scriptsaber";
             loadedProgram = null;
             loadedTrails = null;
-            byte[] source;
+            string file = Library.SelectedFile;
+            if (file.Length == 0)
+                return null;
+            string relativePath = "UserData/ScriptSaber/" + file;
+            SaberDefinitionBuffer definition;
             try
             {
-                string path = Path.Combine(UnityGame.UserDataPath, "ScriptSaber", "active.scriptsaber");
-                using var reader = new BinaryReader(File.OpenRead(path));
-                long length = reader.BaseStream.Length;
-                if (length > MaximumSourceBytes)
-                    throw new InvalidDataException($"The saber file exceeds the {MaximumSourceBytes}-byte limit.");
-                source = reader.ReadBytes((int)length);
-                if (source.Length != length)
-                    throw new EndOfStreamException("The saber file changed while it was being read.");
+                SaberOptions options = Library.Read(file, source => GameplaySourceRead?.Invoke(Array.AsReadOnly(source)));
+                definition = options.Definition;
             }
-            catch (Exception error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
+            catch (SaberSourceException error)
             {
-                logger.Info($"ScriptSaber kept the standard saber models. No active script was found at {relativePath}.");
+                SourceDiagnostic diagnostic = error.Diagnostic;
+                logger.Warn($"ScriptSaber kept the standard saber models. {relativePath}:{diagnostic.Line}:{diagnostic.Column} "
+                    + $"(byte {diagnostic.ByteOffset}) {diagnostic.Message}");
                 return null;
             }
             catch (Exception error) when (error is IOException || error is InvalidDataException
-                || error is UnauthorizedAccessException || error is SecurityException)
+                || error is UnauthorizedAccessException || error is SecurityException || error is ArgumentException)
             {
                 logger.Warn($"ScriptSaber kept the standard saber models. Could not load {relativePath}. {error.Message}");
-                return null;
-            }
-
-            GameplaySourceRead?.Invoke(Array.AsReadOnly(source));
-            var definition = new SaberDefinitionBuffer();
-            if (definition.Open(source) is SourceDiagnostic diagnostic)
-            {
-                logger.Warn($"ScriptSaber kept the standard saber models. {relativePath}:{diagnostic.Line}:{diagnostic.Column} "
-                    + $"(byte {diagnostic.ByteOffset}) {diagnostic.Message}");
                 return null;
             }
 
@@ -356,7 +352,7 @@ namespace ScriptSaber
                 for (int index = 0; index < meshes.Count; index++)
                 {
                     NamedMesh mesh = meshes[index];
-                    parts.Add(new SaberPart(mesh.Name, mesh.Kind, CreateMesh(mesh.Mesh), mesh.Material, mesh.Surface, frameTargets[index]));
+                    parts.Add(new SaberPart(mesh.Name, mesh.Kind, UnityMeshAdapter.Create(mesh.Mesh), mesh.Material, mesh.Surface, frameTargets[index]));
                 }
                 loadedProgram = program;
                 loadedTrails = new List<TrailDefinition>(trails);
@@ -365,22 +361,6 @@ namespace ScriptSaber
             catch
             {
                 DestroyMeshes(parts);
-                throw;
-            }
-        }
-
-        private static Mesh CreateMesh(MeshBuffer output)
-        {
-            var mesh = UnityMeshAdapter.Create(output);
-            try
-            {
-                // Internal-Colored and the fallback sprite shader multiply by the vertex color.
-                mesh.colors32 = Enumerable.Repeat(new Color32(255, 255, 255, 255), mesh.vertexCount).ToArray();
-                return mesh;
-            }
-            catch
-            {
-                Object.Destroy(mesh);
                 throw;
             }
         }

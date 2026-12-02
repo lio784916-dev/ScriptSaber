@@ -7,6 +7,8 @@ param(
     [ValidateRange(1, 3600)]
     [int] $CaseTimeoutSeconds = 60,
     [string[]] $RequirePixels = @(),
+    [ValidateSet('Save', 'Restore')]
+    [string] $MenuCheck,
     [string] $RestartSessionId
 )
 
@@ -40,6 +42,9 @@ try {
     $instance = Get-HarnessInstance $BeatSaberDir
     $gameDirectory = $instance.directory
     $executable = $instance.executable
+    if ($MenuCheck -and [string]::IsNullOrEmpty($InputPath)) {
+        $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-selection.scriptsaber'
+    }
     $inputFile = Get-HarnessInputPath $InputPath
     if ($PSBoundParameters.ContainsKey('RestartSessionId')) {
         if (-not [IO.File]::Exists($inputFile)) {
@@ -64,7 +69,7 @@ try {
 
     $deploymentInput = $inputSnapshot
     if (Test-SameHarnessPath $inputFile $instance.activeInputPath) { $deploymentInput = '' }
-    Install-Harness $instance $runDirectory $deploymentInput ([ref] $phase)
+    Install-Harness $instance $runDirectory $deploymentInput ([ref] $phase) -PreserveSelection:($MenuCheck -eq 'Restore')
 
     $phase = 'launch'
     Assert-GameStopped $executable
@@ -79,6 +84,10 @@ try {
     $startInfo.EnvironmentVariables['SCRIPTSABER_HARNESS_RUN_ID'] = $runId
     $startInfo.EnvironmentVariables['SCRIPTSABER_HARNESS_READY_TIMEOUT_SECONDS'] = $ReadyTimeoutSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
     $startInfo.EnvironmentVariables['SCRIPTSABER_HARNESS_CASE_TIMEOUT_SECONDS'] = $CaseTimeoutSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+    $null = $startInfo.EnvironmentVariables.Remove('SCRIPTSABER_VERIFY_MENU')
+    if ($MenuCheck) {
+        $startInfo.EnvironmentVariables['SCRIPTSABER_VERIFY_MENU'] = $MenuCheck.ToLowerInvariant()
+    }
     $gameLogs += [IO.File]::Open((Join-Path $runDirectory 'game.stdout.log'), 'CreateNew', 'Write', 'Read')
     $gameLogs += [IO.File]::Open((Join-Path $runDirectory 'game.stderr.log'), 'CreateNew', 'Write', 'Read')
     $gameProcess = [Diagnostics.Process]::Start($startInfo)
@@ -100,7 +109,7 @@ try {
     }
     Write-JsonFile (Join-Path $runDirectory 'request.json') $request
 
-    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase)
+    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck
     $exitCode = $case.exitCode
     $message = $case.message
 } catch {

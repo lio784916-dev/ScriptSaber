@@ -129,7 +129,7 @@ namespace ScriptSaber
             return parent != null && parent.name == ModelObjectName;
         }
 
-        private static SaberPartVisual CreatePart(GameObject root, string name, SaberPart part, Color playerColor,
+        internal static SaberPartVisual CreatePart(GameObject root, string name, SaberPart part, Color playerColor,
             SaberShaders shaders)
         {
             BladeMaterial settings = part.Material;

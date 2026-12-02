@@ -112,6 +112,11 @@ impl Parser<'_, '_> {
             self.document.statements.push(range.clone());
             if self.tokens[start].text == "let" {
                 self.declaration(start, end, range, Scope::Global, None);
+            } else if self.tokens[start].text == "param" {
+                let default_end = (start + 3..end)
+                    .find(|&i| self.word(i, "range"))
+                    .unwrap_or(end);
+                self.declaration(start, default_end, range, Scope::Global, None);
             } else {
                 self.issue(
                     range,
@@ -431,7 +436,7 @@ impl Parser<'_, '_> {
         for index in start + 1..limit {
             let token = self.tokens[index];
             let declaration_name = index == start + 1
-                && matches!(self.tokens[start].text, "let" | "delete")
+                && matches!(self.tokens[start].text, "let" | "param" | "delete")
                 && !self.let_header(index, limit);
             if braces == 0
                 && ((scope == Scope::Global && self.block_header(index).is_some())
@@ -466,6 +471,7 @@ impl Parser<'_, '_> {
         );
         let partial = at_statement_level && can_finish && (next_word || index + 1 == limit);
         match self.tokens[index].text {
+            "let" | "param" if scope == Scope::Global => self.let_header(index, limit) || partial,
             "let" => self.let_header(index, limit) || partial,
             "delete" if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) => {
                 (next_word && !self.let_header(index + 1, limit)) || partial
@@ -479,7 +485,7 @@ impl Parser<'_, '_> {
 
     fn let_header(&self, index: usize, limit: usize) -> bool {
         index + 2 < limit
-            && self.word(index, "let")
+            && (self.word(index, "let") || self.word(index, "param"))
             && self.tokens[index + 1].kind == TokenKind::Word
             && self.symbol(index + 2, '=')
     }

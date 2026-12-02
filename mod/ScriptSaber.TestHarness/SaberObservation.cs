@@ -62,7 +62,7 @@ namespace ScriptSaber.TestHarness
                 return observation;
 
             observation.StandardRenderersHidden = visual.StandardRenderersHidden;
-            observation.Trails = visual.Trails.Select(trail => new TrailObservation(trail)).ToArray();
+            observation.Trails = visual.Trails.Select(trail => new TrailObservation(trail, saber)).ToArray();
             MaterialExpectation?[] materials = expected != null
                 ? expected.MaterialsAt(observation.GameBladeSpeedMetresPerSecond)
                 : Array.Empty<MaterialExpectation?>();

@@ -1,8 +1,8 @@
 use std::{mem::size_of, panic::catch_unwind, ptr, slice};
 
 use crate::{
-    BladeColor, GradientStop, MAX_GRADIENT_STOPS, TrailColor, TrailKind, TrailSample, build_mesh,
-    open,
+    BladeColor, Dimension, GradientStop, MAX_GRADIENT_STOPS, ParameterDefinition, TrailColor,
+    TrailKind, TrailSample, build_mesh, open_with_parameters,
 };
 
 mod definition;
@@ -28,6 +28,7 @@ enum Status {
 #[derive(Default)]
 struct OpenResult {
     definition_bytes: usize,
+    parameter_bytes: usize,
     diagnostic_bytes: usize,
     byte_offset: usize,
     line: usize,
@@ -118,7 +119,8 @@ struct Vertex {
     uv: [f32; 2],
 }
 
-/// Opens source bytes into a caller-owned definition or diagnostic buffer.
+/// Opens source with optional numeric overrides into caller-owned definition
+/// and parameter metadata buffers, or returns a source diagnostic.
 ///
 /// # Safety
 ///
@@ -126,11 +128,15 @@ struct Vertex {
 /// single allocation. Source bytes must be initialized. The input, outputs and
 /// result must be disjoint, and outputs and result must be exclusively writable.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_open_v1(
+unsafe extern "C" fn scriptsaber_open_v2(
     source: *const u8,
     source_len: usize,
+    overrides: *const f64,
+    override_count: usize,
     definition: *mut u8,
     definition_capacity: usize,
+    parameters: *mut u8,
+    parameter_capacity: usize,
     diagnostic: *mut u8,
     diagnostic_capacity: usize,
     result: *mut OpenResult,
@@ -141,24 +147,45 @@ unsafe extern "C" fn scriptsaber_open_v1(
     // SAFETY: The caller provides a writable result record.
     unsafe { result.write(OpenResult::default()) };
     if !valid_buffer(source, source_len)
+        || !valid_buffer(overrides, override_count)
         || !valid_buffer(definition, definition_capacity)
+        || !valid_buffer(parameters, parameter_capacity)
         || !valid_buffer(diagnostic, diagnostic_capacity)
     {
         return Status::InvalidArgument;
     }
 
-    // SAFETY: The source range has been checked and the caller guarantees its contents.
+    // SAFETY: The checked inputs are initialized by the caller.
     let source = unsafe { input_bytes(source, source_len) };
-    match catch_unwind(|| open(source).map(|value| encode_definition(&value))) {
-        Ok(Ok(bytes)) => {
-            let definition_len = bytes.len();
+    let overrides = if override_count == 0 {
+        &[]
+    } else {
+        // SAFETY: This is a nonempty checked input range.
+        unsafe { slice::from_raw_parts(overrides, override_count) }
+    };
+    match catch_unwind(|| {
+        open_with_parameters(source, overrides).map(|value| {
+            (
+                encode_definition(&value),
+                encode_parameters(value.parameters()),
+            )
+        })
+    }) {
+        Ok(Ok((bytes, metadata))) => {
             // SAFETY: The caller provides a writable result record.
-            unsafe { (*result).definition_bytes = definition_len };
-            if definition_capacity < definition_len {
+            unsafe {
+                (*result).definition_bytes = bytes.len();
+                (*result).parameter_bytes = metadata.len();
+            }
+            if definition_capacity < bytes.len() || parameter_capacity < metadata.len() {
                 return Status::BufferTooSmall;
             }
-            // SAFETY: The output is large enough and disjoint from the local bytes.
-            unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), definition, definition_len) };
+            // SAFETY: The outputs are large enough and disjoint from the local bytes.
+            unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), definition, bytes.len()) };
+            if !metadata.is_empty() {
+                // SAFETY: The nonempty parameter buffer was checked above.
+                unsafe { ptr::copy_nonoverlapping(metadata.as_ptr(), parameters, metadata.len()) };
+            }
             Status::Ok
         }
         Ok(Err(error)) => {
@@ -167,6 +194,7 @@ unsafe extern "C" fn scriptsaber_open_v1(
             unsafe {
                 result.write(OpenResult {
                     definition_bytes: 0,
+                    parameter_bytes: 0,
                     diagnostic_bytes: message.len(),
                     byte_offset: error.byte_offset,
                     line: error.line,
@@ -184,6 +212,38 @@ unsafe extern "C" fn scriptsaber_open_v1(
         }
         Err(_) => Status::InternalError,
     }
+}
+
+// Declaration order is also the order of the caller's overrides array.
+fn encode_parameters(parameters: &[ParameterDefinition]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if !parameters.is_empty() {
+        bytes.extend((parameters.len() as u32).to_le_bytes());
+    }
+    for parameter in parameters {
+        let dimension: u32 = match parameter.dimension {
+            Dimension::Scalar => 0,
+            Dimension::Length => 1,
+            Dimension::Angle => 2,
+            Dimension::Time => 3,
+            Dimension::Speed => 4,
+        };
+        bytes.extend(dimension.to_le_bytes());
+        for value in [
+            parameter.default,
+            parameter.min,
+            parameter.max,
+            parameter.step,
+        ] {
+            bytes.extend(value.to_le_bytes());
+        }
+        for text in [&parameter.name, &parameter.label] {
+            let length = u32::try_from(text.len()).expect("parameter text length fits in u32");
+            bytes.extend(length.to_le_bytes());
+            bytes.extend(text.as_bytes());
+        }
+    }
+    bytes
 }
 
 /// Builds the mesh at the selected index in source order.
@@ -549,6 +609,8 @@ unsafe fn input_bytes<'a>(pointer: *const u8, len: usize) -> &'a [u8] {
 mod tests {
     use std::fmt::Write;
 
+    use crate::open;
+
     use super::*;
     use definition::DEFINITION_HEADER;
 
@@ -598,9 +660,13 @@ mod tests {
         let mut open_result = OpenResult::default();
         // SAFETY: Source and result are disjoint live buffers. Empty outputs use null.
         let status = unsafe {
-            scriptsaber_open_v1(
+            scriptsaber_open_v2(
                 source.as_ptr(),
                 source.len(),
+                ptr::null(),
+                0,
+                ptr::null_mut(),
+                0,
                 ptr::null_mut(),
                 0,
                 ptr::null_mut(),
@@ -613,11 +679,15 @@ mod tests {
         let mut bytes = vec![0; open_result.definition_bytes];
         // SAFETY: Source, output and result are separate live allocations.
         let status = unsafe {
-            scriptsaber_open_v1(
+            scriptsaber_open_v2(
                 source.as_ptr(),
                 source.len(),
+                ptr::null(),
+                0,
                 bytes.as_mut_ptr(),
                 bytes.len(),
+                ptr::null_mut(),
+                0,
                 ptr::null_mut(),
                 0,
                 &mut open_result,

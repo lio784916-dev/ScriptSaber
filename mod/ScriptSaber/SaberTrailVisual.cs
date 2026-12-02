@@ -10,30 +10,111 @@ namespace ScriptSaber
     internal sealed class SaberTrailVisual : IDisposable
     {
         private const int MaximumSamples = 240;
+        private const int MaximumSubdivisionDepth = 3;
+        internal const int MaximumRenderSections = 1 + (MaximumSamples - 1) * (1 << MaximumSubdivisionDepth);
+        private const float MaximumSampleGap = 0.1f;
+        private const float MinimumAxisDot = -0.999f;
+        private const float PixelToleranceSquared = 0.75f * 0.75f;
+        private const float WorldToleranceSquared = 0.001f * 0.001f;
         private const string ObjectName = "ScriptSaber trail";
 
         private struct Sample
         {
-            internal float Time;
-            internal Vector3 Bottom;
-            internal Vector3 Tip;
+            internal TrailPose Pose;
+            internal bool StartsStrip;
+        }
+
+        /// <summary>
+        /// A plane section spans <see cref="First"/> to <see cref="Second"/>. A line section keeps its
+        /// center in both and its unit direction in <see cref="Direction"/>; Trail.shader adds the width.
+        /// </summary>
+        private readonly struct Section
+        {
+            internal readonly float Time;
+            internal readonly Vector3 First;
+            internal readonly Vector3 Second;
+            internal readonly Vector3 Direction;
+
+            internal Section(float time, Vector3 first, Vector3 second, Vector3 direction)
+            {
+                Time = time;
+                First = first;
+                Second = second;
+                Direction = direction;
+            }
+        }
+
+        private readonly struct View
+        {
+            private readonly Matrix4x4 viewProjection;
+            private readonly Vector2 pixelScale;
+            private readonly bool projectsToScreen;
+
+            internal View(Camera? camera)
+            {
+                viewProjection = default;
+                pixelScale = default;
+                projectsToScreen = camera != null && camera.pixelWidth > 0 && camera.pixelHeight > 0;
+                if (camera != null)
+                {
+                    viewProjection = camera.projectionMatrix * camera.worldToCameraMatrix;
+                    pixelScale = new Vector2(camera.pixelWidth * 0.5f, camera.pixelHeight * 0.5f);
+                }
+            }
+
+            private bool TryProject(Vector3 point, out Vector3 pixel)
+            {
+                Vector4 clip = viewProjection * new Vector4(point.x, point.y, point.z, 1f);
+                if (clip.w <= 0f || clip.z < -clip.w || clip.z > clip.w)
+                {
+                    pixel = default;
+                    return false;
+                }
+
+                pixel = new Vector3(clip.x * pixelScale.x / clip.w, clip.y * pixelScale.y / clip.w, 0f);
+                return true;
+            }
+
+            internal bool ExceedsTolerance(Vector3 point, Vector3 first, Vector3 last)
+            {
+                if (projectsToScreen && TryProject(point, out Vector3 pixel)
+                    && TryProject(first, out Vector3 firstPixel) && TryProject(last, out Vector3 lastPixel))
+                {
+                    return DistanceToSegmentSquared(pixel, firstPixel, lastPixel) > PixelToleranceSquared;
+                }
+
+                return DistanceToSegmentSquared(point, first, last) > WorldToleranceSquared;
+            }
+
+            private static float DistanceToSegmentSquared(Vector3 point, Vector3 first, Vector3 last)
+            {
+                Vector3 segment = last - first;
+                float lengthSquared = segment.sqrMagnitude;
+                float along = lengthSquared > 0f
+                    ? Mathf.Clamp01(Vector3.Dot(point - first, segment) / lengthSquared)
+                    : 0f;
+                return (point - first - along * segment).sqrMagnitude;
+            }
         }
 
         private readonly TrailDefinition definition;
         private readonly float emission;
         private readonly uint playerColorSrgb;
         private readonly bool alphaBlend;
-        private readonly float[] gradientAges = new float[MaximumSamples];
+        private readonly float[] gradientAges = new float[MaximumRenderSections];
         private readonly NativeMethods.TrailColorSample[] gradientSamples =
-            new NativeMethods.TrailColorSample[MaximumSamples];
+            new NativeMethods.TrailColorSample[MaximumRenderSections];
         private readonly NativeMethods.TrailGradientStop[] gradientStops =
             new NativeMethods.TrailGradientStop[4];
         private int gradientStopCount;
         private bool gradientMaterial;
         private Color color;
         private readonly List<Sample> samples = new List<Sample>();
+        private readonly List<float> sectionTimes = new List<float>();
+        private bool breakBeforeNextSample;
         private float now;
         private readonly List<Vector3> positions = new List<Vector3>();
+        private readonly List<Vector4> tangents = new List<Vector4>();
         private readonly List<Color> colors = new List<Color>();
         private readonly List<Vector2> uvs = new List<Vector2>();
         private readonly List<int> triangles = new List<int>();
@@ -64,29 +145,13 @@ namespace ScriptSaber
             gradientMaterial = gradientStopCount > 0;
             color = SaberVisual.ApplyEmission(baseColor, emission, usePlayerColor);
 
-            Shader shader;
-            if (alphaBlend)
-            {
-                shader = shaders.TrailShader();
-            }
-            else
-            {
-                shader = Shader.Find("Hidden/Internal-Colored");
-                if (!shader || !shader.isSupported)
-                    shader = Shader.Find("Sprites/Default");
-                if (!shader || !shader.isSupported)
-                    throw new InvalidOperationException("No supported shader for the saber trail is loaded.");
-            }
-
-            material = new Material(shader) { name = $"{trail.Name} trail material" };
-            if (!alphaBlend)
-            {
-                material.SetInt("_SrcBlend", (int)BlendMode.One);
-                material.SetInt("_DstBlend", (int)BlendMode.One);
-            }
-            material.SetInt("_ZWrite", 0);
-            material.SetInt("_Cull", (int)CullMode.Off);
-            material.SetInt("_ZTest", (int)CompareFunction.LessEqual);
+            material = new Material(shaders.TrailShader()) { name = $"{trail.Name} trail material" };
+            // Additive writes RGBA in one pass; alpha overlays RGB and adds Bloom alpha in the second pass.
+            material.SetFloat("_DstBlend", (float)(alphaBlend ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
+            material.SetFloat("_ColorMask", (float)(alphaBlend
+                ? ColorWriteMask.Red | ColorWriteMask.Green | ColorWriteMask.Blue
+                : ColorWriteMask.All));
+            material.SetFloat("_BloomMask", alphaBlend ? (float)ColorWriteMask.Alpha : 0f);
             material.SetColor("_Color", gradientStopCount == 0 ? color : GradientMaterialColor());
             material.renderQueue = (int)RenderQueue.Transparent;
 
@@ -114,8 +179,9 @@ namespace ScriptSaber
         internal Mesh Mesh => mesh;
         internal MeshRenderer Renderer => renderer;
         internal Material Material => material;
-        internal int SampleCount => samples.Count;
-        internal float SampleTime(int index) => samples[index].Time;
+        internal int RawSampleCount => samples.Count;
+        internal int SampleCount => sectionTimes.Count;
+        internal float SampleTime(int index) => sectionTimes[index];
         internal float Now => now;
         internal Color Color => color;
 
@@ -185,15 +251,17 @@ namespace ScriptSaber
             return value;
         }
 
-        private unsafe void SampleGradient(float now)
+        private float Newness(float time)
         {
-            for (int index = 0; index < samples.Count; index++)
-            {
-                float newness = definition.Duration > 0f
-                    ? Mathf.Clamp01((samples[index].Time - (now - definition.Duration)) / definition.Duration)
-                    : 1f;
-                gradientAges[index] = 1f - newness;
-            }
+            return Mathf.Clamp01((time - (now - definition.Duration)) / definition.Duration);
+        }
+
+        private unsafe void SampleGradient()
+        {
+            for (int index = 0; index < sectionTimes.Count; index++)
+                gradientAges[index] = 1f - Newness(sectionTimes[index]);
+
+            UIntPtr sectionCount = new UIntPtr((uint)sectionTimes.Count);
             NativeMethods.Status status;
             UIntPtr count;
             fixed (NativeMethods.TrailGradientStop* stopPtr = gradientStops)
@@ -201,10 +269,9 @@ namespace ScriptSaber
             fixed (NativeMethods.TrailColorSample* samplePtr = gradientSamples)
             {
                 status = NativeMethods.TrailColors(stopPtr, (uint)gradientStopCount,
-                    agePtr, new UIntPtr((uint)samples.Count), playerColorSrgb, emission,
-                    samplePtr, new UIntPtr((uint)samples.Count), out count);
+                    agePtr, sectionCount, playerColorSrgb, emission, samplePtr, sectionCount, out count);
             }
-            if (status != NativeMethods.Status.Ok || count != new UIntPtr((uint)samples.Count))
+            if (status != NativeMethods.Status.Ok || count != sectionCount)
                 throw new InvalidOperationException($"Native TrailColors returned an unexpected result: {status}.");
         }
 
@@ -222,117 +289,204 @@ namespace ScriptSaber
 
         internal void SetVisible(bool visible)
         {
+            if (!visible)
+                breakBeforeNextSample = true;
             if (root != null)
                 root.SetActive(visible);
         }
 
         internal void Update(Vector3 bottom, Vector3 tip, float time, Camera? camera)
         {
-            if (!Finite(bottom) || !Finite(tip) || (tip - bottom).sqrMagnitude <= 1e-8f)
+            if (float.IsNaN(time) || float.IsInfinity(time))
+            {
+                breakBeforeNextSample = true;
                 return;
+            }
 
+            if (time < now)
+                samples.Clear();
             now = time;
-            samples.Add(new Sample { Time = time, Bottom = bottom, Tip = tip });
-            float oldest = time - definition.Duration;
-            int expired = 0;
-            while (expired < samples.Count && samples[expired].Time < oldest)
-                expired++;
-            if (expired > 0)
-                samples.RemoveRange(0, expired);
-            if (samples.Count > MaximumSamples)
-                samples.RemoveRange(0, samples.Count - MaximumSamples);
+            Vector3 axis = tip - bottom;
+            if (Finite(bottom) && Finite(axis) && axis.sqrMagnitude > 1e-8f)
+                Record(new TrailPose(time, bottom, axis.normalized));
+            else
+                breakBeforeNextSample = true;
 
-            Rebuild(time, camera);
+            float oldest = now - definition.Duration;
+            int expired = 0;
+            // Keep the sample just before the cutoff so the fading tail ends at the cutoff.
+            while (expired + 1 < samples.Count && samples[expired + 1].Pose.Time <= oldest)
+                expired++;
+            int remove = Math.Max(expired, samples.Count - MaximumSamples);
+            if (remove > 0)
+                samples.RemoveRange(0, remove);
+
+            Rebuild(oldest, new View(camera));
         }
 
-        private void Rebuild(float time, Camera? camera)
+        private void Record(TrailPose pose)
+        {
+            bool startsStrip = breakBeforeNextSample;
+            breakBeforeNextSample = false;
+            int previousIndex = samples.Count - 1;
+            if (previousIndex >= 0 && samples[previousIndex].Pose.Time == pose.Time)
+            {
+                startsStrip |= samples[previousIndex].StartsStrip;
+                samples.RemoveAt(previousIndex);
+                previousIndex--;
+            }
+
+            if (previousIndex >= 0)
+            {
+                TrailPose previous = samples[previousIndex].Pose;
+                startsStrip |= pose.Time - previous.Time >= MaximumSampleGap
+                    || Vector3.Dot(previous.Axis, pose.Axis) <= MinimumAxisDot;
+            }
+
+            samples.Add(new Sample { Pose = pose, StartsStrip = startsStrip });
+        }
+
+        private void Rebuild(float oldest, View view)
         {
             positions.Clear();
+            tangents.Clear();
             colors.Clear();
             uvs.Clear();
             triangles.Clear();
-            if (gradientStopCount > 0)
-                SampleGradient(time);
-            if (samples.Count >= 2 && definition.Kind == TrailKind.Plane)
-                BuildPlane(time);
-            else if (samples.Count >= 2 && definition.Kind == TrailKind.Line)
-                BuildLine(time, camera);
+            sectionTimes.Clear();
+            BuildSections(oldest, view);
             mesh.Clear();
-            if (positions.Count != 0)
+            if (sectionTimes.Count == 0)
+                return;
+
+            if (gradientStopCount > 0)
+                SampleGradient();
+            for (int index = 0; index < sectionTimes.Count; index++)
             {
-                mesh.SetVertices(positions);
-                mesh.SetColors(colors);
-                if (alphaBlend)
-                    mesh.SetUVs(0, uvs);
-                mesh.SetTriangles(triangles, 0, true);
-                mesh.RecalculateBounds();
+                AddSampleColor(index);
+                AddSampleColor(index);
+            }
+
+            mesh.SetVertices(positions);
+            mesh.SetTangents(tangents);
+            mesh.SetColors(colors);
+            if (alphaBlend)
+                mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(triangles, 0, true);
+            if (definition.Kind == TrailKind.Line)
+            {
+                // The vertices sit on the center line; the shader moves them up to half the width away.
+                Bounds bounds = mesh.bounds;
+                bounds.Expand(definition.Width);
+                mesh.bounds = bounds;
             }
         }
 
-        private void BuildPlane(float time)
+        private void BuildSections(float oldest, View view)
         {
+            bool join = false;
             for (int index = 0; index < samples.Count - 1; index++)
             {
-                Sample first = samples[index];
-                Sample second = samples[index + 1];
-                int baseIndex = positions.Count;
-                positions.Add(PointAt(first, definition.Bottom));
-                positions.Add(PointAt(first, definition.Top));
-                positions.Add(PointAt(second, definition.Bottom));
-                positions.Add(PointAt(second, definition.Top));
-                AddSampleColor(first, index, time);
-                AddSampleColor(first, index, time);
-                AddSampleColor(second, index + 1, time);
-                AddSampleColor(second, index + 1, time);
-                triangles.Add(baseIndex);
-                triangles.Add(baseIndex + 1);
-                triangles.Add(baseIndex + 2);
-                triangles.Add(baseIndex + 2);
-                triangles.Add(baseIndex + 1);
-                triangles.Add(baseIndex + 3);
+                TrailPose first = samples[index].Pose;
+                Sample next = samples[index + 1];
+                if (next.StartsStrip || next.Pose.Time <= oldest)
+                {
+                    join = false;
+                    continue;
+                }
+
+                TrailPose? before = index > 0 && !samples[index].StartsStrip
+                    ? samples[index - 1].Pose
+                    : (TrailPose?)null;
+                TrailPose? after = index + 2 < samples.Count && !samples[index + 2].StartsStrip
+                    ? samples[index + 2].Pose
+                    : (TrailPose?)null;
+                var curve = new TrailCurve(before, first, next.Pose, after);
+                float from = Mathf.Max(0f, (oldest - first.Time) / (next.Pose.Time - first.Time));
+                if (!join)
+                    AddSection(SectionAt(curve, from), join: false);
+                Section start = LastSection();
+                Section end = SectionAt(curve, 1f);
+                Subdivide(curve, view, from, start, 1f, end, 0);
+                join = true;
             }
         }
 
-        private void BuildLine(float time, Camera? camera)
+        private Section SectionAt(TrailCurve curve, float u)
         {
-            Vector3 eye = camera != null ? camera.transform.position : Vector3.zero;
-            float halfWidth = definition.Width * 0.5f;
-            for (int index = 0; index < samples.Count; index++)
+            TrailPose pose = curve.Evaluate(u);
+            if (definition.Kind == TrailKind.Plane)
+                return new Section(pose.Time, pose.PointAt(definition.Bottom), pose.PointAt(definition.Top),
+                    Vector3.zero);
+
+            Vector3 point = pose.PointAt(definition.Z);
+            Vector3 direction = curve.DirectionAt(u, definition.Z);
+            if (direction.sqrMagnitude <= 1e-10f)
+                direction = pose.Axis;
+            return new Section(pose.Time, point, point, direction.normalized);
+        }
+
+        private void Subdivide(TrailCurve curve, View view, float from, Section first,
+            float to, Section last, int depth, Section? knownMiddle = null)
+        {
+            if (depth < MaximumSubdivisionDepth)
             {
-                Vector3 point = PointAt(samples[index], definition.Z);
-                Vector3 before = index > 0 ? PointAt(samples[index - 1], definition.Z) : point;
-                Vector3 after = index < samples.Count - 1 ? PointAt(samples[index + 1], definition.Z) : point;
-                Vector3 direction = after - before;
-                if (direction.sqrMagnitude <= 1e-10f)
-                    direction = samples[index].Tip - samples[index].Bottom;
-                Vector3 side = Vector3.Cross(direction, eye - point);
-                if (side.sqrMagnitude <= 1e-10f)
-                    side = Vector3.Cross(direction, Vector3.up);
-                if (side.sqrMagnitude <= 1e-10f)
-                    side = Vector3.right;
-                side = side.normalized * halfWidth;
-                positions.Add(point - side);
-                positions.Add(point + side);
-                AddSampleColor(samples[index], index, time);
-                AddSampleColor(samples[index], index, time);
+                float halfway = (from + to) * 0.5f;
+                Section middle = knownMiddle ?? SectionAt(curve, halfway);
+                // Also sample the quarter points to catch inflections that pass through the chord midpoint.
+                Section quarter = SectionAt(curve, (from + halfway) * 0.5f);
+                Section threeQuarters = SectionAt(curve, (halfway + to) * 0.5f);
+                if (NeedsSplit(first, last, middle, view) || NeedsSplit(first, last, quarter, view)
+                    || NeedsSplit(first, last, threeQuarters, view))
+                {
+                    Subdivide(curve, view, from, first, halfway, middle, depth + 1, quarter);
+                    Subdivide(curve, view, halfway, LastSection(), to, last, depth + 1, threeQuarters);
+                    return;
+                }
             }
-            for (int index = 0; index < samples.Count - 1; index++)
+
+            AddSection(last, join: true);
+        }
+
+        private bool NeedsSplit(Section first, Section last, Section sample, View view)
+        {
+            return view.ExceedsTolerance(sample.First, first.First, last.First)
+                || (definition.Kind == TrailKind.Plane
+                    && view.ExceedsTolerance(sample.Second, first.Second, last.Second));
+        }
+
+        private Section LastSection()
+        {
+            Vector4 tangent = tangents[tangents.Count - 1];
+            return new Section(sectionTimes[sectionTimes.Count - 1],
+                positions[positions.Count - 2], positions[positions.Count - 1],
+                new Vector3(tangent.x, tangent.y, tangent.z));
+        }
+
+        private void AddSection(Section section, bool join)
+        {
+            int next = positions.Count;
+            float halfWidth = definition.Kind == TrailKind.Line ? definition.Width * 0.5f : 0f;
+            Vector3 direction = section.Direction;
+            sectionTimes.Add(section.Time);
+            positions.Add(section.First);
+            positions.Add(section.Second);
+            tangents.Add(new Vector4(direction.x, direction.y, direction.z, -halfWidth));
+            tangents.Add(new Vector4(direction.x, direction.y, direction.z, halfWidth));
+            if (join)
             {
-                int baseIndex = index * 2;
-                triangles.Add(baseIndex);
-                triangles.Add(baseIndex + 1);
-                triangles.Add(baseIndex + 2);
-                triangles.Add(baseIndex + 2);
-                triangles.Add(baseIndex + 1);
-                triangles.Add(baseIndex + 3);
+                triangles.Add(next - 2);
+                triangles.Add(next - 1);
+                triangles.Add(next);
+                triangles.Add(next);
+                triangles.Add(next - 1);
+                triangles.Add(next + 1);
             }
         }
 
-        private void AddSampleColor(Sample sample, int index, float now)
+        private void AddSampleColor(int index)
         {
-            float newness = definition.Duration > 0f
-                ? Mathf.Clamp01((sample.Time - (now - definition.Duration)) / definition.Duration)
-                : 1f;
+            float newness = Newness(sectionTimes[index]);
             float intensity = newness * definition.Opacity;
             if (gradientStopCount == 0)
             {
@@ -356,13 +510,6 @@ namespace ScriptSaber
                 value.a = sampled.BloomAlpha * intensity;
             }
             colors.Add(value);
-        }
-
-        private static Vector3 PointAt(Sample sample, float z)
-        {
-            Vector3 axis = sample.Tip - sample.Bottom;
-            float length = axis.magnitude;
-            return length > 1e-6f ? sample.Bottom + axis * (z / length) : sample.Bottom;
         }
 
         private static bool Finite(Vector3 value) => !float.IsNaN(value.x) && !float.IsInfinity(value.x)

@@ -14,6 +14,8 @@ namespace ScriptSaber.Unity
             uint[] indices = sourceIndices.Array!;
             var positions = new Vector3[sourceVertices.Count];
             var normals = new Vector3[sourceVertices.Count];
+            var colors = new Color32[sourceVertices.Count];
+            var white = new Color32(255, 255, 255, 255);
             var uvs = new Vector2[sourceVertices.Count];
             var triangles = new int[sourceIndices.Count];
 
@@ -21,6 +23,7 @@ namespace ScriptSaber.Unity
             {
                 MeshVertex vertex = vertices[sourceVertices.Offset + index];
                 positions[index] = new Vector3(vertex.X, vertex.Y, vertex.Z);
+                colors[index] = white;
                 normals[index] = new Vector3(vertex.NormalX, vertex.NormalY, vertex.NormalZ);
                 uvs[index] = new Vector2(vertex.U, vertex.V);
             }
@@ -35,6 +38,8 @@ namespace ScriptSaber.Unity
                 mesh.vertices = positions;
                 mesh.normals = normals;
                 mesh.uv = uvs;
+                // The shaded and fallback materials multiply by vertex color.
+                mesh.colors32 = colors;
                 mesh.triangles = triangles;
                 return mesh;
             }

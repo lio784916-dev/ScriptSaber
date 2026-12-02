@@ -7,7 +7,7 @@ namespace ScriptSaber.TestHarness
 {
     internal sealed class TrailObservation
     {
-        internal TrailObservation(SaberTrailVisual trail)
+        internal TrailObservation(SaberTrailVisual trail, Saber saber)
         {
             Name = trail.Definition.Name;
             Kind = trail.Definition.Kind.ToString().ToLowerInvariant();
@@ -18,7 +18,9 @@ namespace ScriptSaber.TestHarness
             ShaderName = trail.Material != null && trail.Material.shader != null
                 ? trail.Material.shader.name : string.Empty;
             PassCount = trail.Material != null ? trail.Material.passCount : 0;
+            BloomPassEnabled = trail.Material != null && trail.Material.GetFloat("_BloomMask") != 0f;
             SampleCount = trail.SampleCount;
+            RawSampleCount = trail.RawSampleCount;
             RendererShown = trail.Renderer != null && trail.Renderer.enabled
                 && trail.Renderer.gameObject.activeInHierarchy && trail.Renderer.sharedMaterial != null
                 && trail.Mesh != null && trail.Mesh.vertexCount > 0;
@@ -37,47 +39,85 @@ namespace ScriptSaber.TestHarness
                 : new float[3];
             Vector2[] uvs = trail.Mesh != null ? trail.Mesh.uv : Array.Empty<Vector2>();
             VertexUvs = uvs.Select(uv => new[] { uv.x, uv.y }).ToArray();
+            int[] triangles = trail.Mesh != null ? trail.Mesh.triangles : Array.Empty<int>();
+            IndexCount = triangles.Length;
+            Vector4[] tangents = trail.Mesh != null ? trail.Mesh.tangents : Array.Empty<Vector4>();
             bool line = trail.Definition.Kind == Interop.TrailKind.Line;
-            if (vertices.Length > 0)
+            int sectionCount = vertices.Length / 2;
+            float totalWidth = 0f;
+            float minWidth = float.PositiveInfinity;
+            float maxWidth = 0f;
+            float length = 0f;
+            bool finite = PartObservation.Finite(Now) && vertices.Length == SampleCount * 2
+                && tangents.Length == vertices.Length
+                && SampleCount <= SaberTrailVisual.MaximumRenderSections
+                && IndexCount % 6 == 0 && IndexCount <= Math.Max(0, SampleCount - 1) * 6;
+            for (int index = 0; index < SampleTimes.Length; index++)
+                finite &= PartObservation.Finite(SampleTimes[index]) && SampleTimes[index] <= Now
+                    && (index == 0 || SampleTimes[index] >= SampleTimes[index - 1]);
+            for (int index = 0; index < vertices.Length; index++)
+                finite &= PartObservation.Finite(vertices[index]);
+            for (int index = 0; index < sectionCount && finite; index++)
             {
-                LengthMm = PathLengthMm(vertices, line);
-            }
-            if (line && vertices.Length >= 2)
-            {
-                float total = 0f;
-                int pairs = 0;
-                for (int index = 0; index + 1 < vertices.Length; index += 2)
+                Vector4 first = tangents[index * 2];
+                Vector4 second = tangents[index * 2 + 1];
+                float width;
+                if (line)
                 {
-                    total += Vector3.Distance(vertices[index], vertices[index + 1]);
-                    pairs++;
+                    // Trail.shader expands each line section from its center by the signed half width in tangent.w.
+                    var direction = new Vector3(first.x, first.y, first.z);
+                    finite &= vertices[index * 2] == vertices[index * 2 + 1] && first.w < 0f && second.w == -first.w
+                        && direction == new Vector3(second.x, second.y, second.z)
+                        && Math.Abs(direction.magnitude - 1f) <= 1e-4f;
+                    width = (second.w - first.w) * 1000f;
                 }
-                if (pairs > 0)
-                    WidthMm = total / pairs * 1000f;
+                else
+                {
+                    finite &= first == Vector4.zero && second == Vector4.zero;
+                    width = Vector3.Distance(vertices[index * 2], vertices[index * 2 + 1]) * 1000f;
+                }
+                finite &= PartObservation.Finite(width);
+                totalWidth += width;
+                minWidth = Math.Min(minWidth, width);
+                maxWidth = Math.Max(maxWidth, width);
             }
-            else if (vertices.Length >= 2)
+            int previous = -1;
+            for (int index = 0; index + 5 < triangles.Length; index += 6)
             {
-                WidthMm = Vector3.Distance(vertices[0], vertices[1]) * 1000f;
+                int first = triangles[index];
+                if (first <= previous || (first & 1) != 0 || first > vertices.Length - 4
+                    || triangles[index + 1] != first + 1 || triangles[index + 2] != first + 2
+                    || triangles[index + 3] != first + 2 || triangles[index + 4] != first + 1
+                    || triangles[index + 5] != first + 3)
+                {
+                    finite = false;
+                    break;
+                }
+                Vector3 start = (vertices[first] + vertices[first + 1]) * 0.5f;
+                Vector3 end = (vertices[first + 2] + vertices[first + 3]) * 0.5f;
+                length += Vector3.Distance(start, end);
+                previous = first;
             }
-        }
-
-        /// <summary>
-        /// Sums the distance between the tracked points of adjacent history samples.
-        /// A plane stores two vertices per sample and a line stores a pair per sample.
-        /// </summary>
-        private static float PathLengthMm(Vector3[] vertices, bool line)
-        {
-            int stride = line ? 2 : 4;
-            var centers = new List<Vector3>();
-            for (int index = 0; index + stride <= vertices.Length; index += stride)
+            LengthMm = length * 1000f;
+            WidthMm = sectionCount > 0 ? totalWidth / sectionCount : 0f;
+            MinimumWidthMm = sectionCount > 0 ? minWidth : 0f;
+            MaximumWidthMm = maxWidth;
+            MeshAndTimesValid = finite;
+            if (vertices.Length >= 2)
             {
-                centers.Add((vertices[index] + vertices[index + 1]) * 0.5f);
-                if (!line)
-                    centers.Add((vertices[index + 2] + vertices[index + 3]) * 0.5f);
+                Vector3 bottom = saber.saberBladeBottomPosForVisualEffects;
+                Vector3 axis = (saber.saberBladeTopPosForVisualEffects - bottom).normalized;
+                Vector3 first = vertices[vertices.Length - 2];
+                Vector3 second = vertices[vertices.Length - 1];
+                if (line)
+                    HeadAlignmentErrorMm = Vector3.Distance((first + second) * 0.5f,
+                        bottom + axis * trail.Definition.Z) * 1000f;
+                else
+                    HeadAlignmentErrorMm = Math.Max(Vector3.Distance(first, bottom + axis * trail.Definition.Bottom),
+                        Vector3.Distance(second, bottom + axis * trail.Definition.Top)) * 1000f;
             }
-            float total = 0f;
-            for (int index = 1; index < centers.Count; index++)
-                total += Vector3.Distance(centers[index - 1], centers[index]);
-            return total * 1000f;
+            else
+                HeadAlignmentErrorMm = -1f;
         }
 
         public string Name { get; }
@@ -88,7 +128,14 @@ namespace ScriptSaber.TestHarness
         public int SortingOrder { get; }
         public string ShaderName { get; }
         public int PassCount { get; }
+        public bool BloomPassEnabled { get; }
         public int SampleCount { get; }
+        public int RawSampleCount { get; }
+        public int IndexCount { get; }
+        public bool MeshAndTimesValid { get; }
+        public float HeadAlignmentErrorMm { get; }
+        public float MinimumWidthMm { get; }
+        public float MaximumWidthMm { get; }
         public bool RendererShown { get; }
         public float LengthMm { get; }
         public float WidthMm { get; }

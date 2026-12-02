@@ -296,13 +296,13 @@ impl<'a> Parser<'a> {
     ) -> Result<MatCapLight, Diagnostic> {
         self.punctuation('(')?;
         self.named_argument("angle")?;
-        let (start, angle) = self.degrees()?;
+        let (start, angle) = self.degrees(globals)?;
         if !(0.0..=360.0).contains(&angle) {
             return Err(self.error(start, "light angle must be between 0 and 360 degrees"));
         }
         self.punctuation(',')?;
         self.named_argument("tilt")?;
-        let (start, tilt) = self.degrees()?;
+        let (start, tilt) = self.degrees(globals)?;
         if !(0.0..=90.0).contains(&tilt) {
             return Err(self.error(start, "light tilt must be between 0 and 90 degrees"));
         }
@@ -320,7 +320,7 @@ impl<'a> Parser<'a> {
         let color = self.surface_color(globals)?;
         self.punctuation(',')?;
         self.named_argument("width")?;
-        let (start, width) = self.degrees()?;
+        let (start, width) = self.degrees(globals)?;
         if !(width > 0.0 && width <= 90.0) {
             return Err(self.error(
                 start,
@@ -352,7 +352,28 @@ impl<'a> Parser<'a> {
         self.punctuation('=')
     }
 
-    fn degrees(&mut self) -> Result<(usize, f64), Diagnostic> {
+    fn degrees(
+        &mut self,
+        globals: &HashMap<&str, GlobalValue>,
+    ) -> Result<(usize, f64), Diagnostic> {
+        self.skip_trivia();
+        if self
+            .rest()
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_' || ch == '(')
+        {
+            let start = self.offset;
+            let resolve = |name: &str| match globals.get(name) {
+                Some(GlobalValue::Number(binding)) => Some(binding),
+                _ => None,
+            };
+            let number = self.number_expression(&resolve)?.number;
+            if number.dimension != crate::Dimension::Angle || !number.value.is_finite() {
+                return Err(self.error(start, "expected an angle"));
+            }
+            return Ok((start, number.value));
+        }
         let value = self.surface_decimal()?;
         let unit_start = self.offset;
         if self.take_while(|ch| ch.is_ascii_alphabetic()) != "deg" {

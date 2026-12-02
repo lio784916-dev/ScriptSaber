@@ -1,0 +1,9 @@
+param width = 30mm range(20mm, 60mm) step(10mm) label("Blade width")
+blade {
+    let body = box(width, 30mm, 700mm).move(z = 350mm)
+}
+grip {}
+trail {
+    let tip = line(z = 700mm, width = 8mm)
+}
+on frame {}

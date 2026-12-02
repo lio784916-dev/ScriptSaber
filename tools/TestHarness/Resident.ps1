@@ -75,6 +75,7 @@ function Start-ResidentProcess($Instance, [string] $Directory, [int] $ReadyTimeo
         SCRIPTSABER_HARNESS_RUN_ID = $null
         SCRIPTSABER_HARNESS_READY_TIMEOUT_SECONDS = $ReadyTimeoutSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
         SCRIPTSABER_HARNESS_CASE_TIMEOUT_SECONDS = $null
+        SCRIPTSABER_VERIFY_MENU = $null
     }
     $previous = @{}
     try {

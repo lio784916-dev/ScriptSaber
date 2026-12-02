@@ -431,7 +431,11 @@ namespace ScriptSaber.TestHarness
                 float widthMm = trail.Kind == Interop.TrailKind.Line
                     ? trail.Width * 1000f
                     : (trail.Top - trail.Bottom) * 1000f;
-                if (Math.Abs(observed.WidthMm - widthMm) > Math.Max(0.1f, widthMm * 0.01f))
+                float widthToleranceMm = Math.Max(0.1f, widthMm * 0.01f);
+                if (!observed.MeshAndTimesValid || !PartObservation.Finite(observed.HeadAlignmentErrorMm)
+                    || observed.HeadAlignmentErrorMm < 0f || observed.HeadAlignmentErrorMm > 1f
+                    || observed.MinimumWidthMm < widthMm - widthToleranceMm
+                    || observed.MaximumWidthMm > widthMm + widthToleranceMm)
                     return false;
                 FrameUpdate? update = frameUpdates.ElementAtOrDefault(index);
                 if (update is FrameUpdate current && current.ColorKind == 0)
@@ -468,10 +472,8 @@ namespace ScriptSaber.TestHarness
             bool alpha = trail.Blend == TrailBlend.Alpha;
             if (observed.Blend != (alpha ? "alpha" : "additive"))
                 return false;
-            if (alpha)
-                return observed.ShaderName == "ScriptSaber/Trail" && observed.PassCount == 2;
-            return (observed.ShaderName == "Hidden/Internal-Colored"
-                || observed.ShaderName == "Sprites/Default") && observed.PassCount >= 1;
+            return observed.ShaderName == "ScriptSaber/Trail" && observed.PassCount == 2
+                && observed.BloomPassEnabled == alpha;
         }
 
         private static bool SolidCoverageMatches(
@@ -480,38 +482,18 @@ namespace ScriptSaber.TestHarness
         {
             if (trail.Blend != TrailBlend.Alpha)
                 return true;
-            bool line = trail.Kind == Interop.TrailKind.Line;
-            int expectedVertices = line
-                ? observed.SampleTimes.Length * 2
-                : (observed.SampleTimes.Length - 1) * 4;
+            int expectedVertices = observed.SampleTimes.Length * 2;
             if (observed.SampleTimes.Length < 2
                 || observed.VertexColors.Length != expectedVertices
                 || observed.VertexUvs.Length != expectedVertices)
                 return false;
             float bloomAlpha = observed.ColorRgba.Length >= 4 ? observed.ColorRgba[3] : -1f;
-            if (line)
+            for (int index = 0; index < observed.SampleTimes.Length; index++)
             {
-                for (int index = 0; index < observed.SampleTimes.Length; index++)
-                {
-                    float intensity = IntensityAt(trail, observed, index);
-                    if (!VertexMatches(observed, index * 2, intensity, bloomAlpha)
-                        || !VertexMatches(observed, index * 2 + 1, intensity, bloomAlpha))
-                        return false;
-                }
-            }
-            else
-            {
-                for (int index = 0; index + 1 < observed.SampleTimes.Length; index++)
-                {
-                    int slot = index * 4;
-                    float first = IntensityAt(trail, observed, index);
-                    float second = IntensityAt(trail, observed, index + 1);
-                    if (!VertexMatches(observed, slot, first, bloomAlpha)
-                        || !VertexMatches(observed, slot + 1, first, bloomAlpha)
-                        || !VertexMatches(observed, slot + 2, second, bloomAlpha)
-                        || !VertexMatches(observed, slot + 3, second, bloomAlpha))
-                        return false;
-                }
+                float intensity = IntensityAt(trail, observed, index);
+                if (!VertexMatches(observed, index * 2, intensity, bloomAlpha)
+                    || !VertexMatches(observed, index * 2 + 1, intensity, bloomAlpha))
+                    return false;
             }
             return true;
         }
@@ -565,10 +547,7 @@ namespace ScriptSaber.TestHarness
             TrailObservation observed,
             IReadOnlyList<TrailStop>? stops)
         {
-            bool line = trail.Kind == Interop.TrailKind.Line;
-            int expectedVertices = line
-                ? observed.SampleTimes.Length * 2
-                : (observed.SampleTimes.Length - 1) * 4;
+            int expectedVertices = observed.SampleTimes.Length * 2;
             if (expectedSaber == null || observed.SampleTimes.Length < 2
                 || observed.VertexColors.Length != expectedVertices)
                 return false;
@@ -602,26 +581,11 @@ namespace ScriptSaber.TestHarness
                 color.a = alpha ? intensity : samples[index].BloomAlpha * intensity;
                 expected[index] = new[] { color.r, color.g, color.b, color.a };
             }
-            if (line)
+            for (int index = 0; index < expected.Length; index++)
             {
-                for (int index = 0; index < expected.Length; index++)
-                {
-                    if (!MaterialExpectation.Matches(observed.VertexColors[index * 2], expected[index])
-                        || !MaterialExpectation.Matches(observed.VertexColors[index * 2 + 1], expected[index]))
-                        return false;
-                }
-            }
-            else
-            {
-                for (int index = 0; index + 1 < expected.Length; index++)
-                {
-                    int baseIndex = index * 4;
-                    if (!MaterialExpectation.Matches(observed.VertexColors[baseIndex], expected[index])
-                        || !MaterialExpectation.Matches(observed.VertexColors[baseIndex + 1], expected[index])
-                        || !MaterialExpectation.Matches(observed.VertexColors[baseIndex + 2], expected[index + 1])
-                        || !MaterialExpectation.Matches(observed.VertexColors[baseIndex + 3], expected[index + 1]))
-                        return false;
-                }
+                if (!MaterialExpectation.Matches(observed.VertexColors[index * 2], expected[index])
+                    || !MaterialExpectation.Matches(observed.VertexColors[index * 2 + 1], expected[index]))
+                    return false;
             }
             if (alpha)
             {
@@ -629,12 +593,10 @@ namespace ScriptSaber.TestHarness
                     return false;
                 for (int index = 0; index < expectedBloom.Length; index++)
                 {
-                    int count = line ? 2 : 4;
-                    for (int vertex = 0; vertex < count; vertex++)
+                    for (int vertex = 0; vertex < 2; vertex++)
                     {
-                        int slot = index * count + vertex;
-                        if (slot >= observed.VertexUvs.Length
-                            || !Approximately(observed.VertexUvs[slot][0], expectedBloom[index]))
+                        int slot = index * 2 + vertex;
+                        if (!Approximately(observed.VertexUvs[slot][0], expectedBloom[index]))
                             return false;
                     }
                 }

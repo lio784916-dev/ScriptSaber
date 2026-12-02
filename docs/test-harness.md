@@ -1,8 +1,8 @@
 # TestHarness CLI
 
-Windows x64 の Beat Saber 1.40.8 と BSIPA 4.3.6 を使う。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、Unity Editor 2022.3.22f1 を用意する。[シェーダーのビルド手順](pc-mod.md)
+Windows x64 の Beat Saber 1.40.8、BSIPA 4.3.6、BeatSaberMarkupLanguage 1.12.5 を使う。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、Unity Editor 2022.3.22f1 を用意する。[シェーダーのビルド手順](pc-mod.md)
 
-BSIPA を導入したゲームのコピーを検証専用に用意し、Steam の `steamapps\common` 以外のローカルドライブに置く。ジャンクションやシンボリックリンクを経由しないパスを指定する。ゲームを終了した状態で、リポジトリのルートから Windows PowerShell で実行する。
+BSIPA と BeatSaberMarkupLanguage を導入したゲームのコピーを検証専用に用意し、Steam の `steamapps\common` 以外のローカルドライブに置く。ジャンクションやシンボリックリンクを経由しないパスを指定する。ゲームを終了した状態で、リポジトリのルートから Windows PowerShell で実行する。
 
 ```powershell
 $harnessDir = 'C:\path\to\ScriptSaber-TestHarness\1.40.8'
@@ -14,6 +14,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 ```
 
 `Run.ps1` は Rust DLL と `ScriptSaber.sln` をビルドし、検証用コピーに Mod DLL、Rust DLL、固定曲、`UserData\ScriptSaber\active.scriptsaber` を配置する。ゲームを FPFC で起動し、ケース完了後に自分が起動したプロセスの終了を確認する。起動準備は `-ReadyTimeoutSeconds`（既定 180 秒）、ケース実行は `-CaseTimeoutSeconds`（既定 60 秒）で待機期限を指定できる。
+
+## ゲーム内の選択と調整値の復元
+
+```powershell
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Save
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Restore
+```
+
+`Save` はソロの選曲画面左にある `Mods` → `ScriptSaber` タブの操作を使い、専用のセイバーを選び、幅を既定の 30 mm から 40 mm に変えて保存する。`Restore` は検証用コピーの設定を引き継いで新しいプロセスを起動し、メニュー上の選択と調整値を確認する。どちらも別名のセイバーが通常ソロプレイで使われ、両手の実メッシュの幅が 40 mm になることを確認する。保存前の調整値でメニューのプレビューが生成されることを確認する。タブを離れると標準ポインターが戻り、開き直すとプレビューが再表示されることと、その間レーザーが有効なままであることを両方のケースで確認する。結果の `observed.menuCheck` に操作、宣言順の調整値、ボタンとグループの横・縦の実測間隔を、`observed.menuCheck.preview` に部品数、プレビューの再表示とレーザーの維持を記録する。各回の PID は CLI の出力で照合できる。両方のコマンドに `-InputPath .\examples\parameter-lab.scriptsaber` を追加すると、全 5 型の作例で保存・復元を検証する。
+
+通常の `Run.ps1` と `Start.ps1` は入力の差し替えに `active.scriptsaber` を使う。専用コピーに既存の選択設定があれば成果物ディレクトリの `previous-settings.json` に保存し、起動前に選択を初期化する。
 
 ## 判定の原則
 
@@ -64,7 +75,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `handSpeedsDiffer` | `on frame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true`。入力を開けないときは `false` |
 | `requiredPartPixelsMeasured` | `-RequirePixels` で指定した各部品について、全フレームの両手で画素を採取できた。指定がなければ `true` |
 | `allFramesStripeContrast` | 縞の判定が適用される各部品が、全フレームの両手で合格する |
-| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`customTrailMeasurements` はさらに、`blend` ごとの材質（`additive` は 1 パス、`alpha` は `ScriptSaber/Trail` の 2 パス）、`alpha` の頂点アルファ（`coverage = newness * opacity`）と Bloom 属性、両手をまたぐ `sortingOrder` の遠近順を比較する。`on frame` の更新があるトレイルは、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する。静的 gradient と更新 gradient は各履歴サンプルの年齢で補間した頂点色・Bloom アルファと、`_Color` の emission 倍率を比較する。同じトレイルへの複数更新は最後の更新を比較する |
+| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`customTrailMeasurements` はさらに、`blend` ごとの材質（どちらも `ScriptSaber/Trail` の 2 パスで、Bloom パスの書き込みは `alpha` だけ）、`alpha` の頂点アルファ（`coverage = newness * opacity`）と Bloom 属性、両手をまたぐ `sortingOrder` の遠近順を比較する。`on frame` の更新があるトレイルは、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する。全描画断面で幅（`line` は 2 頂点が中心で一致し、単位長の接線と符号付き半幅の差が `width` であること）、時刻と頂点の有限性、頂点とインデックスの数・範囲を確認し、先頭とゲーム内の刃の距離は 1 mm 以下とする。結果には観測サンプル数と描画断面数も記録する。静的 gradient と更新 gradient は各描画断面の年齢で補間した頂点色・Bloom アルファと、`_Color` の emission 倍率を比較する。同じトレイルへの複数更新は最後の更新を比較する |
 
 ## 画素を必須にする（`-RequirePixels`）
 

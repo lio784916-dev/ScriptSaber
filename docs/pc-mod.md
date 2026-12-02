@@ -1,6 +1,6 @@
 # PC Mod のビルドと実機確認
 
-対象は Windows x64 の Beat Saber 1.40.8 と BSIPA 4.3.6。Rust の Windows MSVC ツールチェーン、.NET Framework 4.7.2 Targeting Pack、Direct3D 11 向けシェーダーをビルドする Unity Editor 2022.3.22f1 を使用する。PowerShell でリポジトリのルートから実行する。
+対象は Windows x64 の Beat Saber 1.40.8、BSIPA 4.3.6、BeatSaberMarkupLanguage (BSML) 1.12.5。BSML は対象インスタンスに導入する。Rust の Windows MSVC ツールチェーン、.NET Framework 4.7.2 Targeting Pack、Direct3D 11 向けシェーダーをビルドする Unity Editor 2022.3.22f1 を使用する。PowerShell でリポジトリのルートから実行する。
 
 ```powershell
 $beatSaberDir = 'C:\path\to\BSManager\BSInstances\1.40.8'
@@ -16,9 +16,50 @@ dotnet build .\mod\ScriptSaber\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$b
 | --- | --- |
 | `target/dotnet/bin/ScriptSaber/release/ScriptSaber.dll` | `Plugins/ScriptSaber.dll` |
 | `target/dotnet/bin/ScriptSaber/release/scriptsaber_core.dll` | `Libs/Native/scriptsaber_core.dll` |
-| `examples/compact-prism-core.scriptsaber` | `UserData/ScriptSaber/active.scriptsaber` |
+| `examples/` の作例など | `UserData/ScriptSaber/` 直下に任意の名前で配置 |
 
-既存の `active.scriptsaber` がある場合は控えを取る。元のファイルを使うときは Rust コアの構文に合わせる。検証 CLI の既定入力は、プレイヤー色を使う角柱の作例。
+## ゲーム内でセイバーを選ぶ
+
+1. `Solo` の選曲画面を開き、左側の `Mods` → `ScriptSaber` を選ぶ。
+2. `Saber` の矢印でファイルを選ぶ。ファイルを追加した直後は `Refresh files` で一覧を更新する。`Standard saber` を選ぶとゲーム標準のセイバーに戻る。
+3. 作者が公開した `param` があれば、`Parameter` の矢印で項目を切り替え、`−` と `+` で刻み分ずつ調整する。`Reset` は表示中の項目を作者の既定値に戻す。
+4. `Apply` で保存する。選択と調整値は次の通常ソロプレイに反映し、ゲームを再起動しても復元する。
+
+`ScriptSaber` タブを開いている間は、操作中の手のポインター本体に選択中のカスタムセイバーを表示する。レーザーはそのまま操作に使える。セイバーの切り替えと調整値は保存前でも表示に反映され、別のタブに移ると通常のポインターに戻る。
+
+保存先は `UserData/ScriptSaber/settings.json`。選択はファイル名で保存し、調整値は内容の識別子（Content ID）で管理する。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を 1 つだけ残した UTF-8 の SHA-256 である。元の `.scriptsaber` に調整値を書き戻さない。選択の保存前は従来どおり `active.scriptsaber` を読み込む。選択したファイルが消えたか無効になった場合はゲーム標準のセイバーを表示する。
+
+### 全 5 型を試す作例
+
+[parameter-lab.scriptsaber](../examples/parameter-lab.scriptsaber) を `UserData/ScriptSaber/` に置き、選曲画面の左側の `Mods` → `ScriptSaber` で選ぶ。各パラメーターの値を変えて `Apply` を押すと、次のソロプレイで違いを確認できる。
+
+| 表示名 | 型 | 変わるもの |
+| --- | --- | --- |
+| Trail opacity | 単位なし | トレイルの透明度 |
+| Blade width | 長さ | 刃の幅 |
+| Light angle | 角度 | MatCap の光の方位 |
+| Trail duration | 時間 | トレイルが残る時間 |
+| Color speed | 速度 | 刃が最も明るい水色に達する振りの速さ |
+
+### 作者が調整値を公開する
+
+```text
+param width = 30mm range(20mm, 60mm) step(5mm) label("Blade width")
+param tail = 150ms range(60ms, 300ms) step(15ms) label("Trail duration")
+
+blade {
+    let body = box(width, 24mm, 700mm).move(z = 350mm)
+}
+grip {}
+trail {
+    let ribbon = plane(bottom = 0mm, top = 700mm, duration = tail)
+}
+on frame {}
+```
+
+`param` はトップレベルに最大 32 個書ける。`=` に続く既定値、`range(下限, 上限)`、`step(刻み)` は、他の名前を参照しない同じ次元の数値式とする。既定値は範囲内に置き、刻みは正で範囲の幅以下とする。型は単位なし、長さ、角度、時間、速度を扱う。`label("表示名")` を省略すると変数名を表示する。
+
+宣言より後の数値式から名前で参照できる。たとえば箱・円柱の寸法、輪郭の座標、トレイルの時間や透明度、`on frame` の色更新に使える。角度パラメーターは MatCap の灯の `angle`、`tilt`、`width` に使える。PC Mod は保存時に変更後の値で定義を開き直し、範囲外の値や、構文・形状の診断が出る変更を拒否する。Studio で開いた場合は宣言の既定値で評価する。
 
 ## ソロプレイでの確認
 
@@ -103,6 +144,8 @@ trail {
 ```
 
 `stock` はメソッドチェーンを書けない定数で、1 手に 1 個だけ束縛できる。`plane` はスイング面に沿う厚み 0 のリボンで、`bottom` と `top` は刃元からの Z（`bottom >= 0`、`top > bottom`）。`line` はカメラに正対する一定幅の線で、`z` は追跡点の刃元からの Z、`width` はワールド単位の太さ（`0 < width <= 100mm`）。引数は名前付きで順序は自由。
+
+PC の `plane` と `line` は、セイバーの位置と向きの履歴を補間し、画面で曲がりが目立つ区間に頂点を足す。先頭は現在の刃に合わせ、追跡が途切れた区間では帯を分ける。
 
 `duration` は履歴を残す時間（既定 150ms、`0 < duration <= 2s`）、`opacity` は 0〜1（既定 1）、`color` は既定 `context.playerColor`、`emission` は 0〜8（既定 1）、`blend` は `additive`（既定）か `alpha`。`additive` は色を加算し、`alpha` は `coverage = newness * opacity` をアルファとして上に重ねる。Bloom はどちらも加算で、`alpha` では `bloom_alpha * coverage` を加える。`stock` に `blend` は書けない。トレイルは常に古い側へ向かって `opacity` から 0 へ線形にフェードする。`trail` 内でも `delete 名前` で束縛を解除できる。
 

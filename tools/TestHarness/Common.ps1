@@ -563,13 +563,28 @@ function Wait-Signal(
     throw "Timed out after $TimeoutSeconds seconds waiting for $Name.json."
 }
 
-function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $RequirePixels, [ref] $Phase) {
+function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $RequirePixels, [ref] $Phase,
+    [string] $MenuCheck) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $Phase.Value = 'result'
     $result = Wait-Signal $Run 'result' $Run.caseId $timer $TimeoutSeconds
     $Phase.Value = 'done'
     $done = Wait-Signal $Run 'done' $Run.caseId $timer $TimeoutSeconds
     $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels)
+    if ($MenuCheck) {
+        $menu = $result.observed.menuCheck
+        if ($menu.mode -cne $MenuCheck.ToLowerInvariant() -or $menu.values -isnot [array] -or
+            $menu.values.Count -eq 0 -or -not (Test-FiniteNumber $menu.value) -or $menu.value -ne $menu.values[0]) {
+            throw 'result.json does not identify the requested ScriptSaber menu verification and edited values.'
+        }
+        Assert-ObservationVector $menu.values $menu.values.Count 'edited parameter values'
+        Assert-ObservationVector $menu.horizontalGaps 2 'horizontal menu gaps'
+        Assert-ObservationVector $menu.verticalGaps 2 'vertical menu gaps'
+        if (-not (Test-Integer $menu.preview.partCount) -or $menu.preview.partCount -lt 1 -or
+            $menu.preview.restored -cne $true -or $menu.preview.laserPreserved -cne $true) {
+            throw 'result.json does not confirm menu saber rendering, tab visibility, and preservation of the laser.'
+        }
+    }
     $expectedArtifacts = @('result.json', 'harness.log')
     foreach ($frame in $result.frames) {
         $expectedArtifacts += $frame.image
@@ -662,7 +677,8 @@ function Get-HarnessInputPath([string] $Path) {
     Resolve-FileSystemPath $Path
 }
 
-function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnapshot, [ref] $Phase) {
+function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnapshot, [ref] $Phase,
+    [switch] $PreserveSelection) {
     $repo = Get-HarnessRepository
     $pathExtBefore = $env:PATHEXT
     Push-Location -LiteralPath $repo
@@ -698,6 +714,14 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
         Assert-LocalPath (Join-Path $Instance.directory $entry.Key)
         if (-not [IO.File]::Exists($entry.Value)) {
             throw "A required deploy file is missing: $($entry.Value)"
+        }
+    }
+    if (-not $PreserveSelection) {
+        $selection = Join-Path $Instance.directory 'UserData\ScriptSaber\settings.json'
+        Assert-LocalPath $selection
+        if ([IO.File]::Exists($selection)) {
+            [IO.File]::Copy($selection, (Join-Path $LogDirectory 'previous-settings.json'))
+            [IO.File]::Delete($selection)
         }
     }
     foreach ($entry in $deployment.GetEnumerator()) {

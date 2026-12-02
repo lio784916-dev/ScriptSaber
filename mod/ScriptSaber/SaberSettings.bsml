@@ -1,0 +1,37 @@
+<scrollable-settings-container id='saber-menu-content'>
+  <vertical child-expand-height='false' child-expand-width='false' child-control-width='true' child-control-height='true'
+            child-align='MiddleCenter' spacing='9' pad-top='3' pad-bottom='3'>
+    <vertical child-expand-height='false' child-expand-width='false' child-control-width='true' child-control-height='true'
+              child-align='MiddleCenter' spacing='2.4'>
+      <text text='Saber' font-size='3.5' align='Center' />
+      <horizontal child-expand-width='false' child-control-width='true' child-control-height='true' spacing='3' child-align='MiddleCenter'>
+        <button text='&lt;' on-click='PreviousFile' pref-width='7' pref-height='6' />
+        <text text='~FileLabel' rich-text='false' pref-width='34' align='Center' font-size='3'
+              word-wrapping='false' overflow-mode='Ellipsis' />
+        <button text='&gt;' on-click='NextFile' pref-width='7' pref-height='6' />
+      </horizontal>
+      <button text='Refresh files' on-click='Refresh' pref-width='24' pref-height='6' />
+    </vertical>
+    <vertical child-expand-height='false' child-expand-width='false' child-control-width='true' child-control-height='true'
+              child-align='MiddleCenter' spacing='2.4'>
+      <text text='Parameter' font-size='3.5' align='Center' />
+      <horizontal child-expand-width='false' child-control-width='true' child-control-height='true' spacing='3' child-align='MiddleCenter'>
+        <button text='&lt;' on-click='PreviousParameter' pref-width='7' pref-height='6' />
+        <text text='~ParameterLabel' rich-text='false' pref-width='34' align='Center' font-size='3'
+              word-wrapping='false' overflow-mode='Ellipsis' />
+        <button text='&gt;' on-click='NextParameter' pref-width='7' pref-height='6' />
+      </horizontal>
+      <text text='~ValueLabel' pref-width='49' align='Center' font-size='3' word-wrapping='true' />
+      <horizontal child-expand-width='false' child-control-width='true' child-control-height='true' spacing='3' child-align='MiddleCenter'>
+        <button text='-' on-click='Decrease' pref-width='8' pref-height='6' />
+        <button text='Reset' on-click='Reset' pref-width='16' pref-height='6' />
+        <button text='+' on-click='Increase' pref-width='8' pref-height='6' />
+      </horizontal>
+    </vertical>
+    <vertical child-expand-height='false' child-expand-width='false' child-control-width='true' child-control-height='true'
+              child-align='MiddleCenter' spacing='2.4'>
+      <button text='Apply' on-click='Apply' pref-width='22' pref-height='6' />
+      <text text='~Status' rich-text='false' pref-width='49' font-size='2.7' align='Center' word-wrapping='true' />
+    </vertical>
+  </vertical>
+</scrollable-settings-container>

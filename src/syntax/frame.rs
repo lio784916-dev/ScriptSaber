@@ -460,10 +460,27 @@ impl FrameCompiler<'_, '_> {
                 operand: self.register(Instruction::Speed),
             });
         }
-        self.locals.get(name).copied().ok_or_else(|| {
-            self.parser
-                .error(start, format!("unknown frame number `{name}`"))
-        })
+        if let Some(value) = self.locals.get(name) {
+            return Ok(*value);
+        }
+        if let Some(GlobalValue::Number(binding)) = self.globals.get(name) {
+            let dimension = match binding.number.dimension {
+                crate::Dimension::Scalar => Some(Dimension::Scalar),
+                crate::Dimension::Length => Some(Dimension::Length),
+                crate::Dimension::Time => Some(Dimension::Time),
+                crate::Dimension::Speed => Some(Dimension::Speed),
+                crate::Dimension::Angle => None,
+            };
+            if let Some(dimension) = dimension {
+                return Ok(Number {
+                    dimension,
+                    operand: Operand::Constant(binding.number.value),
+                });
+            }
+        }
+        Err(self
+            .parser
+            .error(start, format!("unknown frame number `{name}`")))
     }
 
     fn literal(&mut self, start: usize) -> Result<Number, Diagnostic> {

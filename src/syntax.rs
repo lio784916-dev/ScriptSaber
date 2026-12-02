@@ -11,6 +11,7 @@ mod frame;
 mod geometry_scene;
 mod geometry_steps;
 mod number;
+mod parameter;
 mod static_scene;
 mod surface;
 mod trail;
@@ -95,7 +96,15 @@ impl Error for Diagnostic {}
 /// Reads and validates a complete UTF-8 definition supplied by the caller.
 /// The returned definition owns its data independently of the input bytes.
 pub fn open(bytes: &[u8]) -> Result<SaberDefinition, Diagnostic> {
-    parser(bytes)?.definition()
+    open_with_parameters(bytes, &[])
+}
+
+/// Opens a definition with positional parameter values; NaN selects the default.
+pub fn open_with_parameters(
+    bytes: &[u8],
+    overrides: &[f64],
+) -> Result<SaberDefinition, Diagnostic> {
+    parser(bytes)?.definition_with_parameters(overrides)
 }
 
 fn parser(bytes: &[u8]) -> Result<Parser<'_>, Diagnostic> {
@@ -125,6 +134,14 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     fn definition(&mut self) -> Result<SaberDefinition, Diagnostic> {
+        self.definition_with_parameters(&[])
+    }
+
+    fn definition_with_parameters(
+        &mut self,
+        overrides: &[f64],
+    ) -> Result<SaberDefinition, Diagnostic> {
+        let mut parameters = Vec::new();
         let mut has_blade = false;
         let mut has_grip = false;
         let mut has_trail = false;
@@ -142,6 +159,12 @@ impl<'a> Parser<'a> {
                 self.begin_operation(start, statement, None);
             }
             match statement {
+                "param" => {
+                    let (name, binding, parameter) =
+                        self.parameter(&globals, overrides, parameters.len())?;
+                    globals.insert(name, GlobalValue::Number(binding));
+                    parameters.push(parameter);
+                }
                 "let" => {
                     let (name, name_start) = self.identifier()?;
                     if globals.contains_key(name) {
@@ -188,12 +211,15 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(self.error(
                         start,
-                        "expected `let`, `blade`, `grip`, `trail`, or `on frame`",
+                        "expected `let`, `param`, `blade`, `grip`, `trail`, or `on frame`",
                     ));
                 }
             }
             self.end_operation();
             self.skip_trivia();
+        }
+        if overrides.len() > parameters.len() {
+            return Err(self.error(self.offset, "too many parameter values"));
         }
         if !has_blade {
             return Err(self.error(self.offset, "expected `blade`"));
@@ -222,6 +248,7 @@ impl<'a> Parser<'a> {
             meshes,
             trails,
             frame,
+            parameters,
         })
     }
 

@@ -128,6 +128,7 @@ impl<'a> Parser<'a> {
                                 value_start,
                                 (kind, name),
                                 &locals,
+                                &resolve,
                                 budget,
                             )?;
                             let mut mesh =
@@ -189,12 +190,43 @@ impl<'a> Parser<'a> {
         matched
     }
 
+    fn parameter_dimension(
+        &mut self,
+        axis: char,
+        centered: bool,
+        resolve: &super::number::ResolveNumber<'_>,
+    ) -> Result<f32, Diagnostic> {
+        self.skip_trivia();
+        if self
+            .rest()
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        {
+            let start = self.offset;
+            let number = self.number_expression(resolve)?.number;
+            let meters = number.value as f32;
+            if number.dimension != crate::Dimension::Length
+                || !crate::valid_dimension(meters, centered)
+            {
+                return Err(self.error(
+                    start,
+                    format!("{axis} dimension must be positive and representable in meters"),
+                ));
+            }
+            Ok(meters)
+        } else {
+            self.dimension(axis, centered)
+        }
+    }
+
     fn mesh_geometry(
         &mut self,
         head: &'a str,
         start: usize,
         target: (MeshKind, &'a str),
         locals: &HashMap<&str, LocalValue>,
+        resolve: &super::number::ResolveNumber<'_>,
         budget: &mut MeshBudget,
     ) -> Result<(Geometry, &'static str, usize), Diagnostic> {
         if self.rest().starts_with('(') {
@@ -202,20 +234,20 @@ impl<'a> Parser<'a> {
                 "box" => {
                     self.reserve_mesh(budget, start, BOX_VERTICES)?;
                     self.punctuation('(')?;
-                    let x = self.length('X')?;
+                    let x = self.parameter_dimension('X', true, resolve)?;
                     self.punctuation(',')?;
-                    let y = self.length('Y')?;
+                    let y = self.parameter_dimension('Y', true, resolve)?;
                     self.punctuation(',')?;
-                    let z = self.dimension('Z', true)?;
+                    let z = self.parameter_dimension('Z', true, resolve)?;
                     self.punctuation(')')?;
                     return Ok((Geometry::Box([x, y, z]), "box", start));
                 }
                 "cylinder" => {
                     self.reserve_mesh(budget, start, CYLINDER_VERTICES)?;
                     self.punctuation('(')?;
-                    let radius = self.dimension('R', false)?;
+                    let radius = self.parameter_dimension('R', false, resolve)?;
                     self.punctuation(',')?;
-                    let length = self.dimension('Z', true)?;
+                    let length = self.parameter_dimension('Z', true, resolve)?;
                     self.punctuation(')')?;
                     let cylinder = Geometry::Cylinder { radius, length };
                     if !cylinder.valid_translation([0.0; 3]) {

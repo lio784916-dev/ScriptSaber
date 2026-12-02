@@ -1,51 +1,94 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ScriptSaber.Interop
 {
+    internal enum SaberParameterDimension
+    {
+        Scalar,
+        Length,
+        Angle,
+        Time,
+        Speed,
+    }
+
+    internal readonly struct SaberParameter
+    {
+        internal string Name { get; }
+        internal string Label { get; }
+        internal SaberParameterDimension Dimension { get; }
+        internal double Default { get; }
+        internal double Min { get; }
+        internal double Max { get; }
+        internal double Step { get; }
+
+        internal SaberParameter(string name, string label, SaberParameterDimension dimension,
+            double initial, double min, double max, double step)
+        {
+            Name = name;
+            Label = label;
+            Dimension = dimension;
+            Default = initial;
+            Min = min;
+            Max = max;
+            Step = step;
+        }
+    }
+
     internal sealed class SaberDefinitionBuffer
     {
         private static readonly Encoding MeshNameEncoding = new UTF8Encoding(false, true);
         private readonly object gate = new object();
         private byte[] definition = Array.Empty<byte>();
         private byte[] diagnostic = Array.Empty<byte>();
+        private byte[] parameterBuffer = Array.Empty<byte>();
+        private IReadOnlyList<SaberParameter> parameters = Array.Empty<SaberParameter>();
         private int definitionLength;
 
         // A failed Open leaves the last successfully opened definition available.
-        internal SourceDiagnostic? Open(byte[] source)
+        internal SourceDiagnostic? Open(byte[] source, double[]? overrides = null)
         {
             if (source is null)
                 throw new ArgumentNullException(nameof(source));
             lock (gate)
-                return OpenLocked(source);
+                return OpenLocked(source, overrides ?? Array.Empty<double>());
         }
 
-        private unsafe SourceDiagnostic? OpenLocked(byte[] source)
+        private unsafe SourceDiagnostic? OpenLocked(byte[] source, double[] overrides)
         {
             byte[] candidate = definition;
+            byte[] candidateParameters = parameterBuffer;
             byte[] diagnosticBuffer = diagnostic;
             while (true)
             {
                 NativeMethods.OpenResult result;
                 NativeMethods.Status status;
                 fixed (byte* sourcePtr = source)
+                fixed (double* overridePtr = overrides)
                 fixed (byte* definitionPtr = candidate)
+                fixed (byte* parameterPtr = candidateParameters)
                 fixed (byte* diagnosticPtr = diagnosticBuffer)
                 {
                     status = NativeMethods.Open(
                         sourcePtr, new UIntPtr((uint)source.Length),
+                        overridePtr, new UIntPtr((uint)overrides.Length),
                         definitionPtr, new UIntPtr((uint)candidate.Length),
+                        parameterPtr, new UIntPtr((uint)candidateParameters.Length),
                         diagnosticPtr, new UIntPtr((uint)diagnosticBuffer.Length),
                         out result);
                 }
 
                 int requiredDefinition = NativeMethods.Length(result.DefinitionBytes);
+                int requiredParameters = NativeMethods.Length(result.ParameterBytes);
                 int requiredDiagnostic = NativeMethods.Length(result.DiagnosticBytes);
                 switch (status)
                 {
                     case NativeMethods.Status.Ok:
+                        parameters = DecodeParameters(candidateParameters, requiredParameters);
+                        parameterBuffer = candidateParameters;
                         definition = candidate;
                         definitionLength = requiredDefinition;
                         return null;
@@ -56,9 +99,12 @@ namespace ScriptSaber.Interop
                             message, result.ByteOffset.ToUInt64(),
                             result.Line.ToUInt64(), result.Column.ToUInt64());
                     case NativeMethods.Status.BufferTooSmall:
-                        if (requiredDefinition > candidate.Length)
+                        if (requiredDefinition > candidate.Length || requiredParameters > candidateParameters.Length)
                         {
-                            candidate = new byte[requiredDefinition];
+                            if (requiredDefinition > candidate.Length)
+                                candidate = new byte[requiredDefinition];
+                            if (requiredParameters > candidateParameters.Length)
+                                candidateParameters = new byte[requiredParameters];
                             continue;
                         }
                         if (requiredDiagnostic > diagnosticBuffer.Length)
@@ -71,6 +117,54 @@ namespace ScriptSaber.Interop
                         throw new InvalidOperationException($"Native Open failed: {status}.");
                 }
             }
+        }
+
+        internal IReadOnlyList<SaberParameter> ReadParameters()
+        {
+            lock (gate)
+            {
+                EnsureDefinitionLocked();
+                return parameters;
+            }
+        }
+
+        private static IReadOnlyList<SaberParameter> DecodeParameters(byte[] bytes, int length)
+        {
+            if (length == 0)
+                return Array.Empty<SaberParameter>();
+
+            using var stream = new MemoryStream(bytes, 0, length, writable: false);
+            using var reader = new BinaryReader(stream, MeshNameEncoding);
+            uint count = reader.ReadUInt32();
+            if (count == 0 || count > (stream.Length - stream.Position) / 44)
+                throw new InvalidOperationException("Native Open returned an invalid parameter count.");
+            var decoded = new SaberParameter[count];
+            for (int index = 0; index < decoded.Length; index++)
+            {
+                uint dimension = reader.ReadUInt32();
+                double initial = reader.ReadDouble();
+                double min = reader.ReadDouble();
+                double max = reader.ReadDouble();
+                double step = reader.ReadDouble();
+                string name = ReadParameterText(reader);
+                string label = ReadParameterText(reader);
+                if (dimension > (uint)SaberParameterDimension.Speed
+                    || double.IsInfinity(min) || double.IsInfinity(max)
+                    || !(min < max && initial >= min && initial <= max && step > 0 && step <= max - min))
+                    throw new InvalidOperationException("Native Open returned invalid parameter metadata.");
+                decoded[index] = new SaberParameter(name, label, (SaberParameterDimension)dimension, initial, min, max, step);
+            }
+            if (stream.Position != stream.Length)
+                throw new InvalidOperationException("Native Open returned excess parameter metadata.");
+            return Array.AsReadOnly(decoded);
+        }
+
+        private static string ReadParameterText(BinaryReader reader)
+        {
+            int length = reader.ReadInt32();
+            if (length <= 0 || length > reader.BaseStream.Length - reader.BaseStream.Position)
+                throw new InvalidOperationException("Native Open returned invalid parameter text.");
+            return MeshNameEncoding.GetString(reader.ReadBytes(length));
         }
 
         internal IReadOnlyList<NamedMesh> BuildMeshes()
@@ -586,6 +680,7 @@ namespace ScriptSaber.Interop
         internal struct OpenResult
         {
             internal UIntPtr DefinitionBytes;
+            internal UIntPtr ParameterBytes;
             internal UIntPtr DiagnosticBytes;
             internal UIntPtr ByteOffset;
             internal UIntPtr Line;
@@ -653,10 +748,12 @@ namespace ScriptSaber.Interop
 
         internal static int Length(UIntPtr count) => checked((int)count.ToUInt64());
 
-        [DllImport(Library, EntryPoint = "scriptsaber_open_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Library, EntryPoint = "scriptsaber_open_v2", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
         internal static extern Status Open(
             byte* source, UIntPtr sourceLength,
+            double* overrides, UIntPtr overrideCount,
             byte* definition, UIntPtr definitionCapacity,
+            byte* parameters, UIntPtr parameterCapacity,
             byte* diagnostic, UIntPtr diagnosticCapacity,
             out OpenResult result);
 

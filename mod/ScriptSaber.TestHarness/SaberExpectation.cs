@@ -139,10 +139,10 @@ namespace ScriptSaber.TestHarness
         /// Opens the trial input with the core. Returns null when the core rejects the input or the
         /// input defines no parts. Required part names are checked against the opened definition.
         /// </summary>
-        internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels)
+        internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels, double[]? overrides = null)
         {
             var definition = new SaberDefinitionBuffer();
-            if (definition.Open(source) != null)
+            if (definition.Open(source, overrides) != null)
                 return null;
 
             IReadOnlyList<NamedMesh> meshes = definition.BuildMeshes();

@@ -187,6 +187,7 @@ pub(super) fn decode_definition(bytes: &[u8]) -> Option<SaberDefinition> {
         Some(FrameProgram::decode(frame, meshes.len(), trails.len())?)
     };
     Some(SaberDefinition {
+        parameters: Vec::new(),
         meshes,
         trails,
         frame,

@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ScriptSaber;
 using ScriptSaber.Interop;
 
 internal static class Program
@@ -17,11 +18,68 @@ internal static class Program
         CheckBladeAndGrip(sample);
         CheckNamedMeshes();
         CheckTrails(sample);
+        CheckParameters();
         CheckFrameProgram(sample);
         CheckMeshSurfaces(sample);
         CheckNativeBufferContract(sample);
         CheckConcurrentCalls(sample);
-        Console.WriteLine("PASS: Windows DLL returned named meshes, surface and per-frame materials, and position-aware diagnostics.");
+        Console.WriteLine("PASS: Windows DLL and PC settings passed the interop and persistence checks.");
+    }
+
+    private static void CheckParameters()
+    {
+        byte[] source = Encoding.UTF8.GetBytes(
+            "param w = 32mm range(20mm, 60mm) step(1mm) label(\"刃の幅\") "
+            + "blade { let body = box(w, 30mm, 700mm) } grip {} trail {} on frame {}");
+        var definition = new SaberDefinitionBuffer();
+        Require(definition.Open(source, new[] { 0.050 }) is null, "Open rejected a valid parameter override.");
+        SaberParameter parameter = definition.ReadParameters().Single();
+        Require(parameter.Name == "w" && parameter.Label == "刃の幅"
+            && parameter.Dimension == SaberParameterDimension.Length
+            && parameter.Default == 0.032 && parameter.Min == 0.020
+            && parameter.Max == 0.060 && parameter.Step == 0.001,
+            "Parameter metadata did not round-trip.");
+        Near(definition.BuildMeshes().Single().Mesh.Vertices.Max(vertex => vertex.X), 0.025f, "overridden blade width");
+        Require(definition.Open(source, new[] { 0.080 }).HasValue, "Open accepted a value outside the parameter range.");
+        Near(definition.BuildMeshes().Single().Mesh.Vertices.Max(vertex => vertex.X), 0.025f, "blade width after invalid override");
+        Require(definition.Open(source) is null, "Open rejected the parameter default.");
+        Near(definition.BuildMeshes().Single().Mesh.Vertices.Max(vertex => vertex.X), 0.016f, "default blade width");
+        CheckSaberLibrary(source);
+    }
+
+    private static void CheckSaberLibrary(byte[] source)
+    {
+        const string first = "First.scriptsaber";
+        const string second = "Second.scriptsaber";
+        const string rewritten = "Copy.scriptsaber";
+        string temp = Path.Combine(Path.GetTempPath(), "scriptsaber-smoke-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(temp, first), source);
+            File.WriteAllText(Path.Combine(temp, second), Encoding.UTF8.GetString(source) + "\n// Second saber\n");
+            File.WriteAllText(Path.Combine(temp, rewritten), Encoding.UTF8.GetString(source) + "\r\n\r\n", Encoding.UTF8);
+            var library = new SaberLibrary(temp);
+            Require(library.SelectedFile == "active.scriptsaber", "A new profile did not keep the legacy default.");
+            library.Save(library.Read(first), new[] { 0.05 });
+            library.Save(library.Read(second), new[] { 0.06 });
+
+            var reopened = new SaberLibrary(temp);
+            Require(reopened.SelectedFile == second, "The last saved saber was not restored.");
+            Require(reopened.Read(first).Values.Single() == 0.05 && reopened.Read(second).Values.Single() == 0.06,
+                "The sabers did not restore their own settings.");
+            Require(reopened.Read(rewritten).Values.Single() == 0.05, "Settings did not survive BOM and line-ending normalization.");
+            Require(File.ReadAllBytes(Path.Combine(temp, first)).SequenceEqual(source), "Saving edited the source file.");
+
+            reopened.SelectStock();
+            Require(new SaberLibrary(temp).SelectedFile == "", "Selecting the standard saber did not persist.");
+            File.WriteAllText(Path.Combine(temp, "settings.json"), "{");
+            Require(new SaberLibrary(temp).SelectedFile == "active.scriptsaber", "Unreadable settings did not recover.");
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
     }
 
     private static void CheckPrismAndDiagnostics(byte[] sample)
@@ -235,13 +293,13 @@ internal static class Program
             "The trail info result has the wrong managed layout.");
         NativeMethods.OpenResult open;
         fixed (byte* input = source)
-            NativeMethods.Open(input, Size(source.Length), null, UIntPtr.Zero, null, UIntPtr.Zero, out open);
+            NativeMethods.Open(input, Size(source.Length), null, UIntPtr.Zero, null, UIntPtr.Zero, null, UIntPtr.Zero, null, UIntPtr.Zero, out open);
         int length = NativeMethods.Length(open.DefinitionBytes);
         byte[] bytes = new byte[length];
         fixed (byte* input = source)
         fixed (byte* output = bytes)
         {
-            Require(NativeMethods.Open(input, Size(source.Length), output, Size(length), null, UIntPtr.Zero, out open)
+            Require(NativeMethods.Open(input, Size(source.Length), null, UIntPtr.Zero, output, Size(length), null, UIntPtr.Zero, null, UIntPtr.Zero, out open)
                 == NativeMethods.Status.Ok, "Open failed for the trail ABI check.");
             byte[] name = { 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5 };
             fixed (byte* nameBuffer = name)
@@ -407,7 +465,7 @@ internal static class Program
         fixed (byte* source = sample)
         fixed (byte* output = small)
         {
-            var status = NativeMethods.Open(source, Size(sample.Length), output, Size(small.Length), null, UIntPtr.Zero, out open);
+            var status = NativeMethods.Open(source, Size(sample.Length), null, UIntPtr.Zero, output, Size(small.Length), null, UIntPtr.Zero, null, UIntPtr.Zero, out open);
             Require(status == NativeMethods.Status.BufferTooSmall && open.DefinitionBytes.ToUInt64() > 1, "Open did not report the required capacity.");
         }
         Require(small[0] == sentinel, "Open partially wrote an undersized definition buffer.");
@@ -427,7 +485,7 @@ internal static class Program
         fixed (MeshVertex* vertexBuffer = vertices)
         fixed (uint* indexBuffer = indices)
         {
-            var status = NativeMethods.Open(source, Size(sample.Length), bytes, Size(definition.Length), null, UIntPtr.Zero, out open);
+            var status = NativeMethods.Open(source, Size(sample.Length), null, UIntPtr.Zero, bytes, Size(definition.Length), null, UIntPtr.Zero, null, UIntPtr.Zero, out open);
             Require(status == NativeMethods.Status.Ok && open.DefinitionBytes == Size(definitionSize), "Open failed with a large enough buffer.");
             Require(definition[definitionSize] == sentinel, "Open wrote past the definition length.");
 

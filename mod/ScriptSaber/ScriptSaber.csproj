@@ -13,10 +13,18 @@
 
   <ItemGroup>
     <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber_core.dll" CopyToOutputDirectory="Always" />
+    <EmbeddedResource Include="SaberSettings.bsml" LogicalName="ScriptSaber.SaberSettings.bsml" />
     <EmbeddedResource Include="manifest.json" LogicalName="ScriptSaber.manifest.json" />
     <EmbeddedResource Include="$(ScriptSaberShaderBundle)" LogicalName="ScriptSaber.Shaders.bundle" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="BSML" HintPath="$(BeatSaberDir)/Plugins/BSML.dll" Private="false" />
     <Reference Include="BGLib.AppFlow" HintPath="$(ManagedDir)/BGLib.AppFlow.dll" Private="false" />
     <Reference Include="BGLib.UnityExtension" HintPath="$(ManagedDir)/BGLib.UnityExtension.dll" Private="false" />
+    <Reference Include="Colors" HintPath="$(ManagedDir)/Colors.dll" Private="false" />
+    <Reference Include="DataModels" HintPath="$(ManagedDir)/DataModels.dll" Private="false" />
+    <Reference Include="HMLib" HintPath="$(ManagedDir)/HMLib.dll" Private="false" />
+    <Reference Include="VRUI" HintPath="$(ManagedDir)/VRUI.dll" Private="false" />
+    <Reference Include="UnityEngine.XRModule" HintPath="$(ManagedDir)/UnityEngine.XRModule.dll" Private="false" />
     <Reference Include="Main" HintPath="$(ManagedDir)/Main.dll" Private="false" />
     <Reference Include="GameplayCore" HintPath="$(ManagedDir)/GameplayCore.dll" Private="false" />
     <Reference Include="IPA.Loader" HintPath="$(ManagedDir)/IPA.Loader.dll" Private="false" />
@@ -41,6 +49,8 @@
   <Target Name="CheckGameReferences" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="!Exists('$(ManagedDir)/Main.dll') Or !Exists('$(ManagedDir)/BGLib.AppFlow.dll') Or !Exists('$(ManagedDir)/BGLib.UnityExtension.dll') Or !Exists('$(ManagedDir)/IPA.Loader.dll') Or !Exists('$(BeatSaberDir)/Libs/0Harmony.dll')"
            Text="Set BeatSaberDir to a PC Beat Saber 1.40.8 directory with BSIPA installed." />
+    <Error Condition="!Exists('$(BeatSaberDir)/Plugins/BSML.dll')"
+           Text="Install BeatSaberMarkupLanguage 1.12.5 in BeatSaberDir before building ScriptSaber." />
     <Error Condition="!Exists('$(ScriptSaberNativeDll)')"
            Text="Build the Windows DLL with cargo build --release --target x86_64-pc-windows-msvc, or set ScriptSaberNativeDll to the DLL path." />
   </Target>
