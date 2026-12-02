@@ -143,7 +143,7 @@ step 0
 
 ## 停止中の形を PNG にする
 
-Etched Saber を開き、次のコマンドを入力します。`render` には新しいファイル名を指定します。二枚の PNG を同じ構図で見比べると、停止 13 で刃を覆っていた箱形の `blade.guide` が消え、停止 14 では先細りの刃と細いリブが見えます。各部品を表示時点の基本色で描き、`frame on` のときは左右それぞれの更新色を反映します。`swing on` のときは、表示中の手のトレイルをメッシュに隠れない部分へ加算で描きます。
+Etched Saber を開き、次のコマンドを入力します。`render` には新しいファイル名を指定します。二枚の PNG を同じ構図で見比べると、停止 13 で刃を覆っていた箱形の `blade.guide` が消え、停止 14 では先細りの刃と細いリブが見えます。各部品を表示時点の基本色で描き、`frame on` のときは左右それぞれの更新色を反映します。`swing on` のときは、表示中の手のトレイルをエンジンの `order` に従って、メッシュに隠れない部分へ `additive` は加算、`alpha` は source-over で描きます。
 
 ```text
 step 13
@@ -181,7 +181,7 @@ render target\without-guide.png
 - `camera` と `hands.left.pose` / `hands.right.pose` は構図・配置・表示・速度を示します。`meshes` は手ごとの描画対象です。`positionsM` はセイバー座標の m、`normals` は同じ座標系の単位ベクトル、`uvs` は無次元、`indices` は頂点配列への 0 始まりの三角形インデックスです。XY が断面、+Z が刃先方向です。姿勢はセイバー座標の X、Y、Z の順に回転し、プレビュー空間で位置を加えます。非表示の手のメッシュと解析結果も JSON で確認できます。
 - `baseColorSrgb` と `frameColorSrgb` は RGB 各 0〜255 の sRGB 色です。`colorSrgb` がその手の描画で使う色です。フレームで更新がなければ基本色を使います。片手のフレーム評価に失敗した場合は、その手の `frameError` に理由が入り、基本色で描画します。`emission` は発光倍率です。
 - `surface` の縞は UV 軸と UV 一単位当たりの繰り返し回数、3D ノイズはセイバー座標での格子間隔 `scaleM`、`seed`、色倍率の範囲を持ちます。法線摂動の `heightM` は m です。MatCap 灯の `direction` は視点座標の単位ベクトルで、+X が右、+Y が上、+Z が視点方向です。`cosWidth` は角度幅の余弦、`intensity` は強度です。材質の色も sRGB のバイト値です。CPU PNG は形状、配置、基本色とフレーム色、スイング中のトレイルを確認するための描画です。縞・ノイズ・法線摂動・MatCap とメッシュの発光表現の描画は WebGL2 の実装範囲です。
-- `trails` はスイング表示が `on` のときだけ手ごとに並びます。各要素は `name`、`kind`（`plane`、`stock`、`line`）、古い順の `colorsSrgb`、`emission`、古い順の `bloomAlphas`、古い順の `intensity` を持ちます。`plane` と `stock` は `bottomM` と `topM`、`line` は `centerM` と `widthM` をプレビュー空間の m で持ちます。静的 gradient と `on frame` の更新 gradient は、サンプルごとの sRGB 色と Bloom アルファを返します。`on frame` が単色で更新したトレイルは、その手の速度で評価した単色を全サンプルに入れ、`bloomAlphas` を 0 にします。同じトレイルへの複数の更新は最後が勝ち、単色と gradient は合成しません。サンプルが 2 個未満のトレイルは含みません。
+- `trails` はスイング表示が `on` のときだけ手ごとに並びます。各要素は `name`、`kind`（`plane`、`stock`、`line`）、`blend`（`additive`、`alpha`）、両手をまたぐ描画順 `order`、古い順の `colorsSrgb`、`emission`、古い順の `bloomAlphas`、古い順の `intensity` を持ちます。`order` はメッシュ AABB の中心とカメラの距離が遠い順で、同距離は左手、次に定義順です。`plane` と `stock` は `bottomM` と `topM`、`line` は `centerM` と `widthM` をプレビュー空間の m で持ちます。静的 gradient と `on frame` の更新 gradient は、サンプルごとの sRGB 色と Bloom アルファを返します。`on frame` が単色で更新したトレイルは、その手の速度で評価した単色を全サンプルに入れ、`bloomAlphas` を 0 にします。同じトレイルへの複数の更新は最後が勝ち、単色と gradient は合成しません。サンプルが 2 個未満のトレイルは含みません。
 - `section` はセイバー座標の XY 輪郭を m で保持し、制御点の位置、編集可能範囲、操作の由来を含みます。PNG の左は左右のメッシュを描く正投影、右は固定の XY 断面です。左では注視点がパネル中央になり、距離 1 m で 660 px/m、距離を増やすと縮小します。右の格子は 10 mm 間隔で、カメラと左右の姿勢の変更から独立しています。
 
 ## 断面の制御点を動かして戻す

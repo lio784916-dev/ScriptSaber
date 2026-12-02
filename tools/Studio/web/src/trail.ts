@@ -157,6 +157,7 @@ in vec3 vColor;
 in float vBloomAlpha;
 
 uniform bool uPackedSrgb;
+uniform int uPass;
 
 layout(location = 0) out vec4 sceneColor;
 layout(location = 1) out vec4 bloomColor;
@@ -165,8 +166,16 @@ ${LINEAR_TO_SRGB_GLSL}
 
 void main() {
   vec3 rgb = vColor * max(vIntensity, 0.0);
-  sceneColor = vec4(uPackedSrgb ? linearToSrgb(rgb) : rgb, 0.0);
-  bloomColor = vec4(rgb * vBloomAlpha, 0.0);
+  if (uPass == 0) {
+    sceneColor = vec4(uPackedSrgb ? linearToSrgb(rgb) : rgb, 0.0);
+    bloomColor = vec4(rgb * vBloomAlpha, 0.0);
+  } else if (uPass == 1) {
+    sceneColor = vec4(uPackedSrgb ? linearToSrgb(rgb) : rgb, max(vIntensity, 0.0));
+    bloomColor = vec4(0.0);
+  } else {
+    sceneColor = vec4(0.0);
+    bloomColor = vec4(rgb * vBloomAlpha, 0.0);
+  }
 }`;
 
 export class TrailRenderer {
@@ -181,6 +190,7 @@ export class TrailRenderer {
   private readonly zoom: WebGLUniformLocation;
   private readonly depthToClip: WebGLUniformLocation;
   private readonly packedSrgb: WebGLUniformLocation;
+  private readonly pass: WebGLUniformLocation;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -202,6 +212,7 @@ export class TrailRenderer {
       this.zoom = uniformLocation(gl, program, "uZoom");
       this.depthToClip = uniformLocation(gl, program, "uDepthToClip");
       this.packedSrgb = uniformLocation(gl, program, "uPackedSrgb");
+      this.pass = uniformLocation(gl, program, "uPass");
     } catch (error) {
       if (program) gl.deleteProgram(program);
       gl.deleteVertexArray(vao);
@@ -231,7 +242,7 @@ export class TrailRenderer {
     this.program = program;
   }
 
-  /** Draws visible trails additively and reports whether any contributes to Bloom. */
+  /** Draws visible trails in Engine order and reports whether any contributes to Bloom. */
   draw(trails: readonly RenderTrail[], options: TrailDrawOptions): boolean {
     if (trails.length === 0) return false;
     const { gl } = this;
@@ -247,11 +258,11 @@ export class TrailRenderer {
     gl.depthMask(false);
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
     gl.bindVertexArray(this.vao);
 
     let blooms = false;
-    for (const trail of trails) {
+    const ordered = [...trails].sort((first, second) => first.order - second.order);
+    for (const trail of ordered) {
       const mesh = buildTrailMesh(trail, options.viewDirection);
       if (!mesh) continue;
       blooms ||= trail.bloomAlphas.some((alpha) => alpha > 0);
@@ -259,7 +270,22 @@ export class TrailRenderer {
       gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.DYNAMIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.DYNAMIC_DRAW);
-      gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+      if (trail.blend === "alpha") {
+        // Keep the Bloom attachment untouched while the premultiplied color pass runs.
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE]);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.uniform1i(this.pass, 1);
+        gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+        gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.uniform1i(this.pass, 2);
+        gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      } else {
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.uniform1i(this.pass, 0);
+        gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+      }
     }
 
     gl.bindVertexArray(null);

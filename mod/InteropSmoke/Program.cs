@@ -186,8 +186,9 @@ internal static class Program
         Require(trails.Count == 1, "The compact sample did not expose exactly one trail.");
         TrailDefinition ribbon = trails[0];
         Require(ribbon.Name == "ribbon" && ribbon.Kind == TrailKind.Plane
-            && ribbon.Material.ColorSource == BladeColorSource.PlayerColor,
-            "TrailInfo did not round-trip the plane name, kind, or default color.");
+            && ribbon.Material.ColorSource == BladeColorSource.PlayerColor
+            && ribbon.Blend == TrailBlend.Additive,
+            "TrailInfo did not round-trip the plane name, kind, blend, or default color.");
         Near(ribbon.Bottom, 0f, "plane bottom");
         Near(ribbon.Top, 0.7f, "plane top");
         Near(ribbon.Duration, 0.15f, "plane default duration");
@@ -200,7 +201,7 @@ internal static class Program
             + "trail {\n"
             + "  let standard = stock\n"
             + "  let sheet = plane(bottom = 10mm, top = 600mm, duration = 200ms, opacity = 0.5, color = #1256FF, emission = 2)\n"
-            + "  let edge = line(z = 650mm, width = 12mm)\n"
+            + "  let edge = line(z = 650mm, width = 12mm, blend = alpha)\n"
             + "  delete sheet\n"
             + "}\n"
             + "on frame {}");
@@ -212,6 +213,7 @@ internal static class Program
             "TrailInfo did not preserve the surviving trail order or kinds.");
         Near(surviving[1].Z, 0.65f, "line z");
         Near(surviving[1].Width, 0.012f, "line width");
+        Require(surviving[1].Blend == TrailBlend.Alpha, "TrailInfo did not round-trip the alpha blend.");
 
         byte[] gradientSource = Encoding.UTF8.GetBytes(
             "blade { let body = box(52mm, 32mm, 700mm) }\n"

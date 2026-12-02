@@ -353,9 +353,47 @@ namespace ScriptSaber.TestHarness
                 HasCustomTrails(frame.Left, expectedCustom, expectedTrails)
                 && HasCustomTrails(frame.Right, expectedCustom, expectedTrails));
             assertions["allFramesCustomTrails"] = customFrames;
-            assertions["customTrailMeasurements"] = customFrames && frames.All(frame =>
+            bool orderMatches = customFrames && frames.All(frame => TrailOrderMatches(frame, expectedTrails));
+            assertions["customTrailMeasurements"] = customFrames && orderMatches && frames.All(frame =>
                 TrailMeasurementsMatch(frame.Left, frame.Left.GameBladeSpeedMetresPerSecond, expectedTrails)
                 && TrailMeasurementsMatch(frame.Right, frame.Right.GameBladeSpeedMetresPerSecond, expectedTrails));
+        }
+
+        private static bool TrailOrderMatches(MotionFrame frame, IReadOnlyList<TrailDefinition> expected)
+        {
+            var camera = new Vector3(
+                frame.CameraPositionWorld[0], frame.CameraPositionWorld[1], frame.CameraPositionWorld[2]);
+            var entries = new List<(TrailObservation Trail, int Hand, int Definition, float Distance)>();
+            for (int hand = 0; hand < 2; hand++)
+            {
+                SaberObservation blade = hand == 0 ? frame.Left : frame.Right;
+                int definition = 0;
+                foreach (TrailDefinition trail in expected)
+                {
+                    if (trail.Kind == Interop.TrailKind.Stock)
+                        continue;
+                    TrailObservation? observed = blade.Trails?.FirstOrDefault(candidate => candidate.Name == trail.Name);
+                    if (observed == null)
+                        return false;
+                    var center = new Vector3(
+                        observed.BoundsCenter[0], observed.BoundsCenter[1], observed.BoundsCenter[2]);
+                    entries.Add((observed, hand, definition++, (center - camera).sqrMagnitude));
+                }
+            }
+            entries.Sort((first, second) =>
+            {
+                int comparison = second.Distance.CompareTo(first.Distance);
+                if (comparison != 0)
+                    return comparison;
+                comparison = first.Hand.CompareTo(second.Hand);
+                return comparison != 0 ? comparison : first.Definition.CompareTo(second.Definition);
+            });
+            for (int order = 0; order < entries.Count; order++)
+            {
+                if (entries[order].Trail.SortingOrder != order)
+                    return false;
+            }
+            return true;
         }
 
         private static bool HasCustomTrails(SaberObservation blade, int count, IReadOnlyList<TrailDefinition> expected)
@@ -388,6 +426,8 @@ namespace ScriptSaber.TestHarness
                 TrailObservation? observed = blade.Trails.FirstOrDefault(candidate => candidate.Name == trail.Name);
                 if (observed == null)
                     return false;
+                if (!BlendSetupMatches(trail, observed))
+                    return false;
                 float widthMm = trail.Kind == Interop.TrailKind.Line
                     ? trail.Width * 1000f
                     : (trail.Top - trail.Bottom) * 1000f;
@@ -396,7 +436,8 @@ namespace ScriptSaber.TestHarness
                 FrameUpdate? update = frameUpdates.ElementAtOrDefault(index);
                 if (update is FrameUpdate current && current.ColorKind == 0)
                 {
-                    if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba))
+                    if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba)
+                        || !SolidCoverageMatches(trail, observed))
                         return false;
                 }
                 else if (update is FrameUpdate gradientUpdate)
@@ -413,12 +454,92 @@ namespace ScriptSaber.TestHarness
                         || !GradientTrailMatches(blade, trail, index, observed, null))
                         return false;
                 }
-                else if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba))
+                else if (!TrailColorMatches(blade, materials.ElementAtOrDefault(index), observed.ColorRgba)
+                    || !SolidCoverageMatches(trail, observed))
                 {
                     return false;
                 }
             }
             return true;
+        }
+
+        private static bool BlendSetupMatches(TrailDefinition trail, TrailObservation observed)
+        {
+            bool alpha = trail.Blend == TrailBlend.Alpha;
+            if (observed.Blend != (alpha ? "alpha" : "additive"))
+                return false;
+            if (alpha)
+                return observed.ShaderName == "ScriptSaber/Trail" && observed.PassCount == 2;
+            return (observed.ShaderName == "Hidden/Internal-Colored"
+                || observed.ShaderName == "Sprites/Default") && observed.PassCount >= 1;
+        }
+
+        private static bool SolidCoverageMatches(
+            TrailDefinition trail,
+            TrailObservation observed)
+        {
+            if (trail.Blend != TrailBlend.Alpha)
+                return true;
+            bool line = trail.Kind == Interop.TrailKind.Line;
+            int expectedVertices = line
+                ? observed.SampleTimes.Length * 2
+                : (observed.SampleTimes.Length - 1) * 4;
+            if (observed.SampleTimes.Length < 2
+                || observed.VertexColors.Length != expectedVertices
+                || observed.VertexUvs.Length != expectedVertices)
+                return false;
+            float bloomAlpha = observed.ColorRgba.Length >= 4 ? observed.ColorRgba[3] : -1f;
+            if (line)
+            {
+                for (int index = 0; index < observed.SampleTimes.Length; index++)
+                {
+                    float intensity = IntensityAt(trail, observed, index);
+                    if (!VertexMatches(observed, index * 2, intensity, bloomAlpha)
+                        || !VertexMatches(observed, index * 2 + 1, intensity, bloomAlpha))
+                        return false;
+                }
+            }
+            else
+            {
+                for (int index = 0; index + 1 < observed.SampleTimes.Length; index++)
+                {
+                    int slot = index * 4;
+                    float first = IntensityAt(trail, observed, index);
+                    float second = IntensityAt(trail, observed, index + 1);
+                    if (!VertexMatches(observed, slot, first, bloomAlpha)
+                        || !VertexMatches(observed, slot + 1, first, bloomAlpha)
+                        || !VertexMatches(observed, slot + 2, second, bloomAlpha)
+                        || !VertexMatches(observed, slot + 3, second, bloomAlpha))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        private static float IntensityAt(TrailDefinition trail, TrailObservation observed, int index)
+        {
+            float newness = trail.Duration > 0f
+                ? Mathf.Clamp01((observed.SampleTimes[index] - (observed.Now - trail.Duration)) / trail.Duration)
+                : 1f;
+            return newness * trail.Opacity;
+        }
+
+        private static bool VertexMatches(
+            TrailObservation observed,
+            int slot,
+            float intensity,
+            float bloomAlpha)
+        {
+            return slot < observed.VertexColors.Length
+                && slot < observed.VertexUvs.Length
+                && Approximately(observed.VertexColors[slot][3], intensity)
+                && Approximately(observed.VertexUvs[slot][0], bloomAlpha);
+        }
+
+        private static bool Approximately(float actual, float expected)
+        {
+            float tolerance = Math.Max(1f, Math.Abs(expected)) * 0.00001f;
+            return Math.Abs(actual - expected) <= tolerance;
         }
 
         private static bool GradientMaterialMatches(
@@ -464,7 +585,9 @@ namespace ScriptSaber.TestHarness
                 trailIndex, ages, playerColorSrgb, stops);
             if (samples == null)
                 return false;
+            bool alpha = trail.Blend == TrailBlend.Alpha;
             var expected = new float[samples.Length][];
+            var expectedBloom = new float[samples.Length];
             for (int index = 0; index < samples.Length; index++)
             {
                 float intensity = (1f - ages[index]) * trail.Opacity;
@@ -475,7 +598,8 @@ namespace ScriptSaber.TestHarness
                 color.r *= intensity;
                 color.g *= intensity;
                 color.b *= intensity;
-                color.a = samples[index].BloomAlpha * intensity;
+                expectedBloom[index] = samples[index].BloomAlpha;
+                color.a = alpha ? intensity : samples[index].BloomAlpha * intensity;
                 expected[index] = new[] { color.r, color.g, color.b, color.a };
             }
             if (line)
@@ -497,6 +621,22 @@ namespace ScriptSaber.TestHarness
                         || !MaterialExpectation.Matches(observed.VertexColors[baseIndex + 2], expected[index + 1])
                         || !MaterialExpectation.Matches(observed.VertexColors[baseIndex + 3], expected[index + 1]))
                         return false;
+                }
+            }
+            if (alpha)
+            {
+                if (observed.VertexUvs.Length != expectedVertices)
+                    return false;
+                for (int index = 0; index < expectedBloom.Length; index++)
+                {
+                    int count = line ? 2 : 4;
+                    for (int vertex = 0; vertex < count; vertex++)
+                    {
+                        int slot = index * count + vertex;
+                        if (slot >= observed.VertexUvs.Length
+                            || !Approximately(observed.VertexUvs[slot][0], expectedBloom[index]))
+                            return false;
+                    }
                 }
             }
             return true;

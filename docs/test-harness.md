@@ -31,7 +31,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | トレイル | `ReadTrails()` |
 
 - 入力を開けない（診断が返る）か部品が 0 個のときは、期待値を `null` とし、部品とトレイルのゲートをすべて `false` にする。不正入力のケースは終了コード 2 のままである。
-- 期待値の計算に製品 Mod の変換関数（`SaberVisual.ApplyEmission`、`SaberSurfaceShader.Configure` など）は使わない。部品とトレイルの色の期待値は、同じ 1 つの計算（材質の基本色に `emission` を掛け、Bloom 用アルファを決める規則）に一本化する。
+- 期待値の計算に製品 Mod の変換関数（`SaberVisual.ApplyEmission`、`SaberShaders.Configure` など）は使わない。部品とトレイルの色の期待値は、同じ 1 つの計算（材質の基本色に `emission` を掛け、Bloom 用アルファを決める規則）に一本化する。
 - `on frame` が更新した部品は、更新色の sRGB を固定色として扱う（Bloom 用アルファは 0、`emission` は部品の値）。更新がない部品は基本材質のまま。
 
 ## 計測と撮影
@@ -64,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `handSpeedsDiffer` | `on frame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true`。入力を開けないときは `false` |
 | `requiredPartPixelsMeasured` | `-RequirePixels` で指定した各部品について、全フレームの両手で画素を採取できた。指定がなければ `true` |
 | `allFramesStripeContrast` | 縞の判定が適用される各部品が、全フレームの両手で合格する |
-| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`on frame` の更新があるトレイルは、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する。静的 gradient と更新 gradient は各履歴サンプルの年齢で補間した頂点色・Bloom アルファと、`_Color` の emission 倍率を比較する。同じトレイルへの複数更新は最後の更新を比較する |
+| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`customTrailMeasurements` はさらに、`blend` ごとの材質（`additive` は 1 パス、`alpha` は `ScriptSaber/Trail` の 2 パス）、`alpha` の頂点アルファ（`coverage = newness * opacity`）と Bloom 属性、両手をまたぐ `sortingOrder` の遠近順を比較する。`on frame` の更新があるトレイルは、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する。静的 gradient と更新 gradient は各履歴サンプルの年齢で補間した頂点色・Bloom アルファと、`_Color` の emission 倍率を比較する。同じトレイルへの複数更新は最後の更新を比較する |
 
 ## 画素を必須にする（`-RequirePixels`）
 

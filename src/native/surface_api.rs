@@ -330,7 +330,7 @@ mod tests {
     fn opens_the_full_design_with_surface_snapshots_and_motion() {
         let definition = open(FULL).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x0B");
+        assert_eq!(&encoded[..4], b"SSB\x0C");
         let round_trip = decode_definition(&encoded).unwrap();
         assert_eq!(round_trip, definition);
         let names: Vec<_> = definition.meshes().iter().map(|mesh| mesh.name()).collect();
@@ -447,7 +447,7 @@ mod tests {
         "#;
         let definition = open(source).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x0B");
+        assert_eq!(&encoded[..4], b"SSB\x0C");
         let decoded = decode_definition(&encoded).unwrap();
         assert_eq!(decoded, definition);
         assert!(decoded.frame.is_none());

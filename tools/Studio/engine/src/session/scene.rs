@@ -3,7 +3,7 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 use scriptsaber_core::{
     BladeColor, ColorTexture, FrameEvaluationError, FramePaint, FrameTarget, FrameUpdate,
     GeometryHalt, GeometryScene, GeometryStep, SceneFrameProgram, SceneHandle, SceneMesh,
-    SceneSection, Surface, TextureAxis, TrailColor, TrailKind,
+    SceneSection, Surface, TextureAxis, TrailBlend, TrailColor, TrailKind,
 };
 use serde_json::{Value, json};
 
@@ -78,6 +78,9 @@ pub struct RenderHand<'a> {
 pub struct RenderTrail {
     pub name: String,
     pub kind: TrailKind,
+    pub blend: TrailBlend,
+    /// Distant-to-near draw order across both hands.
+    pub order: u32,
     pub colors_srgb: Vec<[u8; 3]>,
     pub emission: f32,
     pub bloom_alphas: Vec<f32>,
@@ -161,7 +164,7 @@ impl Session {
         let settings = self.view_settings();
         let blade_length = blade_length(geometry);
         let swing_time = settings.swing.enabled.then_some(settings.swing.time_s);
-        let hands = std::array::from_fn(|index| {
+        let mut hands = std::array::from_fn(|index| {
             let hand = evaluate_hand(index, settings, frame, geometry, swing_time, blade_length);
             let meshes = geometry
                 .meshes
@@ -188,6 +191,7 @@ impl Session {
                 trails: hand.trails,
             }
         });
+        assign_trail_order(&mut hands, settings.camera);
         let (requested_revision, stop_reset_reason) = match &preview.request {
             StopRequest::Operation(anchor) => (anchor.origin.revision, None),
             StopRequest::Zero(reason) => (preview.current.revision, reason.map(|r| r.reason())),
@@ -364,6 +368,73 @@ fn blade_length(geometry: &GeometryScene) -> f64 {
     if length > 0.0 { length } else { 1.0 }
 }
 
+fn camera_position(camera: Camera) -> [f64; 3] {
+    let (sy, cy) = camera.yaw_deg.to_radians().sin_cos();
+    let (sp, cp) = camera.pitch_deg.to_radians().sin_cos();
+    std::array::from_fn(|axis| {
+        let toward_viewer = [-cp * cy, sp, -cp * sy][axis];
+        toward_viewer.mul_add(camera.distance_m, camera.target_m[axis])
+    })
+}
+
+fn trail_center(points: &TrailPoints) -> [f64; 3] {
+    let mut minimum = [f64::INFINITY; 3];
+    let mut maximum = [f64::NEG_INFINITY; 3];
+    let mut include = |point: &[f64; 3]| {
+        for (axis, value) in point.iter().enumerate() {
+            minimum[axis] = minimum[axis].min(*value);
+            maximum[axis] = maximum[axis].max(*value);
+        }
+    };
+    match points {
+        TrailPoints::Ribbon { bottom_m, top_m } => {
+            for point in bottom_m.iter().chain(top_m) {
+                include(point);
+            }
+        }
+        TrailPoints::Line { center_m, .. } => {
+            for point in center_m {
+                include(point);
+            }
+        }
+    }
+    std::array::from_fn(|axis| {
+        if minimum[axis].is_finite() && maximum[axis].is_finite() {
+            (minimum[axis] + maximum[axis]) * 0.5
+        } else {
+            0.0
+        }
+    })
+}
+
+/// Assigns a distant-to-near draw order across both hands. Equal distances keep
+/// the left hand first and then the definition order.
+fn assign_trail_order(hands: &mut [RenderHand<'_>; 2], camera: Camera) {
+    let eye = camera_position(camera);
+    let mut entries: Vec<(f64, usize, usize)> = Vec::new();
+    for (hand_index, hand) in hands.iter().enumerate() {
+        for (trail_index, trail) in hand.trails.iter().enumerate() {
+            let center = trail_center(&trail.points);
+            let distance = center
+                .iter()
+                .zip(eye)
+                .map(|(value, eye)| (value - eye).powi(2))
+                .sum::<f64>();
+            entries.push((distance, hand_index, trail_index));
+        }
+    }
+    entries.sort_by(|first, second| {
+        second
+            .0
+            .total_cmp(&first.0)
+            .then_with(|| first.1.cmp(&second.1))
+            .then_with(|| first.2.cmp(&second.2))
+    });
+    for (order, (_, hand_index, trail_index)) in entries.into_iter().enumerate() {
+        hands[hand_index].trails[trail_index].order = order as u32;
+    }
+}
+
 fn swing_angle(time_s: f64, ebpm: f64) -> (f64, f64) {
     let period = 60.0 / ebpm;
     let phase = time_s / period;
@@ -475,6 +546,8 @@ fn build_trails(
             Some(RenderTrail {
                 name: definition.name().to_owned(),
                 kind: definition.kind(),
+                blend: definition.blend(),
+                order: 0,
                 colors_srgb,
                 emission: definition.emission(),
                 bloom_alphas,
@@ -544,6 +617,11 @@ impl RenderTrail {
         let mut value = json!({
             "name": self.name,
             "kind": kind,
+            "blend": match self.blend {
+                TrailBlend::Additive => "additive",
+                TrailBlend::Alpha => "alpha",
+            },
+            "order": self.order,
             "colorsSrgb": self.colors_srgb,
             "emission": self.emission,
             "bloomAlphas": self.bloom_alphas,

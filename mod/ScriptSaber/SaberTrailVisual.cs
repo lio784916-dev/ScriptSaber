@@ -23,6 +23,7 @@ namespace ScriptSaber
         private readonly TrailDefinition definition;
         private readonly float emission;
         private readonly uint playerColorSrgb;
+        private readonly bool alphaBlend;
         private readonly float[] gradientAges = new float[MaximumSamples];
         private readonly NativeMethods.TrailColorSample[] gradientSamples =
             new NativeMethods.TrailColorSample[MaximumSamples];
@@ -33,15 +34,17 @@ namespace ScriptSaber
         private float now;
         private readonly List<Vector3> positions = new List<Vector3>();
         private readonly List<Color> colors = new List<Color>();
+        private readonly List<Vector2> uvs = new List<Vector2>();
         private readonly List<int> triangles = new List<int>();
         private readonly GameObject root;
         private readonly Mesh mesh;
         private readonly MeshRenderer renderer;
         private readonly Material material;
 
-        internal SaberTrailVisual(TrailDefinition trail, Color playerColor, int layer)
+        internal SaberTrailVisual(TrailDefinition trail, Color playerColor, int layer, SaberShaders shaders)
         {
             definition = trail;
+            alphaBlend = trail.Blend == TrailBlend.Alpha;
             BladeMaterial settings = trail.Material;
             bool usePlayerColor = settings.ColorSource == BladeColorSource.PlayerColor;
             Color baseColor = usePlayerColor
@@ -56,15 +59,26 @@ namespace ScriptSaber
             gradientMaterial = gradientStops != null;
             color = SaberVisual.ApplyEmission(baseColor, emission, usePlayerColor);
 
-            Shader shader = Shader.Find("Hidden/Internal-Colored");
-            if (!shader || !shader.isSupported)
-                shader = Shader.Find("Sprites/Default");
-            if (!shader || !shader.isSupported)
-                throw new InvalidOperationException("No supported shader for the saber trail is loaded.");
+            Shader shader;
+            if (alphaBlend)
+            {
+                shader = shaders.TrailShader();
+            }
+            else
+            {
+                shader = Shader.Find("Hidden/Internal-Colored");
+                if (!shader || !shader.isSupported)
+                    shader = Shader.Find("Sprites/Default");
+                if (!shader || !shader.isSupported)
+                    throw new InvalidOperationException("No supported shader for the saber trail is loaded.");
+            }
 
             material = new Material(shader) { name = $"{trail.Name} trail material" };
-            material.SetInt("_SrcBlend", (int)BlendMode.One);
-            material.SetInt("_DstBlend", (int)BlendMode.One);
+            if (!alphaBlend)
+            {
+                material.SetInt("_SrcBlend", (int)BlendMode.One);
+                material.SetInt("_DstBlend", (int)BlendMode.One);
+            }
             material.SetInt("_ZWrite", 0);
             material.SetInt("_Cull", (int)CullMode.Off);
             material.SetInt("_ZTest", (int)CompareFunction.LessEqual);
@@ -100,11 +114,24 @@ namespace ScriptSaber
         internal float Now => now;
         internal Color Color => color;
 
+        internal void SetSortingOrder(int order)
+        {
+            if (renderer != null)
+                renderer.sortingOrder = order;
+        }
+
+        internal float DistanceSquaredTo(Vector3 point)
+        {
+            if (renderer == null || mesh == null || mesh.vertexCount == 0)
+                return float.PositiveInfinity;
+            return (mesh.bounds.center - point).sqrMagnitude;
+        }
+
         internal void SetFrameColor(uint colorSrgb)
         {
             gradientStops = null;
             gradientMaterial = false;
-            Color fixedColor = SaberSurfaceShader.ColorFromSrgb(colorSrgb);
+            Color fixedColor = SaberShaders.ColorFromSrgb(colorSrgb);
             color = SaberVisual.ApplyEmission(fixedColor, emission, usePlayerColor: false);
             material.SetColor("_Color", color);
         }
@@ -191,6 +218,7 @@ namespace ScriptSaber
         {
             positions.Clear();
             colors.Clear();
+            uvs.Clear();
             triangles.Clear();
             if (gradientStops != null)
                 SampleGradient(time);
@@ -203,6 +231,8 @@ namespace ScriptSaber
             {
                 mesh.SetVertices(positions);
                 mesh.SetColors(colors);
+                if (alphaBlend)
+                    mesh.SetUVs(0, uvs);
                 mesh.SetTriangles(triangles, 0, true);
                 mesh.RecalculateBounds();
             }
@@ -269,29 +299,32 @@ namespace ScriptSaber
 
         private void AddSampleColor(Sample sample, int index, float now)
         {
-            if (gradientStops == null)
-            {
-                AddFadedColor(sample.Time, now);
-                return;
-            }
             float newness = definition.Duration > 0f
                 ? Mathf.Clamp01((sample.Time - (now - definition.Duration)) / definition.Duration)
                 : 1f;
             float intensity = newness * definition.Opacity;
+            if (gradientStops == null)
+            {
+                colors.Add(new Color(intensity, intensity, intensity, intensity));
+                if (alphaBlend)
+                    uvs.Add(new Vector2(color.a, 0f));
+                return;
+            }
             NativeMethods.TrailColorSample sampled = gradientSamples[index];
-            Color value = SaberSurfaceShader.ColorFromSrgb(sampled.ColorSrgb).linear;
+            Color value = SaberShaders.ColorFromSrgb(sampled.ColorSrgb).linear;
             value.r *= intensity;
             value.g *= intensity;
             value.b *= intensity;
-            value.a = sampled.BloomAlpha * intensity;
+            if (alphaBlend)
+            {
+                value.a = intensity;
+                uvs.Add(new Vector2(sampled.BloomAlpha, 0f));
+            }
+            else
+            {
+                value.a = sampled.BloomAlpha * intensity;
+            }
             colors.Add(value);
-        }
-
-        private void AddFadedColor(float sampleTime, float now)
-        {
-            float age = definition.Duration > 0f ? (sampleTime - (now - definition.Duration)) / definition.Duration : 1f;
-            float intensity = Mathf.Clamp01(age) * definition.Opacity;
-            colors.Add(new Color(intensity, intensity, intensity, intensity));
         }
 
         private static Vector3 PointAt(Sample sample, float z)

@@ -29,7 +29,7 @@ namespace ScriptSaber
 
         private readonly Logger logger;
         private readonly Harmony harmony = new Harmony("ScriptSaber");
-        private readonly SaberSurfaceShader surfaceShader = new SaberSurfaceShader();
+        private readonly SaberShaders shaders = new SaberShaders();
         private FieldInfo? bladeBottom;
         private FieldInfo? bladeTop;
         private int? gameplaySceneHandle;
@@ -85,7 +85,7 @@ namespace ScriptSaber
             activePlugin = null;
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             ClearSaber();
-            surfaceShader.Dispose();
+            shaders.Dispose();
             gameplaySceneHandle = null;
             standardLevelIsSolo = false;
             harmony.UnpatchSelf();
@@ -120,6 +120,7 @@ namespace ScriptSaber
                         visual.UpdateFrameColors(program, speed);
                 }
                 visual.UpdateTrails();
+                plugin.UpdateTrailOrder();
             }
             catch (Exception error)
             {
@@ -137,6 +138,47 @@ namespace ScriptSaber
 
             SaberVisual? visual = saber.saberType == SaberType.SaberA ? plugin.saberA : plugin.saberB;
             return visual != null && visual.Saber == saber && visual.IsAlive ? visual : null;
+        }
+
+        /// <summary>
+        /// Orders every Custom trail from the farthest to the nearest mesh center.
+        /// Equal distances prefer the left hand and then the definition order.
+        /// </summary>
+        private void UpdateTrailOrder()
+        {
+            Camera? camera = Camera.main;
+            if (camera == null || (saberA == null && saberB == null))
+                return;
+
+            Vector3 eye = camera.transform.position;
+            var entries = new List<(SaberTrailVisual Trail, int Hand, int Definition, float Distance)>(
+                (saberA?.Trails.Count ?? 0) + (saberB?.Trails.Count ?? 0));
+            AddTrails(saberA);
+            AddTrails(saberB);
+            if (entries.Count == 0)
+                return;
+
+            entries.Sort((first, second) =>
+            {
+                int comparison = second.Distance.CompareTo(first.Distance);
+                if (comparison != 0)
+                    return comparison;
+                comparison = first.Hand.CompareTo(second.Hand);
+                return comparison != 0 ? comparison : first.Definition.CompareTo(second.Definition);
+            });
+            for (int index = 0; index < entries.Count; index++)
+                entries[index].Trail.SetSortingOrder(index);
+
+            void AddTrails(SaberVisual? visual)
+            {
+                if (visual == null)
+                    return;
+                for (int index = 0; index < visual.Trails.Count; index++)
+                {
+                    SaberTrailVisual trail = visual.Trails[index];
+                    entries.Add((trail, visual.HandIndex, index, trail.DistanceSquaredTo(eye)));
+                }
+            }
         }
 
         private void PrepareVisual(SaberModelController model, Saber saber, ColorManager colors)
@@ -192,7 +234,7 @@ namespace ScriptSaber
                 Color playerColor = usePlayerColor ? colors.ColorForSaberType(type) : default;
                 slot = new SaberVisual(model, saber, bottom.position, top.position, playerColor, builtSaber,
                     builtTrails != null ? (IReadOnlyList<TrailDefinition>)builtTrails : Array.Empty<TrailDefinition>(),
-                    frameProgram, surfaceShader);
+                    frameProgram, shaders);
                 if (saberA == null || saberB == null)
                     return;
 

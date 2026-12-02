@@ -31,7 +31,7 @@ PC Mod は開発中で、現行作例は Windows x64 の Beat Saber 1.40.8 の�
 | [WebHarness](tools/Studio/web/harness) | Studio Web の本番用静的ビルドを実ブラウザーで操作・計測する。 [検証手順](docs/studio-web.md#webharness-で検証する) |
 | [InteropSmoke](mod/InteropSmoke) | Windows のネイティブ DLL と C# の接続を検証する。 [検証手順](docs/windows-interop.md) |
 | Rust テスト | コアの言語処理と Studio の編集・セッション・描画シーンを検証する。 [コアの統合テスト](tests) · [Studio のテスト手順](docs/studio-cli.md#テスト) |
-| [シェーダービルド用ツール](tools/BuildSurfaceShader.ps1) | Unity Editor で PC Mod が使うシェーダーをビルドする。 [ビルド手順](docs/pc-mod.md) |
+| [シェーダービルド用ツール](tools/BuildShaderBundle.ps1) | Unity Editor で PC Mod が使うシェーダーを 1 つのバンドルへビルドする。 [ビルド手順](docs/pc-mod.md) |
 
 [検証コマンドの一覧](docs/commands.md) · [公開・配布と互換性保証の範囲](docs/development-roadmap.md#公開製品と開発検証用コードの境界)
 

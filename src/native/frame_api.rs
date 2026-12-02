@@ -186,7 +186,7 @@ mod tests {
     fn extracts_the_program_and_replays_independent_speed_inputs() {
         let definition = open(RIB_MOTION).unwrap();
         let encoded = encode_definition(&definition);
-        assert_eq!(&encoded[..4], b"SSB\x0B");
+        assert_eq!(&encoded[..4], b"SSB\x0C");
         assert_eq!(decode_definition(&encoded), Some(definition));
         let program = read_program(&encoded, 1);
         let mut left = [FrameUpdate::default()];

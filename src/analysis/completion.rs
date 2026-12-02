@@ -237,6 +237,11 @@ const TRAIL_PLANE: &[ParameterHint] = &[
         optional: true,
         ..between(named("emission", SCALAR), 0.0, MAX_EMISSION as f64)
     },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..named("blend", ValueType::Unknown)
+    },
 ];
 const TRAIL_LINE: &[ParameterHint] = &[
     ParameterHint {
@@ -266,6 +271,11 @@ const TRAIL_LINE: &[ParameterHint] = &[
         form: ParameterForm::NamedInAnyOrder,
         optional: true,
         ..between(named("emission", SCALAR), 0.0, MAX_EMISSION as f64)
+    },
+    ParameterHint {
+        form: ParameterForm::NamedInAnyOrder,
+        optional: true,
+        ..named("blend", ValueType::Unknown)
     },
 ];
 

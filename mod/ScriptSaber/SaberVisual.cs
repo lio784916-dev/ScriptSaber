@@ -32,10 +32,11 @@ namespace ScriptSaber
 
         internal SaberVisual(SaberModelController model, Saber saber, Vector3 bottom, Vector3 top, Color playerColor,
             IReadOnlyList<SaberPart> meshes, IReadOnlyList<TrailDefinition> trailDefinitions,
-            FrameProgram? frameProgram, SaberSurfaceShader surfaceShader)
+            FrameProgram? frameProgram, SaberShaders shaders)
         {
             Model = model;
             Saber = saber;
+            HandIndex = saber.saberType == SaberType.SaberA ? 0 : 1;
             parts = new List<SaberPartVisual>(meshes.Count);
             if (frameProgram != null)
             {
@@ -76,7 +77,7 @@ namespace ScriptSaber
                     bool primaryGrip = mesh.Kind == MeshKind.Grip && HandleRenderer == null;
                     string objectName = primaryBlade ? BladeObjectName : primaryGrip ? HandleObjectName
                         : $"ScriptSaber mesh {mesh.Name}";
-                    SaberPartVisual part = CreatePart(root, objectName, mesh, playerColor, surfaceShader);
+                    SaberPartVisual part = CreatePart(root, objectName, mesh, playerColor, shaders);
                     parts.Add(part);
                     if (primaryBlade)
                         Renderer = part.Renderer;
@@ -86,7 +87,7 @@ namespace ScriptSaber
                 if (Renderer == null)
                     throw new InvalidOperationException("The script did not produce a blade mesh.");
                 foreach (var trail in trailDefinitions.Where(trail => trail.Kind != TrailKind.Stock))
-                    trails.Add(new SaberTrailVisual(trail, playerColor, layer));
+                    trails.Add(new SaberTrailVisual(trail, playerColor, layer, shaders));
             }
             catch
             {
@@ -97,6 +98,7 @@ namespace ScriptSaber
 
         internal SaberModelController Model { get; }
         internal Saber Saber { get; }
+        internal int HandIndex { get; }
         internal MeshRenderer Renderer { get; }
         internal MeshRenderer? HandleRenderer { get; }
         // Part order matches the native mesh indices.
@@ -128,12 +130,12 @@ namespace ScriptSaber
         }
 
         private static SaberPartVisual CreatePart(GameObject root, string name, SaberPart part, Color playerColor,
-            SaberSurfaceShader surfaceShader)
+            SaberShaders shaders)
         {
             BladeMaterial settings = part.Material;
             bool usePlayerColor = settings.ColorSource == BladeColorSource.PlayerColor;
             bool useDefaultAppearance = !part.Surface.HasValue && usePlayerColor && settings.Emission == 1f && !part.UsesFrameColor;
-            Shader shader = part.Surface.HasValue ? surfaceShader.Load()
+            Shader shader = part.Surface.HasValue ? shaders.SurfaceShader()
                 : Shader.Find(useDefaultAppearance ? "Unlit/Color" : "Hidden/Internal-Colored");
             if (useDefaultAppearance && (!shader || !shader.isSupported))
                 shader = Shader.Find("Sprites/Default");
@@ -148,7 +150,7 @@ namespace ScriptSaber
                 material.color = ApplyEmission(color, settings.Emission, usePlayerColor);
                 material.name = $"{name} material";
                 if (part.Surface is MeshSurface surface)
-                    SaberSurfaceShader.Configure(material, surface);
+                    SaberShaders.Configure(material, surface);
                 else if (!useDefaultAppearance)
                 {
                     material.SetInt("_SrcBlend", (int)BlendMode.One);
@@ -200,7 +202,7 @@ namespace ScriptSaber
                     if (lastFrameColors[meshIndex] == update.Color0)
                         continue;
 
-                    Color color = SaberSurfaceShader.ColorFromSrgb(update.Color0);
+                    Color color = SaberShaders.ColorFromSrgb(update.Color0);
                     part.Material.color = ApplyEmission(color, part.Emission, usePlayerColor: false);
                     lastFrameColors[meshIndex] = update.Color0;
                 }

@@ -104,6 +104,7 @@ namespace ScriptSaber.Interop
                 for (uint index = 0; ReadTrailInfoLocked(index, ref name, out var info); index++)
                 {
                     if ((uint)info.Kind > (uint)TrailKind.Line
+                        || (uint)info.Blend > (uint)TrailBlend.Alpha
                         || !Finite(info.Bottom) || !Finite(info.Top) || !Finite(info.Z)
                         || !Finite(info.Width) || !Finite(info.Duration) || !Finite(info.Opacity)
                         || !(info.Duration > 0f && info.Duration <= 2f)
@@ -113,7 +114,8 @@ namespace ScriptSaber.Interop
                         MeshNameEncoding.GetString(name, 0, NativeMethods.Length(info.NameBytes)),
                         (TrailKind)info.Kind,
                         info.Bottom, info.Top, info.Z, info.Width, info.Duration, info.Opacity,
-                        DecodeMaterial(info.ColorSrgb, info.Emission), ReadTrailGradientLocked(index)));
+                        DecodeMaterial(info.ColorSrgb, info.Emission), (TrailBlend)info.Blend,
+                        ReadTrailGradientLocked(index)));
                 }
                 return trails;
             }
@@ -276,6 +278,12 @@ namespace ScriptSaber.Interop
         Line = 2,
     }
 
+    internal enum TrailBlend : uint
+    {
+        Additive = 0,
+        Alpha = 1,
+    }
+
     internal readonly struct TrailStop
     {
         internal TrailStop(float position, BladeColorSource colorSource, byte red, byte green, byte blue)
@@ -297,7 +305,8 @@ namespace ScriptSaber.Interop
     internal readonly struct TrailDefinition
     {
         internal TrailDefinition(string name, TrailKind kind, float bottom, float top, float z, float width,
-            float duration, float opacity, BladeMaterial material, IReadOnlyList<TrailStop>? gradient)
+            float duration, float opacity, BladeMaterial material, TrailBlend blend,
+            IReadOnlyList<TrailStop>? gradient)
         {
             Name = name;
             Kind = kind;
@@ -308,6 +317,7 @@ namespace ScriptSaber.Interop
             Duration = duration;
             Opacity = opacity;
             Material = material;
+            Blend = blend;
             Gradient = gradient;
         }
 
@@ -320,6 +330,7 @@ namespace ScriptSaber.Interop
         internal float Duration { get; }
         internal float Opacity { get; }
         internal BladeMaterial Material { get; }
+        internal TrailBlend Blend { get; }
         internal IReadOnlyList<TrailStop>? Gradient { get; }
     }
 
@@ -637,6 +648,7 @@ namespace ScriptSaber.Interop
             internal float Top;
             internal float Z;
             internal float Width;
+            internal TrailBlend Blend;
         }
 
         internal static int Length(UIntPtr count) => checked((int)count.ToUInt64());

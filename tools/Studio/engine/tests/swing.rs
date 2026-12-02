@@ -1,5 +1,6 @@
+use scriptsaber_core::TrailBlend;
 use serde_json::{Value, json};
-use studio_engine::{CommandOutput, Session, TrailPoints};
+use studio_engine::{CommandOutput, RenderTrail, Session, TrailPoints};
 
 const EMPTY: &str = "blade {}\ngrip {}\ntrail {}\non frame {}";
 
@@ -209,6 +210,92 @@ on frame {
     assert_eq!(ribbon.bloom_alphas.last(), Some(&1.0));
     assert_eq!(ribbon.colors_srgb.first(), Some(&[0xFF, 0, 0]));
     assert!(*ribbon.bloom_alphas.first().unwrap() < 1e-5);
+}
+
+#[test]
+fn swing_trails_report_blend_and_distant_first_order() {
+    const MIXED: &str = "blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }
+grip {}
+trail {
+    let additive = plane(bottom = 100mm, top = 500mm, duration = 100ms)
+    let alpha = plane(bottom = 100mm, top = 500mm, duration = 100ms, opacity = 0.5, blend = alpha, color = context.playerColor)
+    let edge = line(z = 250mm, width = 20mm, duration = 100ms, blend = alpha)
+}
+on frame {}";
+    let mut session = swing_session(MIXED);
+    finish(&mut session);
+    let mut settings = *session.view_settings();
+    settings.swing.time_s = 0.2;
+    session.set_view_settings(settings).unwrap();
+
+    let scene = session.render_scene();
+    let trails: Vec<&RenderTrail> = scene
+        .hands
+        .iter()
+        .flat_map(|hand| hand.trails.iter())
+        .collect();
+    assert_eq!(trails.len(), 6);
+    assert!(
+        trails
+            .iter()
+            .any(|trail| trail.name == "additive" && trail.blend == TrailBlend::Additive)
+    );
+    assert!(
+        trails
+            .iter()
+            .filter(|trail| trail.kind != scriptsaber_core::TrailKind::Stock)
+            .filter(|trail| trail.blend == TrailBlend::Alpha)
+            .count()
+            >= 2
+    );
+
+    let camera = scene.camera;
+    let (sy, cy) = camera.yaw_deg.to_radians().sin_cos();
+    let (sp, cp) = camera.pitch_deg.to_radians().sin_cos();
+    let eye: [f64; 3] = std::array::from_fn(|axis| {
+        [-cp * cy, sp, -cp * sy][axis].mul_add(camera.distance_m, camera.target_m[axis])
+    });
+    let center = |trail: &RenderTrail| -> [f64; 3] {
+        let mut minimum = [f64::INFINITY; 3];
+        let mut maximum = [f64::NEG_INFINITY; 3];
+        let mut include = |point: &[f64; 3]| {
+            for (axis, value) in point.iter().enumerate() {
+                minimum[axis] = minimum[axis].min(*value);
+                maximum[axis] = maximum[axis].max(*value);
+            }
+        };
+        match &trail.points {
+            TrailPoints::Ribbon { bottom_m, top_m } => {
+                for point in bottom_m.iter().chain(top_m) {
+                    include(point);
+                }
+            }
+            TrailPoints::Line { center_m, .. } => {
+                for point in center_m {
+                    include(point);
+                }
+            }
+        }
+        std::array::from_fn(|axis| (minimum[axis] + maximum[axis]) * 0.5)
+    };
+    let mut orders: Vec<_> = trails
+        .iter()
+        .map(|trail| {
+            let center = center(trail);
+            let distance = center
+                .iter()
+                .zip(eye)
+                .map(|(value, eye)| (value - eye).powi(2))
+                .sum::<f64>();
+            (trail.order, distance)
+        })
+        .collect();
+    orders.sort_by_key(|(order, _)| *order);
+    assert_eq!(
+        orders.iter().map(|(order, _)| *order).collect::<Vec<_>>(),
+        (0..orders.len() as u32).collect::<Vec<_>>()
+    );
+    assert!(orders.windows(2).all(|pair| pair[0].1 >= pair[1].1));
 }
 
 #[test]

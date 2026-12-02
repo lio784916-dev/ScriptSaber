@@ -7,14 +7,14 @@
     <PlatformTarget>x64</PlatformTarget>
     <ManagedDir>$(BeatSaberDir)/Beat Saber_Data/Managed</ManagedDir>
     <ScriptSaberNativeDll Condition="'$(ScriptSaberNativeDll)' == ''">$(MSBuildThisFileDirectory)../../target/x86_64-pc-windows-msvc/release/scriptsaber_core.dll</ScriptSaberNativeDll>
-    <BuildScriptSaberSurfaceBundle Condition="'$(ScriptSaberSurfaceBundle)' == ''">true</BuildScriptSaberSurfaceBundle>
-    <ScriptSaberSurfaceBundle Condition="'$(ScriptSaberSurfaceBundle)' == ''">$(MSBuildThisFileDirectory)../../target/surface-shader/scriptsaber-surface.bundle</ScriptSaberSurfaceBundle>
+    <BuildScriptSaberShaderBundle Condition="'$(ScriptSaberShaderBundle)' == ''">true</BuildScriptSaberShaderBundle>
+    <ScriptSaberShaderBundle Condition="'$(ScriptSaberShaderBundle)' == ''">$(MSBuildThisFileDirectory)../../target/shaders/scriptsaber-shaders.bundle</ScriptSaberShaderBundle>
   </PropertyGroup>
 
   <ItemGroup>
     <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber_core.dll" CopyToOutputDirectory="Always" />
     <EmbeddedResource Include="manifest.json" LogicalName="ScriptSaber.manifest.json" />
-    <EmbeddedResource Include="$(ScriptSaberSurfaceBundle)" LogicalName="ScriptSaber.Surface.bundle" />
+    <EmbeddedResource Include="$(ScriptSaberShaderBundle)" LogicalName="ScriptSaber.Shaders.bundle" />
     <Reference Include="BGLib.AppFlow" HintPath="$(ManagedDir)/BGLib.AppFlow.dll" Private="false" />
     <Reference Include="BGLib.UnityExtension" HintPath="$(ManagedDir)/BGLib.UnityExtension.dll" Private="false" />
     <Reference Include="Main" HintPath="$(ManagedDir)/Main.dll" Private="false" />
@@ -25,17 +25,17 @@
     <Reference Include="0Harmony" HintPath="$(BeatSaberDir)/Libs/0Harmony.dll" Private="false" />
   </ItemGroup>
 
-  <Target Name="BuildSurfaceShaderBundle"
-          Condition="'$(DesignTimeBuild)' != 'true' And '$(BuildScriptSaberSurfaceBundle)' == 'true'"
-          Inputs="$(MSBuildThisFileDirectory)Shaders/Surface.shader;$(MSBuildThisFileDirectory)../../tools/BuildSurfaceShader.ps1;$(MSBuildThisFileDirectory)../../tools/SurfaceShaderBuild.cs"
-          Outputs="$(ScriptSaberSurfaceBundle)">
-    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../../tools/BuildSurfaceShader.ps1&quot;" />
+  <Target Name="BuildScriptSaberShaderBundle"
+          Condition="'$(DesignTimeBuild)' != 'true' And '$(BuildScriptSaberShaderBundle)' == 'true'"
+          Inputs="$(MSBuildThisFileDirectory)Shaders/Surface.shader;$(MSBuildThisFileDirectory)Shaders/Trail.shader;$(MSBuildThisFileDirectory)../../tools/BuildShaderBundle.ps1;$(MSBuildThisFileDirectory)../../tools/ShaderBundleBuild.cs"
+          Outputs="$(ScriptSaberShaderBundle)">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../../tools/BuildShaderBundle.ps1&quot;" />
   </Target>
 
-  <Target Name="CheckSurfaceShaderBundle" BeforeTargets="PrepareForBuild" DependsOnTargets="BuildSurfaceShaderBundle"
+  <Target Name="CheckShaderBundle" BeforeTargets="PrepareForBuild" DependsOnTargets="BuildScriptSaberShaderBundle"
           Condition="'$(DesignTimeBuild)' != 'true'">
-    <Error Condition="!Exists('$(ScriptSaberSurfaceBundle)')"
-           Text="Build the ScriptSaber surface shader bundle or pass its path as ScriptSaberSurfaceBundle." />
+    <Error Condition="!Exists('$(ScriptSaberShaderBundle)')"
+           Text="Build the ScriptSaber shader bundle or pass its path as ScriptSaberShaderBundle." />
   </Target>
 
   <Target Name="CheckGameReferences" BeforeTargets="ResolveAssemblyReferences">

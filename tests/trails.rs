@@ -1,13 +1,33 @@
 use scriptsaber_core::analysis::{Scope, ValueType, analyze};
 use scriptsaber_core::{
-    FramePaint, FrameTarget, GeometryChange, TrailColor, TrailKind, geometry_scene, geometry_steps,
-    open,
+    FramePaint, FrameTarget, GeometryChange, TrailBlend, TrailColor, TrailKind, geometry_scene,
+    geometry_steps, open,
 };
 
 const BODY: &str = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\n";
 
 fn source(trail: &str) -> String {
     format!("{BODY}trail {{ {trail} }}\non frame {{}}\n")
+}
+
+#[test]
+fn blend_defaults_to_additive_and_accepts_alpha() {
+    let definition = open(
+        source("let a = plane(bottom = 0mm, top = 1mm) let b = line(z = 0mm, width = 1mm, blend = alpha)")
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(definition.trails()[0].blend(), TrailBlend::Additive);
+    assert_eq!(definition.trails()[1].blend(), TrailBlend::Alpha);
+
+    for trail in [
+        "let a = line(z = 0mm, width = 1mm, blend = stock)",
+        "let a = plane(bottom = 0mm, top = 1mm, blend = 1)",
+    ] {
+        let text = source(trail);
+        let error = open(text.as_bytes()).unwrap_err();
+        assert!(error.message.contains("blend"), "{trail}: {error}");
+    }
 }
 
 #[test]

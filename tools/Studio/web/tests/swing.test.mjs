@@ -19,6 +19,8 @@ test("builds a dynamic frame from a motion response", () => {
   const leftTrail = {
     name: "standard",
     kind: "stock",
+    blend: "additive",
+    order: 1,
     colorsSrgb: [[255, 50, 65], [255, 50, 65]],
     emission: 1,
     bloomAlphas: [1, 1],
@@ -29,6 +31,8 @@ test("builds a dynamic frame from a motion response", () => {
   const rightTrail = {
     name: "glow",
     kind: "line",
+    blend: "additive",
+    order: 2,
     colorsSrgb: [[45, 127, 255], [45, 127, 255]],
     emission: 2,
     bloomAlphas: [0, 0],
@@ -87,6 +91,8 @@ test("keeps preview-space ribbon points and builds both quad triangles", () => {
   const trail = {
     name: "sheet",
     kind: "plane",
+    blend: "additive",
+    order: 0,
     colorsSrgb: [[17, 34, 51], [17, 34, 51]],
     emission: 2,
     bloomAlphas: [0, 0],

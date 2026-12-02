@@ -360,12 +360,19 @@ function Assert-MotionFrames($Frames, $Observed) {
                 throw "The successful result is missing the observed trails at $name."
             }
             foreach ($trail in $saber.trails) {
-                foreach ($field in @('name', 'kind', 'rendererInstanceId', 'meshInstanceId', 'sampleCount', 'rendererShown', 'lengthMm', 'widthMm')) {
+                foreach ($field in @('name', 'kind', 'blend', 'shaderName', 'rendererInstanceId', 'meshInstanceId', 'sortingOrder', 'passCount', 'sampleCount', 'rendererShown', 'lengthMm', 'widthMm')) {
                     if ($null -eq $trail.$field) {
                         throw "The observed trail at $name is missing $field."
                     }
                 }
                 Assert-ObservationVector $trail.colorRgba 4 "$name.trail.colorRgba"
+                Assert-ObservationVector $trail.boundsCenter 3 "$name.trail.boundsCenter"
+                if ($trail.vertexUvs -isnot [array]) {
+                    throw "The observed trail at $name is missing vertexUvs."
+                }
+                foreach ($uv in $trail.vertexUvs) {
+                    Assert-ObservationVector $uv 2 "$name.trail.vertexUvs"
+                }
             }
             foreach ($field in @('gameBladeInViewport', 'gameBladeTracksMovement')) {
                 if ($saber.$field -isnot [bool] -or -not $saber.$field) {

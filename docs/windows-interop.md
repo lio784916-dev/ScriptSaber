@@ -11,7 +11,7 @@ dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Releas
 
 ## 所有権
 
-`SaberDefinitionBuffer` は解析済み定義を不透明なバイト列として保持し、メッシュやフレームプログラムを取得する際にその有効範囲を渡す。Rust は名前付きメッシュ、メッシュごとの表面設定、トレイル定義、任意のフレームプログラムを含む単一の内部形式（V11）を使う。旧形式の読み込みや移行は行わない。DLL を更新した場合は元のソースから開き直す。失敗した `Open` の後も、直前に開けた定義を使える。
+`SaberDefinitionBuffer` は解析済み定義を不透明なバイト列として保持し、メッシュやフレームプログラムを取得する際にその有効範囲を渡す。Rust は名前付きメッシュ、メッシュごとの表面設定、トレイル定義、任意のフレームプログラムを含む単一の内部形式（V12）を使う。旧形式の読み込みや移行は行わない。DLL を更新した場合は元のソースから開き直す。失敗した `Open` の後も、直前に開けた定義を使える。
 
 C# が定義・診断・メッシュ・フレーム処理の出力バッファを確保する。配列を固定する期間は各 DLL 呼び出し中に限る。Rust は呼び出し内の一時メモリを管理し、渡されたアドレスを呼び出しの終了時に手放す。
 
@@ -82,10 +82,11 @@ Etched Saber の全体作例を `scriptsaber_open_v1` で開いた `definition` 
 | `kind` | `uint32`。`stock` が 0、`plane` が 1、`line` が 2 |
 | `color_srgb` | `uint32`。`0x01000000` がプレイヤー色、`0x00RRGGBB` が固定 sRGB |
 | `emission`、`duration`、`opacity`、`bottom`、`top`、`z`、`width` | `float32` |
+| `blend` | `uint32`。`additive` が 0、`alpha` が 1 |
 
-結果レコードは Windows x64 で 48 バイト。`bottom`・`top` は `plane` の刃元からの Z、`z`・`width` は `line` の追跡点と太さ、`duration` は履歴時間（秒）。使わない値は 0、既定値は `duration = 0.15`、`opacity = 1`、`color = 0x01000000`、`emission = 1`。名前は終端 NUL を付けずに `name_bytes` バイトの UTF-8 として書き込み、容量不足時は `BufferTooSmall` と必要バイト数を返す。範囲外のインデックスには `PartMissing` を返し、データバッファへ書き込むのは `Ok` のときだけ。`Ok` と `BufferTooSmall` 以外では、有効な結果レコードの全フィールドを 0 にする。
+結果レコードは Windows x64 で 48 バイト。`bottom`・`top` は `plane` の刃元からの Z、`z`・`width` は `line` の追跡点と太さ、`duration` は履歴時間（秒）。使わない値は 0、既定値は `duration = 0.15`、`opacity = 1`、`color = 0x01000000`、`emission = 1`、`blend = 0`。`stock` の `blend` は 0 だけを許す。名前は終端 NUL を付けずに `name_bytes` バイトの UTF-8 として書き込み、容量不足時は `BufferTooSmall` と必要バイト数を返す。範囲外のインデックスには `PartMissing` を返し、データバッファへ書き込むのは `Ok` のときだけ。`Ok` と `BufferTooSmall` 以外では、有効な結果レコードの全フィールドを 0 にする。
 
-C# の `SaberDefinitionBuffer.ReadTrails()` は定義ロック中に列挙し、名前・種類・パラメーター・色・発光を `TrailDefinition` にまとめる。静的グラデーションのトレイルでは `scriptsaber_trail_gradient_v1` を呼び、2〜4 個の `{ position: float32, color_srgb: uint32 }` を受け取る。solid のトレイルには `PartMissing` を返す。色は `0x01000000` がプレイヤー色、`0x00RRGGBB` が固定 sRGB である。
+C# の `SaberDefinitionBuffer.ReadTrails()` は定義ロック中に列挙し、名前・種類・パラメーター・色・発光・ブレンドを `TrailDefinition` にまとめる。静的グラデーションのトレイルでは `scriptsaber_trail_gradient_v1` を呼び、2〜4 個の `{ position: float32, color_srgb: uint32 }` を受け取る。solid のトレイルには `PartMissing` を返す。色は `0x01000000` がプレイヤー色、`0x00RRGGBB` が固定 sRGB である。
 
 `scriptsaber_trail_colors_v1` は、静的な停止色と年齢の配列から、サンプルごとの sRGB 色と Bloom アルファを返す。PC は 1 トレイル 1 フレーム分をこの API でまとめてサンプリングし、Studio Engine と同じ Rust の補間を使う。停止色の位置は 0〜1 の非減少で、等しい位置は後ろの色を優先する。
 

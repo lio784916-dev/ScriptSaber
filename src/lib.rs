@@ -61,6 +61,15 @@ pub enum TrailKind {
     Line = 2,
 }
 
+/// How a trail's fragments are combined with the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrailBlend {
+    /// Add the fragment color to the scene and Bloom inputs.
+    Additive = 0,
+    /// Cover the scene with the fragment color and add its Bloom input.
+    Alpha = 1,
+}
+
 /// A validated trail binding. Lengths and positions use saber-local meters and
 /// durations use seconds.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +84,7 @@ pub struct TrailDefinition {
     opacity: f32,
     color: TrailColor,
     emission: f32,
+    blend: TrailBlend,
 }
 
 /// A trail color at one age. The color is sRGB and the Bloom alpha is already
@@ -213,6 +223,11 @@ impl TrailDefinition {
     /// The constant emission multiplier, from 0 through 8.
     pub fn emission(&self) -> f32 {
         self.emission
+    }
+
+    /// How the trail is blended with the scene and Bloom inputs.
+    pub fn blend(&self) -> TrailBlend {
+        self.blend
     }
 }
 

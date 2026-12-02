@@ -11,8 +11,13 @@ namespace ScriptSaber.TestHarness
         {
             Name = trail.Definition.Name;
             Kind = trail.Definition.Kind.ToString().ToLowerInvariant();
+            Blend = trail.Definition.Blend.ToString().ToLowerInvariant();
             RendererInstanceId = trail.Renderer != null ? trail.Renderer.GetInstanceID() : 0;
             MeshInstanceId = trail.Mesh != null ? trail.Mesh.GetInstanceID() : 0;
+            SortingOrder = trail.Renderer != null ? trail.Renderer.sortingOrder : 0;
+            ShaderName = trail.Material != null && trail.Material.shader != null
+                ? trail.Material.shader.name : string.Empty;
+            PassCount = trail.Material != null ? trail.Material.passCount : 0;
             SampleCount = trail.SampleCount;
             RendererShown = trail.Renderer != null && trail.Renderer.enabled
                 && trail.Renderer.gameObject.activeInHierarchy && trail.Renderer.sharedMaterial != null
@@ -27,6 +32,11 @@ namespace ScriptSaber.TestHarness
             VertexColors = meshColors.Select(color => new[] { color.r, color.g, color.b, color.a }).ToArray();
 
             Vector3[] vertices = trail.Mesh != null ? trail.Mesh.vertices : Array.Empty<Vector3>();
+            BoundsCenter = trail.Mesh != null
+                ? new[] { trail.Mesh.bounds.center.x, trail.Mesh.bounds.center.y, trail.Mesh.bounds.center.z }
+                : new float[3];
+            Vector2[] uvs = trail.Mesh != null ? trail.Mesh.uv : Array.Empty<Vector2>();
+            VertexUvs = uvs.Select(uv => new[] { uv.x, uv.y }).ToArray();
             bool line = trail.Definition.Kind == Interop.TrailKind.Line;
             if (vertices.Length > 0)
             {
@@ -72,15 +82,21 @@ namespace ScriptSaber.TestHarness
 
         public string Name { get; }
         public string Kind { get; }
+        public string Blend { get; }
         public int RendererInstanceId { get; }
         public int MeshInstanceId { get; }
+        public int SortingOrder { get; }
+        public string ShaderName { get; }
+        public int PassCount { get; }
         public int SampleCount { get; }
         public bool RendererShown { get; }
         public float LengthMm { get; }
         public float WidthMm { get; }
         public float[] ColorRgba { get; }
+        public float[] BoundsCenter { get; }
         public float Now { get; }
         public float[] SampleTimes { get; }
         public float[][] VertexColors { get; }
+        public float[][] VertexUvs { get; }
     }
 }

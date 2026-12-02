@@ -26,6 +26,9 @@ export type TrailKind = "plane" | "stock" | "line";
 
 interface TrailBase {
   name: string;
+  blend: "additive" | "alpha";
+  /** Distant-to-near draw order across both hands. */
+  order: number;
   /** Older samples first. */
   colorsSrgb: RgbSrgb[];
   emission: number;

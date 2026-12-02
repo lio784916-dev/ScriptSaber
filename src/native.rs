@@ -63,6 +63,7 @@ struct TrailInfoResult {
     top: f32,
     z: f32,
     width: f32,
+    blend: u32,
 }
 
 fn color_code(color: BladeColor) -> u32 {
@@ -364,6 +365,10 @@ unsafe extern "C" fn scriptsaber_trail_info_v1(
         TrailKind::Plane => 1,
         TrailKind::Line => 2,
     };
+    let blend = match trail.blend() {
+        crate::TrailBlend::Additive => 0,
+        crate::TrailBlend::Alpha => 1,
+    };
     // SAFETY: The caller provides a writable result record.
     unsafe {
         result.write(TrailInfoResult {
@@ -377,6 +382,7 @@ unsafe extern "C" fn scriptsaber_trail_info_v1(
             top: trail.top_m(),
             z: trail.z_m(),
             width: trail.width_m(),
+            blend,
         });
     }
     if name_capacity < trail_name.len() {
@@ -845,9 +851,9 @@ mod tests {
         if color_kind == 1 {
             let stops =
                 u32::from_le_bytes(bytes[params + 28..params + 32].try_into().unwrap()) as usize;
-            params + 36 + stops * 8
+            params + 40 + stops * 8
         } else {
-            params + 36
+            params + 40
         }
     }
 
@@ -867,8 +873,10 @@ mod tests {
         const TOP: usize = 4;
         const DURATION: usize = 16;
         const OPACITY: usize = 20;
-        const COLOR: usize = 24;
-        const EMISSION: usize = 28;
+        const COLOR_KIND: usize = 24;
+        const COLOR: usize = 28;
+        const EMISSION: usize = 32;
+        const BLEND: usize = 36;
 
         let mut cases = Vec::new();
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
@@ -890,6 +898,8 @@ mod tests {
             cases.push((params + COLOR, color.to_le_bytes().to_vec()));
         }
         cases.push((record, 3u32.to_le_bytes().to_vec()));
+        cases.push((params + COLOR_KIND, 2u32.to_le_bytes().to_vec()));
+        cases.push((params + BLEND, 2u32.to_le_bytes().to_vec()));
         for (offset, value) in cases {
             let corrupted = with_bytes(&bytes, offset, &value);
             assert!(decode_definition(&corrupted).is_none(), "field at {offset}");
@@ -1024,6 +1034,7 @@ mod tests {
         assert_eq!(name[info.name_bytes], 0xAA);
         assert_eq!(info.kind, 1);
         assert_eq!(info.color_srgb, 0x0012_3456);
+        assert_eq!(info.blend, 0);
         for (actual, expected) in [
             (info.emission, trail.emission()),
             (info.duration, trail.duration_s()),
@@ -1059,6 +1070,7 @@ mod tests {
             (info.bottom, info.top, info.z, info.width),
             (0.0, 0.0, 0.0, 0.0)
         );
+        assert_eq!(info.blend, 0);
 
         let mut trailing = bytes.clone();
         let trail_length = u64::from_le_bytes(bytes[12..20].try_into().unwrap());

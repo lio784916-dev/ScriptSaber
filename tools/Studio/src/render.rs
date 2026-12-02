@@ -1,5 +1,6 @@
 use scriptsaber_core::SceneSection;
-use studio_engine::{Camera, RenderScene, Rotation, TrailPoints};
+use scriptsaber_core::TrailBlend;
+use studio_engine::{Camera, RenderScene, RenderTrail, Rotation, TrailPoints};
 
 const WIDTH: usize = 1040;
 const HEIGHT: usize = 384;
@@ -340,9 +341,11 @@ fn linear_to_srgb(value: f64) -> f64 {
     }
 }
 
-fn add_linear(base: Color, additive: Vector) -> Color {
+/// Composites premultiplied trail color over an opaque base and returns sRGB.
+fn composite_trail(base: Color, color: Vector, alpha: f64) -> Color {
     std::array::from_fn(|channel| {
-        let linear = srgb_to_linear(f64::from(base[channel]) / 255.0) + additive[channel];
+        let linear =
+            srgb_to_linear(f64::from(base[channel]) / 255.0) * (1.0 - alpha) + color[channel];
         (linear_to_srgb(linear).clamp(0.0, 1.0) * 255.0).round() as u8
     })
 }
@@ -517,8 +520,10 @@ struct Sample {
 struct MeshRaster {
     rect: Rect,
     samples: Vec<Sample>,
-    /// Additive Linear RGB accumulated by trail fragments in front of the mesh.
-    additive: Vec<Vector>,
+    /// Premultiplied Linear RGB accumulated by trail fragments in front of the mesh.
+    trail_color: Vec<Vector>,
+    /// Coverage accumulated by alpha-blended trail fragments.
+    trail_alpha: Vec<f64>,
     remaining: usize,
 }
 
@@ -534,7 +539,8 @@ impl MeshRaster {
                 };
                 rect.width() * rect.height()
             ],
-            additive: vec![[0.0; 3]; rect.width() * rect.height()],
+            trail_color: vec![[0.0; 3]; rect.width() * rect.height()],
+            trail_alpha: vec![0.0; rect.width() * rect.height()],
             remaining: MESH_WORK_BUDGET,
         }
     }
@@ -587,111 +593,119 @@ impl MeshRaster {
     }
 
     fn draw_trails(&mut self, scene: &RenderScene<'_>, camera: &Projection) -> Result<(), String> {
-        for hand in scene.hands.iter().filter(|hand| hand.pose.visible) {
-            for trail in &hand.trails {
-                let color = |index: usize| -> Vector {
-                    std::array::from_fn(|channel| {
-                        srgb_to_linear(f64::from(trail.colors_srgb[index][channel]) / 255.0)
-                            * f64::from(trail.emission)
-                    })
-                };
-                match &trail.points {
-                    TrailPoints::Ribbon { bottom_m, top_m } => {
-                        let count = bottom_m
-                            .len()
-                            .min(top_m.len())
-                            .min(trail.intensity.len())
-                            .min(trail.colors_srgb.len());
-                        for index in 0..count.saturating_sub(1) {
-                            let [bottom, next_bottom] = [bottom_m[index], bottom_m[index + 1]]
-                                .map(|point| camera.project(point));
-                            let [top, next_top] =
-                                [top_m[index], top_m[index + 1]].map(|point| camera.project(point));
-                            let first = trail.intensity[index];
-                            let second = trail.intensity[index + 1];
-                            let first_color = color(index);
-                            let second_color = color(index + 1);
-                            self.trail_triangle(
-                                [bottom, top, next_bottom],
-                                [first, first, second],
-                                [first_color, first_color, second_color],
-                            )?;
-                            self.trail_triangle(
-                                [next_bottom, top, next_top],
-                                [second, first, second],
-                                [second_color, first_color, second_color],
-                            )?;
-                        }
+        let mut trails: Vec<&RenderTrail> = scene
+            .hands
+            .iter()
+            .filter(|hand| hand.pose.visible)
+            .flat_map(|hand| hand.trails.iter())
+            .collect();
+        trails.sort_by_key(|trail| trail.order);
+        for trail in trails {
+            let color = |index: usize| -> Vector {
+                std::array::from_fn(|channel| {
+                    srgb_to_linear(f64::from(trail.colors_srgb[index][channel]) / 255.0)
+                        * f64::from(trail.emission)
+                })
+            };
+            match &trail.points {
+                TrailPoints::Ribbon { bottom_m, top_m } => {
+                    let count = bottom_m
+                        .len()
+                        .min(top_m.len())
+                        .min(trail.intensity.len())
+                        .min(trail.colors_srgb.len());
+                    for index in 0..count.saturating_sub(1) {
+                        let [bottom, next_bottom] = [bottom_m[index], bottom_m[index + 1]]
+                            .map(|point| camera.project(point));
+                        let [top, next_top] =
+                            [top_m[index], top_m[index + 1]].map(|point| camera.project(point));
+                        let first = trail.intensity[index];
+                        let second = trail.intensity[index + 1];
+                        let first_color = color(index);
+                        let second_color = color(index + 1);
+                        self.trail_triangle(
+                            [bottom, top, next_bottom],
+                            [first, first, second],
+                            [first_color, first_color, second_color],
+                            trail.blend,
+                        )?;
+                        self.trail_triangle(
+                            [next_bottom, top, next_top],
+                            [second, first, second],
+                            [second_color, first_color, second_color],
+                            trail.blend,
+                        )?;
                     }
-                    TrailPoints::Line { center_m, width_m } => {
-                        let count = center_m
-                            .len()
-                            .min(trail.intensity.len())
-                            .min(trail.colors_srgb.len());
-                        if count < 2 {
-                            continue;
+                }
+                TrailPoints::Line { center_m, width_m } => {
+                    let count = center_m
+                        .len()
+                        .min(trail.intensity.len())
+                        .min(trail.colors_srgb.len());
+                    if count < 2 {
+                        continue;
+                    }
+                    let mut vertices = Vec::with_capacity(count * 2);
+                    for index in 0..count {
+                        let point = center_m[index];
+                        let before = if index > 0 {
+                            center_m[index - 1]
+                        } else {
+                            point
+                        };
+                        let after = if index + 1 < count {
+                            center_m[index + 1]
+                        } else {
+                            point
+                        };
+                        let mut direction = [
+                            after[0] - before[0],
+                            after[1] - before[1],
+                            after[2] - before[2],
+                        ];
+                        if dot(direction, direction) <= 1e-10 {
+                            direction = [0.0, 0.0, 1.0];
                         }
-                        let mut vertices = Vec::with_capacity(count * 2);
-                        for index in 0..count {
-                            let point = center_m[index];
-                            let before = if index > 0 {
-                                center_m[index - 1]
-                            } else {
-                                point
-                            };
-                            let after = if index + 1 < count {
-                                center_m[index + 1]
-                            } else {
-                                point
-                            };
-                            let mut direction = [
-                                after[0] - before[0],
-                                after[1] - before[1],
-                                after[2] - before[2],
-                            ];
-                            if dot(direction, direction) <= 1e-10 {
-                                direction = [0.0, 0.0, 1.0];
-                            }
-                            let mut side = cross(direction, camera.toward_viewer);
-                            if dot(side, side) <= 1e-10 {
-                                side = cross(direction, [0.0, 0.0, 1.0]);
-                            }
-                            if dot(side, side) <= 1e-10 {
-                                side = [1.0, 0.0, 0.0];
-                            }
-                            let scale = width_m * 0.5 / dot(side, side).sqrt();
-                            let side = side.map(|component| component * scale);
-                            vertices.push(camera.project([
-                                point[0] - side[0],
-                                point[1] - side[1],
-                                point[2] - side[2],
-                            ]));
-                            vertices.push(camera.project([
-                                point[0] + side[0],
-                                point[1] + side[1],
-                                point[2] + side[2],
-                            ]));
+                        let mut side = cross(direction, camera.toward_viewer);
+                        if dot(side, side) <= 1e-10 {
+                            side = cross(direction, [0.0, 0.0, 1.0]);
                         }
-                        for index in 0..count - 1 {
-                            let base = index * 2;
-                            let [a, b, c] =
-                                [vertices[base], vertices[base + 1], vertices[base + 2]];
-                            let d = vertices[base + 3];
-                            let first = trail.intensity[index];
-                            let second = trail.intensity[index + 1];
-                            let first_color = color(index);
-                            let second_color = color(index + 1);
-                            self.trail_triangle(
-                                [a, b, c],
-                                [first, first, second],
-                                [first_color, first_color, second_color],
-                            )?;
-                            self.trail_triangle(
-                                [c, b, d],
-                                [second, first, second],
-                                [second_color, first_color, second_color],
-                            )?;
+                        if dot(side, side) <= 1e-10 {
+                            side = [1.0, 0.0, 0.0];
                         }
+                        let scale = width_m * 0.5 / dot(side, side).sqrt();
+                        let side = side.map(|component| component * scale);
+                        vertices.push(camera.project([
+                            point[0] - side[0],
+                            point[1] - side[1],
+                            point[2] - side[2],
+                        ]));
+                        vertices.push(camera.project([
+                            point[0] + side[0],
+                            point[1] + side[1],
+                            point[2] + side[2],
+                        ]));
+                    }
+                    for index in 0..count - 1 {
+                        let base = index * 2;
+                        let [a, b, c] = [vertices[base], vertices[base + 1], vertices[base + 2]];
+                        let d = vertices[base + 3];
+                        let first = trail.intensity[index];
+                        let second = trail.intensity[index + 1];
+                        let first_color = color(index);
+                        let second_color = color(index + 1);
+                        self.trail_triangle(
+                            [a, b, c],
+                            [first, first, second],
+                            [first_color, first_color, second_color],
+                            trail.blend,
+                        )?;
+                        self.trail_triangle(
+                            [c, b, d],
+                            [second, first, second],
+                            [second_color, first_color, second_color],
+                            trail.blend,
+                        )?;
                     }
                 }
             }
@@ -704,6 +718,7 @@ impl MeshRaster {
         vertices: [[f64; 3]; 3],
         intensity: [f64; 3],
         colors: [Vector; 3],
+        blend: TrailBlend,
     ) -> Result<(), String> {
         let [a, b, c] = vertices.map(|v| v.map(|coordinate| coordinate * f64::from(MESH_SAMPLES)));
         if self
@@ -760,12 +775,20 @@ impl MeshRaster {
                     let weight = (first
                         + intensity_x.mul_add(px - a[0], intensity_y * (center - a[1])))
                     .clamp(0.0, 1.0);
-                    let additive = &mut self.additive[index];
+                    let color = &mut self.trail_color[index];
                     for channel in 0..3 {
                         let value = first_color[channel]
                             + color_x[channel]
                                 .mul_add(px - a[0], color_y[channel] * (center - a[1]));
-                        additive[channel] += value * weight;
+                        let source = value * weight;
+                        color[channel] = match blend {
+                            TrailBlend::Additive => color[channel] + source,
+                            TrailBlend::Alpha => source + color[channel] * (1.0 - weight),
+                        };
+                    }
+                    if blend == TrailBlend::Alpha {
+                        let alpha = &mut self.trail_alpha[index];
+                        *alpha = weight + *alpha * (1.0 - weight);
                     }
                 }
             }
@@ -843,11 +866,12 @@ impl MeshRaster {
                         } else {
                             *target
                         };
-                        let additive = self.additive[index];
-                        let color = if additive == [0.0; 3] {
+                        let trail_color = self.trail_color[index];
+                        let trail_alpha = self.trail_alpha[index];
+                        let color = if trail_color == [0.0; 3] && trail_alpha == 0.0 {
                             base
                         } else {
-                            add_linear(base, additive)
+                            composite_trail(base, trail_color, trail_alpha)
                         };
                         for (channel, value) in sum.iter_mut().zip(color) {
                             *channel += u16::from(value);

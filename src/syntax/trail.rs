@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::{
     BladeColor, DEFAULT_TRAIL_DURATION, GradientStop, MAX_EMISSION, MAX_GRADIENT_STOPS, MAX_TRAILS,
-    MeshDefinition, TrailColor, TrailDefinition, TrailKind, analysis::Dimension,
+    MeshDefinition, TrailBlend, TrailColor, TrailDefinition, TrailKind, analysis::Dimension,
 };
 
 use super::{
@@ -26,6 +26,7 @@ struct SharedArguments {
     opacity: Option<f32>,
     color: Option<TrailColor>,
     emission: Option<f32>,
+    blend: Option<TrailBlend>,
 }
 
 impl<'a> Parser<'a> {
@@ -128,6 +129,7 @@ impl<'a> Parser<'a> {
                 opacity: 1.0,
                 color: TrailColor::Solid(BladeColor::PlayerColor),
                 emission: 1.0,
+                blend: TrailBlend::Additive,
             });
         }
         let resolve = |name: &str| match globals.get(name) {
@@ -159,6 +161,7 @@ impl<'a> Parser<'a> {
                         .color
                         .unwrap_or(TrailColor::Solid(BladeColor::PlayerColor)),
                     emission: shared.emission.unwrap_or(1.0),
+                    blend: shared.blend.unwrap_or(TrailBlend::Additive),
                 })
             }
             "line" => {
@@ -179,6 +182,7 @@ impl<'a> Parser<'a> {
                         .color
                         .unwrap_or(TrailColor::Solid(BladeColor::PlayerColor)),
                     emission: shared.emission.unwrap_or(1.0),
+                    blend: shared.blend.unwrap_or(TrailBlend::Additive),
                 })
             }
             _ => Err(self.error(start, "expected `stock`, `plane(...)`, or `line(...)`")),
@@ -218,6 +222,17 @@ impl<'a> Parser<'a> {
                     self.offset = value_start;
                     shared.color = Some(TrailColor::Solid(self.named_color(globals, |_| false)?));
                 }
+            } else if argument == "blend" {
+                let value = self.take_word();
+                shared.blend = Some(match value {
+                    "additive" => TrailBlend::Additive,
+                    "alpha" => TrailBlend::Alpha,
+                    _ => {
+                        return Err(
+                            self.error(value_start, "`blend` must be `additive` or `alpha`")
+                        );
+                    }
+                });
             } else {
                 let number = self.number_expression(resolve)?.number;
                 match argument {

@@ -5,45 +5,71 @@ using UnityEngine;
 
 namespace ScriptSaber
 {
-    internal sealed class SaberSurfaceShader : IDisposable
+    /// <summary>
+    /// Loads the surface and trail shaders from the single embedded shader bundle.
+    /// </summary>
+    internal sealed class SaberShaders : IDisposable
     {
-        private const string ResourceName = "ScriptSaber.Surface.bundle";
-        private const string AssetName = "scriptsaber/surface.shader";
-        private const string ShaderName = "ScriptSaber/Surface";
+        private const string ResourceName = "ScriptSaber.Shaders.bundle";
+        private const string SurfaceAssetName = "scriptsaber/surface.shader";
+        private const string SurfaceShaderName = "ScriptSaber/Surface";
+        private const string TrailAssetName = "scriptsaber/trail.shader";
+        private const string TrailShaderName = "ScriptSaber/Trail";
 
         private AssetBundle? bundle;
-        private Shader? shader;
+        private Shader? surface;
+        private Shader? trail;
 
-        internal Shader Load()
+        internal Shader SurfaceShader()
         {
-            if (shader != null)
-                return shader;
+            EnsureLoaded();
+            return surface!;
+        }
 
-            using Stream stream = typeof(SaberSurfaceShader).Assembly.GetManifestResourceStream(ResourceName)
-                ?? throw new InvalidOperationException("The ScriptSaber surface shader bundle is missing.");
+        internal Shader TrailShader()
+        {
+            EnsureLoaded();
+            return trail!;
+        }
+
+        private void EnsureLoaded()
+        {
+            if (bundle != null)
+                return;
+
+            using Stream stream = typeof(SaberShaders).Assembly.GetManifestResourceStream(ResourceName)
+                ?? throw new InvalidOperationException("The ScriptSaber shader bundle is missing.");
             using var reader = new BinaryReader(stream);
             int length = checked((int)stream.Length);
             byte[] bytes = reader.ReadBytes(length);
             if (bytes.Length != length)
-                throw new EndOfStreamException("The ScriptSaber surface shader bundle was truncated.");
+                throw new EndOfStreamException("The ScriptSaber shader bundle was truncated.");
 
             AssetBundle loaded = AssetBundle.LoadFromMemory(bytes);
             if (loaded == null)
-                throw new InvalidOperationException("Unity could not load the ScriptSaber surface shader bundle.");
+                throw new InvalidOperationException("Unity could not load the ScriptSaber shader bundle.");
             try
             {
-                Shader candidate = loaded.LoadAsset<Shader>(AssetName);
-                if (candidate == null || candidate.name != ShaderName || !candidate.isSupported)
-                    throw new InvalidOperationException("The ScriptSaber surface shader is unavailable on this renderer.");
+                Shader surfaceCandidate = LoadShader(loaded, SurfaceAssetName, SurfaceShaderName);
+                Shader trailCandidate = LoadShader(loaded, TrailAssetName, TrailShaderName);
                 bundle = loaded;
-                shader = candidate;
-                return candidate;
+                surface = surfaceCandidate;
+                trail = trailCandidate;
             }
             catch
             {
                 loaded.Unload(true);
                 throw;
             }
+        }
+
+        private static Shader LoadShader(AssetBundle bundle, string assetName, string shaderName)
+        {
+            Shader candidate = bundle.LoadAsset<Shader>(assetName);
+            if (candidate == null || candidate.name != shaderName || !candidate.isSupported)
+                throw new InvalidOperationException(
+                    $"The ScriptSaber {shaderName} shader is unavailable on this renderer.");
+            return candidate;
         }
 
         internal static void Configure(Material material, MeshSurface surface)
@@ -99,7 +125,8 @@ namespace ScriptSaber
             if (bundle != null)
                 bundle.Unload(true);
             bundle = null;
-            shader = null;
+            surface = null;
+            trail = null;
         }
     }
 }

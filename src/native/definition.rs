@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use crate::{
     BladeColor, BladeMaterial, Geometry, MAX_EMISSION, MAX_GRADIENT_STOPS, MAX_MESHES, MAX_TRAILS,
-    MAX_VERTICES, MeshDefinition, MeshKind, SaberDefinition, TrailColor, TrailDefinition,
-    TrailKind,
+    MAX_VERTICES, MeshDefinition, MeshKind, SaberDefinition, TrailBlend, TrailColor,
+    TrailDefinition, TrailKind,
     extrusion::{Extrusion, MAX_SECTION_POINTS, Section, SectionPoint, VERTICES_PER_SECTION_POINT},
     frame::FrameProgram,
     valid_dimension,
@@ -14,12 +14,12 @@ use super::{
     surface_api::{SURFACE_BYTES, decode_surface, encode_surface},
 };
 
-pub(super) const DEFINITION_HEADER: [u8; 4] = *b"SSB\x0B";
+pub(super) const DEFINITION_HEADER: [u8; 4] = *b"SSB\x0C";
 const DIMENSION_BYTES: usize = 3 * size_of::<f32>();
 const MATERIAL_BYTES: usize = 2 * size_of::<u32>();
 const POINT_BYTES: usize = 2 * size_of::<f32>() + size_of::<u32>();
 const MIN_TRAIL_BYTES: usize =
-    size_of::<u32>() + size_of::<u64>() + 6 * size_of::<f32>() + 3 * size_of::<u32>();
+    size_of::<u32>() + size_of::<u64>() + 6 * size_of::<f32>() + 4 * size_of::<u32>();
 const SOLID: u32 = 0;
 const GRADIENT: u32 = 1;
 
@@ -29,6 +29,8 @@ const EXTRUSION: u32 = 2;
 const STOCK: u32 = 0;
 const PLANE: u32 = 1;
 const LINE: u32 = 2;
+const ADDITIVE: u32 = 0;
+const ALPHA: u32 = 1;
 const MIN_MESH_BYTES: usize = 2 * size_of::<u32>()
     + DIMENSION_BYTES
     + size_of::<u64>()
@@ -110,6 +112,11 @@ fn encode_trails(definition: &SaberDefinition) -> Vec<u8> {
             }
         }
         bytes.extend(trail.emission().to_le_bytes());
+        let blend = match trail.blend() {
+            TrailBlend::Additive => ADDITIVE,
+            TrailBlend::Alpha => ALPHA,
+        };
+        bytes.extend(blend.to_le_bytes());
     }
     bytes
 }
@@ -297,6 +304,11 @@ impl<'a> Reader<'a> {
                 _ => return None,
             };
             let [emission] = self.floats()?;
+            let blend = match self.u32()? {
+                ADDITIVE => TrailBlend::Additive,
+                ALPHA => TrailBlend::Alpha,
+                _ => return None,
+            };
             if !bottom.is_finite()
                 || !top.is_finite()
                 || !z.is_finite()
@@ -316,7 +328,13 @@ impl<'a> Reader<'a> {
             }
             match kind {
                 TrailKind::Stock => {
-                    if has_stock || bottom != 0.0 || top != 0.0 || z != 0.0 || width != 0.0 {
+                    if has_stock
+                        || blend != TrailBlend::Additive
+                        || bottom != 0.0
+                        || top != 0.0
+                        || z != 0.0
+                        || width != 0.0
+                    {
                         return None;
                     }
                     has_stock = true;
@@ -343,6 +361,7 @@ impl<'a> Reader<'a> {
                 opacity,
                 color,
                 emission,
+                blend,
             });
         }
         self.bytes.is_empty().then_some(trails)
