@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using ScriptSaber.Interop;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -27,7 +26,9 @@ namespace ScriptSaber
         private readonly float[] gradientAges = new float[MaximumSamples];
         private readonly NativeMethods.TrailColorSample[] gradientSamples =
             new NativeMethods.TrailColorSample[MaximumSamples];
-        private NativeMethods.TrailGradientStop[]? gradientStops;
+        private readonly NativeMethods.TrailGradientStop[] gradientStops =
+            new NativeMethods.TrailGradientStop[4];
+        private int gradientStopCount;
         private bool gradientMaterial;
         private Color color;
         private readonly List<Sample> samples = new List<Sample>();
@@ -53,10 +54,14 @@ namespace ScriptSaber
             emission = settings.Emission;
             Color32 playerBytes = playerColor;
             playerColorSrgb = ((uint)playerBytes.r << 16) | ((uint)playerBytes.g << 8) | playerBytes.b;
-            gradientStops = trail.Gradient != null && trail.Gradient.Count >= 2
-                ? trail.Gradient.Select(ToNativeStop).ToArray()
-                : null;
-            gradientMaterial = gradientStops != null;
+            IReadOnlyList<TrailStop>? staticGradient = trail.Gradient;
+            if (staticGradient != null && staticGradient.Count >= 2 && staticGradient.Count <= 4)
+            {
+                for (int index = 0; index < staticGradient.Count; index++)
+                    gradientStops[index] = ToNativeStop(staticGradient[index]);
+                gradientStopCount = staticGradient.Count;
+            }
+            gradientMaterial = gradientStopCount > 0;
             color = SaberVisual.ApplyEmission(baseColor, emission, usePlayerColor);
 
             Shader shader;
@@ -82,7 +87,7 @@ namespace ScriptSaber
             material.SetInt("_ZWrite", 0);
             material.SetInt("_Cull", (int)CullMode.Off);
             material.SetInt("_ZTest", (int)CompareFunction.LessEqual);
-            material.SetColor("_Color", gradientStops == null ? color : GradientMaterialColor());
+            material.SetColor("_Color", gradientStopCount == 0 ? color : GradientMaterialColor());
             material.renderQueue = (int)RenderQueue.Transparent;
 
             mesh = new Mesh { name = $"ScriptSaber trail {trail.Name}" };
@@ -129,16 +134,43 @@ namespace ScriptSaber
 
         internal void SetFrameColor(uint colorSrgb)
         {
-            gradientStops = null;
+            gradientStopCount = 0;
             gradientMaterial = false;
             Color fixedColor = SaberShaders.ColorFromSrgb(colorSrgb);
             color = SaberVisual.ApplyEmission(fixedColor, emission, usePlayerColor: false);
             material.SetColor("_Color", color);
         }
 
-        internal void SetFrameGradient(NativeMethods.TrailGradientStop[] stops)
+        internal void SetFrameGradient(FrameUpdate update)
         {
-            gradientStops = stops;
+            int count = (int)update.StopCount;
+            for (int index = 0; index < count; index++)
+            {
+                uint color = index switch
+                {
+                    0 => update.Color0,
+                    1 => update.Color1,
+                    2 => update.Color2,
+                    _ => update.Color3,
+                };
+                float position = index switch
+                {
+                    0 => update.Position0,
+                    1 => update.Position1,
+                    2 => update.Position2,
+                    _ => update.Position3,
+                };
+                if (color > 0x01000000
+                    || (color > 0x00FFFFFF && color != 0x01000000)
+                    || !(position >= 0f && position <= 1f))
+                    throw new InvalidOperationException("Native EvaluateFrame returned an invalid trail gradient.");
+                gradientStops[index] = new NativeMethods.TrailGradientStop
+                {
+                    Position = position,
+                    ColorSrgb = color,
+                };
+            }
+            gradientStopCount = count;
             if (!gradientMaterial)
             {
                 gradientMaterial = true;
@@ -155,7 +187,6 @@ namespace ScriptSaber
 
         private unsafe void SampleGradient(float now)
         {
-            NativeMethods.TrailGradientStop[] stops = gradientStops!;
             for (int index = 0; index < samples.Count; index++)
             {
                 float newness = definition.Duration > 0f
@@ -165,11 +196,11 @@ namespace ScriptSaber
             }
             NativeMethods.Status status;
             UIntPtr count;
-            fixed (NativeMethods.TrailGradientStop* stopPtr = stops)
+            fixed (NativeMethods.TrailGradientStop* stopPtr = gradientStops)
             fixed (float* agePtr = gradientAges)
             fixed (NativeMethods.TrailColorSample* samplePtr = gradientSamples)
             {
-                status = NativeMethods.TrailColors(stopPtr, (uint)stops.Length,
+                status = NativeMethods.TrailColors(stopPtr, (uint)gradientStopCount,
                     agePtr, new UIntPtr((uint)samples.Count), playerColorSrgb, emission,
                     samplePtr, new UIntPtr((uint)samples.Count), out count);
             }
@@ -220,7 +251,7 @@ namespace ScriptSaber
             colors.Clear();
             uvs.Clear();
             triangles.Clear();
-            if (gradientStops != null)
+            if (gradientStopCount > 0)
                 SampleGradient(time);
             if (samples.Count >= 2 && definition.Kind == TrailKind.Plane)
                 BuildPlane(time);
@@ -303,7 +334,7 @@ namespace ScriptSaber
                 ? Mathf.Clamp01((sample.Time - (now - definition.Duration)) / definition.Duration)
                 : 1f;
             float intensity = newness * definition.Opacity;
-            if (gradientStops == null)
+            if (gradientStopCount == 0)
             {
                 colors.Add(new Color(intensity, intensity, intensity, intensity));
                 if (alphaBlend)

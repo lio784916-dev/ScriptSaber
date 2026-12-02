@@ -23,13 +23,24 @@ namespace ScriptSaber
         private const string StandardGameplayScene = "StandardGameplay";
         private const string SoloGameMode = "Solo";
         private const int MaximumSourceBytes = 65_536;
+        private const int MaximumTrailsPerHand = 32; // Matches scriptsaber_core::MAX_TRAILS.
         private static Plugin? activePlugin;
+
+        private struct TrailOrderEntry
+        {
+            internal SaberTrailVisual? Trail;
+            internal int Hand;
+            internal int Definition;
+            internal float Distance;
+        }
 
         internal static event Action<ReadOnlyCollection<byte>>? GameplaySourceRead;
 
         private readonly Logger logger;
         private readonly Harmony harmony = new Harmony("ScriptSaber");
         private readonly SaberShaders shaders = new SaberShaders();
+        private readonly TrailOrderEntry[] trailOrderEntries =
+            new TrailOrderEntry[MaximumTrailsPerHand * 2];
         private FieldInfo? bladeBottom;
         private FieldInfo? bladeTop;
         private int? gameplaySceneHandle;
@@ -151,34 +162,54 @@ namespace ScriptSaber
                 return;
 
             Vector3 eye = camera.transform.position;
-            var entries = new List<(SaberTrailVisual Trail, int Hand, int Definition, float Distance)>(
-                (saberA?.Trails.Count ?? 0) + (saberB?.Trails.Count ?? 0));
-            AddTrails(saberA);
-            AddTrails(saberB);
-            if (entries.Count == 0)
+            int count = AddTrailEntries(saberA, eye, 0);
+            count = AddTrailEntries(saberB, eye, count);
+            if (count == 0)
                 return;
 
-            entries.Sort((first, second) =>
+            for (int index = 1; index < count; index++)
             {
-                int comparison = second.Distance.CompareTo(first.Distance);
-                if (comparison != 0)
-                    return comparison;
-                comparison = first.Hand.CompareTo(second.Hand);
-                return comparison != 0 ? comparison : first.Definition.CompareTo(second.Definition);
-            });
-            for (int index = 0; index < entries.Count; index++)
-                entries[index].Trail.SetSortingOrder(index);
-
-            void AddTrails(SaberVisual? visual)
-            {
-                if (visual == null)
-                    return;
-                for (int index = 0; index < visual.Trails.Count; index++)
+                TrailOrderEntry entry = trailOrderEntries[index];
+                int previous = index - 1;
+                while (previous >= 0 && CompareTrailOrder(entry, trailOrderEntries[previous]) < 0)
                 {
-                    SaberTrailVisual trail = visual.Trails[index];
-                    entries.Add((trail, visual.HandIndex, index, trail.DistanceSquaredTo(eye)));
+                    trailOrderEntries[previous + 1] = trailOrderEntries[previous];
+                    previous--;
                 }
+                trailOrderEntries[previous + 1] = entry;
             }
+            for (int index = 0; index < count; index++)
+                trailOrderEntries[index].Trail!.SetSortingOrder(index);
+        }
+
+        private int AddTrailEntries(SaberVisual? visual, Vector3 eye, int count)
+        {
+            if (visual == null)
+                return count;
+            IReadOnlyList<SaberTrailVisual> trails = visual.Trails;
+            for (int index = 0; index < trails.Count; index++)
+            {
+                if (count == trailOrderEntries.Length)
+                    throw new InvalidOperationException("The trail order buffer is too small.");
+                SaberTrailVisual trail = trails[index];
+                trailOrderEntries[count++] = new TrailOrderEntry
+                {
+                    Trail = trail,
+                    Hand = visual.HandIndex,
+                    Definition = index,
+                    Distance = trail.DistanceSquaredTo(eye),
+                };
+            }
+            return count;
+        }
+
+        private static int CompareTrailOrder(TrailOrderEntry first, TrailOrderEntry second)
+        {
+            int comparison = second.Distance.CompareTo(first.Distance);
+            if (comparison != 0)
+                return comparison;
+            comparison = first.Hand.CompareTo(second.Hand);
+            return comparison != 0 ? comparison : first.Definition.CompareTo(second.Definition);
         }
 
         private void PrepareVisual(SaberModelController model, Saber saber, ColorManager colors)

@@ -223,7 +223,7 @@ namespace ScriptSaber
                     }
                     else if (update.ColorKind == 1 && update.StopCount >= 2 && update.StopCount <= 4)
                     {
-                        trails[trailIndex].SetFrameGradient(GradientStops(update));
+                        trails[trailIndex].SetFrameGradient(update);
                         lastTrailColors[trailIndex] = null;
                     }
                     else
@@ -249,26 +249,6 @@ namespace ScriptSaber
             // Beat Saber uses the framebuffer alpha for bloom. Each part is drawn opaquely.
             color.a = usePlayerColor ? Mathf.Clamp01(emission) : 0f;
             return color;
-        }
-
-        private static NativeMethods.TrailGradientStop[] GradientStops(FrameUpdate update)
-        {
-            var stops = new NativeMethods.TrailGradientStop[update.StopCount];
-            uint[] colors = { update.Color0, update.Color1, update.Color2, update.Color3 };
-            float[] positions = { update.Position0, update.Position1, update.Position2, update.Position3 };
-            for (int index = 0; index < stops.Length; index++)
-            {
-                if (colors[index] > 0x01000000
-                    || (colors[index] > 0x00FFFFFF && colors[index] != 0x01000000)
-                    || !(positions[index] >= 0f && positions[index] <= 1f))
-                    throw new InvalidOperationException("Native EvaluateFrame returned an invalid trail gradient.");
-                stops[index] = new NativeMethods.TrailGradientStop
-                {
-                    Position = positions[index],
-                    ColorSrgb = colors[index],
-                };
-            }
-            return stops;
         }
 
         internal void UpdateTrails()

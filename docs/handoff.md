@@ -10,7 +10,7 @@
 
 整理：
 
-- `mod/ScriptSaber/SaberVisual.cs` の `GradientStops` は、`on frame` のグラデーション更新を受けるたびに配列を 3 つ確保する。トレイルごとに再利用するバッファへ置き換え、フレームごとの GC 確保をなくす。
+- なし
 
 不具合：
 
