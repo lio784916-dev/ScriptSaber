@@ -10,7 +10,7 @@
 
 整理：
 
-- **軽微な整理事項。** `mod/ScriptSaber.TestHarness/MotionCapture.cs`・`StripeProbe.cs`・`SurfaceObservation.cs`、`tools/BuildSurfaceShader.ps1`、`tools/Studio/web/src/surface-shader.ts`、`tools/TestHarness/Run.ps1` に付いた UTF-8 の BOM を外す。`ScriptSaber.sln` 5 行目と `tools/BuildSurfaceShader.ps1` 10 行目の二重のバックスラッシュを単一にそろえる。あわせて、入力を開けないときの `handSpeedsDiffer` を `false` にするかを決める（今は `true`）。
+- なし
 
 不具合：
 

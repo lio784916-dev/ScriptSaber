@@ -61,7 +61,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `allFramesPartPlacement` | 全フレームの両手の各部品で、投影した全頂点がビューポート内にあり、部品のローカル原点とゲーム内の刃元の距離が 1 mm 以下、ローカル +Z とゲーム内の刃の向きの角度が 0.1° 以下、`lossyScale` の各成分と 1 の差が 1e-4 以下 |
 | `allFramesPartMaterial` | 全フレームの両手の各部品で、材質の `_Color` が期待値と一致する。材質とレンダラーのインスタンスは部品ごと・手ごとに異なり（2 × 部品数の種類）、全フレームで変わらない |
 | `allFramesPartSurface` | 表面設定がある部品は、シェーダーが `ScriptSaber/Surface` で、14 個の表面プロパティが期待値と一致する。表面設定がない部品は、シェーダーが `ScriptSaber/Surface` でない |
-| `handSpeedsDiffer` | `on frame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true` |
+| `handSpeedsDiffer` | `on frame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true`。入力を開けないときは `false` |
 | `requiredPartPixelsMeasured` | `-RequirePixels` で指定した各部品について、全フレームの両手で画素を採取できた。指定がなければ `true` |
 | `allFramesStripeContrast` | 縞の判定が適用される各部品が、全フレームの両手で合格する |
 | `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色 |

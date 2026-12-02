@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -290,7 +290,9 @@ namespace ScriptSaber.TestHarness
 
         private bool HandSpeedsDiffer(bool complete)
         {
-            if (expectedSaber?.FrameProgram == null)
+            if (expectedSaber == null)
+                return false;
+            if (expectedSaber.FrameProgram == null)
                 return true;
             return complete && frames.Any(frame =>
                 frame.Left.GameBladeSpeedMetresPerSecond is float leftSpeed
