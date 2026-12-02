@@ -75,9 +75,9 @@ impl<'a> Parser<'a> {
                             opacity: trail.opacity(),
                         },
                     );
-                    self.record_scene_trail(meshes);
                     live.insert(name, trail.kind());
                     trails.push(trail);
+                    self.record_scene_trail(meshes, trails);
                     self.end_operation();
                 }
                 "delete" => {
@@ -93,7 +93,7 @@ impl<'a> Parser<'a> {
                         .expect("live trail binding refers to a live trail");
                     trails.remove(index);
                     self.record_trail(start, "delete", name, GeometryChange::TrailDeleted);
-                    self.record_scene_trail(meshes);
+                    self.record_scene_trail(meshes, trails);
                     self.end_operation();
                 }
                 _ => return Err(self.error(start, "expected `let`, `delete`, or `}`")),

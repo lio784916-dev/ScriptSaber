@@ -1,5 +1,5 @@
 use scriptsaber_core::analysis::{Scope, ValueType, analyze};
-use scriptsaber_core::{GeometryChange, TrailKind, geometry_steps, open};
+use scriptsaber_core::{GeometryChange, TrailKind, geometry_scene, geometry_steps, open};
 
 const BODY: &str = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\n";
 
@@ -178,6 +178,41 @@ fn geometry_steps_count_trail_bindings_and_deletions() {
         ("delete", "trail.sheet")
     );
     assert_eq!(steps[2].change, GeometryChange::TrailDeleted);
+}
+
+#[test]
+fn geometry_scene_trails_follow_live_bindings_at_every_stop() {
+    let text = "\
+blade { let body = box(1mm, 1mm, 1mm) }
+trail {
+    let sheet = plane(bottom = 0mm, top = 1mm)
+    delete sheet
+    let edge = line(z = 0mm, width = 1mm)
+}
+grip { let handle = box(2mm, 2mm, 10mm) }
+on frame {}
+";
+    let trails_at = |stop| geometry_scene(text.as_bytes(), stop).unwrap().trails;
+
+    assert!(trails_at(0).is_empty());
+    assert!(trails_at(1).is_empty());
+
+    let sheet = trails_at(2);
+    assert_eq!(sheet.len(), 1);
+    assert_eq!(
+        (sheet[0].name(), sheet[0].kind()),
+        ("sheet", TrailKind::Plane)
+    );
+
+    assert!(trails_at(3).is_empty());
+
+    let edge = trails_at(4);
+    assert_eq!(edge.len(), 1);
+    assert_eq!((edge[0].name(), edge[0].kind()), ("edge", TrailKind::Line));
+
+    let after_grip = trails_at(5);
+    assert_eq!(after_grip, edge);
+    assert_eq!(after_grip, open(text.as_bytes()).unwrap().trails());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use std::{collections::HashMap, ops::Range};
 
 use crate::{
-    BladeMaterial, FrameProgram, MeshDefinition, MeshKind, Surface,
+    BladeMaterial, FrameProgram, MeshDefinition, MeshKind, Surface, TrailDefinition,
     analysis::{missing_before_statement, token_span},
     build_mesh,
     extrusion::SectionPoint,
@@ -21,6 +21,9 @@ pub struct GeometryScene {
     pub section: Option<SceneSection>,
     /// Surviving meshes in source creation order, including the selected operation.
     pub meshes: Vec<SceneMesh>,
+    /// Trail definitions surviving immediately after the selected operation,
+    /// in source creation order.
+    pub trails: Vec<TrailDefinition>,
 }
 
 /// The sampled outline and source controls of the active path.
@@ -240,6 +243,7 @@ pub(super) struct SceneCapture<'a> {
     step: usize,
     result: GeometryScene,
     live_mesh_stops: HashMap<(MeshKind, &'a str), usize>,
+    live_trails: Vec<TrailDefinition>,
     frame: Option<SceneFrameProgram>,
 }
 
@@ -251,13 +255,16 @@ impl SceneCapture<'_> {
             result: GeometryScene {
                 section: None,
                 meshes: Vec::new(),
+                trails: Vec::new(),
             },
             live_mesh_stops: HashMap::new(),
+            live_trails: Vec::new(),
             frame: None,
         }
     }
 
     fn capture_meshes<'a>(&mut self, meshes: impl IntoIterator<Item = &'a MeshDefinition>) {
+        self.result.trails = self.live_trails.clone();
         self.result.meshes = meshes
             .into_iter()
             .map(|definition| {
@@ -331,8 +338,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(super) fn record_scene_trail(&mut self, meshes: &[MeshDefinition]) {
+    pub(super) fn record_scene_trail(
+        &mut self,
+        meshes: &[MeshDefinition],
+        trails: &[TrailDefinition],
+    ) {
         if let Some(capture) = &mut self.scene {
+            capture.live_trails = trails.to_vec();
             capture.step += 1;
             if capture.step == capture.stop {
                 capture.capture_meshes(meshes);
