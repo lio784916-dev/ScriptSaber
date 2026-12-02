@@ -1,4 +1,4 @@
-﻿import type { MeshSurface, RgbSrgb, SceneMesh } from "./protocol";
+import type { MeshSurface, RgbSrgb, SceneMesh } from "./protocol";
 
 export interface SurfaceUniformPack {
   baseColorSrgb: readonly [number, number, number];
