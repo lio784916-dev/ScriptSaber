@@ -10,7 +10,7 @@ mod expression;
 mod token;
 
 use expression::Infer;
-use token::Token;
+use token::{Token, TokenKind};
 pub(crate) use token::{missing_before_statement, token_span};
 
 /// The physical dimension of a numeric value.
@@ -24,6 +24,10 @@ pub enum Dimension {
 }
 
 impl Dimension {
+    pub(crate) fn usable_in_frame(self) -> bool {
+        self != Self::Angle
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Scalar => "unitless number",
@@ -60,8 +64,8 @@ pub enum ValueType {
     Mesh,
     Material,
     Noise,
-    MatCap,
     Color,
+    Bool,
     ColorTexture,
     NormalTexture,
     Number(Dimension),
@@ -70,17 +74,18 @@ pub enum ValueType {
     ColorPair,
     Axis,
     Saber,
+    Events,
+    Event,
+    EventHistory,
     Context,
     FrameMesh,
     FrameTrail,
-    BladeGroup,
-    GripGroup,
-    TrailGroup,
     Trail,
 }
 
 impl ValueType {
-    fn label(self) -> &'static str {
+    /// A short English description used in diagnostics and argument hints.
+    pub fn label(self) -> &'static str {
         match self {
             Self::Unknown => "unknown value",
             Self::Path2 => "open path2",
@@ -88,8 +93,8 @@ impl ValueType {
             Self::Mesh => "mesh",
             Self::Material => "material",
             Self::Noise => "noise",
-            Self::MatCap => "MatCap",
             Self::Color => "color",
+            Self::Bool => "boolean",
             Self::ColorTexture => "color texture",
             Self::NormalTexture => "normal texture",
             Self::Number(dimension) => dimension.label(),
@@ -98,11 +103,12 @@ impl ValueType {
             Self::ColorPair => "pair of colors",
             Self::Axis => "UV axis",
             Self::Saber => "saber input",
+            Self::Events => "events",
+            Self::Event => "event kind",
+            Self::EventHistory => "event history",
             Self::Context => "color context",
             Self::FrameMesh => "frame mesh",
             Self::FrameTrail => "frame trail",
-            Self::BladeGroup | Self::GripGroup => "mesh group",
-            Self::TrailGroup => "trail group",
             Self::Trail => "trail",
         }
     }
@@ -116,6 +122,13 @@ pub enum Scope {
     Grip,
     Trail,
     Frame,
+    Condition,
+}
+
+impl Scope {
+    fn is_frame_expression(self) -> bool {
+        matches!(self, Self::Frame | Self::Condition)
+    }
 }
 
 /// One independent error in the current document.
@@ -164,6 +177,8 @@ struct Block {
     body: Range<usize>,
     scope: Option<Scope>,
     ambiguous_at: Option<usize>,
+    parent: Option<usize>,
+    receiver: Option<ValueType>,
 }
 
 /// Analysis of one borrowed source version. All ranges refer to [`Self::source`].
@@ -180,15 +195,28 @@ pub struct Analysis<'a> {
 /// Analyzes the current source, recovering at subsequent declarations and blocks.
 /// The production parser remains authoritative for complete documents.
 pub fn analyze(source: &str) -> Analysis<'_> {
+    let oversized = source.len() > crate::MAX_SOURCE_BYTES;
     let mut analysis = Analysis {
         source,
-        tokens: token::lex(source),
+        tokens: if oversized {
+            Vec::new()
+        } else {
+            token::lex(source)
+        },
         diagnostics: Vec::new(),
         declarations: Vec::new(),
         references: Vec::new(),
         blocks: Vec::new(),
         statements: Vec::new(),
     };
+    if oversized {
+        analysis.diagnostics.push(make_diagnostic(
+            source,
+            0..0,
+            format!("source exceeds the {}-byte limit", crate::MAX_SOURCE_BYTES),
+        ));
+        return analysis;
+    }
     let strict = open(source.as_bytes());
     let mut result = document::parse(source, &analysis.tokens);
     if let Err(diagnostic) = strict {
@@ -206,6 +234,14 @@ impl Analysis<'_> {
     /// The original UTF-8 document.
     pub fn source(&self) -> &str {
         self.source
+    }
+
+    /// UTF-8 ranges of metadata blocks, including malformed blocks.
+    pub fn metadata_ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.tokens
+            .iter()
+            .filter(|token| matches!(token.kind, TokenKind::Metadata { .. }))
+            .map(|token| token.range.clone())
     }
 
     /// Independent problems in source order. A complete, valid source yields none.
@@ -233,7 +269,7 @@ impl Analysis<'_> {
         let context = scope_context(self.source, &self.blocks, offset);
         let mut seen = HashSet::new();
         self.declarations.iter().rev().filter(move |binding| {
-            context.is_some_and(|(_, owner)| visible(binding, owner, offset))
+            context.is_some_and(|(_, owner)| visible_in(binding, owner, offset, &self.blocks))
                 && seen.insert(binding.name.as_str())
                 && binding.value_type != ValueType::Unknown
         })
@@ -251,10 +287,17 @@ impl Analysis<'_> {
         let Some((scope, owner)) = scope_context(self.source, &self.blocks, offset) else {
             return ValueType::Unknown;
         };
-        Infer::new(tokens, offset, scope, owner, &self.declarations)
-            .allow_open_path()
-            .finish()
-            .map_or(ValueType::Unknown, |value| value.ty)
+        Infer::new(
+            tokens,
+            offset,
+            scope,
+            owner,
+            &self.declarations,
+            &self.blocks,
+        )
+        .allow_open_path()
+        .finish()
+        .map_or(ValueType::Unknown, |value| value.ty)
     }
 }
 
@@ -277,6 +320,25 @@ fn visible(binding: &Declaration, owner: Option<usize>, offset: usize) -> bool {
     binding.expression.end <= offset
         && (binding.owner == owner || binding.owner.is_none())
         && binding.deleted_at.is_none_or(|end| end > offset)
+}
+
+fn visible_in(
+    binding: &Declaration,
+    owner: Option<usize>,
+    offset: usize,
+    blocks: &[Block],
+) -> bool {
+    visible(binding, owner, offset)
+        || owner
+            .and_then(|owner| blocks[owner].parent)
+            .is_some_and(|parent| {
+                binding.owner == Some(parent)
+                    && visible(binding, Some(parent), offset)
+                    && matches!(
+                        binding.value_type,
+                        ValueType::Number(_) | ValueType::EventHistory | ValueType::Unknown
+                    )
+            })
 }
 
 fn make_diagnostic(source: &str, range: Range<usize>, message: String) -> AnalysisDiagnostic {

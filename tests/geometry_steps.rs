@@ -3,7 +3,7 @@ use std::sync::Arc;
 use scriptsaber_core::{GeometryChange, MeshKind, build_mesh, geometry_steps, open};
 
 #[test]
-fn records_each_etched_geometry_call_in_source_order() {
+fn records_each_etched_operation_in_source_order() {
     let source = include_str!("../examples/etched-saber.scriptsaber");
     let steps = geometry_steps(source.as_bytes()).unwrap();
     let operations: Vec<_> = steps
@@ -13,6 +13,10 @@ fn records_each_etched_geometry_call_in_source_order() {
     assert_eq!(
         operations,
         [
+            ("noise", "grain"),
+            ("range", "etchedSteel"),
+            ("toNormal", "etchedSteel"),
+            ("stripes", "wrapStripes"),
             ("box", "blade.guide"),
             ("move", "blade.guide"),
             ("path2", "blade.section"),
@@ -45,7 +49,7 @@ fn records_each_etched_geometry_call_in_source_order() {
         assert!((pair[0].line, pair[0].column) < (pair[1].line, pair[1].column));
     }
     assert_eq!(
-        steps[3].change,
+        steps[7].change,
         GeometryChange::Section {
             points: 25,
             closed: false,
@@ -53,7 +57,7 @@ fn records_each_etched_geometry_call_in_source_order() {
         }
     );
     assert_eq!(
-        steps[5].change,
+        steps[9].change,
         GeometryChange::Section {
             points: 26,
             closed: true,
@@ -61,17 +65,17 @@ fn records_each_etched_geometry_call_in_source_order() {
         }
     );
     assert_eq!(
-        steps[6].change,
+        steps[10].change,
         GeometryChange::Mesh {
             bounds_m: [[-0.020, -0.005, 0.0], [0.020, 0.006, 0.700]],
             end_scale: Some(0.15),
         }
     );
-    assert_eq!(steps[6].change, steps[7].change);
-    assert_eq!(steps[9].change, steps[10].change);
-    assert_eq!(steps[9].change, steps[11].change);
-    assert_eq!(steps[9].change, steps[12].change);
-    assert_eq!(steps[13].change, GeometryChange::Delete);
+    assert_eq!(steps[10].change, steps[11].change);
+    assert_eq!(steps[13].change, steps[14].change);
+    assert_eq!(steps[13].change, steps[15].change);
+    assert_eq!(steps[13].change, steps[16].change);
+    assert_eq!(steps[17].change, GeometryChange::Delete);
 
     for mesh in open(source.as_bytes()).unwrap().meshes() {
         let block = match mesh.kind() {
@@ -106,8 +110,7 @@ fn closes_the_evaluated_perimeter_and_tracks_movement_and_tip_scale() {
     let other = outline.extrude(4m)
 }
 grip {}
-trail {}
-on frame {}";
+trail {}";
     let steps = geometry_steps(source).unwrap();
     let bounds_m = [[1.0, 1.0], [3.0, 5.0]];
     assert_eq!(
@@ -151,7 +154,7 @@ on frame {}";
 
 #[test]
 fn locates_procedural_operations_with_a_bom_and_mixed_line_endings() {
-    let source = "\u{feff}blade { let body = box(2m, 4m, 6m).move(z = 3m) }\r// 日本語\r\ngrip {\n  let body = box(4m, 6m, 8m).move(z = -4m)\r}\ntrail {}\non frame {}";
+    let source = "\u{feff}blade { let body = box(2m, 4m, 6m).move(z = 3m) }\r// 日本語\r\ngrip {\n  let body = box(4m, 6m, 8m).move(z = -4m)\r}\ntrail {}";
     let steps = geometry_steps(source.as_bytes()).unwrap();
     let summaries: Vec<_> = steps
         .iter()
@@ -179,9 +182,8 @@ fn locates_procedural_operations_with_a_bom_and_mixed_line_endings() {
 fn shares_a_long_qualified_target_across_a_method_chain() {
     let name = "body".repeat(4_096);
     let moves = ".move(z = 1mm)".repeat(128);
-    let source = format!(
-        "blade {{ let {name} = box(1mm, 2mm, 3mm){moves} }}\ngrip {{}}\ntrail {{}}\non frame {{}}"
-    );
+    let source =
+        format!("blade {{ let {name} = box(1mm, 2mm, 3mm){moves} }}\ngrip {{}}\ntrail {{}}");
     let steps = geometry_steps(source.as_bytes()).unwrap();
     assert_eq!(steps.len(), 129);
     assert_eq!(steps[0].target.as_ref(), format!("blade.{name}"));
@@ -197,7 +199,7 @@ fn rejects_the_same_invalid_input_as_open_even_after_an_earlier_step() {
     let sources: &[&[u8]] = &[
         b"blade { let body = box(1mm, 2mm, 3mm) delete guide }",
         b"blade { let body = box(1mm, 2mm, 3mm) let path = path2(0mm, 0mm).close() }",
-        b"blade { let body = box(1mm, 2mm, 3mm) } on frame { blade.guide.color(#FFFFFF) }",
+        b"blade { let body = box(1mm, 2mm, 3mm).onFrame { guide.color(#FFFFFF) } }",
         b"blade { let body = box(1mm, 2mm, 3mm) }\r\n// \xff",
     ];
     for source in sources {

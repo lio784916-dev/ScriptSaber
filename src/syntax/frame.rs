@@ -1,92 +1,230 @@
 use std::collections::HashMap;
 
 use crate::{
-    BladeColor, MeshDefinition, MeshKind, TrailDefinition, TrailKind,
-    frame::{GradientStopOperand, Instruction, MAX_FRAME_DEPTH, MAX_FRAME_STEPS, Operand, Target},
+    BladeColor, Dimension, FrameEvent, FramePart, MeshDefinition, TrailDefinition,
+    analysis::ValueType,
+    frame::{
+        Binary, Branch, EventCondition, FrameProgram, FrameValue, GradientStopOperand, Instruction,
+        MAX_FRAME_DEPTH, MAX_FRAME_STEPS, MatchArm, Operand, Target,
+    },
 };
 
-use super::{Diagnostic, GlobalValue, Parser};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Dimension {
-    Scalar,
-    Length,
-    Time,
-    Speed,
-}
-
-impl Dimension {
-    fn divide_by(self, divisor: Self) -> Option<Self> {
-        if divisor == Self::Scalar {
-            Some(self)
-        } else if self == divisor {
-            Some(Self::Scalar)
-        } else if (self, divisor) == (Self::Length, Self::Time) {
-            Some(Self::Speed)
-        } else {
-            None
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Scalar => "unitless number",
-            Self::Length => "length",
-            Self::Time => "time",
-            Self::Speed => "speed",
-        }
-    }
-}
+use super::{Diagnostic, GlobalValue, Parser, static_scene::LocalValue};
 
 #[derive(Clone, Copy)]
-struct Number {
-    dimension: Dimension,
+struct Expression {
+    kind: ValueType,
     operand: Operand,
 }
 
-impl Number {
+impl Expression {
+    fn number(dimension: Dimension, operand: Operand) -> Self {
+        Self {
+            kind: ValueType::Number(dimension),
+            operand,
+        }
+    }
+
+    fn dimension(self) -> Option<Dimension> {
+        match self.kind {
+            ValueType::Number(dimension) => Some(dimension),
+            _ => None,
+        }
+    }
+
+    fn color(value: [u8; 3]) -> Self {
+        let [red, green, blue] = value;
+        Self {
+            kind: ValueType::Color,
+            operand: Operand::Constant(FrameValue::Color(u32::from_be_bytes([
+                0, red, green, blue,
+            ]))),
+        }
+    }
+
     fn constant(self) -> Option<f64> {
         match self.operand {
-            Operand::Constant(value) => Some(value),
+            Operand::Constant(value) => value.number(),
             Operand::Register(_) => None,
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct FrameSource<'a> {
+    steps: usize,
+    events: HashMap<(FramePart, &'a str), u8>,
+    conditions: Vec<EventCondition>,
+    handlers: Vec<(FramePart, &'a str, Vec<Instruction>)>,
+}
+
+impl<'a> FrameSource<'a> {
+    pub(super) fn has_event(&self, part: FramePart, name: &'a str) -> bool {
+        self.events.contains_key(&(part, name))
+    }
+
+    pub(super) fn delete_handler(&mut self, part: FramePart, name: &'a str) {
+        self.handlers
+            .retain(|(owner, binding, _)| (*owner, *binding) != (part, name));
+    }
+
+    pub(super) fn compile(
+        self,
+        meshes: &[MeshDefinition],
+        trails: &[TrailDefinition],
+    ) -> Option<FrameProgram> {
+        let mut combined = Vec::new();
+        for (part, name, mut instructions) in self.handlers {
+            let target = if part == FramePart::Trail {
+                Target::Trail(
+                    trails
+                        .iter()
+                        .position(|trail| trail.name() == name)
+                        .expect("surviving trail") as u8,
+                )
+            } else {
+                Target::Mesh(
+                    meshes
+                        .iter()
+                        .position(|mesh| {
+                            FramePart::from(mesh.kind()) == part && mesh.name() == name
+                        })
+                        .expect("surviving mesh") as u8,
+                )
+            };
+            for instruction in &mut instructions {
+                match instruction {
+                    Instruction::Color {
+                        target: destination,
+                        ..
+                    }
+                    | Instruction::Gradient {
+                        target: destination,
+                        ..
+                    } => *destination = target,
+                    _ => {}
+                }
+            }
+            combined.push(Instruction::Handler(part));
+            combined.extend(instructions);
+        }
+        FrameProgram::compile(meshes.len(), trails.len(), &combined, &self.conditions)
     }
 }
 
 struct FrameCompiler<'p, 'a> {
     parser: &'p mut Parser<'a>,
     globals: &'p HashMap<&'a str, GlobalValue>,
-    locals: HashMap<&'a str, Number>,
+    part_locals: Option<&'p HashMap<&'a str, LocalValue>>,
+    part: FramePart,
+    condition: bool,
+    locals: HashMap<&'a str, Expression>,
     instructions: Vec<Instruction>,
-    numeric_slots: u8,
-    steps: usize,
+    slots: u8,
+}
+
+pub(crate) fn frame_reserved(name: &str) -> bool {
+    matches!(
+        name,
+        "self"
+            | "saber"
+            | "events"
+            | "match"
+            | "mix"
+            | "context"
+            | "if"
+            | "else"
+            | "true"
+            | "false"
+    ) || FrameEvent::from_name(name).is_some()
 }
 
 impl<'a> Parser<'a> {
-    pub(super) fn frame_block(
-        &mut self,
-        meshes: &[MeshDefinition],
-        trails: &[TrailDefinition],
-        globals: &HashMap<&'a str, GlobalValue>,
-    ) -> Result<Vec<Instruction>, Diagnostic> {
+    fn frame_compiler<'p>(
+        &'p mut self,
+        part: FramePart,
+        globals: &'p HashMap<&'a str, GlobalValue>,
+        part_locals: Option<&'p HashMap<&'a str, LocalValue>>,
+        condition: bool,
+    ) -> FrameCompiler<'p, 'a> {
         FrameCompiler {
             parser: self,
             globals,
+            part_locals,
+            part,
+            condition,
             locals: HashMap::new(),
             instructions: Vec::new(),
-            numeric_slots: 0,
-            steps: 0,
+            slots: 0,
         }
-        .block(meshes, trails)
+    }
+
+    pub(super) fn event_declaration(
+        &mut self,
+        part: FramePart,
+        globals: &HashMap<&'a str, GlobalValue>,
+        locals: Option<&HashMap<&'a str, LocalValue>>,
+        name_taken: impl FnOnce(&str) -> bool,
+        start: usize,
+    ) -> Result<(), Diagnostic> {
+        self.begin_operation(start, "event", None);
+        let (name, name_start) = self.identifier()?;
+        if frame_reserved(name) || name_taken(name) || self.frames.has_event(part, name) {
+            return Err(self.error(name_start, format!("duplicate or reserved name `{name}`")));
+        }
+        self.punctuation('=')?;
+        self.word("when")?;
+        let mut compiler = self.frame_compiler(part, globals, locals, true);
+        compiler.step(start)?;
+        let value = compiler.expression(0)?;
+        if value.kind != ValueType::Bool {
+            return Err(compiler
+                .parser
+                .error(start, "`when` requires a boolean condition"));
+        }
+        let branch = Branch {
+            instructions: compiler.instructions,
+            value: value.operand,
+        };
+        self.frames
+            .events
+            .insert((part, name), self.frames.conditions.len() as u8);
+        self.frames.conditions.push(EventCondition { part, branch });
+        Ok(())
+    }
+
+    pub(super) fn frame_handler(
+        &mut self,
+        part: FramePart,
+        name: &'a str,
+        globals: &HashMap<&'a str, GlobalValue>,
+        locals: Option<&HashMap<&'a str, LocalValue>>,
+        start: usize,
+    ) -> Result<(), Diagnostic> {
+        let mut compiler = self.frame_compiler(part, globals, locals, false);
+        compiler.step(start)?;
+        let instructions = compiler.block()?;
+        let handler_end = self.offset;
+        self.skip_trivia();
+        if self.rest().starts_with('.') {
+            return Err(self.error(
+                self.offset,
+                "`.onFrame` must be the final operation and can appear only once",
+            ));
+        }
+        self.offset = handler_end;
+        if instructions
+            .iter()
+            .any(|op| matches!(op, Instruction::Color { .. } | Instruction::Gradient { .. }))
+        {
+            self.frames.handlers.push((part, name, instructions));
+        }
+        Ok(())
     }
 }
 
-impl FrameCompiler<'_, '_> {
-    fn block(
-        mut self,
-        meshes: &[MeshDefinition],
-        trails: &[TrailDefinition],
-    ) -> Result<Vec<Instruction>, Diagnostic> {
+impl<'a> FrameCompiler<'_, 'a> {
+    fn block(mut self) -> Result<Vec<Instruction>, Diagnostic> {
         self.parser.punctuation('{')?;
         loop {
             self.parser.skip_trivia();
@@ -99,10 +237,10 @@ impl FrameCompiler<'_, '_> {
                 "let" => {
                     let previous = self.parser.begin_suboperation(start, "let");
                     let (name, name_start) = self.parser.identifier()?;
-                    if name == "saber" {
+                    if frame_reserved(name) {
                         return Err(self
                             .parser
-                            .error(name_start, "`saber` is reserved in `on frame`"));
+                            .error(name_start, format!("`{name}` is reserved in `.onFrame`")));
                     }
                     if self.locals.contains_key(name) {
                         return Err(self
@@ -114,82 +252,34 @@ impl FrameCompiler<'_, '_> {
                     self.locals.insert(name, value);
                     self.parser.restore_operation(previous);
                 }
-                group @ ("blade" | "grip" | "trail") => {
-                    self.color_update(group, meshes, trails)?;
-                }
+                "self" => self.color_update()?,
                 _ => {
-                    return Err(self.parser.error(
-                        start,
-                        "expected `let`, a mesh or trail color update, or `}`",
-                    ));
+                    return Err(self
+                        .parser
+                        .error(start, "expected `let`, `self.color(...)`, or `}`"));
                 }
             }
         }
     }
 
-    fn color_update(
-        &mut self,
-        group: &str,
-        meshes: &[MeshDefinition],
-        trails: &[TrailDefinition],
-    ) -> Result<(), Diagnostic> {
+    fn color_update(&mut self) -> Result<(), Diagnostic> {
         self.parser.punctuation('.')?;
-        let (name, start) = self.parser.identifier()?;
-        let (target, trace_target) = if group == "trail" {
-            let index = trails
-                .iter()
-                .position(|trail| trail.name() == name)
-                .ok_or_else(|| {
-                    self.parser.error(
-                        start,
-                        format!(
-                            "unknown frame target `{group}.{name}`; declare a surviving trail first"
-                        ),
-                    )
-                })?;
-            if trails[index].kind() == TrailKind::Stock {
-                return Err(self
-                    .parser
-                    .error(start, "`stock` trails cannot be updated in `on frame`"));
-            }
-            (Target::Trail(index as u8), None)
-        } else {
-            let kind = if group == "blade" {
-                MeshKind::Blade
-            } else {
-                MeshKind::Grip
-            };
-            let index = meshes
-                .iter()
-                .position(|mesh| mesh.kind() == kind && mesh.name() == name)
-                .ok_or_else(|| {
-                    self.parser.error(
-                        start,
-                        format!(
-                            "unknown frame target `{group}.{name}`; declare a surviving mesh first"
-                        ),
-                    )
-                })?;
-            (Target::Mesh(index as u8), Some((kind, name)))
-        };
-        self.parser.punctuation('.')?;
-        let dot_end = self.parser.offset;
-        let previous = self.parser.replace_operation(dot_end, "", trace_target);
-        self.parser.skip_trivia();
         let color_start = self.parser.offset;
-        let method = self.parser.take_word();
-        self.parser
-            .mark_method(dot_end, color_start, method, trace_target);
-        if method != "color" {
-            return Err(self.parser.error(color_start, "expected `color`"));
-        }
+        let previous = self.parser.begin_suboperation(color_start, "color");
+        self.parser.word("color")?;
+        // The owner is resolved against the final scene after all deletes.
+        let target = if self.part == FramePart::Trail {
+            Target::Trail(0)
+        } else {
+            Target::Mesh(0)
+        };
         self.parser.punctuation('(')?;
         self.parser.skip_trivia();
         let start = self.parser.offset;
         let head = self.parser.take_word();
         self.parser.skip_trivia();
         if head == "gradient" {
-            if group != "trail" {
+            if self.part != FramePart::Trail {
                 return Err(self
                     .parser
                     .error(start, "gradients are only supported on trail color updates"));
@@ -204,60 +294,24 @@ impl FrameCompiler<'_, '_> {
             });
             return Ok(());
         }
-        let (from, to, amount) = if head == "mix" && self.parser.consume('(') {
-            let color = self.parser.begin_suboperation(start, "mix");
-            self.step(start)?;
-            let from = self.fixed_color()?;
-            self.parser.punctuation(',')?;
-            let to = self.fixed_color()?;
-            self.parser.punctuation(',')?;
-            self.parser.skip_trivia();
-            let amount_start = self.parser.offset;
-            let amount = self.expression(0)?;
-            if amount.dimension != Dimension::Scalar {
-                return Err(self
-                    .parser
-                    .error(amount_start, "mix amount must be a unitless number"));
-            }
-            self.parser.punctuation(')')?;
-            self.parser.restore_operation(color);
-            (from, to, amount.operand)
-        } else {
-            self.parser.offset = start;
-            let color = self.fixed_color()?;
-            (color, color, Operand::Constant(0.0))
-        };
+        self.parser.offset = start;
+        let color = self.expression(0)?;
+        if color.kind != ValueType::Color {
+            return Err(self.parser.error(start, "frame updates require a color"));
+        }
         self.parser.punctuation(')')?;
         self.parser.restore_operation(previous);
         self.instructions.push(Instruction::Color {
             target,
-            from,
-            to,
-            amount,
+            value: color.operand,
         });
         Ok(())
-    }
-
-    fn fixed_color(&mut self) -> Result<u32, Diagnostic> {
-        self.parser.skip_trivia();
-        let start = self.parser.offset;
-        match self
-            .parser
-            .named_color(self.globals, |name| self.locals.contains_key(name))?
-        {
-            BladeColor::FixedSrgb([red, green, blue]) => {
-                Ok(u32::from_be_bytes([0, red, green, blue]))
-            }
-            BladeColor::PlayerColor => Err(self
-                .parser
-                .error(start, "frame colors must be fixed sRGB colors")),
-        }
     }
 
     fn gradient_operands(&mut self) -> Result<([GradientStopOperand; 4], u8), Diagnostic> {
         self.parser.punctuation('(')?;
         let empty = GradientStopOperand {
-            position: Operand::Constant(0.0),
+            position: Operand::Constant(FrameValue::Number(0.0)),
             color: BladeColor::FixedSrgb([0, 0, 0]),
         };
         let mut stops = [empty; 4];
@@ -275,7 +329,7 @@ impl FrameCompiler<'_, '_> {
             }
             let position_start = self.parser.offset;
             let position = self.expression(0)?;
-            if position.dimension != Dimension::Scalar {
+            if position.dimension() != Some(Dimension::Scalar) {
                 return Err(self.parser.error(
                     position_start,
                     "gradient positions must be unitless numbers",
@@ -321,70 +375,210 @@ impl FrameCompiler<'_, '_> {
 
     fn gradient_color(&mut self) -> Result<BladeColor, Diagnostic> {
         self.parser.skip_trivia();
-        self.parser
-            .named_color(self.globals, |name| self.locals.contains_key(name))
+        self.parser.named_color(self.globals, |name| {
+            self.locals.contains_key(name)
+                || self
+                    .part_locals
+                    .is_some_and(|locals| locals.contains_key(name))
+        })
     }
 
-    fn expression(&mut self, depth: usize) -> Result<Number, Diagnostic> {
-        self.parser.skip_trivia();
-        if depth > MAX_FRAME_DEPTH {
-            return Err(self.parser.error(
-                self.parser.offset,
-                format!("frame expressions support at most {MAX_FRAME_DEPTH} levels of nesting"),
-            ));
-        }
-        let mut value = self.postfix(depth)?;
+    fn expression(&mut self, depth: usize) -> Result<Expression, Diagnostic> {
+        self.binary_expression(depth, 1).map(|(value, _)| value)
+    }
+
+    fn binary_expression(
+        &mut self,
+        depth: usize,
+        min_precedence: u8,
+    ) -> Result<(Expression, bool), Diagnostic> {
+        let mut value = self.prefix(depth)?;
+        let mut compared = false;
         loop {
             self.parser.skip_trivia();
             let start = self.parser.offset;
-            if !self.parser.consume('/') {
-                return Ok(value);
+            let Some(operator) = Binary::at(self.parser.rest())
+                .filter(|operator| operator.precedence() >= min_precedence)
+            else {
+                return Ok((value, compared));
+            };
+            if compared && operator.is_comparison() {
+                return Err(self
+                    .parser
+                    .error(start, "comparison operators cannot be chained"));
             }
-            let previous = self.parser.begin_suboperation(start, "/");
+            self.parser.offset += operator.text().len();
+            let previous = self.parser.begin_suboperation(start, operator.text());
             self.step(start)?;
             self.parser.skip_trivia();
-            let divisor_start = self.parser.offset;
-            let divisor = self.postfix(depth)?;
-            let dimension = value
-                .dimension
-                .divide_by(divisor.dimension)
+            let right_start = self.parser.offset;
+            let base_slots = self.slots;
+            let base_instructions = self.instructions.len();
+            let right_depth = depth + usize::from(matches!(operator, Binary::And | Binary::Or));
+            let (right, right_compared) =
+                self.binary_expression(right_depth, operator.precedence() + 1)?;
+            if right_compared && operator.is_comparison() {
+                return Err(self
+                    .parser
+                    .error(start, "comparison operators cannot be chained"));
+            }
+            let kind = operator
+                .result_type(value.kind, right.kind)
                 .ok_or_else(|| {
-                    self.parser.error(
-                        start,
+                    let message = if operator == Binary::Divide {
                         format!(
                             "cannot divide {} by {}",
-                            value.dimension.label(),
-                            divisor.dimension.label()
-                        ),
-                    )
+                            value.kind.label(),
+                            right.kind.label()
+                        )
+                    } else {
+                        format!(
+                            "`{}` cannot combine {} and {}",
+                            operator.text(),
+                            value.kind.label(),
+                            right.kind.label()
+                        )
+                    };
+                    self.parser.error(start, message)
                 })?;
-            let divisor = divisor
-                .constant()
-                .filter(|value| *value > 0.0)
-                .ok_or_else(|| {
-                    self.parser.error(
-                        divisor_start,
-                        "division requires a positive constant divisor",
-                    )
-                })?;
-            let operand = match value.operand {
-                Operand::Constant(left) => {
-                    let result = left / divisor;
-                    if !result.is_finite() || (left != 0.0 && result == 0.0) {
-                        return Err(self
-                            .parser
-                            .error(start, "constant division result is unrepresentable"));
+            let operand = match operator {
+                Binary::Divide | Binary::Remainder => {
+                    let divisor = right
+                        .constant()
+                        .filter(|value| value.is_finite() && *value > 0.0)
+                        .ok_or_else(|| {
+                            self.parser
+                                .error(right_start, "expected a positive constant divisor")
+                        })?;
+                    if let Some(left) = value.constant() {
+                        let result = operator.arithmetic(left, divisor).ok_or_else(|| {
+                            self.parser
+                                .error(start, "constant arithmetic result is unrepresentable")
+                        })?;
+                        Operand::Constant(FrameValue::Number(result))
+                    } else {
+                        let Operand::Register(value) = value.operand else {
+                            unreachable!("arithmetic operand is numeric")
+                        };
+                        self.register(if operator == Binary::Divide {
+                            Instruction::Divide { value, divisor }
+                        } else {
+                            Instruction::Remainder { value, divisor }
+                        })
                     }
-                    Operand::Constant(result)
                 }
-                Operand::Register(value) => self.register(Instruction::Divide { value, divisor }),
+                Binary::And | Binary::Or => {
+                    let right = self.take_branch(base_slots, base_instructions, right);
+                    let immediate = Branch {
+                        instructions: Vec::new(),
+                        value: Operand::Constant(FrameValue::Bool(operator == Binary::Or)),
+                    };
+                    let (yes, no) = if operator == Binary::And {
+                        (right, immediate)
+                    } else {
+                        (immediate, right)
+                    };
+                    self.register(Instruction::Select {
+                        condition: value.operand,
+                        yes,
+                        no,
+                    })
+                }
+                _ => {
+                    if let (Operand::Constant(left), Operand::Constant(right)) =
+                        (value.operand, right.operand)
+                    {
+                        Operand::Constant(
+                            operator.compare(left, right).expect("checked comparison"),
+                        )
+                    } else {
+                        self.register(Instruction::Compare {
+                            operator,
+                            left: value.operand,
+                            right: right.operand,
+                        })
+                    }
+                }
             };
-            value = Number { dimension, operand };
+            value = Expression { kind, operand };
+            compared = operator.is_comparison();
             self.parser.restore_operation(previous);
         }
     }
 
-    fn postfix(&mut self, depth: usize) -> Result<Number, Diagnostic> {
+    fn prefix(&mut self, depth: usize) -> Result<Expression, Diagnostic> {
+        self.parser.skip_trivia();
+        let start = self.parser.offset;
+        if depth > MAX_FRAME_DEPTH {
+            return Err(self.parser.error(
+                start,
+                format!("frame expressions support at most {MAX_FRAME_DEPTH} levels of nesting"),
+            ));
+        }
+        if self.parser.rest().starts_with('!') && !self.parser.rest().starts_with("!=") {
+            self.parser.offset += 1;
+            self.step(start)?;
+            let value = self.prefix(depth + 1)?;
+            if value.kind != ValueType::Bool {
+                return Err(self.parser.error(start, "`!` requires a boolean"));
+            }
+            let operand = match value.operand {
+                Operand::Constant(FrameValue::Bool(value)) => {
+                    Operand::Constant(FrameValue::Bool(!value))
+                }
+                operand => self.register(Instruction::Not(operand)),
+            };
+            return Ok(Expression {
+                kind: ValueType::Bool,
+                operand,
+            });
+        }
+        self.postfix(depth)
+    }
+
+    fn take_branch(&mut self, slots: u8, start: usize, value: Expression) -> Branch {
+        self.slots = slots;
+        Branch {
+            instructions: self.instructions.split_off(start),
+            value: value.operand,
+        }
+    }
+
+    fn if_expression(&mut self, depth: usize, start: usize) -> Result<Expression, Diagnostic> {
+        let condition = self.expression(depth)?;
+        if condition.kind != ValueType::Bool {
+            return Err(self
+                .parser
+                .error(start, "`if` requires a boolean condition"));
+        }
+        let slots = self.slots;
+        let base = self.instructions.len();
+        self.parser.punctuation('{')?;
+        let yes = self.expression(depth)?;
+        self.parser.punctuation('}')?;
+        let yes_branch = self.take_branch(slots, base, yes);
+        self.parser.word("else")?;
+        self.parser.punctuation('{')?;
+        let no = self.expression(depth)?;
+        self.parser.punctuation('}')?;
+        if yes.kind != no.kind {
+            return Err(self.parser.error(
+                start,
+                format!("if branches must both return {}", yes.kind.label()),
+            ));
+        }
+        let no_branch = self.take_branch(slots, base, no);
+        Ok(Expression {
+            kind: yes.kind,
+            operand: self.register(Instruction::Select {
+                condition: condition.operand,
+                yes: yes_branch,
+                no: no_branch,
+            }),
+        })
+    }
+
+    fn postfix(&mut self, depth: usize) -> Result<Expression, Diagnostic> {
         let mut value = self.atom(depth)?;
         loop {
             self.parser.skip_trivia();
@@ -399,7 +593,7 @@ impl FrameCompiler<'_, '_> {
                     .error(start, "expected `clamp` on a frame number"));
             }
             self.step(start)?;
-            if value.dimension != Dimension::Scalar {
+            if value.dimension() != Some(Dimension::Scalar) {
                 return Err(self.parser.error(start, "clamp requires a unitless number"));
             }
             self.parser.punctuation('(')?;
@@ -413,7 +607,10 @@ impl FrameCompiler<'_, '_> {
                     .error(start, "clamp lower bound must be at most its upper bound"));
             }
             value.operand = match value.operand {
-                Operand::Constant(value) => Operand::Constant(value.clamp(min, max)),
+                Operand::Constant(FrameValue::Number(value)) => {
+                    Operand::Constant(FrameValue::Number(value.clamp(min, max)))
+                }
+                Operand::Constant(_) => unreachable!("numeric clamp"),
                 Operand::Register(value) => self.register(Instruction::Clamp { value, min, max }),
             };
             self.parser.restore_operation(previous);
@@ -426,14 +623,14 @@ impl FrameCompiler<'_, '_> {
         let bound = self.expression(depth)?;
         bound
             .constant()
-            .filter(|_| bound.dimension == Dimension::Scalar)
+            .filter(|_| bound.dimension() == Some(Dimension::Scalar))
             .ok_or_else(|| {
                 self.parser
                     .error(start, "clamp bounds must be unitless constants")
             })
     }
 
-    fn atom(&mut self, depth: usize) -> Result<Number, Diagnostic> {
+    fn atom(&mut self, depth: usize) -> Result<Expression, Diagnostic> {
         self.parser.skip_trivia();
         let start = self.parser.offset;
         self.step(start)?;
@@ -451,39 +648,252 @@ impl FrameCompiler<'_, '_> {
         {
             return self.literal(start);
         }
+        if self.parser.rest().starts_with('#') {
+            return match self.parser.color()? {
+                BladeColor::FixedSrgb(color) => Ok(Expression::color(color)),
+                BladeColor::PlayerColor => unreachable!("literal color"),
+            };
+        }
         let (name, _) = self.parser.identifier()?;
-        if name == "saber" {
-            self.parser.punctuation('.')?;
-            self.parser.word("speed")?;
-            return Ok(Number {
-                dimension: Dimension::Speed,
-                operand: self.register(Instruction::Speed),
-            });
+        match name {
+            "true" | "false" => {
+                return Ok(Expression {
+                    kind: ValueType::Bool,
+                    operand: Operand::Constant(FrameValue::Bool(name == "true")),
+                });
+            }
+            "if" => return self.if_expression(depth + 1, start),
+            "saber" => {
+                if self.condition {
+                    return Err(self.parser.error(start, "`when` cannot read `saber.speed`"));
+                }
+                self.parser.punctuation('.')?;
+                self.parser.word("speed")?;
+                return Ok(Expression::number(
+                    Dimension::Speed,
+                    self.register(Instruction::Speed),
+                ));
+            }
+            "events" => return self.event_input(),
+            "context" => {
+                self.parser.skip_trivia();
+                if self.parser.consume('.') {
+                    self.parser.word("playerColor")?;
+                    return Err(self
+                        .parser
+                        .error(start, "frame colors must be fixed sRGB colors"));
+                }
+            }
+            "match" => return self.match_expression(depth + 1, start),
+            "mix" => {
+                self.parser.skip_trivia();
+                if self.parser.consume('(') {
+                    return self.mix_expression(depth + 1, start);
+                }
+            }
+            _ => {}
         }
         if let Some(value) = self.locals.get(name) {
             return Ok(*value);
         }
-        if let Some(GlobalValue::Number(binding)) = self.globals.get(name) {
-            let dimension = match binding.number.dimension {
-                crate::Dimension::Scalar => Some(Dimension::Scalar),
-                crate::Dimension::Length => Some(Dimension::Length),
-                crate::Dimension::Time => Some(Dimension::Time),
-                crate::Dimension::Speed => Some(Dimension::Speed),
-                crate::Dimension::Angle => None,
-            };
-            if let Some(dimension) = dimension {
-                return Ok(Number {
-                    dimension,
-                    operand: Operand::Constant(binding.number.value),
-                });
+        if let Some(&event) = self.parser.frames.events.get(&(self.part, name)) {
+            if self.condition {
+                return Err(self.parser.error(start, "`when` cannot read part events"));
             }
+            self.parser.punctuation('.')?;
+            let (property, at) = self.parser.identifier()?;
+            let (dimension, instruction) = match property {
+                "elapsed" => (Dimension::Time, Instruction::PartElapsed(event)),
+                "count" => (Dimension::Scalar, Instruction::PartCount(event)),
+                _ => return Err(self.parser.error(at, "expected event `elapsed` or `count`")),
+            };
+            return Ok(Expression::number(dimension, self.register(instruction)));
+        }
+        if let Some(value) = self.part_locals.and_then(|locals| locals.get(name)) {
+            if let LocalValue::Number(binding) = value
+                && binding.number.dimension.usable_in_frame()
+            {
+                return Ok(Expression::number(
+                    binding.number.dimension,
+                    Operand::Constant(FrameValue::Number(binding.number.value)),
+                ));
+            }
+            return Err(self
+                .parser
+                .error(start, format!("unknown frame number or value `{name}`")));
+        }
+        match self.globals.get(name) {
+            Some(GlobalValue::Number(binding)) if binding.number.dimension.usable_in_frame() => {
+                return Ok(Expression::number(
+                    binding.number.dimension,
+                    Operand::Constant(FrameValue::Number(binding.number.value)),
+                ));
+            }
+            Some(GlobalValue::Color(BladeColor::FixedSrgb(color))) => {
+                return Ok(Expression::color(*color));
+            }
+            _ => {}
+        }
+        if let Some(event) = FrameEvent::from_name(name) {
+            return Ok(Expression {
+                kind: ValueType::Event,
+                operand: Operand::Constant(FrameValue::Event(event)),
+            });
         }
         Err(self
             .parser
-            .error(start, format!("unknown frame number `{name}`")))
+            .error(start, format!("unknown frame number or value `{name}`")))
     }
 
-    fn literal(&mut self, start: usize) -> Result<Number, Diagnostic> {
+    fn event_input(&mut self) -> Result<Expression, Diagnostic> {
+        self.parser.punctuation('.')?;
+        let (name, start) = self.parser.identifier()?;
+        match name {
+            "latest" => {
+                self.parser.punctuation('(')?;
+                self.parser.punctuation(')')?;
+                Ok(Expression {
+                    kind: ValueType::Event,
+                    operand: self.register(Instruction::Latest),
+                })
+            }
+            "combo" => Ok(Expression::number(
+                Dimension::Scalar,
+                self.register(Instruction::Combo),
+            )),
+            _ => {
+                let kind = FrameEvent::from_name(name)
+                    .filter(|kind| *kind != FrameEvent::None)
+                    .ok_or_else(|| self.parser.error(start, "unknown event kind or query"))?;
+                self.parser.punctuation('.')?;
+                let (property, start) = self.parser.identifier()?;
+                let (dimension, instruction) = match property {
+                    "elapsed" => (Dimension::Time, Instruction::EventElapsed(kind)),
+                    "count" => (Dimension::Scalar, Instruction::EventCount(kind)),
+                    _ => {
+                        return Err(self
+                            .parser
+                            .error(start, "expected event `elapsed` or `count`"));
+                    }
+                };
+                Ok(Expression::number(dimension, self.register(instruction)))
+            }
+        }
+    }
+
+    fn mix_expression(&mut self, depth: usize, start: usize) -> Result<Expression, Diagnostic> {
+        let previous = self.parser.begin_suboperation(start, "mix");
+        let from = self.expression(depth)?;
+        self.parser.punctuation(',')?;
+        let to = self.expression(depth)?;
+        if from.kind != ValueType::Color || to.kind != ValueType::Color {
+            return Err(self
+                .parser
+                .error(start, "mix requires two fixed sRGB colors"));
+        }
+        self.parser.punctuation(',')?;
+        self.parser.skip_trivia();
+        let amount_start = self.parser.offset;
+        let amount = self.expression(depth)?;
+        if amount.dimension() != Some(Dimension::Scalar) {
+            return Err(self
+                .parser
+                .error(amount_start, "mix amount must be a unitless number"));
+        }
+        self.parser.punctuation(')')?;
+        self.parser.restore_operation(previous);
+        Ok(Expression {
+            kind: ValueType::Color,
+            operand: self.register(Instruction::Mix {
+                from: from.operand,
+                to: to.operand,
+                amount: amount.operand,
+            }),
+        })
+    }
+
+    fn match_expression(&mut self, depth: usize, start: usize) -> Result<Expression, Diagnostic> {
+        let previous = self.parser.begin_suboperation(start, "match");
+        let selector = self.expression(depth)?;
+        if selector.kind != ValueType::Event {
+            return Err(self
+                .parser
+                .error(start, "match requires an event kind to select an arm"));
+        }
+        self.parser.punctuation('{')?;
+        let mut patterns = 0u8;
+        let mut arms = Vec::new();
+        let mut result: Option<ValueType> = None;
+        loop {
+            self.parser.skip_trivia();
+            if self.parser.consume('}') {
+                break;
+            }
+            let (name, at) = self.parser.identifier()?;
+            self.step(at)?;
+            if patterns == FrameEvent::ALL_PATTERNS {
+                return Err(self.parser.error(at, "unreachable match pattern"));
+            }
+            let pattern = if name == "_" {
+                patterns = FrameEvent::ALL_PATTERNS;
+                None
+            } else {
+                let event = FrameEvent::from_name(name)
+                    .ok_or_else(|| self.parser.error(at, "unknown match event pattern"))?;
+                let bit = 1 << event as u8;
+                if patterns & bit != 0 {
+                    return Err(self.parser.error(at, "duplicate match pattern"));
+                }
+                patterns |= bit;
+                Some(event)
+            };
+            self.parser.punctuation('=')?;
+            if !self.parser.consume('>') {
+                return Err(self
+                    .parser
+                    .error(self.parser.offset, "expected `=>` in match arm"));
+            }
+            self.parser.skip_trivia();
+            let value_at = self.parser.offset;
+            let base_slots = self.slots;
+            let base_instructions = self.instructions.len();
+            let value = self.expression(depth)?;
+            if let Some(kind) = result
+                && kind != value.kind
+            {
+                return Err(self
+                    .parser
+                    .error(value_at, format!("match arms must return {}", kind.label())));
+            }
+            result = Some(value.kind);
+            arms.push(MatchArm {
+                pattern,
+                instructions: self.instructions.split_off(base_instructions),
+                value: value.operand,
+            });
+            self.slots = base_slots;
+            self.parser.skip_trivia();
+            if !self.parser.consume(',') {
+                self.parser.punctuation('}')?;
+                break;
+            }
+        }
+        if patterns != FrameEvent::ALL_PATTERNS {
+            return Err(self
+                .parser
+                .error(start, "match requires all event kinds or a final `_` arm"));
+        }
+        self.parser.restore_operation(previous);
+        Ok(Expression {
+            kind: result.expect("exhaustive match has an arm"),
+            operand: self.register(Instruction::Match {
+                selector: selector.operand,
+                arms,
+            }),
+        })
+    }
+
+    fn literal(&mut self, start: usize) -> Result<Expression, Diagnostic> {
         if !self.parser.consume('-') {
             self.parser.consume('+');
         }
@@ -527,24 +937,29 @@ impl FrameCompiler<'_, '_> {
         {
             return Err(self.parser.error(start, "frame number is unrepresentable"));
         }
-        Ok(Number {
+        Ok(Expression::number(
             dimension,
-            operand: Operand::Constant(value),
-        })
+            Operand::Constant(FrameValue::Number(value)),
+        ))
     }
 
     fn step(&mut self, start: usize) -> Result<(), Diagnostic> {
-        if self.steps == MAX_FRAME_STEPS {
-            return Err(self.parser.error(start, format!("an `on frame` block supports at most {MAX_FRAME_STEPS} expression and statement steps")));
+        if self.parser.frames.steps == MAX_FRAME_STEPS {
+            return Err(self.parser.error(
+                start,
+                format!(
+                    "a saber supports at most {MAX_FRAME_STEPS} expression and statement steps"
+                ),
+            ));
         }
-        self.steps += 1;
+        self.parser.frames.steps += 1;
         Ok(())
     }
 
     fn register(&mut self, instruction: Instruction) -> Operand {
         self.instructions.push(instruction);
-        let register = self.numeric_slots;
-        self.numeric_slots += 1;
+        let register = self.slots;
+        self.slots += 1;
         Operand::Register(register)
     }
 }

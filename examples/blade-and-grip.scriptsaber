@@ -9,5 +9,3 @@ grip {
 trail {
     let tipLine = line(z = 700mm, width = 8mm, color = #40C080)
 }
-
-on frame {}

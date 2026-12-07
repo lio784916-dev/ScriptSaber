@@ -1,804 +1,462 @@
 using System;
-using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace ScriptSaber.Interop
 {
-    internal enum SaberParameterDimension
+    internal enum Status : uint { Ok, BufferTooSmall, InvalidSource, InvalidState, InvalidArgument, InternalError, NotFound }
+    internal enum InputKind : uint { Move, Press, Release, Scroll, Key, Text, Preedit, FocusLost, RotationAxis }
+    internal enum ActionKind : uint { ChooseFolder = 1, ReadSource, SaveState, ReadClipboard, WriteClipboard, SaveSource }
+    internal enum MeshKind : uint { Blade, Grip }
+    internal enum BladeColorSource : uint { FixedSrgb, PlayerColor }
+    internal enum ColorTextureKind : uint { None, Stripes, Noise }
+    internal enum TrailKind : uint { Stock, Plane, Line }
+    internal enum TrailBlend : uint { Additive, Alpha }
+    internal enum FrameEvent : uint { None, NoteCut, WrongDirection, WrongHand, BombCut, FullCombo }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct InputEvent
     {
-        Scalar,
-        Length,
-        Angle,
-        Time,
-        Speed,
-    }
-
-    internal readonly struct SaberParameter
-    {
-        internal string Name { get; }
-        internal string Label { get; }
-        internal SaberParameterDimension Dimension { get; }
-        internal double Default { get; }
-        internal double Min { get; }
-        internal double Max { get; }
-        internal double Step { get; }
-
-        internal SaberParameter(string name, string label, SaberParameterDimension dimension,
-            double initial, double min, double max, double step)
-        {
-            Name = name;
-            Label = label;
-            Dimension = dimension;
-            Default = initial;
-            Min = min;
-            Max = max;
-            Step = step;
-        }
-    }
-
-    internal sealed class SaberDefinitionBuffer
-    {
-        private static readonly Encoding MeshNameEncoding = new UTF8Encoding(false, true);
-        private readonly object gate = new object();
-        private byte[] definition = Array.Empty<byte>();
-        private byte[] diagnostic = Array.Empty<byte>();
-        private byte[] parameterBuffer = Array.Empty<byte>();
-        private IReadOnlyList<SaberParameter> parameters = Array.Empty<SaberParameter>();
-        private int definitionLength;
-
-        // A failed Open leaves the last successfully opened definition available.
-        internal SourceDiagnostic? Open(byte[] source, double[]? overrides = null)
-        {
-            if (source is null)
-                throw new ArgumentNullException(nameof(source));
-            lock (gate)
-                return OpenLocked(source, overrides ?? Array.Empty<double>());
-        }
-
-        private unsafe SourceDiagnostic? OpenLocked(byte[] source, double[] overrides)
-        {
-            byte[] candidate = definition;
-            byte[] candidateParameters = parameterBuffer;
-            byte[] diagnosticBuffer = diagnostic;
-            while (true)
-            {
-                NativeMethods.OpenResult result;
-                NativeMethods.Status status;
-                fixed (byte* sourcePtr = source)
-                fixed (double* overridePtr = overrides)
-                fixed (byte* definitionPtr = candidate)
-                fixed (byte* parameterPtr = candidateParameters)
-                fixed (byte* diagnosticPtr = diagnosticBuffer)
-                {
-                    status = NativeMethods.Open(
-                        sourcePtr, new UIntPtr((uint)source.Length),
-                        overridePtr, new UIntPtr((uint)overrides.Length),
-                        definitionPtr, new UIntPtr((uint)candidate.Length),
-                        parameterPtr, new UIntPtr((uint)candidateParameters.Length),
-                        diagnosticPtr, new UIntPtr((uint)diagnosticBuffer.Length),
-                        out result);
-                }
-
-                int requiredDefinition = NativeMethods.Length(result.DefinitionBytes);
-                int requiredParameters = NativeMethods.Length(result.ParameterBytes);
-                int requiredDiagnostic = NativeMethods.Length(result.DiagnosticBytes);
-                switch (status)
-                {
-                    case NativeMethods.Status.Ok:
-                        parameters = DecodeParameters(candidateParameters, requiredParameters);
-                        parameterBuffer = candidateParameters;
-                        definition = candidate;
-                        definitionLength = requiredDefinition;
-                        return null;
-                    case NativeMethods.Status.InvalidSource:
-                        diagnostic = diagnosticBuffer;
-                        string message = Encoding.UTF8.GetString(diagnosticBuffer, 0, requiredDiagnostic);
-                        return new SourceDiagnostic(
-                            message, result.ByteOffset.ToUInt64(),
-                            result.Line.ToUInt64(), result.Column.ToUInt64());
-                    case NativeMethods.Status.BufferTooSmall:
-                        if (requiredDefinition > candidate.Length || requiredParameters > candidateParameters.Length)
-                        {
-                            if (requiredDefinition > candidate.Length)
-                                candidate = new byte[requiredDefinition];
-                            if (requiredParameters > candidateParameters.Length)
-                                candidateParameters = new byte[requiredParameters];
-                            continue;
-                        }
-                        if (requiredDiagnostic > diagnosticBuffer.Length)
-                        {
-                            diagnosticBuffer = new byte[requiredDiagnostic];
-                            continue;
-                        }
-                        throw new InvalidOperationException("Open reported insufficient buffer capacity without a larger size.");
-                    default:
-                        throw new InvalidOperationException($"Native Open failed: {status}.");
-                }
-            }
-        }
-
-        internal IReadOnlyList<SaberParameter> ReadParameters()
-        {
-            lock (gate)
-            {
-                EnsureDefinitionLocked();
-                return parameters;
-            }
-        }
-
-        private static IReadOnlyList<SaberParameter> DecodeParameters(byte[] bytes, int length)
-        {
-            if (length == 0)
-                return Array.Empty<SaberParameter>();
-
-            using var stream = new MemoryStream(bytes, 0, length, writable: false);
-            using var reader = new BinaryReader(stream, MeshNameEncoding);
-            uint count = reader.ReadUInt32();
-            if (count == 0 || count > (stream.Length - stream.Position) / 44)
-                throw new InvalidOperationException("Native Open returned an invalid parameter count.");
-            var decoded = new SaberParameter[count];
-            for (int index = 0; index < decoded.Length; index++)
-            {
-                uint dimension = reader.ReadUInt32();
-                double initial = reader.ReadDouble();
-                double min = reader.ReadDouble();
-                double max = reader.ReadDouble();
-                double step = reader.ReadDouble();
-                string name = ReadParameterText(reader);
-                string label = ReadParameterText(reader);
-                if (dimension > (uint)SaberParameterDimension.Speed
-                    || double.IsInfinity(min) || double.IsInfinity(max)
-                    || !(min < max && initial >= min && initial <= max && step > 0 && step <= max - min))
-                    throw new InvalidOperationException("Native Open returned invalid parameter metadata.");
-                decoded[index] = new SaberParameter(name, label, (SaberParameterDimension)dimension, initial, min, max, step);
-            }
-            if (stream.Position != stream.Length)
-                throw new InvalidOperationException("Native Open returned excess parameter metadata.");
-            return Array.AsReadOnly(decoded);
-        }
-
-        private static string ReadParameterText(BinaryReader reader)
-        {
-            int length = reader.ReadInt32();
-            if (length <= 0 || length > reader.BaseStream.Length - reader.BaseStream.Position)
-                throw new InvalidOperationException("Native Open returned invalid parameter text.");
-            return MeshNameEncoding.GetString(reader.ReadBytes(length));
-        }
-
-        internal IReadOnlyList<NamedMesh> BuildMeshes()
-        {
-            lock (gate)
-            {
-                EnsureDefinitionLocked();
-                var meshes = new List<NamedMesh>();
-                byte[] name = Array.Empty<byte>();
-                for (uint index = 0; ReadMeshInfoLocked(index, ref name, out var info); index++)
-                {
-                    var mesh = new MeshBuffer(definition, definitionLength, index);
-                    meshes.Add(new NamedMesh(
-                        MeshNameEncoding.GetString(name, 0, NativeMethods.Length(info.NameBytes)),
-                        info.Kind,
-                        DecodeMaterial(info.ColorSrgb, info.Emission),
-                        mesh,
-                        ReadSurfaceLocked(index)));
-                }
-                return meshes;
-            }
-        }
-
-        internal IReadOnlyList<TrailDefinition> ReadTrails()
-        {
-            lock (gate)
-            {
-                EnsureDefinitionLocked();
-                var trails = new List<TrailDefinition>();
-                byte[] name = Array.Empty<byte>();
-                for (uint index = 0; ReadTrailInfoLocked(index, ref name, out var info); index++)
-                {
-                    if ((uint)info.Kind > (uint)TrailKind.Line
-                        || (uint)info.Blend > (uint)TrailBlend.Alpha
-                        || !Finite(info.Bottom) || !Finite(info.Top) || !Finite(info.Z)
-                        || !Finite(info.Width) || !Finite(info.Duration) || !Finite(info.Opacity)
-                        || !(info.Duration > 0f && info.Duration <= 2f)
-                        || !(info.Opacity >= 0f && info.Opacity <= 1f))
-                        throw new InvalidOperationException("Native TrailInfo returned invalid parameters.");
-                    trails.Add(new TrailDefinition(
-                        MeshNameEncoding.GetString(name, 0, NativeMethods.Length(info.NameBytes)),
-                        (TrailKind)info.Kind,
-                        info.Bottom, info.Top, info.Z, info.Width, info.Duration, info.Opacity,
-                        DecodeMaterial(info.ColorSrgb, info.Emission), (TrailBlend)info.Blend,
-                        ReadTrailGradientLocked(index)));
-                }
-                return trails;
-            }
-        }
-
-        private unsafe IReadOnlyList<TrailStop>? ReadTrailGradientLocked(uint index)
-        {
-            NativeMethods.TrailGradientStop[] buffer = new NativeMethods.TrailGradientStop[4];
-            NativeMethods.TrailGradientResult result;
-            NativeMethods.Status status;
-            fixed (byte* definitionPtr = definition)
-            fixed (NativeMethods.TrailGradientStop* values = buffer)
-            {
-                status = NativeMethods.TrailGradient(definitionPtr, new UIntPtr((uint)definitionLength),
-                    index, values, new UIntPtr((uint)buffer.Length), out result);
-            }
-            if (status == NativeMethods.Status.PartMissing)
-                return null;
-            int count = NativeMethods.Length(result.StopCount);
-            if (status != NativeMethods.Status.Ok || count < 2 || count > buffer.Length)
-                throw new InvalidOperationException($"Native TrailGradient returned an unexpected result: {status}.");
-            var stops = new TrailStop[count];
-            for (int slot = 0; slot < count; slot++)
-            {
-                NativeMethods.TrailGradientStop stop = buffer[slot];
-                if (!Finite(stop.Position) || stop.Position < 0f || stop.Position > 1f
-                    || !(stop.ColorSrgb == 0x01000000 || stop.ColorSrgb <= 0x00FFFFFF))
-                    throw new InvalidOperationException("Native TrailGradient returned invalid stops.");
-                stops[slot] = DecodeTrailStop(stop);
-            }
-            return stops;
-        }
-
-        private static TrailStop DecodeTrailStop(NativeMethods.TrailGradientStop stop)
-        {
-            if (stop.ColorSrgb == 0x01000000)
-                return new TrailStop(stop.Position, BladeColorSource.PlayerColor, 0, 0, 0);
-            return new TrailStop(stop.Position, BladeColorSource.FixedSrgb,
-                (byte)(stop.ColorSrgb >> 16), (byte)(stop.ColorSrgb >> 8), (byte)stop.ColorSrgb);
-        }
-
-        private unsafe MeshSurface? ReadSurfaceLocked(uint index)
-        {
-            NativeMethods.Status status;
-            MeshSurface surface;
-            fixed (byte* definitionPtr = definition)
-            {
-                status = NativeMethods.MeshSurface(definitionPtr, new UIntPtr((uint)definitionLength), index, out surface);
-            }
-            if (status == NativeMethods.Status.PartMissing)
-                return null;
-            const SurfaceEffects known = SurfaceEffects.Stripes | SurfaceEffects.ColorNoise
-                | SurfaceEffects.NormalNoise | SurfaceEffects.MatCap;
-            if (status != NativeMethods.Status.Ok || surface.Effects == 0 || (surface.Effects & ~known) != 0
-                || surface.LightCount > 2)
-                throw new InvalidOperationException($"Native MeshSurface returned an unexpected result: {status}.");
-
-            return surface;
-        }
-
-        internal unsafe FrameProgram? ReadFrameProgram()
-        {
-            lock (gate)
-            {
-                EnsureDefinitionLocked();
-                byte[] program = Array.Empty<byte>();
-                while (true)
-                {
-                    NativeMethods.FrameProgramResult result;
-                    NativeMethods.Status status;
-                    fixed (byte* definitionPtr = definition)
-                    fixed (byte* programPtr = program)
-                    {
-                        status = NativeMethods.GetFrameProgram(definitionPtr, new UIntPtr((uint)definitionLength),
-                            programPtr, new UIntPtr((uint)program.Length), out result);
-                    }
-
-                    if (status == NativeMethods.Status.PartMissing)
-                        return null;
-                    int required = NativeMethods.Length(result.ProgramBytes);
-                    if (status == NativeMethods.Status.Ok && required > 0 && required <= program.Length
-                        && result.MaxUpdates != UIntPtr.Zero)
-                        return new FrameProgram(program, required, NativeMethods.Length(result.MaxUpdates));
-                    if (status != NativeMethods.Status.BufferTooSmall || required <= program.Length)
-                        throw new InvalidOperationException($"Native FrameProgram returned an unexpected result: {status}.");
-
-                    program = new byte[required];
-                }
-            }
-        }
-
-        private unsafe bool ReadMeshInfoLocked(uint index, ref byte[] name, out NativeMethods.MeshInfoResult result)        {
-            while (true)
-            {
-                NativeMethods.Status status;
-                fixed (byte* definitionPtr = definition)
-                fixed (byte* namePtr = name)
-                {
-                    status = NativeMethods.MeshInfo(definitionPtr, new UIntPtr((uint)definitionLength), index,
-                        namePtr, new UIntPtr((uint)name.Length), out result);
-                }
-
-                if (status == NativeMethods.Status.PartMissing)
-                    return false;
-                int required = NativeMethods.Length(result.NameBytes);
-                if (status == NativeMethods.Status.Ok && required > 0 && required <= name.Length
-                    && (result.Kind == MeshKind.Blade || result.Kind == MeshKind.Grip))
-                    return true;
-                if (status != NativeMethods.Status.BufferTooSmall || required <= name.Length)
-                    throw new InvalidOperationException($"Native MeshInfo returned an unexpected result: {status}.");
-
-                name = new byte[required];
-            }
-        }
-
-        private unsafe bool ReadTrailInfoLocked(uint index, ref byte[] name, out NativeMethods.TrailInfoResult result)
-        {
-            while (true)
-            {
-                NativeMethods.Status status;
-                fixed (byte* definitionPtr = definition)
-                fixed (byte* namePtr = name)
-                {
-                    status = NativeMethods.TrailInfo(definitionPtr, new UIntPtr((uint)definitionLength), index,
-                        namePtr, new UIntPtr((uint)name.Length), out result);
-                }
-
-                if (status == NativeMethods.Status.PartMissing)
-                    return false;
-                int required = NativeMethods.Length(result.NameBytes);
-                if (status == NativeMethods.Status.Ok && required > 0 && required <= name.Length)
-                    return true;
-                if (status != NativeMethods.Status.BufferTooSmall || required <= name.Length)
-                    throw new InvalidOperationException($"Native TrailInfo returned an unexpected result: {status}.");
-
-                name = new byte[required];
-            }
-        }
-
-        private void EnsureDefinitionLocked()
-        {
-            if (definitionLength == 0)
-                throw new InvalidOperationException("Open a definition before building a mesh.");
-        }
-
-        private static BladeMaterial DecodeMaterial(uint colorSrgb, float emission) => new BladeMaterial(
-            colorSrgb == 0x01000000 ? BladeColorSource.PlayerColor : BladeColorSource.FixedSrgb,
-            (byte)((colorSrgb >> 16) & 0xFF),
-            (byte)((colorSrgb >> 8) & 0xFF),
-            (byte)(colorSrgb & 0xFF),
-            emission);
-
-        private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
-    }
-
-    internal enum TrailKind : uint
-    {
-        Stock = 0,
-        Plane = 1,
-        Line = 2,
-    }
-
-    internal enum TrailBlend : uint
-    {
-        Additive = 0,
-        Alpha = 1,
-    }
-
-    internal readonly struct TrailStop
-    {
-        internal TrailStop(float position, BladeColorSource colorSource, byte red, byte green, byte blue)
-        {
-            Position = position;
-            ColorSource = colorSource;
-            Red = red;
-            Green = green;
-            Blue = blue;
-        }
-
-        internal float Position { get; }
-        internal BladeColorSource ColorSource { get; }
-        internal byte Red { get; }
-        internal byte Green { get; }
-        internal byte Blue { get; }
-    }
-
-    internal readonly struct TrailDefinition
-    {
-        internal TrailDefinition(string name, TrailKind kind, float bottom, float top, float z, float width,
-            float duration, float opacity, BladeMaterial material, TrailBlend blend,
-            IReadOnlyList<TrailStop>? gradient)
-        {
-            Name = name;
-            Kind = kind;
-            Bottom = bottom;
-            Top = top;
-            Z = z;
-            Width = width;
-            Duration = duration;
-            Opacity = opacity;
-            Material = material;
-            Blend = blend;
-            Gradient = gradient;
-        }
-
-        internal string Name { get; }
-        internal TrailKind Kind { get; }
-        internal float Bottom { get; }
-        internal float Top { get; }
-        internal float Z { get; }
-        internal float Width { get; }
-        internal float Duration { get; }
-        internal float Opacity { get; }
-        internal BladeMaterial Material { get; }
-        internal TrailBlend Blend { get; }
-        internal IReadOnlyList<TrailStop>? Gradient { get; }
-    }
-
-    internal enum MeshKind : uint
-    {
-        Blade = 0,
-        Grip = 1,
-    }
-
-    internal readonly struct NamedMesh
-    {
-        internal NamedMesh(string name, MeshKind kind, BladeMaterial material, MeshBuffer mesh, MeshSurface? surface)
-        {
-            Name = name;
-            Kind = kind;
-            Material = material;
-            Mesh = mesh;
-            Surface = surface;
-        }
-
-        internal string Name { get; }
-        internal MeshKind Kind { get; }
-        internal BladeMaterial Material { get; }
-        internal MeshBuffer Mesh { get; }
-        internal MeshSurface? Surface { get; }
-    }
-
-    [Flags]
-    internal enum SurfaceEffects : uint
-    {
-        Stripes = 1,
-        ColorNoise = 2,
-        NormalNoise = 4,
-        MatCap = 8,
+        internal InputKind Kind;
+        internal uint Code;
+        internal float X, Y, Value;
+        internal uint Reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct SurfaceLight
+    internal struct StepInfo
     {
-        internal float DirectionX;
-        internal float DirectionY;
-        internal float DirectionZ;
-        internal float CosWidth;
-        internal float Intensity;
-        internal uint ColorSrgb;
+        internal uint Flags, MeshGeneration, AtlasGeneration, SceneGeneration, AtlasPages, PendingActions, TextFocused, Reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct MeshSurface
+    internal struct ActionInfo
     {
-        internal SurfaceEffects Effects;
-        internal uint StripeAxis;
-        internal uint StripeRepeat;
-        internal uint StripeColorA;
-        internal uint StripeColorB;
-        internal uint ColorNoiseSeed;
-        internal uint NormalNoiseSeed;
-        internal uint MatCapColor;
-        internal uint LightCount;
-        internal float ColorNoiseScale;
-        internal float NoiseRangeMin;
-        internal float NoiseRangeMax;
-        internal float NormalNoiseScale;
-        internal float NormalHeight;
-        internal SurfaceLight Light0;
-        internal SurfaceLight Light1;
-    }
-
-    internal sealed class FrameProgram
-    {
-        private readonly byte[] bytes;
-        private readonly int length;
-        private readonly int updateCount;
-
-        internal FrameProgram(byte[] bytes, int length, int updateCount)
-        {
-            if (length <= 0 || length > bytes.Length)
-                throw new ArgumentOutOfRangeException(nameof(length));
-            if (updateCount <= 0)
-                throw new ArgumentOutOfRangeException(nameof(updateCount));
-            this.bytes = bytes;
-            this.length = length;
-            this.updateCount = updateCount;
-        }
-
-        internal FrameUpdate[] CreateUpdateBuffer() => new FrameUpdate[updateCount];
-
-        internal static bool ValidSpeed(float speed) => speed >= 0f && !float.IsInfinity(speed);
-
-        // Evaluations sharing an output are serialized. Callers sharing an output must hold the
-        // same lock while reading it, and across evaluation and reading to keep both together.
-        internal unsafe int Evaluate(float speed, FrameUpdate[] updates)
-        {
-            if (!ValidSpeed(speed))
-                throw new ArgumentOutOfRangeException(nameof(speed));
-            if (updates is null)
-                throw new ArgumentNullException(nameof(updates));
-            if (updates.Length < updateCount)
-                throw new ArgumentException("The frame color buffer is too small.", nameof(updates));
-
-            NativeMethods.Status status;
-            UIntPtr count;
-            lock (updates)
-            {
-                fixed (byte* program = bytes)
-                fixed (FrameUpdate* output = updates)
-                {
-                    status = NativeMethods.EvaluateFrame(program, new UIntPtr((uint)length), speed,
-                        output, new UIntPtr((uint)updates.Length), out count);
-                }
-            }
-            if (status != NativeMethods.Status.Ok || count != new UIntPtr((uint)updateCount))
-                throw new InvalidOperationException($"Native EvaluateFrame returned an unexpected result: {status}.");
-
-            return updateCount;
-        }
+        internal uint Id;
+        internal ActionKind Kind;
+        internal uint ByteCount;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct FrameUpdate
+    internal struct UiBatch
     {
-        internal uint TargetKind;
-        internal uint TargetIndex;
-        internal uint ColorKind;
-        internal uint StopCount;
-        internal uint Color0;
-        internal uint Color1;
-        internal uint Color2;
-        internal uint Color3;
-        internal float Position0;
-        internal float Position1;
-        internal float Position2;
-        internal float Position3;
+        internal uint IndexOffset, IndexCount, AtlasPage, Reserved;
+        internal float Left, Top, Right, Bottom;
     }
 
-    internal enum BladeColorSource
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct UiVertex
     {
-        PlayerColor,
-        FixedSrgb,
+        internal float X, Y, U, V;
+        internal uint Color, Kind;
+        internal float SdfRange, SdfEdge;
     }
 
-    internal readonly struct BladeMaterial
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct UiMeshInfo
     {
-        internal BladeMaterial(BladeColorSource colorSource, byte red, byte green, byte blue, float emission)
-        {
-            ColorSource = colorSource;
-            Red = red;
-            Green = green;
-            Blue = blue;
-            Emission = emission;
-        }
-
-        internal BladeColorSource ColorSource { get; }
-        internal byte Red { get; }
-        internal byte Green { get; }
-        internal byte Blue { get; }
-        internal float Emission { get; }
+        internal uint BatchCount, VertexCount, IndexCount;
     }
 
-    internal readonly struct SourceDiagnostic
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AtlasInfo
     {
-        internal SourceDiagnostic(string message, ulong byteOffset, ulong line, ulong column)
-        {
-            Message = message;
-            ByteOffset = byteOffset;
-            Line = line;
-            Column = column;
-        }
+        internal uint Generation, Width, Height, ByteCount;
+    }
 
-        internal string Message { get; }
-        internal ulong ByteOffset { get; }
-        internal ulong Line { get; }
-        internal ulong Column { get; }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PreviewScene
+    {
+        internal float Left, Top, Right, Bottom;
+        internal float EyeX, EyeY, EyeZ, UpX, UpY, UpZ;
+        internal float CenterX, CenterY, CenterZ;
+        internal float Scale, Fov, Near, Far;
+        internal uint MeshCount, Visible;
+        internal float Speed;
+        internal uint Studio, TrailCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PreviewTrailVertex
+    {
+        internal float X, Y, Z;
+        internal uint Color;
+        internal float BloomAlpha;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PreviewTrailInfo
+    {
+        internal uint VertexCount, IndexCount;
+        internal TrailBlend Blend;
+        internal float Emission;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct MeshVertex
     {
-        internal float X;
-        internal float Y;
-        internal float Z;
-        internal float NormalX;
-        internal float NormalY;
-        internal float NormalZ;
-        internal float U;
-        internal float V;
+        internal float X, Y, Z, NormalX, NormalY, NormalZ, U, V;
     }
 
-    internal sealed class MeshBuffer
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MeshInfo
     {
-        internal ArraySegment<MeshVertex> Vertices { get; }
-        internal ArraySegment<uint> Indices { get; }
+        internal uint VertexCount, IndexCount;
+        internal MeshKind Part;
+        internal uint Color;
+    }
 
-        internal unsafe MeshBuffer(byte[] definition, int definitionLength, uint index)
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MeshMaterial
+    {
+        internal BladeColorSource ColorSource;
+        internal uint Color;
+        internal float Emission, Metallic, Roughness, Fresnel, Bloom;
+        internal uint LightingEnabled;
+        internal ColorTextureKind TextureKind;
+        internal uint StripeAxis, StripeRepeat, StripeColorA, StripeColorB;
+        internal float ColorNoiseScale;
+        internal uint ColorNoiseSeed;
+        internal float NoiseRangeMin, NoiseRangeMax;
+        internal uint NormalKind;
+        internal float NormalNoiseScale;
+        internal uint NormalNoiseSeed;
+        internal float NormalHeight;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ColorStop
+    {
+        internal float Age;
+        internal BladeColorSource Source;
+        internal uint Color;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PaintInfo
+    {
+        internal uint StopCount;
+        internal ColorStop First, Second, Third, Fourth;
+
+        internal ColorStop Stop(int index) => index switch
         {
-            if (definitionLength < 0 || definitionLength > definition.Length)
-                throw new ArgumentOutOfRangeException(nameof(definitionLength));
+            0 => First, 1 => Second, 2 => Third, 3 => Fourth,
+            _ => throw new ArgumentOutOfRangeException(nameof(index)),
+        };
+    }
 
-            MeshVertex[] vertices = Array.Empty<MeshVertex>();
-            uint[] indices = Array.Empty<uint>();
-            while (true)
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SaberInfo
+    {
+        internal uint MeshCount, TrailCount, StockBody, StockTrail;
+        internal float StockLength, StockThickness;
+        internal uint EventMask, Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TrailInfo
+    {
+        internal TrailKind Kind;
+        internal TrailBlend Blend;
+        internal uint Visible;
+        internal float Bottom, Top, Z, Width, Duration, Opacity, Emission;
+        internal float LengthScale, DurationScale, OpacityScale;
+        internal uint HasColorOverride;
+        internal PaintInfo Paint;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct EvaluatedPaint
+    {
+        internal uint Target, Index;
+        internal PaintInfo Paint;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GameNotification
+    {
+        internal double Time;
+        internal FrameEvent Kind;
+        internal uint Hand, Value, Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FrameSample
+    {
+        internal double Time;
+        internal float Speed;
+        internal uint Hand;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FrameEventState
+    {
+        internal double Elapsed;
+        internal uint Count, Reserved;
+
+        internal static FrameEventState Missing => new FrameEventState { Elapsed = double.PositiveInfinity };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FrameContext
+    {
+        internal float Speed;
+        internal FrameEvent Latest;
+        internal uint Combo, Reserved;
+        internal FrameEventState NoteCut, WrongDirection, WrongHand, BombCut, FullCombo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TrailFrame
+    {
+        internal float Time, BottomX, BottomY, BottomZ, TipX, TipY, TipZ;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct TrailProjection
+    {
+        internal fixed float Matrix[16];
+        internal float Width, Height;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TrailSection
+    {
+        internal float Time, FirstX, FirstY, FirstZ, SecondX, SecondY, SecondZ;
+        internal float DirectionX, DirectionY, DirectionZ, Age, Intensity;
+        internal uint JoinsPrevious;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TrailColorSample
+    {
+        internal uint Color;
+        internal float BloomAlpha;
+    }
+
+    internal sealed unsafe class NativeMethods : IDisposable
+    {
+        private IntPtr library;
+
+        internal NativeMethods(string path)
+        {
+            // The managed plugin and native library have the same case-insensitive basename.
+            // Bind every export to the explicit native module, independent of Mono's search path.
+            library = LoadLibrary(Path.GetFullPath(path));
+            if (library == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Could not load {path}.");
+            try
             {
-                NativeMethods.BuildResult result;
-                NativeMethods.Status status;
-                fixed (byte* definitionPtr = definition)
-                fixed (MeshVertex* verticesPtr = vertices)
-                fixed (uint* indicesPtr = indices)
-                {
-                    var length = new UIntPtr((uint)definitionLength);
-                    var vertexCapacity = new UIntPtr((uint)vertices.Length);
-                    var indexCapacity = new UIntPtr((uint)indices.Length);
-                    status = NativeMethods.BuildMesh(definitionPtr, length, index, verticesPtr, vertexCapacity,
-                        indicesPtr, indexCapacity, out result);
-                }
-
-                int requiredVertices = NativeMethods.Length(result.VertexCount);
-                int requiredIndices = NativeMethods.Length(result.IndexCount);
-                if (status == NativeMethods.Status.Ok)
-                {
-                    Vertices = new ArraySegment<MeshVertex>(vertices, 0, requiredVertices);
-                    Indices = new ArraySegment<uint>(indices, 0, requiredIndices);
-                    return;
-                }
-                if (status != NativeMethods.Status.BufferTooSmall)
-                    throw new InvalidOperationException($"Native BuildMesh failed: {status}.");
-
-                if (requiredVertices <= vertices.Length && requiredIndices <= indices.Length)
-                    throw new InvalidOperationException("BuildMesh reported insufficient buffer capacity without larger counts.");
-                if (requiredVertices > vertices.Length)
-                    vertices = new MeshVertex[requiredVertices];
-                if (requiredIndices > indices.Length)
-                    indices = new uint[requiredIndices];
+                Create = Bind<CreateFn>("scriptsaber_create_v1");
+                Destroy = Bind<DestroyFn>("scriptsaber_destroy_v1");
+                SetViewport = Bind<SetViewportFn>("scriptsaber_set_viewport_v1");
+                SyncCatalog = Bind<SyncCatalogFn>("scriptsaber_sync_catalog_v1");
+                LoadState = Bind<LoadStateFn>("scriptsaber_load_state_v1");
+                SelectSource = Bind<SelectSourceFn>("scriptsaber_select_source_v1");
+                RegisterCatalogSource = Bind<RegisterCatalogSourceFn>("scriptsaber_register_catalog_source_v1");
+                CatalogList = Bind<CatalogListFn>("scriptsaber_catalog_list_v1");
+                ViewerState = Bind<ViewerStateFn>("scriptsaber_viewer_state_v1");
+                SelectPart = Bind<SelectPartFn>("scriptsaber_select_part_v1");
+                PollAction = Bind<PollActionFn>("scriptsaber_poll_action_v1");
+                CompleteIo = Bind<CompleteIoFn>("scriptsaber_complete_io_v1");
+                PushInput = Bind<PushInputFn>("scriptsaber_push_input_v1");
+                Step = Bind<StepFn>("scriptsaber_step_v1");
+                UiMesh = Bind<UiMeshFn>("scriptsaber_ui_mesh_v1");
+                UiAtlas = Bind<UiAtlasFn>("scriptsaber_ui_atlas_v1");
+                SetPreviewPlayerColor = Bind<SetPreviewPlayerColorFn>("scriptsaber_set_preview_player_color_v1");
+                PreviewScene = Bind<PreviewSceneFn>("scriptsaber_preview_scene_v1");
+                PreviewMesh = Bind<PreviewMeshFn>("scriptsaber_preview_mesh_v1");
+                PreviewMaterial = Bind<PreviewMaterialFn>("scriptsaber_preview_material_v1");
+                PreviewTrail = Bind<PreviewTrailFn>("scriptsaber_preview_trail_v1");
+                ActiveSaber = Bind<ActiveSaberFn>("scriptsaber_active_saber_v1");
+                ActiveMesh = Bind<ActiveMeshFn>("scriptsaber_active_mesh_v1");
+                ActiveMaterial = Bind<ActiveMaterialFn>("scriptsaber_active_material_v1");
+                ActiveTrail = Bind<ActiveTrailFn>("scriptsaber_active_trail_v1");
+                ActiveName = Bind<ActiveNameFn>("scriptsaber_active_name_v1");
+                NotifyGame = Bind<NotifyGameFn>("scriptsaber_notify_game_v1");
+                ResetSong = Bind<ResetSongFn>("scriptsaber_reset_song_v1");
+                SongTime = Bind<SongTimeFn>("scriptsaber_song_time_v1");
+                SongContext = Bind<SongContextFn>("scriptsaber_song_context_v1");
+                EvaluateFrame = Bind<EvaluateFrameFn>("scriptsaber_evaluate_frame_v1");
+                ResetTrails = Bind<ResetTrailsFn>("scriptsaber_reset_trails_v1");
+                TrailGeometry = Bind<TrailGeometryFn>("scriptsaber_trail_geometry_v1");
+                TrailPoseCount = Bind<TrailPoseCountFn>("scriptsaber_trail_pose_count_v1");
+                TrailColors = Bind<TrailColorsFn>("scriptsaber_trail_colors_v1");
+            }
+            catch
+            {
+                Dispose();
+                throw;
             }
         }
-    }
 
-    internal static unsafe class NativeMethods
-    {
-        private const string Library = "scriptsaber_core";
-
-        internal enum Status : int
+        private T Bind<T>(string name) where T : Delegate
         {
-            Ok = 0,
-            BufferTooSmall = 1,
-            InvalidSource = 2,
-            InvalidDefinition = 3,
-            InvalidArgument = 4,
-            InternalError = 5,
-            PartMissing = 6,
+            IntPtr address = GetProcAddress(library, name);
+            if (address == IntPtr.Zero)
+                throw new EntryPointNotFoundException(name);
+            return Marshal.GetDelegateForFunctionPointer<T>(address);
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct OpenResult
+        public void Dispose()
         {
-            internal UIntPtr DefinitionBytes;
-            internal UIntPtr ParameterBytes;
-            internal UIntPtr DiagnosticBytes;
-            internal UIntPtr ByteOffset;
-            internal UIntPtr Line;
-            internal UIntPtr Column;
+            if (library == IntPtr.Zero)
+                return;
+            FreeLibrary(library);
+            library = IntPtr.Zero;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct BuildResult
-        {
-            internal UIntPtr VertexCount;
-            internal UIntPtr IndexCount;
-        }
+        [DllImport("kernel32.dll", EntryPoint = "LoadLibraryW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern IntPtr LoadLibrary(string path);
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct MeshInfoResult
-        {
-            internal UIntPtr NameBytes;
-            internal MeshKind Kind;
-            internal uint ColorSrgb;
-            internal float Emission;
-        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
+        private static extern IntPtr GetProcAddress(IntPtr library, string name);
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct TrailGradientStop
-        {
-            internal float Position;
-            internal uint ColorSrgb;
-        }
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool FreeLibrary(IntPtr library);
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct TrailGradientResult
-        {
-            internal UIntPtr StopCount;
-        }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status CreateFn(uint host, out uint handle);
+        internal readonly CreateFn Create;
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct TrailColorSample
-        {
-            internal uint ColorSrgb;
-            internal float BloomAlpha;
-        }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status DestroyFn(uint handle);
+        internal readonly DestroyFn Destroy;
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct FrameProgramResult
-        {
-            internal UIntPtr ProgramBytes;
-            internal UIntPtr MaxUpdates;
-        }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SetViewportFn(uint handle, float width, float height, float dpi);
+        internal readonly SetViewportFn SetViewport;
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct TrailInfoResult
-        {
-            internal UIntPtr NameBytes;
-            internal TrailKind Kind;
-            internal uint ColorSrgb;
-            internal float Emission;
-            internal float Duration;
-            internal float Opacity;
-            internal float Bottom;
-            internal float Top;
-            internal float Z;
-            internal float Width;
-            internal TrailBlend Blend;
-        }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SyncCatalogFn(uint handle, byte* bytes, uint length);
+        internal readonly SyncCatalogFn SyncCatalog;
 
-        internal static int Length(UIntPtr count) => checked((int)count.ToUInt64());
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status LoadStateFn(uint handle, byte* bytes, uint length);
+        internal readonly LoadStateFn LoadState;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_open_v2", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status Open(
-            byte* source, UIntPtr sourceLength,
-            double* overrides, UIntPtr overrideCount,
-            byte* definition, UIntPtr definitionCapacity,
-            byte* parameters, UIntPtr parameterCapacity,
-            byte* diagnostic, UIntPtr diagnosticCapacity,
-            out OpenResult result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SelectSourceFn(uint handle, byte* id, uint length);
+        internal readonly SelectSourceFn SelectSource;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_mesh_info_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status MeshInfo(
-            byte* definition, UIntPtr definitionLength, uint meshIndex,
-            byte* name, UIntPtr nameCapacity, out MeshInfoResult result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status RegisterCatalogSourceFn(uint handle, byte* id, uint idLength, byte* source, uint length);
+        internal readonly RegisterCatalogSourceFn RegisterCatalogSource;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_trail_info_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status TrailInfo(
-            byte* definition, UIntPtr definitionLength, uint trailIndex,
-            byte* name, UIntPtr nameCapacity, out TrailInfoResult result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status CatalogListFn(uint handle, byte* bytes, uint capacity, out uint count);
+        internal readonly CatalogListFn CatalogList;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_trail_gradient_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status TrailGradient(
-            byte* definition, UIntPtr definitionLength, uint trailIndex,
-            TrailGradientStop* stops, UIntPtr stopCapacity, out TrailGradientResult result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ViewerStateFn(uint handle, byte* bytes, uint capacity, out uint count);
+        internal readonly ViewerStateFn ViewerState;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_trail_colors_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status TrailColors(
-            TrailGradientStop* stops, uint stopCount,
-            float* ages, UIntPtr ageCount,
-            uint playerColorSrgb, float emission,
-            TrailColorSample* samples, UIntPtr sampleCapacity,
-            out UIntPtr count);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SelectPartFn(uint handle, uint target, byte* id, uint length);
+        internal readonly SelectPartFn SelectPart;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_build_mesh_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status BuildMesh(
-            byte* definition, UIntPtr definitionLength, uint meshIndex,
-            MeshVertex* vertices, UIntPtr vertexCapacity,
-            uint* indices, UIntPtr indexCapacity,
-            out BuildResult result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status PollActionFn(uint handle, byte* bytes, uint capacity, out ActionInfo info);
+        internal readonly PollActionFn PollAction;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_frame_program_v3", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status GetFrameProgram(
-            byte* definition, UIntPtr definitionLength,
-            byte* program, UIntPtr programCapacity, out FrameProgramResult result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status CompleteIoFn(uint handle, uint id, uint result, byte* data, uint length);
+        internal readonly CompleteIoFn CompleteIo;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_evaluate_frame_v3", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status EvaluateFrame(
-            byte* program, UIntPtr programLength, float speed,
-            FrameUpdate* updates, UIntPtr updateCapacity, out UIntPtr updateCount);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status PushInputFn(uint handle, in InputEvent input, byte* text, uint length);
+        internal readonly PushInputFn PushInput;
 
-        [DllImport(Library, EntryPoint = "scriptsaber_mesh_surface_v1", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern Status MeshSurface(
-            byte* definition, UIntPtr definitionLength, uint meshIndex, out MeshSurface result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status StepFn(uint handle, float dt, out StepInfo info);
+        internal readonly StepFn Step;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status UiMeshFn(uint handle, UiBatch* batches, uint batchCapacity, UiVertex* vertices, uint vertexCapacity, uint* indices, uint indexCapacity, out UiMeshInfo info);
+        internal readonly UiMeshFn UiMesh;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status UiAtlasFn(uint handle, uint page, byte* bytes, uint capacity, out AtlasInfo info);
+        internal readonly UiAtlasFn UiAtlas;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SetPreviewPlayerColorFn(uint handle, uint color);
+        internal readonly SetPreviewPlayerColorFn SetPreviewPlayerColor;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status PreviewSceneFn(uint handle, out PreviewScene info);
+        internal readonly PreviewSceneFn PreviewScene;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status PreviewMeshFn(uint handle, uint index, MeshVertex* vertices, uint vertexCapacity, uint* indices, uint indexCapacity, out MeshInfo info);
+        internal readonly PreviewMeshFn PreviewMesh;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status PreviewMaterialFn(uint handle, uint index, out MeshMaterial info);
+        internal readonly PreviewMaterialFn PreviewMaterial;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status PreviewTrailFn(uint handle, uint index, PreviewTrailVertex* vertices,
+            uint vertexCapacity, uint* indices, uint indexCapacity, out PreviewTrailInfo info);
+        internal readonly PreviewTrailFn PreviewTrail;
+
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ActiveSaberFn(uint handle, uint hand, out SaberInfo info);
+        internal readonly ActiveSaberFn ActiveSaber;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ActiveMeshFn(uint handle, uint hand, uint index, MeshVertex* vertices, uint vertexCapacity, uint* indices, uint indexCapacity, out MeshInfo info);
+        internal readonly ActiveMeshFn ActiveMesh;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ActiveMaterialFn(uint handle, uint hand, uint index, out MeshMaterial info);
+        internal readonly ActiveMaterialFn ActiveMaterial;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ActiveTrailFn(uint handle, uint hand, uint index, out TrailInfo info);
+        internal readonly ActiveTrailFn ActiveTrail;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ActiveNameFn(uint handle, uint hand, uint target, uint index, byte* bytes, uint capacity, out uint count);
+        internal readonly ActiveNameFn ActiveName;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status NotifyGameFn(uint handle, in GameNotification notification);
+        internal readonly NotifyGameFn NotifyGame;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ResetSongFn(uint handle);
+        internal readonly ResetSongFn ResetSong;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SongTimeFn(uint handle, out double time);
+        internal readonly SongTimeFn SongTime;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SongContextFn(uint handle, in FrameSample frame, out FrameContext context);
+        internal readonly SongContextFn SongContext;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status EvaluateFrameFn(uint handle, in FrameSample frame, EvaluatedPaint* paints, uint capacity, out uint count);
+        internal readonly EvaluateFrameFn EvaluateFrame;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ResetTrailsFn(uint handle);
+        internal readonly ResetTrailsFn ResetTrails;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status TrailGeometryFn(uint handle, uint hand, uint index, in TrailFrame frame, TrailProjection* projection, TrailSection* sections, uint capacity, out uint count);
+        internal readonly TrailGeometryFn TrailGeometry;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status TrailPoseCountFn(uint handle, uint hand, uint index, out uint count);
+        internal readonly TrailPoseCountFn TrailPoseCount;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status TrailColorsFn(uint handle, uint index, FrameSample* frame, uint playerColor, float* ages, uint ageCount, TrailColorSample* colors, uint capacity, out uint count);
+        internal readonly TrailColorsFn TrailColors;
     }
 }

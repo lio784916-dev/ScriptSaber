@@ -2,10 +2,46 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use scriptsaber_core::{
-    BladeColor, BladeMaterial, Mesh, MeshKind, build, build_handle, build_mesh, open,
+    BladeColor, Mesh, MeshKind, MeshMaterial, build, build_handle, build_mesh, open,
 };
 
 const ETCHED: &[u8] = include_bytes!("../examples/etched-saber.scriptsaber");
+
+#[test]
+fn blade_and_grip_share_the_live_vertex_budget() {
+    let mut source = String::from("blade {");
+    for (name, points) in [("large", 500), ("small", 317)] {
+        write!(source, " let {name} = path2(0mm, 0mm)").unwrap();
+        for i in 1..points {
+            write!(source, ".lineTo({i}mm, {}mm)", i * i).unwrap();
+        }
+        source.push_str(".close()");
+    }
+    for i in 0..6 {
+        write!(source, " let mesh{i} = large.extrude(1mm)").unwrap();
+    }
+    source.push_str(" let smallMesh = small.extrude(1mm) } grip { let tip = cone(1mm, 1mm)");
+
+    let complete = format!("{source} }} trail {{}}");
+    let definition = open(complete.as_bytes()).unwrap();
+    let counts: Vec<_> = definition
+        .meshes()
+        .iter()
+        .map(|mesh| build_mesh(mesh).positions.len())
+        .collect();
+    assert_eq!(counts, [3000, 3000, 3000, 3000, 3000, 3000, 1902, 98]);
+    assert_eq!(counts.iter().sum::<usize>(), 20_000);
+
+    let overflow = format!("{source} let spare = cone(1mm, 1mm) }} trail {{}}");
+    let error = open(overflow.as_bytes()).unwrap_err();
+    assert!(error.message.contains("20000 live vertices"), "{error}");
+    assert_eq!(error.byte_offset, overflow.rfind("cone(").unwrap());
+
+    let replaced = format!("{source} delete tip let spare = cone(1mm, 1mm) }} trail {{}}");
+    let definition = open(replaced.as_bytes()).unwrap();
+    assert_eq!(definition.meshes().len(), 8);
+    assert_eq!(definition.meshes().last().unwrap().name(), "spare");
+}
 
 #[test]
 fn etched_saber_has_ordered_named_meshes_with_individual_materials_and_bounds() {
@@ -43,7 +79,8 @@ fn etched_saber_has_ordered_named_meshes_with_individual_materials_and_bounds() 
     assert_eq!(definition.meshes().len(), expected.len());
     for (mesh, (name, kind, rgb, emission, bounds)) in definition.meshes().iter().zip(expected) {
         assert_eq!((mesh.name(), mesh.kind()), (name, kind));
-        assert_eq!(mesh.material(), fixed(rgb, emission));
+        assert_eq!(mesh.material().color, BladeColor::FixedSrgb(rgb));
+        assert_eq!(mesh.material().emission, emission);
         assert_bounds(&build_mesh(mesh), bounds);
     }
     let [body, _, handle, _] = definition.meshes() else {
@@ -70,7 +107,6 @@ fn evaluates_meshes_and_operations_in_source_order() {
             let guide = box(1mm, 1mm, 1mm).material(paint)
         }
         trail {}
-        on frame {}
     "#;
     let definition = open(source).unwrap();
     let [grip, first, second, guide] = definition.meshes() else {
@@ -85,9 +121,10 @@ fn evaluates_meshes_and_operations_in_source_order() {
     assert_eq!(first.material(), fixed([255, 0, 0], 2.0));
     assert_eq!(
         second.material(),
-        BladeMaterial {
+        MeshMaterial {
             color: BladeColor::PlayerColor,
-            emission: 0.0
+            emission: 0.0,
+            ..MeshMaterial::default()
         }
     );
     assert_eq!(guide.material(), first.material());
@@ -105,7 +142,6 @@ fn a_closed_path_can_be_extruded_again_and_moved_independently() {
         }
         grip {}
         trail {}
-        on frame {}
     "#;
     let definition = open(source).unwrap();
     let [first, second] = definition.meshes() else {
@@ -118,8 +154,7 @@ fn a_closed_path_can_be_extruded_again_and_moved_independently() {
 #[test]
 fn cylinder_has_closed_outward_faces_and_a_wrapped_side_uv_seam() {
     let definition =
-        open(b"blade { let cylinder = cylinder(10mm, 30mm) } grip {} trail {} on frame {}")
-            .unwrap();
+        open(b"blade { let cylinder = cylinder(10mm, 30mm) } grip {} trail {}").unwrap();
     let mesh = build(&definition);
     assert_bounds(&mesh, [[-10., -10., -15.], [10., 10., 15.]]);
     assert_eq!(mesh.positions.len(), 132);
@@ -139,6 +174,88 @@ fn cylinder_has_closed_outward_faces_and_a_wrapped_side_uv_seam() {
         assert_eq!(mesh.uvs[side + ring], [0.0, ring as f32]);
         assert_eq!(mesh.uvs[mesh.uvs.len() - 2 + ring], [1.0, ring as f32]);
     }
+    assert_closed_outward_faces(&mesh);
+}
+
+#[test]
+fn cone_has_one_cap_and_a_separate_apex_per_side_triangle() {
+    let definition = open(b"blade { let part = cone(10mm, 30mm) } grip {} trail {}").unwrap();
+    let mesh = build(&definition);
+    assert_bounds(&mesh, [[-10., -10., -15.], [10., 10., 15.]]);
+    assert_eq!(mesh.positions.len(), 98);
+    assert_eq!(mesh.normals.len(), 98);
+    assert_eq!(mesh.uvs.len(), 98);
+    assert_eq!(mesh.indices.len(), 64 * 3);
+    assert_eq!(mesh.positions[0], mesh.positions[32]);
+    assert_eq!(mesh.normals[0], mesh.normals[32]);
+    assert_eq!(mesh.uvs[0], [0.0, 0.0]);
+    assert_eq!(mesh.uvs[32], [1.0, 0.0]);
+    assert_eq!(mesh.positions[65], [0.0, 0.0, -0.015]);
+    assert_eq!(mesh.uvs[65], [0.5, 0.5]);
+    assert_eq!(mesh.uvs[66], [1.0, 0.5]);
+    assert!(
+        mesh.normals[65..]
+            .iter()
+            .all(|&normal| normal == [0.0, 0.0, -1.0])
+    );
+    let slope = 3.0f32 / 10.0f32.sqrt();
+    let side_normal = mesh.normals[0];
+    assert!((side_normal[0] - slope).abs() < 1e-6);
+    assert_eq!(side_normal[1], 0.0);
+    assert!((side_normal[2] - 1.0 / 10.0f32.sqrt()).abs() < 1e-6);
+    for i in 0..32 {
+        assert_eq!(mesh.positions[33 + i], [0.0, 0.0, 0.015]);
+        let u = (i as f32 + 0.5) / 32.0;
+        assert_eq!(mesh.uvs[33 + i], [u, 1.0]);
+        let (ny, nx) = (u * std::f32::consts::TAU).sin_cos();
+        let normal = mesh.normals[33 + i];
+        assert!((normal[0] - slope * nx).abs() < 1e-6);
+        assert!((normal[1] - slope * ny).abs() < 1e-6);
+    }
+    assert_closed_outward_faces(&mesh);
+}
+
+#[test]
+fn rotations_keep_the_moved_origin_and_follow_fixed_axes_and_call_order() {
+    let source = br#"
+        param quarter = 90deg range(0deg, 180deg) step(15deg)
+        blade {
+            let half = quarter / 2
+            let base = cone(10mm, 30mm)
+            let before = cone(10mm, 30mm).move(x = 20mm).rotate(z = 450deg)
+            let after = cone(10mm, 30mm).rotate(z = half * 2).move(x = 20mm)
+            let fixed = cone(10mm, 30mm).rotate(z = quarter, x = quarter, y = quarter)
+            let separate = cone(10mm, 30mm).rotate(x = quarter).rotate(y = quarter).rotate(z = quarter)
+            let reverse = cone(10mm, 30mm).rotate(z = quarter).rotate(y = quarter).rotate(x = quarter)
+        }
+        grip {}
+        trail {}
+    "#;
+    let definition = open(source).unwrap();
+    let meshes: Vec<_> = definition.meshes().iter().map(build_mesh).collect();
+    let [base, before, after, fixed, separate, reverse] = meshes.as_slice() else {
+        panic!("expected all six meshes");
+    };
+    assert_eq!(before, after);
+    assert_eq!(before.positions[65], [0.020, 0.0, -0.015]);
+    assert_eq!(before.positions[0], [0.020, 0.010, -0.015]);
+    assert_eq!(
+        before.normals[0],
+        [0.0, base.normals[0][0], base.normals[0][2]]
+    );
+    assert_eq!(fixed, separate);
+    assert_eq!(fixed.positions[33], [0.015, 0.0, 0.0]);
+    assert_eq!(fixed.positions[0], [-0.015, 0.0, -0.010]);
+    assert_eq!(reverse.positions[0], [-0.015, 0.0, 0.010]);
+    assert_eq!(fixed.normals[65], [-1.0, 0.0, 0.0]);
+    for rotated in [before, fixed, reverse] {
+        assert_eq!(rotated.uvs, base.uvs);
+        assert_eq!(rotated.indices, base.indices);
+        assert_closed_outward_faces(rotated);
+    }
+}
+
+fn assert_closed_outward_faces(mesh: &Mesh) {
     let mut edges = HashMap::new();
     for &triangle in mesh.indices.as_chunks::<3>().0 {
         let triangle = triangle.map(|index| index as usize);
@@ -219,6 +336,46 @@ fn rejects_invalid_references_axes_and_unrepresentable_geometry_at_the_source() 
         ),
         ("blade { let a = cylinder(0mm, 1mm) }", "0mm", "positive"),
         (
+            "blade { let a = cone(1mm, 0.000000000000000000000000000000000000000000001m) }",
+            "0.000",
+            "positive",
+        ),
+        (
+            "blade { let a = cone(0.000000000000000000000000000000000000000000001m, 1mm) }",
+            "cone",
+            "representable mesh",
+        ),
+        (
+            "blade { let a = cone(1mm, 4mm).rotate(w = 1deg) }",
+            "w =",
+            "expected rotate axis",
+        ),
+        (
+            "blade { let a = cone(1mm, 4mm).rotate(z = 1deg, z = 2deg) }",
+            "z = 2deg",
+            "duplicate rotate axis",
+        ),
+        (
+            "blade { let a = cone(1mm, 4mm).rotate() }",
+            ") }",
+            "expected",
+        ),
+        (
+            "blade { let a = cone(1mm, 4mm).rotate(z = 2mm) }",
+            "2mm",
+            "finite angle",
+        ),
+        (
+            "blade { let a = cone(1mm, 1m).rotate(x = 90deg).move(z = 1000000m) }",
+            "move",
+            "unrepresentable",
+        ),
+        (
+            "blade { let a = cone(1m, 1mm).move(x = 1000000m).rotate(y = 90deg) }",
+            "rotate",
+            "unrepresentable",
+        ),
+        (
             "blade { let a = box(1mm, 1mm, 1mm) delete a }",
             "let",
             "visible mesh",
@@ -226,7 +383,7 @@ fn rejects_invalid_references_axes_and_unrepresentable_geometry_at_the_source() 
         (
             "blade { let a = box(1mm, 1mm, 1mm) } trail { color = #FFFFFF }",
             "color",
-            "expected `let`",
+            "expected `event`, `let`",
         ),
     ] {
         let error = open(source.as_bytes()).unwrap_err();
@@ -242,12 +399,11 @@ fn mesh_limit_is_shared_across_blocks_and_deletion_releases_capacity() {
         write!(blade, "let m{mesh} = box(1mm, 1mm, 1mm) ").unwrap();
     }
     blade.push_str("let guide = box(1mm, 1mm, 1mm) delete guide } ");
-    let complete =
-        format!("{blade}grip {{ let handle = cylinder(1mm, 1mm) }} trail {{}} on frame {{}}");
+    let complete = format!("{blade}grip {{ let handle = cylinder(1mm, 1mm) }} trail {{}}");
     assert_eq!(open(complete.as_bytes()).unwrap().meshes().len(), 32);
 
     let overflow = format!(
-        "{blade}grip {{ let handle = cylinder(1mm, 1mm) let collar = box(1mm, 1mm, 1mm) }} trail {{}} on frame {{}}"
+        "{blade}grip {{ let handle = cylinder(1mm, 1mm) let collar = box(1mm, 1mm, 1mm) }} trail {{}}"
     );
     let error = open(overflow.as_bytes()).unwrap_err();
     assert!(error.message.contains("32 live meshes"), "{error}");
@@ -257,10 +413,11 @@ fn mesh_limit_is_shared_across_blocks_and_deletion_releases_capacity() {
     );
 }
 
-fn fixed(color: [u8; 3], emission: f32) -> BladeMaterial {
-    BladeMaterial {
+fn fixed(color: [u8; 3], emission: f32) -> MeshMaterial {
+    MeshMaterial {
         color: BladeColor::FixedSrgb(color),
         emission,
+        ..MeshMaterial::default()
     }
 }
 

@@ -1,0 +1,435 @@
+use scriptsaber_app::{
+    EvaluatedPaint, FrameContext, FrameEvent, FrameHand, FrameNotification, MaterialInfo,
+    SaberInfo, TrailColorSample, TrailFrame, TrailInfo, TrailProjection, TrailSection,
+};
+
+use crate::{MeshInfo, MeshVertex, Output, Result, Status, buffer, session};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GameNotification {
+    time_s: f64,
+    kind: u32,
+    hand: u32,
+    value: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FrameSample {
+    time_s: f64,
+    speed_mps: f32,
+    hand: u32,
+}
+
+fn hand(code: u32) -> Result<FrameHand> {
+    match code {
+        0 => Ok(FrameHand::Left),
+        1 => Ok(FrameHand::Right),
+        _ => Err(Status::InvalidArgument),
+    }
+}
+
+unsafe fn id<'a>(bytes: *const u8, length: u32) -> Result<&'a str> {
+    std::str::from_utf8(unsafe { buffer::bytes(bytes, length, 4096)? })
+        .map_err(|_| Status::InvalidArgument)
+}
+
+fn copy_count<T: Copy>(ptr: *mut T, capacity: u32, count: *mut u32, data: &[T]) -> Result {
+    let count = unsafe { Output::new(count, 1)? };
+    let output = unsafe { Output::new(ptr, capacity)? };
+    count.write(data.len() as u32);
+    if output.capacity < data.len() {
+        return Err(Status::BufferTooSmall);
+    }
+    output.copy(data);
+    Ok(())
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_register_catalog_source_v1(
+    handle: u32,
+    source_id: *const u8,
+    id_length: u32,
+    bytes: *const u8,
+    length: u32,
+) -> Status {
+    session(handle, |app| {
+        app.register_catalog_source(unsafe { id(source_id, id_length)? }, unsafe {
+            buffer::bytes(bytes, length, 65_536)?
+        })?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_catalog_list_v1(
+    handle: u32,
+    bytes: *mut u8,
+    capacity: u32,
+    count: *mut u32,
+) -> Status {
+    session(handle, |app| {
+        copy_count(bytes, capacity, count, &app.catalog_json()?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn scriptsaber_viewer_state_v1(
+    handle: u32,
+    bytes: *mut u8,
+    capacity: u32,
+    count: *mut u32,
+) -> Status {
+    session(handle, |app| {
+        copy_count(bytes, capacity, count, &app.viewer_json()?)
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_select_part_v1(
+    handle: u32,
+    target: u32,
+    source_id: *const u8,
+    length: u32,
+) -> Status {
+    session(handle, |app| {
+        let target = u8::try_from(target).map_err(|_| Status::InvalidArgument)?;
+        app.select_part(target, unsafe { id(source_id, length)? })?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_active_saber_v1(
+    handle: u32,
+    hand_code: u32,
+    out: *mut SaberInfo,
+) -> Status {
+    session(handle, |app| {
+        let out = unsafe { Output::new(out, 1)? };
+        out.write(app.active_saber(hand(hand_code)?));
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_active_mesh_v1(
+    handle: u32,
+    hand_code: u32,
+    index: u32,
+    vertices: *mut MeshVertex,
+    vertex_capacity: u32,
+    indices: *mut u32,
+    index_capacity: u32,
+    out: *mut MeshInfo,
+) -> Status {
+    session(handle, |app| {
+        crate::copy_mesh(
+            app.active_mesh(hand(hand_code)?, index),
+            vertices,
+            vertex_capacity,
+            indices,
+            index_capacity,
+            out,
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_active_material_v1(
+    handle: u32,
+    hand_code: u32,
+    index: u32,
+    out: *mut MaterialInfo,
+) -> Status {
+    session(handle, |app| {
+        let out = unsafe { Output::new(out, 1)? };
+        out.write(
+            app.active_mesh(hand(hand_code)?, index)
+                .ok_or(Status::NotFound)?
+                .material,
+        );
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_active_trail_v1(
+    handle: u32,
+    hand_code: u32,
+    index: u32,
+    out: *mut TrailInfo,
+) -> Status {
+    session(handle, |app| {
+        hand(hand_code)?;
+        let out = unsafe { Output::new(out, 1)? };
+        out.write(app.active_trail(index).ok_or(Status::NotFound)?);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_active_name_v1(
+    handle: u32,
+    hand_code: u32,
+    target: u32,
+    index: u32,
+    bytes: *mut u8,
+    capacity: u32,
+    count: *mut u32,
+) -> Status {
+    session(handle, |app| {
+        let hand = hand(hand_code)?;
+        let name = match target {
+            0 => app.active_mesh(hand, index).map(|mesh| mesh.name.as_str()),
+            1 => app.active_trail_name(index),
+            _ => return Err(Status::InvalidArgument),
+        }
+        .ok_or(Status::NotFound)?;
+        copy_count(bytes, capacity, count, name.as_bytes())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_trail_pose_count_v1(
+    handle: u32,
+    hand_code: u32,
+    index: u32,
+    count: *mut u32,
+) -> Status {
+    session(handle, |app| {
+        let count = unsafe { Output::new(count, 1)? };
+        count.write(
+            app.trail_pose_count(hand(hand_code)?, index)
+                .ok_or(Status::NotFound)?,
+        );
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_notify_game_v1(
+    handle: u32,
+    notification: *const GameNotification,
+) -> Status {
+    session(handle, |app| {
+        let notification = unsafe { buffer::read(notification)? };
+        if notification.reserved != 0 || (notification.kind != 0 && notification.value != 0) {
+            return Err(Status::InvalidArgument);
+        }
+        let event = match notification.kind {
+            0 if notification.hand == 2 => FrameNotification::Combo(notification.value),
+            5 if notification.hand == 2 => FrameNotification::FullCombo,
+            kind @ 1..=4 => FrameNotification::Cut {
+                hand: hand(notification.hand)?,
+                kind: FrameEvent::KINDS[(kind - 1) as usize],
+            },
+            _ => return Err(Status::InvalidArgument),
+        };
+        app.notify(notification.time_s, event)?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn scriptsaber_reset_song_v1(handle: u32) -> Status {
+    session(handle, |app| Ok(app.reset_song()?))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_song_time_v1(handle: u32, time_s: *mut f64) -> Status {
+    session(handle, |app| {
+        let out = unsafe { Output::new(time_s, 1)? };
+        out.write(app.song_time());
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_song_context_v1(
+    handle: u32,
+    frame: *const FrameSample,
+    context: *mut FrameContext,
+) -> Status {
+    session(handle, |app| {
+        let frame = unsafe { buffer::read(frame)? };
+        let out = unsafe { Output::new(context, 1)? };
+        if !frame.speed_mps.is_finite() || frame.speed_mps < 0.0 {
+            return Err(Status::InvalidArgument);
+        }
+        out.write(
+            app.song_context(hand(frame.hand)?, frame.time_s, frame.speed_mps)
+                .ok_or(Status::InvalidArgument)?,
+        );
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
+    handle: u32,
+    frame: *const FrameSample,
+    paints: *mut EvaluatedPaint,
+    capacity: u32,
+    count: *mut u32,
+) -> Status {
+    session(handle, |app| {
+        let frame = unsafe { buffer::read(frame)? };
+        let paints_data = app.evaluate(hand(frame.hand)?, frame.time_s, frame.speed_mps)?;
+        copy_count(paints, capacity, count, &paints_data)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn scriptsaber_reset_trails_v1(handle: u32) -> Status {
+    session(handle, |app| {
+        app.reset_trails();
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_trail_geometry_v1(
+    handle: u32,
+    hand_code: u32,
+    index: u32,
+    frame: *const TrailFrame,
+    projection: *const TrailProjection,
+    sections: *mut TrailSection,
+    capacity: u32,
+    count: *mut u32,
+) -> Status {
+    session(handle, |app| {
+        let frame = unsafe { *buffer::read(frame)? };
+        let projection = if projection.is_null() {
+            TrailProjection::default()
+        } else {
+            unsafe { *buffer::read(projection)? }
+        };
+        let count = unsafe { Output::new(count, 1)? };
+        let output = unsafe { Output::new(sections, capacity)? };
+        let commit = !sections.is_null();
+        match app.trail_geometry(
+            hand(hand_code)?,
+            index,
+            frame,
+            projection,
+            output.capacity,
+            commit,
+        )? {
+            Ok(data) => {
+                count.write(data.len() as u32);
+                output.copy(data);
+                Ok(())
+            }
+            Err(required) => {
+                count.write(required as u32);
+                Err(Status::BufferTooSmall)
+            }
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_trail_colors_v1(
+    handle: u32,
+    index: u32,
+    frame: *const FrameSample,
+    player_color: u32,
+    ages: *const f32,
+    age_count: u32,
+    colors: *mut TrailColorSample,
+    capacity: u32,
+    count: *mut u32,
+) -> Status {
+    session(handle, |app| {
+        let frame = if frame.is_null() {
+            None
+        } else {
+            let frame = unsafe { buffer::read(frame)? };
+            Some((hand(frame.hand)?, frame.time_s, frame.speed_mps))
+        };
+        let ages = unsafe { buffer::read_slice(ages, age_count, 65_536)? };
+        let [r, g, b, _] = player_color.to_le_bytes();
+        let colors_data = app.trail_colors(index, frame, [r, g, b], ages)?;
+        copy_count(colors, capacity, count, &colors_data)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{mem::size_of, ptr};
+
+    use super::*;
+    use crate::{scriptsaber_create_v1, scriptsaber_destroy_v1};
+
+    #[test]
+    fn trail_probe_and_short_copy_do_not_append_poses() {
+        assert_eq!(size_of::<GameNotification>(), 24);
+        assert_eq!(size_of::<FrameSample>(), 16);
+        assert_eq!(size_of::<MaterialInfo>(), 84);
+        assert_eq!(size_of::<SaberInfo>(), 32);
+        assert_eq!(size_of::<EvaluatedPaint>(), 60);
+        assert_eq!(size_of::<TrailInfo>(), 108);
+        assert_eq!(size_of::<TrailFrame>(), 28);
+        assert_eq!(size_of::<TrailProjection>(), 72);
+        assert_eq!(size_of::<TrailSection>(), 52);
+        assert_eq!(size_of::<TrailColorSample>(), 8);
+
+        let mut handle = 0;
+        unsafe {
+            assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
+        }
+        session(handle, |app| {
+            app.sync_catalog(br#"[{"id":"p","name":"Plane"}]"#)?;
+            app.select_part(3, "p")?;
+            app.register_catalog_source("p", b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let ribbon = plane(bottom = 0mm, top = 500mm) }")?;
+            Ok(())
+        });
+        let mut count = 0;
+        let mut buffer = [TrailSection::default(); 32];
+        let frame = |time, x| TrailFrame {
+            time,
+            bottom: [x, 0.0, 0.0],
+            tip: [x, 0.0, 1.0],
+        };
+        let geometry = |frame: TrailFrame, samples, capacity, count| unsafe {
+            scriptsaber_trail_geometry_v1(
+                handle,
+                1,
+                0,
+                &frame,
+                ptr::null(),
+                samples,
+                capacity,
+                count,
+            )
+        };
+        assert_eq!(
+            geometry(frame(0.0, 0.0), buffer.as_mut_ptr(), 0, &mut count),
+            Status::Ok
+        );
+        assert_eq!(
+            geometry(frame(0.04, 0.04), ptr::null_mut(), 0, &mut count),
+            Status::BufferTooSmall
+        );
+        assert_eq!(count, 2);
+        assert_eq!(
+            geometry(frame(0.06, 0.06), buffer.as_mut_ptr(), 1, &mut count),
+            Status::BufferTooSmall
+        );
+        assert_eq!(buffer[0], TrailSection::default());
+        assert_eq!(
+            geometry(frame(0.08, 0.08), buffer.as_mut_ptr(), 32, &mut count),
+            Status::Ok
+        );
+        assert_eq!(count, 2);
+        assert_eq!(
+            (buffer[0].time, buffer[1].time, buffer[1].joins_previous),
+            (0.0, 0.08, 1)
+        );
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+}

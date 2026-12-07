@@ -1,15 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Newtonsoft.Json;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
 {
     internal sealed class TrailObservation
     {
-        internal TrailObservation(SaberTrailVisual trail, Saber saber)
+        internal TrailObservation(SaberTrailVisual trail, Saber saber, int rawSampleCount)
         {
-            Name = trail.Definition.Name;
+            Name = trail.Name;
             Kind = trail.Definition.Kind.ToString().ToLowerInvariant();
             Blend = trail.Definition.Blend.ToString().ToLowerInvariant();
             RendererInstanceId = trail.Renderer != null ? trail.Renderer.GetInstanceID() : 0;
@@ -20,16 +21,27 @@ namespace ScriptSaber.TestHarness
             PassCount = trail.Material != null ? trail.Material.passCount : 0;
             BloomPassEnabled = trail.Material != null && trail.Material.GetFloat("_BloomMask") != 0f;
             SampleCount = trail.SampleCount;
-            RawSampleCount = trail.RawSampleCount;
+            RawSampleCount = rawSampleCount;
             RendererShown = trail.Renderer != null && trail.Renderer.enabled
                 && trail.Renderer.gameObject.activeInHierarchy && trail.Renderer.sharedMaterial != null
                 && trail.Mesh != null && trail.Mesh.vertexCount > 0;
-            Color stored = trail.Material != null ? trail.Material.color : trail.Color;
+            Color stored = trail.Material != null ? trail.Material.color : Color.clear;
             ColorRgba = new[] { stored.r, stored.g, stored.b, stored.a };
             Now = trail.Now;
+            if (trail.GradientStopCount > 0)
+            {
+                SampleAges = new float[trail.SampleCount];
+                GradientStopPositions = new float[trail.GradientStopCount];
+                for (int index = 0; index < GradientStopPositions.Length; index++)
+                    GradientStopPositions[index] = trail.GradientStopPosition(index);
+            }
             SampleTimes = new float[trail.SampleCount];
             for (int index = 0; index < SampleTimes.Length; index++)
+            {
                 SampleTimes[index] = trail.SampleTime(index);
+                if (SampleAges != null)
+                    SampleAges[index] = trail.SampleAge(index);
+            }
             Color[] meshColors = trail.Mesh != null ? trail.Mesh.colors : Array.Empty<Color>();
             VertexColors = meshColors.Select(color => new[] { color.r, color.g, color.b, color.a }).ToArray();
 
@@ -55,7 +67,6 @@ namespace ScriptSaber.TestHarness
             float length = 0f;
             bool finite = PartObservation.Finite(Now) && vertices.Length == SampleCount * 2
                 && tangents.Length == vertices.Length
-                && SampleCount <= SaberTrailVisual.MaximumRenderSections
                 && IndexCount % 6 == 0 && IndexCount <= Math.Max(0, SampleCount - 1) * 6;
             for (int index = 0; index < SampleTimes.Length; index++)
                 finite &= PartObservation.Finite(SampleTimes[index]) && SampleTimes[index] <= Now
@@ -125,6 +136,7 @@ namespace ScriptSaber.TestHarness
                 HeadAlignmentErrorMm = -1f;
         }
 
+        internal float[]? GradientStopPositions { get; }
         public string Name { get; }
         public string Kind { get; }
         public string Blend { get; }
@@ -148,6 +160,8 @@ namespace ScriptSaber.TestHarness
         public float[] BoundsCenter { get; }
         public float Now { get; }
         public float[] SampleTimes { get; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public float[]? SampleAges { get; }
         public float[][] VertexColors { get; }
         public float[][] VertexUvs { get; }
         internal Vector3[] PlaneVertices { get; } = Array.Empty<Vector3>();

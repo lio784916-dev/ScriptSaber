@@ -4,7 +4,8 @@ param(
     [string] $InputPath,
     [ValidateRange(1, 3600)]
     [int] $CaseTimeoutSeconds = 60,
-    [string[]] $RequirePixels = @()
+    [string[]] $RequirePixels = @(),
+    [switch] $MeasureSurface
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,10 +16,13 @@ $instanceLock = $null
 $process = $null
 try {
     Assert-RequiredPixels $RequirePixels
+    if ($MeasureSurface -and $RequirePixels.Count -eq 0) {
+        throw 'MeasureSurface requires one or more named parts.'
+    }
     $session = Get-ResidentSession $SessionId
     $instanceLock = Open-InstanceLock $session.instance.lockPath $CaseTimeoutSeconds
     $process = Open-ResidentProcess $session
-    $summary = Invoke-ResidentCase $session $process (Get-HarnessInputPath $InputPath) $null $RequirePixels $CaseTimeoutSeconds
+    $summary = Invoke-ResidentCase $session $process (Get-HarnessInputPath $InputPath) $null $RequirePixels $CaseTimeoutSeconds ([bool]$MeasureSurface)
 } catch {
     $summary = [ordered]@{
         ok = $false
@@ -31,5 +35,6 @@ try {
     if ($process) { $process.Dispose() }
     if ($instanceLock) { $instanceLock.Dispose() }
 }
+if ($summary.exitCode -eq $vrBusyExitCode) { Stop-ResidentForVr $summary }
 Write-HarnessSummary $summary
 exit $summary.exitCode

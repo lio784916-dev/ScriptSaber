@@ -1,0 +1,15 @@
+blade {
+    let body = box(60mm, 35mm, 650mm).move(z = 325mm).color(#0000FF).onFrame {
+        let color = match events.latest() {
+            noteCut => #00FF00,
+            wrongDirection => #FF0000,
+            wrongHand => #FF00FF,
+            bombCut => #FFFF00,
+            fullCombo => #00FFFF,
+            _ => #0000FF,
+        }
+        self.color(color)
+    }
+}
+grip {}
+trail {}

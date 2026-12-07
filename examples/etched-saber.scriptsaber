@@ -1,18 +1,15 @@
 // Etched Saber の全体作例。PC 版 Beat Saber 1.40.8 で動作する。
-// 刃だけを試す場合は etched-blade.scriptsaber。
+// まず下の bodyRest の色を変えると、静止した刃の色をプレビューで確認できる。
 // この例では cylinder(半径, 長さ) とし、円柱の中心をローカル原点に置く。
 
 let grain = texture.noise(scale = 1.5mm, seed = 7)
-let steelCap = matcap()
-    .color(#C6C6C6)
-    .light(angle = 135deg, tilt = 35deg, intensity = 1.0, color = #FFFFFF, width = 12deg)
-    .light(angle = 310deg, tilt = 55deg, intensity = 0.4, color = #A3CFFF, width = 25deg)
-
 let bodyRest = #2863AD
 let bodyFast = #52F4FF
 let etchedSteel = material()
     .color(bodyRest)
-    .matcap(steelCap)
+    .metallic(0.2)
+    .roughness(0.4)
+    .fresnel(0.08)
     .texture(grain.range(0.82, 1.0))
     .normalMap(grain.toNormal(height = 0.08mm))
 
@@ -33,6 +30,10 @@ blade {
         .close()
 
     let body = section.extrude(700mm, endScale = 0.15).material(etchedSteel)
+        .onFrame {
+            let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+            self.color(mix(bodyRest, bodyFast, t))
+        }
 
     // リブは独立した円柱。刃の上面と重なるのは刃元付近。
     let rib = cylinder(1.5mm, 680mm)
@@ -40,6 +41,10 @@ blade {
         .material(etchedSteel)
         .color(ribRest)
         .emission(1.5)
+        .onFrame {
+            let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+            self.color(mix(ribRest, ribFast, t))
+        }
 
     delete guide
 }
@@ -57,10 +62,4 @@ grip {
 
 trail {
     let standard = stock
-}
-
-on frame {
-    let t = (saber.speed / (8m / 1s)).clamp(0, 1)
-    blade.body.color(mix(bodyRest, bodyFast, t))
-    blade.rib.color(mix(ribRest, ribFast, t))
 }

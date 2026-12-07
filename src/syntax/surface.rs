@@ -1,23 +1,23 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
-    BladeColor,
+    BladeColor, Dimension, MeshDefinition, TextureValue,
     surface::{
-        ColorTexture, MAX_LIGHT_INTENSITY, MAX_LIGHTS, MAX_STRIPE_REPEAT, MatCap, MatCapLight,
-        Noise, NormalMap, StaticMaterial, Stripes, TextureAxis,
+        ColorTexture, MAX_STRIPE_REPEAT, MeshMaterial, Noise, NormalMap, REMOVED_MATCAP, Stripes,
+        TextureAxis,
     },
 };
 
-use super::{Diagnostic, GlobalValue, Parser};
+use super::{Diagnostic, GlobalValue, Parser, TextureReference};
 
 #[derive(Clone, Copy)]
-pub(super) enum Pattern {
-    Noise(Noise),
-    Color(ColorTexture),
-    Normal(NormalMap),
+pub(super) struct SurfaceBinding<'a, 'm> {
+    pub name: &'a str,
+    pub start: usize,
+    pub meshes: &'m [MeshDefinition],
 }
 
-impl Pattern {
+impl TextureValue {
     fn into_texture(self) -> Option<ColorTexture> {
         match self {
             Self::Noise(noise) => ColorTexture::noise(noise, [0.0, 1.0]),
@@ -31,38 +31,44 @@ impl<'a> Parser<'a> {
     pub(super) fn material_chain(
         &mut self,
         globals: &HashMap<&str, GlobalValue>,
-    ) -> Result<StaticMaterial, Diagnostic> {
+        binding: SurfaceBinding<'a, '_>,
+    ) -> Result<MeshMaterial, Diagnostic> {
         self.word("material")?;
         self.punctuation('(')?;
         self.punctuation(')')?;
-        let mut material = StaticMaterial::default();
-        let mut has_color = false;
-        let mut has_emission = false;
+        let mut material = MeshMaterial::default();
+        let mut seen = HashSet::new();
+        let references = self.texture_reference_count();
+        let mut end = self.offset;
         self.skip_trivia();
         while self.consume('.') {
             let (method, start) = self.operation_method(None)?;
+            if method == "matcap" {
+                return Err(self.error(start, REMOVED_MATCAP));
+            }
+            if !seen.insert(method) {
+                return Err(self.error(start, format!("duplicate material property `{method}`")));
+            }
+            let reference = self.texture_reference_count();
             self.punctuation('(')?;
             match method {
-                "color" if !has_color => {
-                    material.base.color = self.named_color(globals, |_| false)?;
-                    has_color = true;
+                "color" => material.color = self.named_color(globals, |_| false)?,
+                "emission" => material.emission = self.emission()?,
+                "metallic" | "roughness" | "fresnel" => {
+                    let value = self.material_scalar(globals, method)?;
+                    match method {
+                        "metallic" => material.metallic = value,
+                        "roughness" => material.roughness = value,
+                        _ => material.fresnel = value,
+                    }
+                    material.lighting_enabled = true;
                 }
-                "emission" if !has_emission => {
-                    material.base.emission = self.emission()?;
-                    has_emission = true;
-                }
-                "matcap" if material.surface.matcap.is_none() => {
-                    let (name, start) = self.identifier()?;
-                    let Some(GlobalValue::MatCap(matcap)) = globals.get(name) else {
-                        return Err(self.error(start, format!("unknown MatCap `{name}`")));
-                    };
-                    material.surface.matcap = Some(*matcap);
-                }
-                "texture" if material.surface.texture.is_none() => {
+                "bloom" => material.bloom = self.material_scalar(globals, method)?,
+                "texture" => {
                     self.skip_trivia();
                     let start = self.offset;
                     let texture = self
-                        .pattern_expression(globals)?
+                        .pattern_expression(globals, binding, false)?
                         .into_texture()
                         .ok_or_else(|| {
                             self.error(
@@ -70,33 +76,46 @@ impl<'a> Parser<'a> {
                                 "texture requires a color pattern such as stripes or noise",
                             )
                         })?;
-                    material.surface.texture = Some(texture);
+                    material.texture = Some(texture);
                 }
-                "normalMap" if material.surface.normal_map.is_none() => {
+                "normalMap" => {
                     self.skip_trivia();
                     let start = self.offset;
-                    let Pattern::Normal(normal) = self.pattern_expression(globals)? else {
+                    let TextureValue::Normal(normal) =
+                        self.pattern_expression(globals, binding, false)?
+                    else {
                         return Err(self.error(
                             start,
                             "normalMap requires noise converted with `toNormal(height = ...)`",
                         ));
                     };
-                    material.surface.normal_map = Some(normal);
-                }
-                "color" | "emission" | "matcap" | "texture" | "normalMap" => {
-                    return Err(
-                        self.error(start, format!("duplicate material property `{method}`"))
-                    );
+                    material.normal_map = Some(normal);
+                    material.lighting_enabled = true;
                 }
                 _ => {
                     return Err(self.error(
                         start,
-                        "expected `color`, `emission`, `matcap`, `texture`, or `normalMap`",
+                        "expected `color`, `emission`, `metallic`, `roughness`, `fresnel`, `bloom`, `texture`, or `normalMap`",
                     ));
                 }
             }
             self.punctuation(')')?;
+            end = self.offset;
+            if let Some(trace) = &mut self.geometry_trace
+                && let Some(texture) = trace.texture_references.get_mut(reference)
+            {
+                texture.span = start..end;
+            }
             self.skip_trivia();
+        }
+        if let Some(trace) = &mut self.geometry_trace
+            && let Some(reference) = trace.texture_references.get(references)
+        {
+            trace.material_textures.insert(binding.name, references);
+            trace.texture_references.push(TextureReference {
+                span: binding.start..end,
+                ..reference.clone()
+            });
         }
         Ok(material)
     }
@@ -104,31 +123,34 @@ impl<'a> Parser<'a> {
     pub(super) fn pattern_expression(
         &mut self,
         globals: &HashMap<&str, GlobalValue>,
-    ) -> Result<Pattern, Diagnostic> {
+        binding: SurfaceBinding<'a, '_>,
+        is_binding: bool,
+    ) -> Result<TextureValue, Diagnostic> {
         let (name, name_start) = self.identifier()?;
+        let mut end = self.offset;
+        let mut target = if is_binding { binding.name } else { name };
         let named = match globals.get(name) {
             Some(GlobalValue::Pattern(pattern)) => Some(*pattern),
             _ => None,
         };
         self.skip_trivia();
-        let pattern = if name == "texture" && self.consume('.') {
+        let mut pattern = if name == "texture" && self.consume('.') {
             let (member, start) = self.identifier()?;
             let previous = self.begin_suboperation(start, member);
             let result = match (member, named) {
-                ("noise", _) => Pattern::Noise(self.noise_expression()?),
+                ("noise", _) => TextureValue::Noise(self.noise_expression()?),
                 ("stripes", _) => {
-                    Pattern::Color(ColorTexture::Stripes(self.stripes_expression(globals)?))
+                    TextureValue::Color(ColorTexture::Stripes(self.stripes_expression(globals)?))
                 }
-                (method, Some(pattern)) => {
-                    let result = self.pattern_method(pattern, method, start)?;
-                    self.restore_operation(previous);
-                    return Ok(result);
-                }
+                (method, Some(pattern)) => self.pattern_method(pattern, method, start)?,
                 ("range" | "toNormal", None) => {
                     return Err(self.error(name_start, "unknown texture pattern `texture`"));
                 }
                 _ => return Err(self.error(start, "expected `texture.noise` or `texture.stripes`")),
             };
+            target = binding.name;
+            end = self.offset;
+            self.record_texture(start, member, target, result, binding.meshes);
             self.restore_operation(previous);
             result
         } else {
@@ -137,21 +159,35 @@ impl<'a> Parser<'a> {
             })?
         };
         self.skip_trivia();
-        if !self.consume('.') {
-            return Ok(pattern);
+        if self.consume('.') {
+            let (method, start) = self.identifier()?;
+            pattern = self.pattern_method(pattern, method, start)?;
+            target = binding.name;
+            end = self.offset;
+            self.record_texture(start, method, target, pattern, binding.meshes);
         }
-        let (method, start) = self.identifier()?;
-        self.pattern_method(pattern, method, start)
+        if let Some(trace) = &mut self.geometry_trace {
+            trace.texture_references.push(TextureReference {
+                span: (if is_binding {
+                    binding.start
+                } else {
+                    name_start
+                })..end,
+                name: target.into(),
+                value: pattern,
+            });
+        }
+        Ok(pattern)
     }
 
     fn pattern_method(
         &mut self,
-        pattern: Pattern,
+        pattern: TextureValue,
         method: &'a str,
         start: usize,
-    ) -> Result<Pattern, Diagnostic> {
+    ) -> Result<TextureValue, Diagnostic> {
         let previous = self.begin_suboperation(start, method);
-        let Pattern::Noise(noise) = pattern else {
+        let TextureValue::Noise(noise) = pattern else {
             return Err(self.error(start, "only noise supports `range` and `toNormal`"));
         };
         let result = match method {
@@ -175,7 +211,9 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 let range = [min as f32, max as f32];
-                Pattern::Color(ColorTexture::noise(noise, range).expect("validated noise range"))
+                TextureValue::Color(
+                    ColorTexture::noise(noise, range).expect("validated noise range"),
+                )
             }
             "toNormal" => {
                 self.punctuation('(')?;
@@ -191,7 +229,7 @@ impl<'a> Parser<'a> {
                     )
                 })?;
                 self.punctuation(')')?;
-                Pattern::Normal(normal)
+                TextureValue::Normal(normal)
             }
             _ => return Err(self.error(start, "expected noise `range` or `toNormal`")),
         };
@@ -253,86 +291,27 @@ impl<'a> Parser<'a> {
         })
     }
 
-    pub(super) fn matcap_expression(
+    fn material_scalar(
         &mut self,
         globals: &HashMap<&str, GlobalValue>,
-    ) -> Result<MatCap, Diagnostic> {
-        self.word("matcap")?;
-        self.punctuation('(')?;
-        self.punctuation(')')?;
-        let mut matcap = MatCap::default();
-        let mut has_color = false;
-        self.skip_trivia();
-        while self.consume('.') {
-            let (method, start) = self.operation_method(None)?;
-            match method {
-                "color" if !has_color => {
-                    self.punctuation('(')?;
-                    matcap.color = self.surface_color(globals)?;
-                    has_color = true;
-                    self.punctuation(')')?;
-                }
-                "color" => return Err(self.error(start, "duplicate MatCap color")),
-                "light" if matcap.lights().len() < MAX_LIGHTS => {
-                    let light = self.matcap_light(globals)?;
-                    matcap.add_light(light);
-                }
-                "light" => {
-                    return Err(self.error(
-                        start,
-                        format!("a MatCap supports at most {MAX_LIGHTS} lights"),
-                    ));
-                }
-                _ => return Err(self.error(start, "expected MatCap `color` or `light`")),
-            }
-            self.skip_trivia();
-        }
-        Ok(matcap)
-    }
-
-    fn matcap_light(
-        &mut self,
-        globals: &HashMap<&str, GlobalValue>,
-    ) -> Result<MatCapLight, Diagnostic> {
-        self.punctuation('(')?;
-        self.named_argument("angle")?;
-        let (start, angle) = self.degrees(globals)?;
-        if !(0.0..=360.0).contains(&angle) {
-            return Err(self.error(start, "light angle must be between 0 and 360 degrees"));
-        }
-        self.punctuation(',')?;
-        self.named_argument("tilt")?;
-        let (start, tilt) = self.degrees(globals)?;
-        if !(0.0..=90.0).contains(&tilt) {
-            return Err(self.error(start, "light tilt must be between 0 and 90 degrees"));
-        }
-        self.punctuation(',')?;
-        self.named_argument("intensity")?;
-        let (start, intensity) = self.surface_decimal()?;
-        if !(0.0..=f64::from(MAX_LIGHT_INTENSITY)).contains(&intensity) {
+        property: &str,
+    ) -> Result<f32, Diagnostic> {
+        let resolve = |name: &str| match globals.get(name) {
+            Some(GlobalValue::Number(binding)) => Some(binding),
+            _ => None,
+        };
+        let parsed = self.number_expression(&resolve)?;
+        let start = parsed.provenance.expression_span.start;
+        if parsed.number.dimension != Dimension::Scalar {
             return Err(self.error(
                 start,
-                format!("light intensity must be between 0 and {MAX_LIGHT_INTENSITY}"),
+                format!("`{property}` requires a unitless expression"),
             ));
         }
-        self.punctuation(',')?;
-        self.named_argument("color")?;
-        let color = self.surface_color(globals)?;
-        self.punctuation(',')?;
-        self.named_argument("width")?;
-        let (start, width) = self.degrees(globals)?;
-        if !(width > 0.0 && width <= 90.0) {
-            return Err(self.error(
-                start,
-                "light width must be greater than 0 and at most 90 degrees",
-            ));
+        if !(0.0..=1.0).contains(&parsed.number.value) {
+            return Err(self.error(start, format!("`{property}` must be between 0 and 1")));
         }
-        self.punctuation(')')?;
-        let light = MatCapLight::from_angles(angle, tilt, width, intensity as f32, color);
-        if !light.is_valid() {
-            return Err(self.error(start, "light width is too narrow to represent"));
-        }
-        Ok(light)
+        Ok(parsed.number.value as f32)
     }
 
     fn surface_color(
@@ -350,36 +329,6 @@ impl<'a> Parser<'a> {
     fn named_argument(&mut self, name: &str) -> Result<(), Diagnostic> {
         self.word(name)?;
         self.punctuation('=')
-    }
-
-    fn degrees(
-        &mut self,
-        globals: &HashMap<&str, GlobalValue>,
-    ) -> Result<(usize, f64), Diagnostic> {
-        self.skip_trivia();
-        if self
-            .rest()
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_' || ch == '(')
-        {
-            let start = self.offset;
-            let resolve = |name: &str| match globals.get(name) {
-                Some(GlobalValue::Number(binding)) => Some(binding),
-                _ => None,
-            };
-            let number = self.number_expression(&resolve)?.number;
-            if number.dimension != crate::Dimension::Angle || !number.value.is_finite() {
-                return Err(self.error(start, "expected an angle"));
-            }
-            return Ok((start, number.value));
-        }
-        let value = self.surface_decimal()?;
-        let unit_start = self.offset;
-        if self.take_while(|ch| ch.is_ascii_alphabetic()) != "deg" {
-            return Err(self.error(unit_start, "expected angle unit `deg`"));
-        }
-        Ok(value)
     }
 
     fn surface_decimal(&mut self) -> Result<(usize, f64), Diagnostic> {

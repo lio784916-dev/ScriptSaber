@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-# Check relative links and anchors of tracked Markdown files.
+# Check relative links and anchors of Markdown files in the working tree.
 # Run from the repository root: powershell -NoProfile -File tools/CheckDocLinks.ps1
 
 function Get-Slugs([string]$path) {
@@ -24,8 +24,14 @@ function Get-RelativePath([string]$full) {
 }
 
 $broken = @()
-$files = & git ls-files -- '*.md' |
-    ForEach-Object { Get-Item -LiteralPath (Join-Path $root $_) }
+$paths = & git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard -- '*.md'
+if ($LASTEXITCODE -ne 0) { throw 'Could not list the repository Markdown files.' }
+$files = $paths | Sort-Object -Unique | ForEach-Object {
+    $path = Join-Path $root $_
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        Get-Item -LiteralPath $path
+    }
+}
 foreach ($file in $files) {
     $text = [IO.File]::ReadAllText($file.FullName)
     # Code spans and fenced blocks hold examples, not links.

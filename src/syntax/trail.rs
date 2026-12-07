@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use crate::{
-    BladeColor, DEFAULT_TRAIL_DURATION, GradientStop, MAX_EMISSION, MAX_GRADIENT_STOPS, MAX_TRAILS,
-    MeshDefinition, TrailBlend, TrailColor, TrailDefinition, TrailKind, analysis::Dimension,
+    BladeColor, DEFAULT_TRAIL_DURATION, FramePart, GradientStop, MAX_EMISSION, MAX_GRADIENT_STOPS,
+    MAX_TRAILS, MeshDefinition, TrailBlend, TrailColor, TrailDefinition, TrailKind,
+    analysis::Dimension,
 };
 
 use super::{
@@ -46,10 +47,17 @@ impl<'a> Parser<'a> {
             let start = self.offset;
             self.end_operation();
             match self.take_word() {
+                "event" => self.event_declaration(
+                    FramePart::Trail,
+                    globals,
+                    None,
+                    |name| live.contains_key(name),
+                    start,
+                )?,
                 "let" => {
                     self.begin_operation(start, "let", None);
                     let (name, name_start) = self.identifier()?;
-                    if live.contains_key(name) {
+                    if live.contains_key(name) || self.frames.has_event(FramePart::Trail, name) {
                         return Err(self.error(name_start, format!("duplicate name `{name}`")));
                     }
                     self.punctuation('=')?;
@@ -64,6 +72,17 @@ impl<'a> Parser<'a> {
                             name_start,
                             format!("a saber supports at most {MAX_TRAILS} live trails"),
                         ));
+                    }
+                    let value_end = self.offset;
+                    self.skip_trivia();
+                    if self.consume('.') {
+                        let (method, at) = self.identifier()?;
+                        if method != "onFrame" {
+                            return Err(self.error(at, "expected `.onFrame`"));
+                        }
+                        self.frame_handler(FramePart::Trail, name, globals, None, at)?;
+                    } else {
+                        self.offset = value_end;
                     }
                     has_stock |= trail.kind() == TrailKind::Stock;
                     self.record_trail(
@@ -93,11 +112,12 @@ impl<'a> Parser<'a> {
                         .position(|trail| trail.name() == name)
                         .expect("live trail binding refers to a live trail");
                     trails.remove(index);
+                    self.frames.delete_handler(FramePart::Trail, name);
                     self.record_trail(start, "delete", name, GeometryChange::TrailDeleted);
                     self.record_scene_trail(meshes, trails);
                     self.end_operation();
                 }
-                _ => return Err(self.error(start, "expected `let`, `delete`, or `}`")),
+                _ => return Err(self.error(start, "expected `event`, `let`, `delete`, or `}`")),
             }
         }
     }

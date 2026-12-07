@@ -20,13 +20,12 @@ fn labels(completion: &Completion) -> Vec<&str> {
 
 #[test]
 fn clamp_bounds_offer_frame_constants_with_scalar_dimension() {
-    let source = "blade { let body = box(1mm, 2mm, 3mm) }
-        on frame {
+    let source = "blade { let body = box(1mm, 2mm, 3mm).onFrame {
             let only = 0.2
             let distance = 3m
             let motion = saber.speed / (8m / 1s)
             let t = 0.5.clamp(|, 1)
-        }";
+        } } grip {} trail {}";
     assert_eq!(labels(&complete(source)), ["only"]);
 }
 
@@ -54,6 +53,25 @@ fn section_operations_follow_the_inferred_open_or_closed_type() {
     assert_eq!(
         &closed.replace('|', "")[candidate.replacement.clone()],
         "extrude"
+    );
+}
+
+#[test]
+fn cone_and_rotation_completion_respect_the_active_axis_and_dimension() {
+    assert_eq!(labels(&complete("blade { let part = co| }")), ["cone"]);
+    assert_eq!(
+        labels(&complete("blade { let part = cone(2mm, 4mm).ro| }")),
+        ["rotate"],
+    );
+    let source = "let tilt = 30deg\nlet size = 2mm\nblade { let part = cone(size * 2, 4mm).rotate(y = tilt, x = | }";
+    let completion = complete(source);
+    assert_eq!(labels(&completion), ["tilt"]);
+    let signature = completion.signature.unwrap();
+    assert_eq!(signature.operation, "rotate");
+    assert_eq!(signature.active_parameter, Some(0));
+    assert_eq!(
+        signature.parameters[0].value_type,
+        ValueType::Number(Dimension::Angle)
     );
 }
 
@@ -178,29 +196,20 @@ fn point_arguments_suggest_length_bindings() {
 }
 
 #[test]
-fn light_hints_show_argument_types_and_suggest_degree_units() {
-    let source = ETCHED.replacen("135deg", "135d|eg", 1);
-    let completion = complete(&source);
-    assert_eq!(labels(&completion), ["deg"]);
+fn optical_hints_suggest_scalar_bindings_and_include_both_bounds() {
+    let completion =
+        complete("let level = 0.25\nlet finish = 90deg\nlet steel = material().roughness(le|)");
+    assert_eq!(labels(&completion), ["level"]);
     let signature = completion.signature.unwrap();
-    assert_eq!(signature.operation, "light");
+    assert_eq!(signature.operation, "roughness");
     assert_eq!(signature.active_parameter, Some(0));
-    let angle = ValueType::Number(Dimension::Angle);
-    let scalar = ValueType::Number(Dimension::Scalar);
-    assert_eq!(
-        signature
-            .parameters
-            .iter()
-            .map(|hint| (hint.name, hint.value_type))
-            .collect::<Vec<_>>(),
-        [
-            ("angle", angle),
-            ("tilt", angle),
-            ("intensity", scalar),
-            ("color", ValueType::Color),
-            ("width", angle)
-        ]
-    );
+    let [parameter] = signature.parameters else {
+        panic!("expected one optical parameter");
+    };
+    assert_eq!(parameter.value_type, ValueType::Number(Dimension::Scalar));
+    let range = parameter.range.unwrap();
+    assert_eq!((range.min, range.max), (Some(0.0), Some(1.0)));
+    assert!(range.min_inclusive && range.max_inclusive);
 }
 
 #[test]
@@ -278,8 +287,8 @@ fn completion_replacement_ranges_are_utf8_safe_at_every_offset() {
 
 #[test]
 fn frame_hints_use_the_actual_receiver_and_numeric_dimension() {
-    let source = ETCHED.replacen("blade.rib.color", "blade.|rib.color", 1);
-    assert_eq!(labels(&complete(&source)), ["body", "rib"]);
+    let source = ETCHED.replacen("self.color", "self.|color", 1);
+    assert_eq!(labels(&complete(&source)), ["color"]);
 
     let source = ETCHED.replacen(".clamp(0, 1)", ".cl|amp(0, 1)", 1);
     assert_eq!(labels(&complete(&source)), ["clamp"]);
@@ -293,5 +302,61 @@ fn frame_hints_use_the_actual_receiver_and_numeric_dimension() {
     assert_eq!(
         signature.parameters[2].value_type,
         ValueType::Number(Dimension::Scalar)
+    );
+}
+
+#[test]
+fn offers_handlers_and_only_the_part_events_visible_at_the_cursor() {
+    assert_eq!(
+        labels(&complete("blade { let a = box(1mm, 1mm, 1mm).on| }")),
+        ["onFrame"]
+    );
+    assert_eq!(
+        labels(&complete(
+            "trail { let ribbon = plane(bottom = 0mm, top = 1mm).on| }"
+        )),
+        ["onFrame"]
+    );
+    assert!(
+        complete("trail { let s = stock.on| }")
+            .candidates
+            .is_empty()
+    );
+    assert_eq!(labels(&complete("blade { event pulse = wh| }")), ["when"]);
+    let condition = complete("blade { event pulse = when events.| }");
+    assert_eq!(
+        labels(&condition),
+        [
+            "bombCut",
+            "combo",
+            "fullCombo",
+            "latest",
+            "noteCut",
+            "wrongDirection",
+            "wrongHand"
+        ]
+    );
+    assert!(
+        complete("blade { event pulse = when sab| }")
+            .candidates
+            .is_empty()
+    );
+
+    let source = "blade {
+        event pulse = when events.combo > 0
+        let body = box(1mm, 1mm, 1mm).onFrame { let a = p| }
+        event pending = when events.combo > 1
+    }
+    grip { event private = when true }
+    trail {}";
+    assert_eq!(labels(&complete(source)), ["pulse"]);
+    assert_eq!(
+        labels(&complete(&source.replace("p|", "pulse.|"))),
+        ["count", "elapsed"]
+    );
+    assert!(
+        complete(&source.replace("p|", "private.|"))
+            .candidates
+            .is_empty()
     );
 }

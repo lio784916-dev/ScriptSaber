@@ -1,29 +1,44 @@
-use std::{collections::HashMap, ops::Range};
+use std::collections::HashMap;
 
 use crate::{
-    BladeColor, BladeMaterial, Geometry, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
+    BladeColor, Dimension, FramePart, Geometry, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
+    MeshMaterial, TextureValue,
     extrusion::{Extrusion, ExtrusionError, Section},
-    mesh::{BOX_VERTICES, CYLINDER_VERTICES, translated_span},
-    surface::{MatCap, StaticMaterial},
+    mesh::{BOX_VERTICES, CONE_VERTICES, CYLINDER_VERTICES, Rotation, translated_span},
+    surface::REMOVED_MATCAP,
 };
 
 use super::{
     Diagnostic, GeometryChange, Parser, geometry_steps::MeshBounds, number::NumberBinding,
-    surface::Pattern,
+    surface::SurfaceBinding,
 };
 
 pub(super) enum GlobalValue {
-    Material(StaticMaterial),
+    Material(MeshMaterial),
     Color(BladeColor),
-    Pattern(Pattern),
-    MatCap(MatCap),
+    Pattern(TextureValue),
     Number(NumberBinding),
 }
 
-enum LocalValue {
+pub(super) enum LocalValue {
     Path(Section),
     Mesh,
     Number(NumberBinding),
+}
+
+fn scene_number<'a>(
+    globals: &'a HashMap<&str, GlobalValue>,
+    locals: &'a HashMap<&str, LocalValue>,
+    name: &str,
+) -> Option<&'a NumberBinding> {
+    match locals.get(name) {
+        Some(LocalValue::Number(binding)) => Some(binding),
+        Some(_) => None,
+        None => match globals.get(name) {
+            Some(GlobalValue::Number(binding)) => Some(binding),
+            _ => None,
+        },
+    }
 }
 
 #[derive(Default)]
@@ -43,7 +58,10 @@ impl<'a> Parser<'a> {
     pub(super) fn global_value(
         &mut self,
         globals: &HashMap<&str, GlobalValue>,
-        binding_span: Range<usize>,
+        binding_start: usize,
+        name: &'a str,
+        name_start: usize,
+        meshes: &[MeshDefinition],
     ) -> Result<GlobalValue, Diagnostic> {
         self.skip_trivia();
         if self.rest().starts_with('#') {
@@ -61,25 +79,37 @@ impl<'a> Parser<'a> {
             Some(GlobalValue::Number(binding)) => Some(binding),
             _ => None,
         };
+        let binding = SurfaceBinding {
+            name,
+            start: binding_start,
+            meshes,
+        };
         match (constructor, suffix) {
-            ("material", Some('(')) => self.material_chain(globals).map(GlobalValue::Material),
-            ("matcap", Some('(')) => self.matcap_expression(globals).map(GlobalValue::MatCap),
-            ("texture", Some('.')) => self.pattern_expression(globals).map(GlobalValue::Pattern),
+            ("material", Some('(')) => self
+                .material_chain(globals, binding)
+                .map(GlobalValue::Material),
+            ("matcap", Some('(')) => Err(self.error(start, REMOVED_MATCAP)),
+            ("texture", Some('.')) => self
+                .pattern_expression(globals, binding, true)
+                .map(GlobalValue::Pattern),
             _ if self.starts_number(&resolve) => self
-                .number_binding(&resolve, binding_span)
+                .number_binding(&resolve, name_start..name_start + name.len())
                 .map(GlobalValue::Number),
-            _ => self.pattern_expression(globals).map(GlobalValue::Pattern),
+            _ => self
+                .pattern_expression(globals, binding, true)
+                .map(GlobalValue::Pattern),
         }
     }
 
     pub(super) fn named_block(
         &mut self,
         kind: MeshKind,
-        globals: &HashMap<&str, GlobalValue>,
+        globals: &HashMap<&'a str, GlobalValue>,
         budget: &mut MeshBudget,
         meshes: &mut Vec<MeshDefinition>,
     ) -> Result<(), Diagnostic> {
         let mut locals = HashMap::new();
+        let part = FramePart::from(kind);
         let block_start = meshes.len();
         loop {
             self.skip_trivia();
@@ -89,23 +119,23 @@ impl<'a> Parser<'a> {
             let start = self.offset;
             self.end_operation();
             match self.take_word() {
+                "event" => self.event_declaration(
+                    part,
+                    globals,
+                    Some(&locals),
+                    |name| locals.contains_key(name),
+                    start,
+                )?,
                 "let" => {
                     self.begin_operation(start, "let", None);
                     let (name, name_start) = self.identifier()?;
-                    if locals.contains_key(name) {
+                    if locals.contains_key(name) || self.frames.has_event(part, name) {
                         return Err(self.error(name_start, format!("duplicate name `{name}`")));
                     }
                     self.punctuation('=')?;
                     self.skip_trivia();
                     let value_start = self.offset;
-                    let resolve = |name: &str| match locals.get(name) {
-                        Some(LocalValue::Number(binding)) => Some(binding),
-                        Some(_) => None,
-                        None => match globals.get(name) {
-                            Some(GlobalValue::Number(binding)) => Some(binding),
-                            _ => None,
-                        },
-                    };
+                    let resolve = |name: &str| scene_number(globals, &locals, name);
                     let starts_number = self.starts_number(&resolve);
                     let value = if starts_number && !self.starts_geometry_constructor() {
                         LocalValue::Number(
@@ -132,7 +162,7 @@ impl<'a> Parser<'a> {
                                 budget,
                             )?;
                             let mut mesh =
-                                MeshDefinition::new(name, kind, geometry, BladeMaterial::default());
+                                MeshDefinition::new(name, kind, geometry, MeshMaterial::default());
                             let bounds = self.record_new_mesh(
                                 operation_start..self.offset,
                                 operation,
@@ -140,9 +170,11 @@ impl<'a> Parser<'a> {
                                 &mesh,
                             );
                             self.record_scene_meshes(meshes, Some(&mesh));
-                            self.mesh_operations(
+                            let first_reference = self.texture_reference_count();
+                            let end = self.mesh_operations(
                                 &mut mesh, name, globals, &locals, bounds, meshes,
                             )?;
+                            self.record_binding_texture(first_reference, start..end);
                             if let Some(trace) = &mut self.geometry_trace
                                 && let Some((_, path)) = trace.mesh_path
                             {
@@ -167,6 +199,7 @@ impl<'a> Parser<'a> {
                         .position(|mesh| mesh.name() == name)
                         .expect("active mesh binding refers to a live mesh");
                     budget.release(meshes.remove(block_start + index));
+                    self.frames.delete_handler(part, name);
                     if let Some(trace) = &mut self.geometry_trace {
                         trace.live_mesh_paths.retain(|&(mesh_kind, mesh_name, _)| {
                             mesh_kind != kind || mesh_name != name
@@ -176,7 +209,7 @@ impl<'a> Parser<'a> {
                     self.record_scene_mesh_deleted(kind, name);
                     self.record_scene_meshes(meshes, None);
                 }
-                _ => return Err(self.error(start, "expected `let`, `delete`, or `}`")),
+                _ => return Err(self.error(start, "expected `event`, `let`, `delete`, or `}`")),
             }
         }
     }
@@ -185,7 +218,8 @@ impl<'a> Parser<'a> {
         let start = self.offset;
         let name = self.take_word();
         self.skip_trivia();
-        let matched = matches!(name, "path2" | "box" | "cylinder") && self.rest().starts_with('(');
+        let matched =
+            matches!(name, "path2" | "box" | "cylinder" | "cone") && self.rest().starts_with('(');
         self.offset = start;
         matched
     }
@@ -242,21 +276,30 @@ impl<'a> Parser<'a> {
                     self.punctuation(')')?;
                     return Ok((Geometry::Box([x, y, z]), "box", start));
                 }
-                "cylinder" => {
-                    self.reserve_mesh(budget, start, CYLINDER_VERTICES)?;
+                "cylinder" | "cone" => {
+                    let (name, vertices) = if head == "cone" {
+                        ("cone", CONE_VERTICES)
+                    } else {
+                        ("cylinder", CYLINDER_VERTICES)
+                    };
+                    self.reserve_mesh(budget, start, vertices)?;
                     self.punctuation('(')?;
                     let radius = self.parameter_dimension('R', false, resolve)?;
                     self.punctuation(',')?;
                     let length = self.parameter_dimension('Z', true, resolve)?;
                     self.punctuation(')')?;
-                    let cylinder = Geometry::Cylinder { radius, length };
-                    if !cylinder.valid_translation([0.0; 3]) {
+                    let geometry = if head == "cone" {
+                        Geometry::Cone { radius, length }
+                    } else {
+                        Geometry::Cylinder { radius, length }
+                    };
+                    if !geometry.valid_transform([0.0; 3], Rotation::IDENTITY) {
                         return Err(self.error(
                             start,
-                            "cylinder dimensions must produce a representable mesh",
+                            format!("{name} dimensions must produce a representable mesh"),
                         ));
                     }
-                    return Ok((cylinder, "cylinder", start));
+                    return Ok((geometry, name, start));
                 }
                 _ => {}
             }
@@ -269,7 +312,9 @@ impl<'a> Parser<'a> {
             let message = match (paths.next(), paths.next()) {
                 (Some(name), None) => format!("unknown path `{head}`; expected section `{name}`"),
                 _ => {
-                    format!("expected `box`, `cylinder`, or a defined path; unknown name `{head}`")
+                    format!(
+                        "expected `box`, `cylinder`, `cone`, or a defined path; unknown name `{head}`"
+                    )
                 }
             };
             return Err(self.error(start, message));
@@ -352,29 +397,65 @@ impl<'a> Parser<'a> {
         &mut self,
         mesh: &mut MeshDefinition,
         name: &'a str,
-        globals: &HashMap<&str, GlobalValue>,
-        locals: &HashMap<&str, LocalValue>,
+        globals: &HashMap<&'a str, GlobalValue>,
+        locals: &HashMap<&'a str, LocalValue>,
         bounds: Option<MeshBounds>,
         meshes: &[MeshDefinition],
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<usize, Diagnostic> {
+        let mut change = bounds.as_ref().map(|bounds| bounds.mesh(mesh));
+        let mut end = self.offset;
         self.skip_trivia();
         while self.consume('.') {
             let (method, start) = self.operation_method(Some((mesh.kind, name)))?;
+            if method == "onFrame" {
+                self.frame_handler(
+                    FramePart::from(mesh.kind),
+                    name,
+                    globals,
+                    Some(locals),
+                    start,
+                )?;
+                return Ok(self.offset);
+            }
             self.punctuation('(')?;
+            let mut material_name = None;
             match method {
                 "move" => {
-                    let offset = self.move_arguments()?;
+                    let offset = self.mesh_axes("move", |parser| {
+                        parser.signed_length(
+                            parser.offset,
+                            "move distance must be representable in meters",
+                        )
+                    })?;
                     let translation =
                         std::array::from_fn(|axis| mesh.translation[axis] + offset[axis]);
-                    if !mesh.geometry.valid_translation(translation) {
+                    if !mesh.geometry.valid_transform(translation, mesh.rotation) {
                         if let Geometry::Extrusion(extrusion) = &mesh.geometry
-                            && translated_span(0.0, extrusion.length, translation[2])
+                            && (mesh.rotation != Rotation::IDENTITY
+                                || translated_span(0.0, extrusion.length, translation[2]))
                         {
                             self.mark_mesh_geometry_failure();
                         }
                         return Err(self.error(start, "move makes the mesh unrepresentable"));
                     }
                     mesh.translation = translation;
+                }
+                "rotate" => {
+                    let resolve = |name: &str| scene_number(globals, locals, name);
+                    let degrees = self.mesh_axes("rotate", |parser| {
+                        let start = parser.offset;
+                        let number = parser.number_expression(&resolve)?.number;
+                        if number.dimension != Dimension::Angle || !number.value.is_finite() {
+                            return Err(parser.error(start, "rotation requires a finite angle"));
+                        }
+                        Ok(number.value)
+                    })?;
+                    let rotation = mesh.rotation.then(degrees);
+                    if !mesh.geometry.valid_transform(mesh.translation, rotation) {
+                        self.mark_mesh_geometry_failure();
+                        return Err(self.error(start, "rotate makes the mesh unrepresentable"));
+                    }
+                    mesh.rotation = rotation;
                 }
                 "material" => {
                     let (name, start) = self.identifier()?;
@@ -384,31 +465,35 @@ impl<'a> Parser<'a> {
                         return Err(self.error(start, format!("unknown material `{name}`")));
                     };
                     mesh.material = *material;
+                    material_name = Some(name);
                 }
                 "color" => {
-                    mesh.material.base.color =
+                    mesh.material.color =
                         self.named_color(globals, |name| locals.contains_key(name))?;
                 }
-                "emission" => mesh.material.base.emission = self.emission()?,
+                "emission" => mesh.material.emission = self.emission()?,
                 _ => {
-                    return Err(
-                        self.error(start, "expected `move`, `material`, `color`, or `emission`")
-                    );
+                    return Err(self.error(
+                        start,
+                        "expected `move`, `rotate`, `material`, `color`, or `emission`",
+                    ));
                 }
             }
             self.punctuation(')')?;
-            if let Some(bounds) = &bounds {
-                self.record_geometry(
-                    start,
-                    method,
-                    (mesh.kind, name),
-                    bounds.mesh(mesh.translation),
-                );
+            end = self.offset;
+            if let Some(name) = material_name {
+                self.record_material_texture(name, start..end);
+            }
+            if matches!(method, "move" | "rotate") {
+                change = bounds.as_ref().map(|bounds| bounds.mesh(mesh));
+            }
+            if let Some(change) = &change {
+                self.record_geometry(start, method, (mesh.kind, name), change.clone());
             }
             self.record_scene_meshes(meshes, Some(mesh));
             self.skip_trivia();
         }
-        Ok(())
+        Ok(end)
     }
 
     fn mark_mesh_geometry_failure(&mut self) {
@@ -417,7 +502,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn move_arguments(&mut self) -> Result<[f32; 3], Diagnostic> {
+    fn mesh_axes<T: Copy + Default>(
+        &mut self,
+        operation: &str,
+        mut parse_value: impl FnMut(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<[T; 3], Diagnostic> {
         let mut offset = [None; 3];
         loop {
             let (name, start) = self.identifier()?;
@@ -425,16 +514,18 @@ impl<'a> Parser<'a> {
                 "x" => 0,
                 "y" => 1,
                 "z" => 2,
-                _ => return Err(self.error(start, "expected move axis `x`, `y`, or `z`")),
+                _ => {
+                    return Err(
+                        self.error(start, format!("expected {operation} axis `x`, `y`, or `z`"))
+                    );
+                }
             };
             if offset[axis].is_some() {
-                return Err(self.error(start, format!("duplicate move axis `{name}`")));
+                return Err(self.error(start, format!("duplicate {operation} axis `{name}`")));
             }
             self.punctuation('=')?;
             self.skip_trivia();
-            offset[axis] = Some(
-                self.signed_length(self.offset, "move distance must be representable in meters")?,
-            );
+            offset[axis] = Some(parse_value(self)?);
             self.skip_trivia();
             if !self.consume(',') {
                 return Ok(offset.map(|value| value.unwrap_or_default()));

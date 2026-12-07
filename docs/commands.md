@@ -11,86 +11,51 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
   - PowerShell の `Select-String` などのコマンドレットで書き換える。
 - `powershell -NoProfile -Command "..."` で包まない。バッククォートや `$` も解釈され、引数が変わる。
 
-## 実行環境の準備
+## Web の準備
 
-環境の変更は、ここで許したものだけにしてよい。
+Web のビルドは Node.js 20 以降と `wasm32-unknown-unknown` を追加済みの Rust を使う。リポジトリの開発環境では WSL の Ubuntu で実行する。ブラウザー検証には Chromium の OS 依存パッケージを事前に用意する。[ビルドと Chromium の準備](../hosts/web/README.md#chromium-での検証)
 
-### 人が事前に用意するもの
+ブラウザーテスト用の `node_modules` が欠けているかロックファイルが変わった場合は、WSL で `npm ci --prefix hosts/web/tests` を実行する。Chromium の実行ファイルが欠けているか Playwright が更新された場合は、同じ環境で `npm exec --prefix hosts/web/tests -- playwright install chromium` を実行する。Rust のターゲットや OS パッケージの追加は環境を準備する人が行う。
 
-エージェントは入れない。
+## 配布ファイルを作る
 
-- WSL の Ubuntu
-- WSL の Node.js（`tools/Studio/web/package.json` の `engines` を満たす版）と npm
-- WSL の Rust と `wasm32-unknown-unknown` ターゲット（`rustup target add wasm32-unknown-unknown`）
-- Playwright の Chromium が使う WSL の OS パッケージ（`node_modules/.bin/playwright install-deps chromium`）
-  - 内部で `sudo apt-get` を使い、パスワードを求める。
-- Windows の Rust（`x86_64-pc-windows-msvc`）、.NET SDK、Git Bash
+PC Mod の ZIP は Windows PowerShell で `./tools/PackMod.ps1 -BeatSaberDir <検証用ゲームフォルダー>` を実行して作る。Unity Editor でシェーダーを生成し、共通 DLL と Mod を Release ビルドする。ZIP はゲームフォルダー直下に展開できる。
 
-一般的な導入手順は [Studio Web の準備とビルド](studio-web.md#準備とビルド) にある。この文書には書き写さない。
+Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を同じフォルダーに収めて配布する。Web 版は `target/web/dist/` を静的サイトとして配信する。対象版で動作を確認した成果物を、承認後に GitHub Releases と Pages へ公開する。[Windows のビルド](../hosts/desktop/README.md#ビルドと起動) · [Pages の公開確認](../hosts/web/README.md#github-pages-で公開する)
 
-### エージェントが実行してよいもの
-
-これ以外の環境の変更は禁止する。
-
-- `npm ci`：[Studio Web](#studio-webリポジトリのルートから-wsl-で実行) の条件を満たすときに限り、WSL で実行する。
-- `node_modules/.bin/playwright install chromium`：WSL で実行する。`sudo` は使わない。対象は次の 2 つの場合に限る。
-  - `web-harness` が Chromium の実行ファイルの欠落で起動に失敗した場合
-  - Playwright のバージョンが変わった場合
-
-### 禁止するもの
-
-- `rustup target add`、`rustup toolchain install`
-- `apt-get` など OS パッケージの導入
-- `sudo` を使うコマンド
-- `npm install`、グローバルなパッケージの導入
-
-### 前提が欠けているとき
-
-- 欠けている前提と、人が実行すべきコマンドを報告して止める。
-
-## Rust コア（`scriptsaber-core`）
+## Rust ワークスペース
 
 | ID | コマンド |
 | --- | --- |
-| `core-test` | `cargo test --offline --locked` |
-| `core-lint` | `cargo fmt --all -- --check` と `cargo clippy --offline --locked --all-targets -- -D warnings` |
-| `core-dll` | `cargo build --offline --locked --release --target x86_64-pc-windows-msvc` |
+| `core-test` | `cargo test --workspace --offline --locked` |
+| `core-lint` | `cargo fmt --all -- --check` と `cargo clippy --workspace --offline --locked --all-targets -- -D warnings` |
+| `app-dll` | `cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber` |
 
-テストを絞るときは `cargo test --offline --locked --test trails` や `cargo test --offline --locked <名前の一部>` を使う。
+対象を絞るには `cargo test --offline --locked -p scriptsaber-core --test trails` や `cargo test --offline --locked -p scriptsaber-app <名前の一部>` を使う。
 
-## Studio（`tools/Studio`）
+## デスクトップ（`hosts/desktop`）
 
-| ID | コマンド |
-| --- | --- |
-| `studio-test` | `cargo test --locked --manifest-path tools/Studio/Cargo.toml` |
-| `studio-lint` | `cargo fmt --all --manifest-path tools/Studio/Cargo.toml -- --check` と `cargo clippy --locked --manifest-path tools/Studio/Cargo.toml --all-targets -- -D warnings` |
-| `desktop-test` | `cargo test --locked --target x86_64-pc-windows-msvc --manifest-path tools/Studio/desktop/Cargo.toml` |
+`powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Build.ps1` で `target/desktop/ScriptSaber.exe` と `scriptsaber.dll` をビルドする。ウィンドウのライブ操作と、オフスクリーン GPU 描画による PNG・JSON の出力を同じ exe で検証できる。[起動・操作と検証例](../hosts/desktop/README.md)
 
-## Studio Web（リポジトリのルートから WSL で実行）
+## Web（`hosts/web`）
 
-`web-test` と `web-harness` は、常に WSL（Ubuntu）で実行する。理由は次の 2 つ。
-
-- Windows の Rust には `wasm32-unknown-unknown` がない。
-- `tools/Studio/web/node_modules/` は WSL（Linux）向けに入っている。
-
-Windows 側では、`tools/Studio/web` で `npm ci` も `npm run` も実行しない。起動はリポジトリのルートの PowerShell から行い、`wsl.exe --cd "$PWD\tools\Studio\web" bash -lc '<コマンド>'` の形にする。
-
-- `bash -lc`（ログインシェル）を使う。`~/.cargo/env` が読み込まれ、`cargo` が PATH に入る。`bash -c` では入らず、`build:wasm` が失敗する。
-- 作業ディレクトリは `--cd` で渡す。`'<コマンド>'` の中に `"` を入れずに済み、[PowerShell 5.1 の引数の注意](#powershell-51-の引数の注意)に触れない。
+WSL のシェルでリポジトリのルートから実行する。Windows PowerShell からは `wsl.exe --cd "$PWD" bash -lc '<コマンド>'` で起動する。
 
 | ID | コマンド |
 | --- | --- |
-| `web-test` | `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm run typecheck && npm test && npm run build'` |
-| `web-harness` | `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm run harness'`（`web-test` の後に実行する。`npm run build` の `dist/` を使う。実ブラウザー。成果物は `target/web-harness/runs/<runId>/`） |
+| `web-build` | `node hosts/web/build.mjs --offline` |
+| `web-harness` | `node hosts/web/tests/run.mjs`（`web-build` の後に実行） |
 
-- `node_modules/` がない場合や `package-lock.json` が変わった場合だけ、先に `wsl.exe --cd "$PWD\tools\Studio\web" bash -lc 'npm ci'` を実行する。
+`web-harness` は Chromium で静的成果物を配信サブパスから読み込み、描画と操作を計測する。JSON と PNG は `target/web/runs/<runId>/` に出る。[実ブラウザー検証](../hosts/web/README.md#chromium-での検証)
 
 ## C#（PC Mod・TestHarness・InteropSmoke）
+
+ビルド参照用の Beat Saber 1.40.8 には BSIPA 4.3.6 と BSML 1.12.5 を導入しておく。
 
 | ID | コマンド |
 | --- | --- |
 | `cs-build` | `dotnet build ScriptSaber.sln -c Release "-p:BeatSaberDir=$PWD\target\harness\instance"` |
-| `interop` | `core-dll` の後に `dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release` |
+| `interop` | `app-dll` の後に `dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release` |
 
 ## 実機（Beat Saber FPFC、`device`）
 
@@ -107,20 +72,23 @@ $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instan
 ```
 
 - 期待値は入力 DSL からコアが導く。CLI の期待値の引数は `-RequirePixels` だけである。画素の採取を必須にする部品を `blade.<名前>` か `grip.<名前>` の形で列挙する（省略時は空）。
+- 曲中イベントには専用の単発ケース `-EventCheck Cuts` と `-EventCheck FullCombo -CaseTimeoutSeconds 140` を使う。[通常ソロの曲中イベント](test-harness.md#通常ソロの曲中イベント)
 
 - 実行前に、ゲームが起動していないことを確認する。DLL を変えたら `Stop.ps1` で終了を確かめてから起動し直す（`Run.ps1 -RestartSessionId` でもよい）。
 - 判定は出力 JSON の `ok` と `exitCode` で行う。PNG は、定量判定に合格したケースの `runId` のものだけを開く。
+- 終了コード 3 は、人が VR で遊んでいる（SteamVR 起動中）ための中断で、失敗ではない。再試行せず、AGENTS.md の「[VR プレイ中の中断](../AGENTS.md#vr-プレイ中の中断)」に従って途中経過を残して止まる。
 - 一時的な入力ファイルは `target/harness/` 以下に置く。
 - 終了時は、自分が起動したセッションを必ず `Stop.ps1` で止める。
 
-## 文書
+## 文書・概観
 
 | ID | コマンド |
 | --- | --- |
 | `doc-links` | `powershell -NoProfile -File tools/CheckDocLinks.ps1` |
+| `repo-overview` | `powershell -NoProfile -File tools/RepoOverview.ps1 -NoDocs` |
 
-リポジトリ内の Markdown のリンク先とアンカーを検査する。
+`doc-links` は作業ツリーにある追跡済み Markdown と、無視設定の対象外の未追跡 Markdown のリンク先・アンカーを検査する。`repo-overview` は実装本体を除いたツリー・依存・公開 API・FFI 境界・テスト一覧を `target/repo-overview/` に出力する（外部レビュー用に文書一式も含めて別フォルダーへ出すときは `-OutDir <パス>` を `-NoDocs` なしで指定する）。
 
 ## 全体確認
 
-`full` は次の順にすべて実行する：`doc-links`、`core-test`、`core-lint`、`studio-test`、`studio-lint`、`web-test`、`cs-build`、`interop`。必要に応じて `desktop-test`、`web-harness`、`device` を加える。
+`full` では `doc-links`、`core-test`、`core-lint`、`web-build`、`web-harness`、`app-dll`、`cs-build`、`interop` を順に実行する。対象変更に応じてデスクトップのライブ・バッチ検証と `device` を加える。

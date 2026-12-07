@@ -23,6 +23,20 @@
           "_beatmapFilename": "NormalStandard.dat",
           "_noteJumpMovementSpeed": 10,
           "_noteJumpStartBeatOffset": 0
+        },
+        {
+          "_difficulty": "Hard",
+          "_difficultyRank": 5,
+          "_beatmapFilename": "EventCutsStandard.dat",
+          "_noteJumpMovementSpeed": 10,
+          "_noteJumpStartBeatOffset": 0
+        },
+        {
+          "_difficulty": "Expert",
+          "_difficultyRank": 7,
+          "_beatmapFilename": "EventFullComboStandard.dat",
+          "_noteJumpMovementSpeed": 10,
+          "_noteJumpStartBeatOffset": 0
         }
       ]
     }

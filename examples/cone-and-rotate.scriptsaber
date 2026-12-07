@@ -1,0 +1,20 @@
+let tipTilt = 22deg
+let bladeFinish = material().color(#2F76BA)
+let tipFinish = material().color(#8CD8FF).emission(1.2)
+let gripFinish = material().color(#303946)
+
+blade {
+    let body = box(20mm, 16mm, 625mm).move(z = 312.5mm).material(bladeFinish)
+    let tip = cone(32mm, 130mm)
+        .move(x = 6mm, z = 640mm)
+        .rotate(y = tipTilt)
+        .material(tipFinish)
+}
+
+grip {
+    let handle = cylinder(15mm, 145mm).move(z = -72.5mm).material(gripFinish)
+}
+
+trail {
+    let ribbon = plane(bottom = 0mm, top = 700mm)
+}

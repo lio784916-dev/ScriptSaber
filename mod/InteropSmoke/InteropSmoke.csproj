@@ -6,18 +6,18 @@
     <LangVersion>8.0</LangVersion>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <ScriptSaberNativeDll Condition="'$(ScriptSaberNativeDll)' == ''">$(MSBuildThisFileDirectory)../../target/x86_64-pc-windows-msvc/release/scriptsaber_core.dll</ScriptSaberNativeDll>
+    <ScriptSaberNativeDll Condition="'$(ScriptSaberNativeDll)' == ''">$(MSBuildThisFileDirectory)../../target/x86_64-pc-windows-msvc/release/scriptsaber.dll</ScriptSaberNativeDll>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="../ScriptSaber/Interop/ScriptSaberNative.cs" Link="ScriptSaberNative.cs" />
-    <Compile Include="../ScriptSaber/SaberLibrary.cs" Link="SaberLibrary.cs" />
+    <Compile Include="../ScriptSaber/Interop/RuntimeSession.cs" Link="RuntimeSession.cs" />
     <None Include="../../examples/compact-prism-core.scriptsaber" Link="compact-prism-core.scriptsaber" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber_core.dll" CopyToOutputDirectory="Always" />
+    <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber.dll" CopyToOutputDirectory="Always" />
   </ItemGroup>
 
   <Target Name="CheckNativeDll" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('$(ScriptSaberNativeDll)')"
-           Text="Build the Windows DLL with cargo build --release --target x86_64-pc-windows-msvc, or set ScriptSaberNativeDll to the DLL path." />
+           Text="Build the Windows DLL with cargo build --release --target x86_64-pc-windows-msvc -p scriptsaber, or set ScriptSaberNativeDll to the DLL path." />
   </Target>
 </Project>

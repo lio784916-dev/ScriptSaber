@@ -1,0 +1,18 @@
+meta {"title":"検証用の剣","author":"試験"}
+
+blade {
+    let body = box(36mm, 18mm, 700mm).move(z = 350mm).color(#6AAC88)
+}
+
+grip {
+    let handle = box(30mm, 25mm, 140mm).move(z = -70mm).color(#3E4650)
+}
+
+trail {
+    let standard = stock
+    let ribbon = plane(bottom = 60mm, top = 660mm, duration = 180ms, opacity = 0.75,
+                       color = gradient(0 #EAA83B, 1 context.playerColor)).onFrame {
+        let swing = (saber.speed / (8m / 1s)).clamp(0, 1)
+        self.color(mix(#EAA83B, #8844CC, swing))
+    }
+}

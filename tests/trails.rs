@@ -7,7 +7,7 @@ use scriptsaber_core::{
 const BODY: &str = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\n";
 
 fn source(trail: &str) -> String {
-    format!("{BODY}trail {{ {trail} }}\non frame {{}}\n")
+    format!("{BODY}trail {{ {trail} }}\n")
 }
 
 #[test]
@@ -216,7 +216,6 @@ trail {
     let edge = line(z = 0mm, width = 1mm)
 }
 grip { let handle = box(2mm, 2mm, 10mm) }
-on frame {}
 ";
     let trails_at = |stop| geometry_scene(text.as_bytes(), stop).unwrap().trails;
 
@@ -281,16 +280,14 @@ fn analysis_types_trail_bindings_and_completes_trail_values() {
 const BLADE: &str = "blade { let body = box(1mm, 1mm, 1mm) }";
 const GRIP: &str = "grip {}";
 const TRAIL: &str = "trail {}";
-const FRAME: &str = "on frame {}";
 
 #[test]
 fn requires_each_top_level_block_exactly_once_in_any_order() {
-    let blocks = [BLADE, GRIP, TRAIL, FRAME];
+    let blocks = [BLADE, GRIP, TRAIL];
     for (skipped, expected) in [
         (0, "expected `blade`"),
         (1, "expected `grip`"),
         (2, "expected `trail`"),
-        (3, "expected `on frame`"),
     ] {
         let text = blocks
             .iter()
@@ -304,14 +301,13 @@ fn requires_each_top_level_block_exactly_once_in_any_order() {
         assert_eq!(error.byte_offset, text.len(), "{text}: {error}");
     }
 
-    let reordered = [FRAME, TRAIL, GRIP, BLADE].join("\n");
+    let reordered = [TRAIL, GRIP, BLADE].join("\n");
     assert!(open(reordered.as_bytes()).is_ok());
 
     for (block, message) in [
         (BLADE, "duplicate `blade` block"),
         (GRIP, "duplicate `grip` block"),
         (TRAIL, "duplicate `trail` block"),
-        (FRAME, "duplicate `on frame` block"),
     ] {
         let text = format!("{}\n{block}", blocks.join("\n"));
         let error = open(text.as_bytes()).unwrap_err();
@@ -325,10 +321,9 @@ fn requires_each_top_level_block_exactly_once_in_any_order() {
 }
 
 #[test]
-fn updates_live_plane_and_line_trails_inside_on_frame() {
+fn updates_live_plane_and_line_trails_from_their_handlers() {
     let text = format!(
-        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) let b = plane(bottom = 0mm, top = 1mm) }}\n\
-         on frame {{ trail.a.color(#FFFFFF) trail.b.color(mix(#000000, #102030, saber.speed / (1m / 1s))) }}"
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm).onFrame {{ self.color(#FFFFFF) }} let b = plane(bottom = 0mm, top = 1mm).onFrame {{ self.color(mix(#000000, #102030, saber.speed / (1m / 1s))) }} }}"
     );
     let definition = open(text.as_bytes()).unwrap();
     let program = definition.frame_program().unwrap();
@@ -347,10 +342,9 @@ fn updates_live_plane_and_line_trails_inside_on_frame() {
 }
 
 #[test]
-fn on_frame_gradients_accept_player_stops_and_clamp_dynamic_positions() {
+fn frame_gradients_accept_player_stops_and_clamp_dynamic_positions() {
     let text = format!(
-        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\n\
-         on frame {{ trail.a.color(gradient(saber.speed / (8m / 1s) context.playerColor, 0.2 #00FF00, 1 #FF0000)) }}"
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm).onFrame {{ self.color(gradient(saber.speed / (8m / 1s) context.playerColor, 0.2 #00FF00, 1 #FF0000)) }} }}"
     );
     let definition = open(text.as_bytes()).unwrap();
     let program = definition.frame_program().unwrap();
@@ -378,14 +372,12 @@ fn on_frame_gradients_accept_player_stops_and_clamp_dynamic_positions() {
     assert_eq!(gradient.stops()[1].position, 1.0);
 
     let toolate = format!(
-        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\n\
-         on frame {{ trail.a.color(gradient(0.5 #FFFFFF, 0.4 #000000)) }}"
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm).onFrame {{ self.color(gradient(0.5 #FFFFFF, 0.4 #000000)) }} }}"
     );
     assert!(open(toolate.as_bytes()).is_err());
 
     let mixed = format!(
-        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\n\
-         on frame {{ trail.a.color(#FFFFFF) trail.a.color(gradient(0 #000000, 1 #FFFFFF)) }}"
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm).onFrame {{ self.color(#FFFFFF) self.color(gradient(0 #000000, 1 #FFFFFF)) }} }}"
     );
     let definition = open(mixed.as_bytes()).unwrap();
     let program = definition.frame_program().unwrap();
@@ -399,40 +391,19 @@ fn on_frame_gradients_accept_player_stops_and_clamp_dynamic_positions() {
 }
 
 #[test]
-fn rejects_stock_removed_unknown_later_and_player_colored_trail_updates() {
+fn rejects_stock_handlers_and_player_colored_solid_updates() {
     for (text, message, target) in [
         (
-            format!(
-                "{BODY}trail {{ let standard = stock }}\non frame {{ trail.standard.color(#FFFFFF) }}"
-            ),
+            format!("{BODY}trail {{ let standard = stock.onFrame {{ self.color(#FFFFFF) }} }}"),
             "stock",
-            "standard.color",
+            "stock",
         ),
         (
             format!(
-                "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) delete a }}\non frame {{ trail.a.color(#FFFFFF) }}"
-            ),
-            "surviving trail",
-            "a.color",
-        ),
-        (
-            format!("{BODY}trail {{}}\non frame {{ trail.a.color(#FFFFFF) }}"),
-            "unknown frame target",
-            "a.color",
-        ),
-        (
-            format!(
-                "{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}\non frame {{ trail.a.color(context.playerColor) }}"
+                "{BODY}trail {{ let a = line(z = 0mm, width = 1mm).onFrame {{ self.color(context.playerColor) }} }}"
             ),
             "fixed sRGB",
             "context",
-        ),
-        (
-            format!(
-                "on frame {{ trail.a.color(#FFFFFF) }}\n{BODY}trail {{ let a = line(z = 0mm, width = 1mm) }}"
-            ),
-            "surviving trail",
-            "a.color",
         ),
     ] {
         let error = open(text.as_bytes()).unwrap_err();
@@ -442,9 +413,19 @@ fn rejects_stock_removed_unknown_later_and_player_colored_trail_updates() {
 }
 
 #[test]
+fn discards_handlers_of_deleted_trails() {
+    let source = format!(
+        "{BODY}trail {{ let a = line(z = 0mm, width = 1mm).onFrame {{ self.color(#FFFFFF) }} delete a let a = line(z = 0mm, width = 1mm) }}"
+    );
+    let definition = open(source.as_bytes()).unwrap();
+    assert_eq!(definition.trails().len(), 1);
+    assert!(definition.frame_program().is_none());
+}
+
+#[test]
 fn static_gradients_accept_stops_and_sample_srgb_colors() {
     let text = format!(
-        "{BODY}trail {{ let sheet = plane(bottom = 0mm, top = 700mm, emission = 2, color = gradient(0 #FF0000, 0.5 #00FF00, 1 #0000FF)) }}\non frame {{}}"
+        "{BODY}trail {{ let sheet = plane(bottom = 0mm, top = 700mm, emission = 2, color = gradient(0 #FF0000, 0.5 #00FF00, 1 #0000FF)) }}"
     );
     let analysis = analyze(&text);
     assert!(
@@ -479,7 +460,7 @@ fn static_gradients_accept_stops_and_sample_srgb_colors() {
 #[test]
 fn gradients_allow_equal_positions_and_player_color_bloom() {
     let text = format!(
-        "{BODY}trail {{ let sheet = line(z = 0mm, width = 1mm, emission = 1.5, color = gradient(0 context.playerColor, 0.5 #FF0000, 0.5 #00FF00, 1 #0000FF)) }}\non frame {{}}"
+        "{BODY}trail {{ let sheet = line(z = 0mm, width = 1mm, emission = 1.5, color = gradient(0 context.playerColor, 0.5 #FF0000, 0.5 #00FF00, 1 #0000FF)) }}"
     );
     let definition = open(text.as_bytes()).unwrap();
     let color = definition.trails()[0].color();
@@ -512,7 +493,7 @@ fn static_gradients_reject_invalid_stop_counts_positions_and_order() {
     ];
     for gradient in cases {
         let text = format!(
-            "{BODY}trail {{ let sheet = plane(bottom = 0mm, top = 1mm, color = {gradient}) }}\non frame {{}}"
+            "{BODY}trail {{ let sheet = plane(bottom = 0mm, top = 1mm, color = {gradient}) }}"
         );
         assert!(open(text.as_bytes()).is_err(), "{gradient}");
     }
@@ -529,7 +510,6 @@ trail {
     let sheet = plane(bottom = low, top = high - 50mm, color = context.playerColor, emission = 1.5)
     let edge = line(z = high, width = 4mm + 4mm, color = context.playerColor)
 }
-on frame {}
 ";
     let definition = open(text.as_bytes()).unwrap();
     let [sheet, edge] = definition.trails() else {
@@ -618,7 +598,7 @@ fn trail_diagnostics_point_at_the_value_token() {
 
 #[test]
 fn stock_call_span_stops_before_trailing_trivia() {
-    let text = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\ntrail { let a = stock  // trailing comment\n}\non frame {}\n";
+    let text = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\ntrail { let a = stock  // trailing comment\n}\n";
     let steps = geometry_steps(text.as_bytes()).unwrap();
     let step = steps
         .iter()

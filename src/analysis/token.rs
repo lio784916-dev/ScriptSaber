@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use crate::{metadata::object_prefix, syntax::without_trivia};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TokenKind {
     Word,
@@ -7,7 +9,9 @@ pub(super) enum TokenKind {
     Color,
     String,
     Comment,
+    Metadata { object_at: usize },
     Symbol(char),
+    Operator,
     Invalid,
 }
 
@@ -23,11 +27,28 @@ pub(super) fn lex(source: &str) -> Vec<Token<'_>> {
 }
 
 fn tokens_from(source: &str, mut offset: usize) -> impl Iterator<Item = Token<'_>> {
+    let mut braces = 0usize;
     std::iter::from_fn(move || {
         let rest = source[offset..].trim_start_matches(|ch: char| ch.is_ascii_whitespace());
         let start = source.len() - rest.len();
         let ch = rest.chars().next()?;
-        let (kind, len) = classify(rest, ch);
+        let (mut kind, mut len) = classify(rest, ch);
+        if braces == 0 && kind == TokenKind::Word && &rest[..len] == "meta" {
+            let object = without_trivia(&rest[len..]);
+            if object.starts_with('{') {
+                let object_start = rest.len() - object.len();
+                kind = TokenKind::Metadata {
+                    object_at: start + object_start,
+                };
+                len = object_start
+                    + object_prefix(object).unwrap_or_else(|_| recover_object_end(object));
+            }
+        }
+        match kind {
+            TokenKind::Symbol('{') => braces += 1,
+            TokenKind::Symbol('}') => braces = braces.saturating_sub(1),
+            _ => {}
+        }
         offset = start + len;
         Some(Token {
             kind,
@@ -35,6 +56,69 @@ fn tokens_from(source: &str, mut offset: usize) -> impl Iterator<Item = Token<'_
             range: start..offset,
         })
     })
+}
+
+/// Finds the end of an invalid object without treating its interior as DSL.
+fn recover_object_end(source: &str) -> usize {
+    let bytes = source.as_bytes();
+    let mut offset = 1;
+    let mut depth = 1;
+    while let Some(&byte) = bytes.get(offset) {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return offset + 1;
+                }
+            }
+            b'"' => {
+                offset = recovery_string_end(bytes, offset + 1);
+                continue;
+            }
+            b'/' if bytes.get(offset + 1) == Some(&b'/') => {
+                // Skip broken JSON comments when locating the end of the block.
+                let line = &source[offset..];
+                offset += line.find(['\r', '\n']).unwrap_or(line.len());
+                continue;
+            }
+            _ if byte.is_ascii_alphabetic()
+                && bytes[offset - 1].is_ascii_whitespace()
+                && is_declaration(&source[offset..]) =>
+            {
+                return offset;
+            }
+            _ => {}
+        }
+        offset += 1;
+    }
+    source.len()
+}
+
+fn recovery_string_end(bytes: &[u8], mut offset: usize) -> usize {
+    while let Some(&byte) = bytes.get(offset) {
+        match byte {
+            b'"' => return offset + 1,
+            b'\r' | b'\n' => return offset,
+            b'\\' if offset + 1 < bytes.len() => offset += 1,
+            _ => {}
+        }
+        offset += 1;
+    }
+    bytes.len()
+}
+
+fn is_declaration(source: &str) -> bool {
+    let word_end = |text: &str| prefix_len(text, |ch| ch.is_ascii_alphanumeric() || ch == '_');
+    let end = word_end(source);
+    let after = without_trivia(&source[end..]);
+    match &source[..end] {
+        "blade" | "grip" | "trail" | "meta" => after.starts_with('{'),
+        "let" | "param" => {
+            word_end(after) > 0 && without_trivia(&after[word_end(after)..]).starts_with('=')
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn token_span(source: &str, start: usize) -> Range<usize> {
@@ -58,7 +142,7 @@ pub(crate) fn missing_before_statement(
     let mut following =
         tokens_from(source, diagnostic_offset).filter(|token| token.kind != TokenKind::Comment);
     match following.next()?.text {
-        "let" | "param" => {
+        "let" | "param" | "event" => {
             if following.next()?.kind != TokenKind::Word
                 || following.next()?.kind != TokenKind::Symbol('=')
             {
@@ -100,7 +184,9 @@ fn classify(rest: &str, ch: char) -> (TokenKind, usize) {
             TokenKind::Color,
             1 + prefix_len(&rest[1..], |ch| ch.is_ascii_alphanumeric() || ch == '_'),
         ),
-        '(' | ')' | '{' | '}' | ',' | '.' | '=' | '+' | '-' | '*' | '/' => {
+        '=' | '!' | '<' | '>' if rest.as_bytes().get(1) == Some(&b'=') => (TokenKind::Operator, 2),
+        '&' | '|' if rest.as_bytes().get(1) == Some(&(ch as u8)) => (TokenKind::Operator, 2),
+        '(' | ')' | '{' | '}' | ',' | '.' | '=' | '<' | '>' | '!' | '%' | '+' | '-' | '*' | '/' => {
             (TokenKind::Symbol(ch), 1)
         }
         _ => (TokenKind::Invalid, ch.len_utf8()),

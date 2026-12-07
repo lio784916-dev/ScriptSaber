@@ -1,0 +1,60 @@
+use serde_json::{Value, json};
+
+use crate::authoring::Result;
+
+use super::Session;
+
+pub struct Example {
+    pub name: &'static str,
+    pub source: &'static str,
+}
+
+macro_rules! example {
+    ($name:literal) => {
+        Example {
+            name: $name,
+            source: include_str!(concat!("../../../../examples/", $name, ".scriptsaber")),
+        }
+    };
+}
+
+pub fn builtin_examples() -> &'static [Example] {
+    &[
+        example!("compact-prism-core"),
+        example!("blade-and-grip"),
+        example!("etched-blade"),
+        example!("etched-saber"),
+        example!("cone-and-rotate"),
+    ]
+}
+
+impl Session {
+    pub fn from_example(name: &str) -> Result<Self> {
+        example_session(name, 1)
+    }
+
+    /// Open a new document while keeping the session's view and issuing fresh IDs.
+    pub fn open_example(&mut self, name: &str) -> Result<()> {
+        let example = example_session(name, self.next_revision()?)?;
+        self.replace_document(example);
+        Ok(())
+    }
+
+    pub fn examples_json() -> Value {
+        json!({
+            "examples": builtin_examples().iter().map(|example| example.name).collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn example_session(name: &str, revision: u64) -> Result<Session> {
+    let example = builtin_examples()
+        .iter()
+        .find(|example| example.name == name)
+        .ok_or_else(|| format!("unknown built-in example: {name}"))?;
+    Ok(Session::from_source(
+        format!("{}.scriptsaber", example.name),
+        example.source.into(),
+        revision,
+    ))
+}

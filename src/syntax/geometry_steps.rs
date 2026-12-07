@@ -1,6 +1,8 @@
-use std::{ops::Range, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use crate::{Geometry, MeshDefinition, MeshKind, TrailKind, build_mesh};
+use crate::{
+    Geometry, MeshDefinition, MeshKind, TextureValue, TrailKind, build_mesh, mesh::Rotation,
+};
 
 use super::{Diagnostic, Parser, SourceLocation, parser};
 
@@ -17,7 +19,7 @@ pub struct GeometryStep {
     pub name_span: Range<usize>,
     /// UTF-8 byte span from the operation name through its last token.
     pub call_span: Range<usize>,
-    /// The qualified section or mesh name, such as `blade.body`.
+    /// The binding name, qualified by its block when applicable, such as `blade.body`.
     pub target: Arc<str>,
     /// The resulting change to the target after this operation.
     pub change: GeometryChange,
@@ -34,7 +36,7 @@ pub enum GeometryChange {
         bounds_m: [[f32; 2]; 2],
     },
     Mesh {
-        /// Minimum and maximum XYZ coordinates after movement, in meters.
+        /// Minimum and maximum XYZ coordinates after transformation, in meters.
         bounds_m: [[f32; 3]; 2],
         /// Tip scale for an extrusion, including its default value of 1.
         end_scale: Option<f32>,
@@ -48,6 +50,16 @@ pub enum GeometryChange {
     },
     /// A trail binding removed by `delete`.
     TrailDeleted,
+    /// A texture constructor or a transformation of a noise pattern.
+    Texture(TextureValue),
+}
+
+/// A resolved reference to a texture in the source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextureReference {
+    pub span: Range<usize>,
+    pub name: Arc<str>,
+    pub value: TextureValue,
 }
 
 /// Validates a complete source and returns its static geometry steps in source order.
@@ -72,6 +84,8 @@ pub struct GeometryOperation {
 
 pub(super) struct GeometryTrace<'a> {
     pub(super) steps: Vec<GeometryStep>,
+    pub(super) texture_references: Vec<TextureReference>,
+    pub(super) material_textures: HashMap<&'a str, usize>,
     offset: usize,
     location: SourceLocation,
     last_target: Option<(MeshKind, &'a str, Arc<str>)>,
@@ -92,6 +106,8 @@ impl<'a> GeometryTrace<'a> {
     pub(super) fn new(offset: usize) -> Self {
         Self {
             steps: Vec::new(),
+            texture_references: Vec::new(),
+            material_textures: HashMap::new(),
             offset,
             location: SourceLocation::new(),
             last_target: None,
@@ -189,6 +205,56 @@ pub(super) fn qualified_name(kind: MeshKind, name: &str) -> String {
 }
 
 impl<'a> Parser<'a> {
+    pub(super) fn texture_reference_count(&self) -> usize {
+        self.geometry_trace
+            .as_ref()
+            .map_or(0, |trace| trace.texture_references.len())
+    }
+
+    pub(super) fn record_material_texture(&mut self, name: &str, span: Range<usize>) {
+        if let Some(trace) = &mut self.geometry_trace
+            && let Some(&reference) = trace.material_textures.get(name)
+        {
+            trace.texture_references.push(TextureReference {
+                span,
+                ..trace.texture_references[reference].clone()
+            });
+        }
+    }
+
+    pub(super) fn record_binding_texture(&mut self, index: usize, span: Range<usize>) {
+        if let Some(trace) = &mut self.geometry_trace
+            && let Some(reference) = trace.texture_references.get(index)
+        {
+            trace.texture_references.push(TextureReference {
+                span,
+                ..reference.clone()
+            });
+        }
+    }
+
+    pub(super) fn record_texture(
+        &mut self,
+        start: usize,
+        operation: &str,
+        name: &'a str,
+        texture: TextureValue,
+        meshes: &[MeshDefinition],
+    ) {
+        if let Some(trace) = &mut self.geometry_trace {
+            let active = trace.active.take();
+            trace.push_target(
+                self.source,
+                start..self.offset,
+                operation,
+                name.into(),
+                GeometryChange::Texture(texture),
+            );
+            trace.active = active;
+        }
+        self.record_scene_meshes(meshes, None);
+    }
+
     pub(super) fn begin_operation(
         &mut self,
         offset: usize,
@@ -274,8 +340,7 @@ impl<'a> Parser<'a> {
     ) -> Option<MeshBounds> {
         self.record_scene_mesh_created(mesh.kind(), name);
         let trace = self.geometry_trace.as_mut()?;
-        // Only construction needs the evaluated vertices. Later operations can
-        // translate these extrema directly or reuse them for a material update.
+        // Track the untransformed bounds so a translation alone needs no mesh build.
         let bounds = MeshBounds {
             local: Bounds::from_points(build_mesh(mesh).positions),
             end_scale: match &mesh.geometry {
@@ -288,7 +353,7 @@ impl<'a> Parser<'a> {
             call_span,
             operation,
             (mesh.kind, name),
-            bounds.mesh([0.0; 3]),
+            bounds.mesh(mesh),
         );
         Some(bounds)
     }
@@ -336,15 +401,20 @@ pub(super) struct MeshBounds {
 }
 
 impl MeshBounds {
-    pub(super) fn mesh(&self, translation: [f32; 3]) -> GeometryChange {
-        let mut bounds_m = self.local.0;
-        if translation != [0.0; 3] {
-            for point in &mut bounds_m {
-                for (value, offset) in point.iter_mut().zip(translation) {
-                    *value += offset;
+    pub(super) fn mesh(&self, mesh: &MeshDefinition) -> GeometryChange {
+        let bounds_m = if mesh.rotation == Rotation::IDENTITY {
+            let mut bounds = self.local.0;
+            if mesh.translation != [0.0; 3] {
+                for point in &mut bounds {
+                    for (value, offset) in point.iter_mut().zip(mesh.translation) {
+                        *value += offset;
+                    }
                 }
             }
-        }
+            bounds
+        } else {
+            Bounds::from_points(build_mesh(mesh).positions).0
+        };
         GeometryChange::Mesh {
             bounds_m,
             end_scale: self.end_scale,

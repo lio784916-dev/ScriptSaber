@@ -1,19 +1,20 @@
 // 五つの数値型を試せるセイバー。設定は元のファイルを書き換えずに保存される。
 param trailOpacity = 0.7 range(0.1, 1) step(0.1) label("Trail opacity")
 param bladeWidth = 40mm range(20mm, 60mm) step(2mm) label("Blade width")
-param lightAngle = 135deg range(0deg, 360deg) step(15deg) label("Light angle")
+param finishAngle = 135deg range(0deg, 360deg) step(15deg) label("Finish angle")
 param trailDuration = 0.2s range(0.05s, 0.5s) step(0.05s) label("Trail duration")
 param colorSpeed = 8m / 1s range(2m / 1s, 16m / 1s) step(1m / 1s) label("Color speed")
 
-let steelCap = matcap()
-    .color(#AABBCD)
-    .light(angle = lightAngle, tilt = 40deg, intensity = 1, color = #FFFFFF, width = 18deg)
-let steel = material().color(#326DAE).matcap(steelCap)
+let steel = material().color(#326DAE).metallic(0.15).roughness(finishAngle / 360deg)
 let rest = #326DAE
 let fast = #84F4FF
 
 blade {
     let body = box(bladeWidth, 12mm, 700mm).move(z = 350mm).material(steel)
+        .onFrame {
+            let t = (saber.speed / colorSpeed).clamp(0, 1)
+            self.color(mix(rest, fast, t))
+        }
     let rib = cylinder(2mm, 680mm).move(y = 7mm, z = 350mm).color(#80DFFF).emission(1.5)
 }
 
@@ -24,9 +25,4 @@ grip {
 
 trail {
     let ribbon = plane(bottom = 0mm, top = 700mm, duration = trailDuration, opacity = trailOpacity)
-}
-
-on frame {
-    let t = (saber.speed / colorSpeed).clamp(0, 1)
-    blade.body.color(mix(rest, fast, t))
 }

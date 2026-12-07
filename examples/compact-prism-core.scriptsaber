@@ -1,5 +1,7 @@
+let core = material().bloom(1)
+
 blade {
-    let body = box(52mm, 32mm, 700mm).move(z = 350mm)
+    let body = box(52mm, 32mm, 700mm).move(z = 350mm).material(core)
 }
 
 grip {}
@@ -7,5 +9,3 @@ grip {}
 trail {
     let ribbon = plane(bottom = 0mm, top = 700mm)
 }
-
-on frame {}

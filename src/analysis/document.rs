@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::Diagnostic;
+use crate::{Diagnostic, metadata::object_prefix, syntax::frame_reserved};
 
 use super::{
     AnalysisDiagnostic, Block, Declaration, Reference, Scope, ValueType,
@@ -21,6 +21,15 @@ pub(super) struct Document {
 
 impl Document {
     pub fn reconcile_strict(&mut self, strict: Diagnostic, source: &str, tokens: &[Token<'_>]) {
+        if let Some(range) = strict.explicit_span() {
+            if !self.issues.iter().any(|(_, problem)| {
+                problem.range == range && problem.message.as_deref() == Some(&strict.message)
+            }) {
+                self.issues
+                    .push((range.clone(), Problem::new(range, strict.message)));
+            }
+            return;
+        }
         let offset = strict.byte_offset;
         if scope_context(source, &self.blocks, offset).is_none()
             && self.blocks.iter().any(|block| {
@@ -55,6 +64,12 @@ impl Document {
             .find(|statement| statement.contains(&offset))
             .cloned()
             .unwrap_or(offset..offset);
+        if self.issues.iter().any(|(_, issue)| {
+            issue.range == (statement.start..statement.start)
+                && issue.message.as_deref() == Some("expected a closing brace")
+        }) {
+            return;
+        }
         if offset > statement.start
             && let Some(binding) = self
                 .declarations
@@ -102,9 +117,34 @@ pub(super) fn parse<'s>(source: &'s str, tokens: &[Token<'s>]) -> Document {
 impl Parser<'_, '_> {
     fn parse(mut self) -> Document {
         let mut start = 0;
+        let mut has_metadata = false;
         while start < self.tokens.len() {
+            if let TokenKind::Metadata { object_at } = self.tokens[start].kind {
+                let range = self.tokens[start].range.clone();
+                self.document.blocks.push(Block {
+                    body: range.start..if range.end == self.source.len() {
+                        range.end
+                    } else {
+                        range.end - 1
+                    },
+                    scope: None,
+                    ambiguous_at: None,
+                    parent: None,
+                    receiver: None,
+                });
+                if has_metadata {
+                    let keyword = range.start..range.start + "meta".len();
+                    self.issue(range, Problem::new(keyword, "duplicate `meta` block"));
+                } else if let Err(error) = object_prefix(&self.source[object_at..]) {
+                    let error_span = object_at + error.range.start..object_at + error.range.end;
+                    self.issue(range, Problem::new(error_span, error.message));
+                }
+                has_metadata = true;
+                start += 1;
+                continue;
+            }
             if let Some((brace, scope)) = self.block_header(start) {
-                start = self.block(brace, scope);
+                start = self.block(brace, scope, self.tokens.len(), None, None);
                 continue;
             }
             let end = self.statement_end(start, self.tokens.len(), Scope::Global);
@@ -117,6 +157,20 @@ impl Parser<'_, '_> {
                     .find(|&i| self.word(i, "range"))
                     .unwrap_or(end);
                 self.declaration(start, default_end, range, Scope::Global, None);
+            } else if self.tokens[start].text == "meta" {
+                let keyword = self.tokens[start].range.clone();
+                if has_metadata {
+                    self.issue(range, Problem::new(keyword, "duplicate `meta` block"));
+                } else {
+                    let tail = crate::syntax::without_trivia(&self.source[keyword.end..]);
+                    let at = self.source.len() - tail.len();
+                    let end = at + tail.chars().next().map_or(0, char::len_utf8);
+                    self.issue(
+                        range,
+                        Problem::new(at..end, "expected a JSON object after `meta`"),
+                    );
+                }
+                has_metadata = true;
             } else {
                 self.issue(
                     range,
@@ -131,18 +185,27 @@ impl Parser<'_, '_> {
         self.document
     }
 
-    fn block(&mut self, brace: usize, scope: Option<Scope>) -> usize {
+    fn block(
+        &mut self,
+        brace: usize,
+        scope: Scope,
+        limit: usize,
+        parent: Option<usize>,
+        receiver: Option<ValueType>,
+    ) -> usize {
         let start = brace + 1;
-        let (end, closed) = self.block_end(start);
+        let (end, closed) = self.block_end(start, limit);
         let owner = self.document.blocks.len();
         self.document.blocks.push(Block {
             body: self.tokens[brace].range.end..self.position(end),
-            scope,
+            scope: Some(scope),
             ambiguous_at: None,
+            parent,
+            receiver,
         });
 
         let mut incomplete = false;
-        if let Some(scope) = scope {
+        {
             let mut cursor = start;
             let body_indentation = self.line_indentation(self.position(start));
             while cursor < end {
@@ -155,21 +218,19 @@ impl Parser<'_, '_> {
                 let range = self.position(cursor)..self.position(next);
                 self.document.statements.push(range.clone());
                 match self.tokens[cursor].text {
-                    "let" => incomplete = self.declaration(cursor, next, range, scope, Some(owner)),
+                    "let" if scope == Scope::Frame => {
+                        incomplete = self.declaration(cursor, next, range, scope, Some(owner));
+                    }
+                    "let" => incomplete = self.part_declaration(cursor, next, range, scope, owner),
+                    "event" if scope != Scope::Frame => {
+                        incomplete = self.declaration(cursor, next, range, scope, Some(owner));
+                    }
                     "delete" if scope != Scope::Frame => {
                         self.delete(cursor, next, range, owner, scope)
                     }
-                    "blade" | "grip" if scope == Scope::Frame => {
-                        self.frame_update(cursor, next, range, owner, ValueType::FrameMesh, "mesh")
+                    "self" if scope == Scope::Frame => {
+                        self.frame_update(cursor, next, range, owner)
                     }
-                    "trail" if scope == Scope::Frame => self.frame_update(
-                        cursor,
-                        next,
-                        range,
-                        owner,
-                        ValueType::FrameTrail,
-                        "trail",
-                    ),
                     _ => self.issue(
                         range,
                         Problem::new(
@@ -187,6 +248,50 @@ impl Parser<'_, '_> {
             self.issue(at..at, Problem::new(at..at, "expected a closing brace"));
         }
         end + usize::from(closed)
+    }
+
+    fn part_declaration(
+        &mut self,
+        start: usize,
+        end: usize,
+        statement: Range<usize>,
+        scope: Scope,
+        owner: usize,
+    ) -> bool {
+        let handler = (start + 4..end.saturating_sub(1))
+            .find(|&index| self.symbol(index, '.') && self.word(index + 1, "onFrame"));
+        let Some(suffix) = handler else {
+            return self.declaration(start, end, statement, scope, Some(owner));
+        };
+        let incomplete = self.declaration(start, suffix, statement.clone(), scope, Some(owner));
+        let binding = self.document.declarations.last().filter(|binding| {
+            binding.range == self.tokens[start + 1].range && binding.owner == Some(owner)
+        });
+        let receiver = match binding.map(|binding| binding.value_type) {
+            Some(ValueType::Mesh) => ValueType::FrameMesh,
+            Some(ValueType::Trail) if !self.word(start + 3, "stock") => ValueType::FrameTrail,
+            Some(ValueType::Unknown) | None => return incomplete,
+            _ => {
+                self.issue(
+                    statement,
+                    Problem::new(
+                        self.tokens[suffix + 1].range.clone(),
+                        "`.onFrame` requires a mesh, plane, or line",
+                    ),
+                );
+                return false;
+            }
+        };
+        let brace = suffix + 2;
+        if brace >= end || !self.symbol(brace, '{') {
+            self.issue(
+                statement,
+                self.missing(brace, end, "expected `{` after `.onFrame`"),
+            );
+            return true;
+        }
+        self.block(brace, Scope::Frame, end, Some(owner), Some(receiver));
+        false
     }
 
     fn declaration(
@@ -223,7 +328,8 @@ impl Parser<'_, '_> {
             return false;
         }
 
-        let expression_start = (start + 3).min(end);
+        let event = self.word(start, "event");
+        let expression_start = (start + if event { 4 } else { 3 }).min(end);
         let expression_end = self.tokens[end - 1].range.end;
         let tokens = &self.tokens[expression_start..end];
         let expression = tokens
@@ -231,24 +337,63 @@ impl Parser<'_, '_> {
             .map_or(expression_end..expression_end, |first| {
                 first.range.start..expression_end
             });
+        let has_when = event && start + 3 < end && self.word(start + 3, "when");
+        let (expression_scope, expression_owner) = if has_when {
+            let index = self.document.blocks.len();
+            let body_start = self.tokens[start + 3].range.end;
+            let boundary = self.position(end);
+            let body_end = if end < self.tokens.len() && !self.symbol(end, '}') {
+                boundary
+                    - self.source[..boundary]
+                        .chars()
+                        .next_back()
+                        .map_or(0, char::len_utf8)
+            } else {
+                boundary
+            };
+            self.document.blocks.push(Block {
+                body: body_start..body_end.max(body_start),
+                scope: Some(Scope::Condition),
+                ambiguous_at: None,
+                parent: owner,
+                receiver: None,
+            });
+            (Scope::Condition, Some(index))
+        } else {
+            (scope, owner)
+        };
         let result = if start + 2 >= end || !self.symbol(start + 2, '=') {
             Err(self.missing(start + 2, end, "expected = after the declaration name"))
-        } else if scope == Scope::Frame && name.text == "saber" {
+        } else if event && !has_when {
+            Err(self.missing(
+                start + 3,
+                end,
+                "expected `when` after the event declaration",
+            ))
+        } else if (scope == Scope::Frame || event) && frame_reserved(name.text) {
             Err(Problem::new(
                 name.range.clone(),
-                "'saber' is reserved in on frame",
+                format!("`{}` is reserved", name.text),
             ))
         } else {
             let mut infer = Infer::new(
                 tokens,
                 expression.end,
-                scope,
-                owner,
+                expression_scope,
+                expression_owner,
                 &self.document.declarations,
+                &self.document.blocks,
             );
             let result = infer.finish();
             self.document.references.extend(infer.references);
-            result.and_then(|value| check_bound_value(value, scope, expression.clone(), tokens))
+            result.and_then(|value| {
+                let value = check_bound_value(value, expression_scope, expression.clone(), tokens)?;
+                if event {
+                    Ok(Value::typed(ValueType::EventHistory))
+                } else {
+                    Ok(value)
+                }
+            })
         };
         let mut incomplete = false;
         let (value_type, value) = match result {
@@ -341,31 +486,24 @@ impl Parser<'_, '_> {
         );
     }
 
-    fn frame_update(
-        &mut self,
-        start: usize,
-        end: usize,
-        statement: Range<usize>,
-        owner: usize,
-        expected: ValueType,
-        kind: &str,
-    ) {
+    fn frame_update(&mut self, start: usize, end: usize, statement: Range<usize>, owner: usize) {
         let mut infer = Infer::new(
             &self.tokens[start..end],
             self.tokens[end - 1].range.end,
             Scope::Frame,
             Some(owner),
             &self.document.declarations,
+            &self.document.blocks,
         );
         let result = infer.finish();
         self.document.references.extend(infer.references);
         match result {
-            Ok(value) if value.ty == expected && self.word(start + 4, "color") => {}
+            Ok(_) if self.word(start + 2, "color") => {}
             Ok(_) => self.issue(
                 statement,
                 Problem::new(
                     self.tokens[start].range.clone(),
-                    format!("expected a frame {kind} color update"),
+                    "expected `self.color(...)`",
                 ),
             ),
             Err(problem) => self.issue(statement, problem),
@@ -405,41 +543,60 @@ impl Parser<'_, '_> {
             .is_some_and(|token| token.kind == TokenKind::Word && token.text == word)
     }
 
-    fn block_header(&self, index: usize) -> Option<(usize, Option<Scope>)> {
+    fn block_header(&self, index: usize) -> Option<(usize, Scope)> {
         let (brace, scope) = match self.tokens.get(index)?.text {
-            "blade" => (index + 1, Some(Scope::Blade)),
-            "grip" => (index + 1, Some(Scope::Grip)),
-            "on" if self.word(index + 1, "frame") => (index + 2, Some(Scope::Frame)),
-            "trail" => (index + 1, Some(Scope::Trail)),
+            "blade" => (index + 1, Scope::Blade),
+            "grip" => (index + 1, Scope::Grip),
+            "trail" => (index + 1, Scope::Trail),
             _ => return None,
         };
         self.symbol(brace, '{').then_some((brace, scope))
     }
 
-    fn block_end(&self, start: usize) -> (usize, bool) {
+    fn block_end(&self, start: usize, limit: usize) -> (usize, bool) {
         let mut nested = 0usize;
-        for index in start..self.tokens.len() {
+        let mut handler = false;
+        for index in start..limit {
+            if nested == 1 && handler && self.starts_part_statement(index, limit) {
+                nested = 0;
+                handler = false;
+            }
             match self.tokens[index].kind {
-                TokenKind::Symbol('{') => nested += 1,
+                TokenKind::Symbol('{') => {
+                    if nested == 0 {
+                        handler = self.word(index.saturating_sub(1), "onFrame")
+                            && self.symbol(index.saturating_sub(2), '.');
+                    }
+                    nested += 1;
+                }
                 TokenKind::Symbol('}') if nested == 0 => return (index, true),
                 TokenKind::Symbol('}') => nested -= 1,
-                _ if nested == 0 && self.block_header(index).is_some() => return (index, false),
+                _ if self.block_header(index).is_some() => return (index, false),
                 _ => {}
             }
         }
-        (self.tokens.len(), false)
+        (limit, false)
     }
 
     fn statement_end(&self, start: usize, limit: usize, scope: Scope) -> usize {
         let mut parentheses = 0usize;
         let mut braces = 0usize;
+        let mut handler = false;
         for index in start + 1..limit {
+            if braces == 1 && handler && self.starts_part_statement(index, limit) {
+                return index;
+            }
             let token = self.tokens[index];
             let declaration_name = index == start + 1
-                && matches!(self.tokens[start].text, "let" | "param" | "delete")
+                && matches!(
+                    self.tokens[start].text,
+                    "let" | "param" | "event" | "delete"
+                )
                 && !self.let_header(index, limit);
             if braces == 0
-                && ((scope == Scope::Global && self.block_header(index).is_some())
+                && ((scope == Scope::Global
+                    && (self.block_header(index).is_some()
+                        || matches!(token.kind, TokenKind::Metadata { .. })))
                     || (parentheses == 0 && scope == Scope::Global && self.symbol(index, '}'))
                     || (!declaration_name
                         && self.next_statement(index, limit, scope, parentheses == 0)))
@@ -449,12 +606,39 @@ impl Parser<'_, '_> {
             match token.kind {
                 TokenKind::Symbol('(') => parentheses += 1,
                 TokenKind::Symbol(')') => parentheses = parentheses.saturating_sub(1),
-                TokenKind::Symbol('{') => braces += 1,
+                TokenKind::Symbol('{') => {
+                    if braces == 0 {
+                        handler = scope != Scope::Frame
+                            && self.word(index - 1, "onFrame")
+                            && self.symbol(index.saturating_sub(2), '.');
+                    }
+                    braces += 1;
+                }
                 TokenKind::Symbol('}') => braces = braces.saturating_sub(1),
                 _ => {}
             }
         }
         limit
+    }
+
+    fn starts_part_statement(&self, index: usize, limit: usize) -> bool {
+        self.word(index, "event") && self.let_header(index, limit)
+            || self.word(index, "delete")
+                && self
+                    .tokens
+                    .get(index + 1)
+                    .is_some_and(|next| next.kind == TokenKind::Word)
+            || self.word(index, "let")
+                && self.let_header(index, limit)
+                && ((self.tokens.get(index + 3).is_some_and(|head| {
+                    matches!(
+                        head.text,
+                        "path2" | "box" | "cylinder" | "cone" | "plane" | "line"
+                    )
+                }) && self.symbol(index + 4, '('))
+                    || (self.symbol(index + 4, '.')
+                        && self.word(index + 5, "extrude")
+                        && self.symbol(index + 6, '(')))
     }
 
     fn next_statement(
@@ -467,7 +651,7 @@ impl Parser<'_, '_> {
         let next_word = index + 1 < limit && self.tokens[index + 1].kind == TokenKind::Word;
         let can_finish = matches!(
             self.tokens[index - 1].kind,
-            TokenKind::Word | TokenKind::Number | TokenKind::Color | TokenKind::Symbol(')')
+            TokenKind::Word | TokenKind::Number | TokenKind::Color | TokenKind::Symbol(')' | '}')
         );
         let partial = at_statement_level && can_finish && (next_word || index + 1 == limit);
         match self.tokens[index].text {
@@ -476,16 +660,17 @@ impl Parser<'_, '_> {
             "delete" if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) => {
                 (next_word && !self.let_header(index + 1, limit)) || partial
             }
-            "blade" | "grip" if scope == Scope::Frame => {
-                self.symbol(index + 1, '.') && self.symbol(index + 3, '.')
+            "event" if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) => {
+                at_statement_level && (self.let_header(index, limit) || partial)
             }
+            "self" if scope == Scope::Frame => self.symbol(index + 1, '.'),
             _ => false,
         }
     }
 
     fn let_header(&self, index: usize, limit: usize) -> bool {
         index + 2 < limit
-            && (self.word(index, "let") || self.word(index, "param"))
+            && (self.word(index, "let") || self.word(index, "param") || self.word(index, "event"))
             && self.tokens[index + 1].kind == TokenKind::Word
             && self.symbol(index + 2, '=')
     }
@@ -503,7 +688,7 @@ impl Parser<'_, '_> {
             // A dedented declaration may follow an omitted brace. Mesh and
             // path constructors are only valid in a named block.
             let local_call = first
-                .is_some_and(|token| matches!(token.text, "path2" | "box" | "cylinder"))
+                .is_some_and(|token| matches!(token.text, "path2" | "box" | "cylinder" | "cone"))
                 && self.symbol(index + 4, '(');
             let extrusion = self.symbol(index + 4, '.') && self.word(index + 5, "extrude");
             return !local_call && !extrusion;
@@ -536,7 +721,6 @@ fn check_bound_value(
     let allowed = match scope {
         Scope::Global => match value.ty {
             ValueType::Material => constructor("material"),
-            ValueType::MatCap => constructor("matcap"),
             ValueType::Color => matches!(tokens, [token] if token.kind == TokenKind::Color),
             ValueType::Noise | ValueType::ColorTexture | ValueType::NormalTexture => {
                 matches!(tokens.first(), Some(token) if token.kind == TokenKind::Word)
@@ -550,12 +734,17 @@ fn check_bound_value(
             ValueType::Mesh => {
                 constructor("box")
                     || constructor("cylinder")
+                    || constructor("cone")
                     || (head(1) == Some(".") && head(2) == Some("extrude") && head(3) == Some("("))
             }
             _ => false,
         },
         Scope::Trail => value.ty == ValueType::Trail,
-        Scope::Frame => matches!(value.ty, ValueType::Number(_)),
+        Scope::Frame => matches!(
+            value.ty,
+            ValueType::Number(_) | ValueType::Color | ValueType::Event | ValueType::Bool
+        ),
+        Scope::Condition => value.ty == ValueType::Bool,
     };
     if allowed {
         Ok(value)

@@ -1,11 +1,10 @@
 use std::{collections::HashMap, ops::Range};
 
 use crate::{
-    BladeMaterial, FrameProgram, MeshDefinition, MeshKind, Surface, TrailDefinition,
+    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, TrailDefinition,
     analysis::{missing_before_statement, token_span},
     build_mesh,
     extrusion::SectionPoint,
-    frame::Instruction,
 };
 
 use super::{
@@ -37,20 +36,19 @@ pub struct SceneSection {
     pub handles: Vec<SceneHandle>,
 }
 
-/// A mesh in saber coordinates with movement applied.
-#[derive(Debug, PartialEq)]
+/// A mesh in saber coordinates with static transforms applied.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SceneMesh {
     /// The qualified name, such as `blade.guide`.
     pub name: String,
     /// One-based creation step, unique even if this name was previously deleted.
     pub creation_stop: usize,
-    /// Positions after static movement. These are the object-space noise inputs.
+    /// Positions after static transforms. These are the object-space noise inputs.
     pub positions_m: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
-    pub material: BladeMaterial,
-    pub surface: Option<Surface>,
+    pub material: MeshMaterial,
 }
 
 /// A completed frame block and its mesh bindings in the evaluated source.
@@ -117,13 +115,15 @@ pub struct EditableCoordinate {
 pub struct PartialGeometry {
     /// Completed operations in source order, including any beyond the requested stop.
     pub steps: Vec<GeometryStep>,
+    /// References in the successfully read prefix, independent of the requested stop.
+    pub texture_references: Vec<super::TextureReference>,
     /// The operation and diagnostic that halted evaluation, if any.
     pub halt: Option<GeometryHalt>,
     /// The requested stop, capped at the number of completed operations.
     pub displayed_stop: usize,
     /// The scene at `displayed_stop`. Stop 0 is an empty scene.
     pub scene: GeometryScene,
-    /// A successfully parsed frame block with color updates, when present.
+    /// The compiled predicates and handlers for the successfully evaluated prefix.
     pub frame: Option<SceneFrameProgram>,
 }
 
@@ -185,18 +185,20 @@ pub fn evaluate_geometry(
     debug_assert_eq!(trace.steps.len(), capture.step);
     let halt = result.err().map(|diagnostic| {
         let operation = trace.active_operation();
-        let span = operation
-            .as_ref()
-            .and_then(|operation| {
-                if operation.name.is_empty() {
-                    Some(operation.name_span.clone())
-                } else {
-                    missing_before_statement(
-                        evaluator.source,
-                        operation.name_span.end,
-                        diagnostic.byte_offset,
-                    )
-                }
+        let span = diagnostic
+            .explicit_span()
+            .or_else(|| {
+                operation.as_ref().and_then(|operation| {
+                    if operation.name.is_empty() {
+                        Some(operation.name_span.clone())
+                    } else {
+                        missing_before_statement(
+                            evaluator.source,
+                            operation.name_span.end,
+                            diagnostic.byte_offset,
+                        )
+                    }
+                })
             })
             .unwrap_or_else(|| token_span(evaluator.source, diagnostic.byte_offset));
         let mut vertex_budget_paths = Vec::new();
@@ -235,6 +237,7 @@ pub fn evaluate_geometry(
     };
     Ok(PartialGeometry {
         steps: trace.steps,
+        texture_references: trace.texture_references,
         halt,
         displayed_stop,
         scene,
@@ -289,7 +292,6 @@ impl SceneCapture<'_> {
                     uvs: mesh.uvs,
                     indices: mesh.indices,
                     material: definition.material(),
-                    surface: definition.surface().copied(),
                 }
             })
             .collect();
@@ -322,23 +324,22 @@ impl<'a> Parser<'a> {
         &mut self,
         meshes: &[MeshDefinition],
         trails: &[TrailDefinition],
-        instructions: &[Instruction],
+        program: Option<&FrameProgram>,
     ) {
-        if let Some(capture) = &mut self.scene {
-            let program = FrameProgram::compile(meshes.len(), trails.len(), instructions);
-            if program.update_count() != 0 {
-                capture.frame = Some(SceneFrameProgram {
-                    program,
-                    target_creation_stops: meshes
-                        .iter()
-                        .map(|mesh| capture.live_mesh_stops[&(mesh.kind(), mesh.name())])
-                        .collect(),
-                    trail_target_creation_stops: trails
-                        .iter()
-                        .map(|trail| capture.live_trail_stops[trail.name()])
-                        .collect(),
-                });
-            }
+        if let Some(capture) = &mut self.scene
+            && let Some(program) = program
+        {
+            capture.frame = Some(SceneFrameProgram {
+                program: program.clone(),
+                target_creation_stops: meshes
+                    .iter()
+                    .map(|mesh| capture.live_mesh_stops[&(mesh.kind(), mesh.name())])
+                    .collect(),
+                trail_target_creation_stops: trails
+                    .iter()
+                    .map(|trail| capture.live_trail_stops[trail.name()])
+                    .collect(),
+            });
         }
     }
 

@@ -1,0 +1,7 @@
+blade { let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#4080C0) }
+grip {}
+trail {
+    let ribbon = plane(bottom = 0mm, top = 350mm, color = gradient(0 #202020, 1 context.playerColor))
+    let edge = plane(bottom = 400mm, top = 700mm, color = #404040)
+        .onFrame { self.color(gradient(0 #404040, 1 context.playerColor)) }
+}

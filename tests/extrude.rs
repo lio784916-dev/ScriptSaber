@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use scriptsaber_core::{BladeColor, BladeMaterial, Mesh, build, build_handle, open};
+use scriptsaber_core::{BladeColor, Mesh, MeshMaterial, build, build_handle, open};
 
 const SAMPLE: &str = include_str!("../examples/etched-blade.scriptsaber");
 const CONCAVE: &str = "path2(1mm, 1mm).lineTo(4mm, 1mm).lineTo(4mm, 2mm)\
@@ -15,9 +15,10 @@ fn etched_sample_builds_the_cubic_section_with_a_smaller_tip() {
     assert_eq!(mesh.indices.len(), 300);
     assert_eq!(
         definition.material(),
-        BladeMaterial {
+        MeshMaterial {
             color: BladeColor::FixedSrgb([0xA4, 0xAD, 0xB9]),
-            emission: 1.15
+            emission: 1.15,
+            ..MeshMaterial::default()
         }
     );
     assert!(build_handle(&definition).is_none());
@@ -142,7 +143,7 @@ fn resolves_named_values_in_source_order() {
 
 fn blade(path: &str, scale_argument: &str) -> String {
     format!(
-        "blade {{ let section = {path}\nlet body = section.extrude(700mm{scale_argument}) }}\ngrip {{}}\ntrail {{}}\non frame {{}}"
+        "blade {{ let section = {path}\nlet body = section.extrude(700mm{scale_argument}) }}\ngrip {{}}\ntrail {{}}"
     )
 }
 

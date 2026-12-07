@@ -1,6 +1,6 @@
 use scriptsaber_core::{Dimension, build, open, open_with_parameters};
 
-const BODY: &str = "blade { let section = path2(0mm, 0mm).lineTo(width, 0mm).lineTo(0mm, 20mm).close() let body = section.extrude(700mm) }\ngrip {}\ntrail {}\non frame {}\n";
+const BODY: &str = "blade { let section = path2(0mm, 0mm).lineTo(width, 0mm).lineTo(0mm, 20mm).close() let body = section.extrude(700mm) }\ngrip {}\ntrail {}\n";
 
 fn source(declaration: &str) -> String {
     format!("{declaration}\n{BODY}")
@@ -77,7 +77,7 @@ fn author_analysis_recognizes_parameters() {
     assert!(analysis.declarations().iter().any(
         |item| item.name == "width" && item.value_type == ValueType::Number(Dimension::Length)
     ));
-    let box_source = "param width = 32mm range(20mm, 60mm) step(1mm)\nblade { let body = box(width, 32mm, 700mm) } grip {} trail {} on frame {}";
+    let box_source = "param width = 32mm range(20mm, 60mm) step(1mm)\nblade { let body = box(width, 32mm, 700mm) } grip {} trail {}";
     let original = open(box_source.as_bytes()).unwrap();
     let changed = open_with_parameters(box_source.as_bytes(), &[0.05]).unwrap();
     assert_ne!(build(&original), build(&changed));
@@ -86,7 +86,7 @@ fn author_analysis_recognizes_parameters() {
 #[test]
 fn frame_color_uses_parameter_override() {
     use scriptsaber_core::{FramePaint, FrameTarget, FrameUpdate};
-    let text = b"param amount = 0 range(0, 1) step(0.1)\nblade { let body = box(1mm, 2mm, 3mm) } grip {} trail {} on frame { blade.body.color(mix(#000000, #FFFFFF, amount)) }";
+    let text = b"param amount = 0 range(0, 1) step(0.1)\nblade { let body = box(1mm, 2mm, 3mm).onFrame { self.color(mix(#000000, #FFFFFF, amount)) } } grip {} trail {}";
     let mut updates = [FrameUpdate {
         target: FrameTarget::Mesh(0),
         paint: FramePaint::Solid([0; 3]),
@@ -133,16 +133,8 @@ fn parameter_lab_each_type_changes_the_expected_output() {
         changed(0, 0.2).trails()[0].opacity()
     );
     assert_ne!(build(&base), build(&changed(1, 0.06)));
-    assert_ne!(
-        base.meshes()[0].surface().unwrap().matcap.unwrap().lights()[0].direction,
-        changed(2, 45.0).meshes()[0]
-            .surface()
-            .unwrap()
-            .matcap
-            .unwrap()
-            .lights()[0]
-            .direction
-    );
+    assert_eq!(base.meshes()[0].material().roughness, 0.375);
+    assert_eq!(changed(2, 45.0).meshes()[0].material().roughness, 0.125);
     assert_ne!(
         base.trails()[0].duration_s(),
         changed(3, 0.4).trails()[0].duration_s()

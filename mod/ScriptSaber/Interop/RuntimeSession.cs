@@ -1,0 +1,287 @@
+using System;
+using System.Text;
+
+namespace ScriptSaber.Interop
+{
+    internal sealed unsafe class RuntimeSession : IDisposable
+    {
+        internal const uint Left = 0, Right = 1, Song = 2;
+        private uint handle;
+        private readonly NativeMethods native;
+
+        internal RuntimeSession(NativeMethods native)
+        {
+            this.native = native;
+            Check(native.Create(0, out handle));
+        }
+
+        internal void SetViewport(float width, float height) =>
+            Check(native.SetViewport(handle, width, height, 1f));
+
+        internal void SetPreviewPlayerColor(uint color) => Check(native.SetPreviewPlayerColor(handle, color));
+
+        internal void SyncCatalog(byte[] json)
+        {
+            fixed (byte* data = json)
+                Check(native.SyncCatalog(handle, data, (uint)json.Length));
+        }
+
+        internal void LoadState(byte[] json)
+        {
+            fixed (byte* data = json)
+                Check(native.LoadState(handle, data, (uint)json.Length));
+        }
+
+        internal void Select(string id)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(id);
+            fixed (byte* data = bytes)
+                Check(native.SelectSource(handle, data, (uint)bytes.Length));
+        }
+
+        internal Status Register(string id, byte[] source)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(id);
+            fixed (byte* name = bytes)
+            fixed (byte* data = source)
+                return native.RegisterCatalogSource(handle, name, (uint)bytes.Length, data, (uint)source.Length);
+        }
+
+        internal void Push(InputEvent input, string? text = null)
+        {
+            byte[]? bytes = text == null ? null : Encoding.UTF8.GetBytes(text);
+            fixed (byte* data = bytes)
+                Check(native.PushInput(handle, in input, data, (uint)(bytes?.Length ?? 0)));
+        }
+
+        internal StepInfo Step(float dt)
+        {
+            Check(native.Step(handle, dt, out StepInfo info));
+            return info;
+        }
+
+        internal (UiBatch[] Batches, UiVertex[] Vertices, uint[] Indices) UiMesh()
+        {
+            CheckSize(native.UiMesh(handle, null, 0, null, 0, null, 0, out UiMeshInfo info));
+            var batches = new UiBatch[info.BatchCount];
+            var vertices = new UiVertex[info.VertexCount];
+            var indices = new uint[info.IndexCount];
+            fixed (UiBatch* batch = batches)
+            fixed (UiVertex* vertex = vertices)
+            fixed (uint* index = indices)
+                Check(native.UiMesh(handle, batch, info.BatchCount, vertex, info.VertexCount, index, info.IndexCount, out _));
+            return (batches, vertices, indices);
+        }
+
+        internal (AtlasInfo Info, byte[]? Pixels) Atlas(uint page, uint previousGeneration)
+        {
+            CheckSize(native.UiAtlas(handle, page, null, 0, out AtlasInfo info));
+            if (info.Generation == previousGeneration)
+                return (info, null);
+            var bytes = new byte[info.ByteCount];
+            fixed (byte* pixels = bytes)
+                Check(native.UiAtlas(handle, page, pixels, (uint)bytes.Length, out _));
+            return (info, bytes);
+        }
+
+        internal bool TryAction(out ActionInfo info, out byte[] payload)
+        {
+            Status status = native.PollAction(handle, null, 0, out info);
+            payload = Array.Empty<byte>();
+            if (status == Status.NotFound)
+                return false;
+            if (status == Status.BufferTooSmall)
+            {
+                payload = new byte[info.ByteCount];
+                fixed (byte* bytes = payload)
+                    status = native.PollAction(handle, bytes, (uint)payload.Length, out info);
+            }
+            Check(status);
+            return true;
+        }
+
+        internal Status Complete(ActionInfo action, uint result, byte[]? data = null)
+        {
+            fixed (byte* bytes = data)
+                return native.CompleteIo(handle, action.Id, result, bytes, (uint)(data?.Length ?? 0));
+        }
+
+        internal byte[] State() => ReadJson(native.ViewerState.Invoke);
+        internal byte[] Catalog() => ReadJson(native.CatalogList.Invoke);
+
+        private delegate Status ReadBytes(uint handle, byte* bytes, uint capacity, out uint count);
+
+        private byte[] ReadJson(ReadBytes read)
+        {
+            CheckSize(read(handle, null, 0, out uint count));
+            var bytes = new byte[count];
+            fixed (byte* data = bytes)
+                Check(read(handle, data, count, out _));
+            return bytes;
+        }
+
+        internal SaberInfo Saber(uint hand)
+        {
+            Check(native.ActiveSaber(handle, hand, out SaberInfo info));
+            return info;
+        }
+
+        internal MeshBuffer Mesh(uint hand, uint index, bool preview = false, MeshBuffer? reuse = null)
+        {
+            Status Query(MeshVertex* vertices, uint vertexCount, uint* indices, uint indexCount, out MeshInfo info) =>
+                preview ? native.PreviewMesh(handle, index, vertices, vertexCount, indices, indexCount, out info)
+                    : native.ActiveMesh(handle, hand, index, vertices, vertexCount, indices, indexCount, out info);
+            CheckSize(Query(null, 0, null, 0, out MeshInfo info));
+            if (reuse != null && reuse.Vertices.Count == info.VertexCount && reuse.Indices.Count == info.IndexCount)
+            {
+                fixed (MeshVertex* vp = reuse.Vertices.Array!)
+                fixed (uint* ip = reuse.Indices.Array!)
+                    Check(Query(vp, info.VertexCount, ip, info.IndexCount, out _));
+                reuse.Info = info;
+                return reuse;
+            }
+            var vertices = new MeshVertex[info.VertexCount];
+            var indices = new uint[info.IndexCount];
+            fixed (MeshVertex* vp = vertices)
+            fixed (uint* ip = indices)
+                Check(Query(vp, info.VertexCount, ip, info.IndexCount, out _));
+            return new MeshBuffer(info, vertices, indices);
+        }
+
+        internal PreviewScene Preview()
+        {
+            Check(native.PreviewScene(handle, out PreviewScene info));
+            return info;
+        }
+
+        internal MeshMaterial PreviewMaterial(uint index)
+        {
+            Check(native.PreviewMaterial(handle, index, out MeshMaterial info));
+            return info;
+        }
+
+        internal PreviewTrailInfo PreviewTrail(uint index, ref PreviewTrailVertex[] vertices, ref uint[] indices)
+        {
+            CheckSize(native.PreviewTrail(handle, index, null, 0, null, 0, out PreviewTrailInfo info));
+            if (vertices.Length != info.VertexCount) vertices = new PreviewTrailVertex[info.VertexCount];
+            if (indices.Length != info.IndexCount) indices = new uint[info.IndexCount];
+            fixed (PreviewTrailVertex* vertexPtr = vertices)
+            fixed (uint* indexPtr = indices)
+                Check(native.PreviewTrail(handle, index, vertexPtr, info.VertexCount, indexPtr, info.IndexCount, out info));
+            return info;
+        }
+
+        internal MeshMaterial Material(uint hand, uint index)
+        {
+            Check(native.ActiveMaterial(handle, hand, index, out MeshMaterial info));
+            return info;
+        }
+
+        internal TrailInfo Trail(uint hand, uint index)
+        {
+            Check(native.ActiveTrail(handle, hand, index, out TrailInfo trail));
+            return trail;
+        }
+
+        internal string Name(uint hand, uint target, uint index)
+        {
+            CheckSize(native.ActiveName(handle, hand, target, index, null, 0, out uint count));
+            var bytes = new byte[count];
+            fixed (byte* data = bytes)
+                Check(native.ActiveName(handle, hand, target, index, data, count, out _));
+            return Encoding.UTF8.GetString(bytes);
+        }
+
+        internal void Notify(GameNotification notification) => Check(native.NotifyGame(handle, in notification));
+        internal void ResetSong() => Check(native.ResetSong(handle));
+        internal void ResetTrails() => Check(native.ResetTrails(handle));
+
+        internal FrameContext SongContext(FrameSample frame)
+        {
+            Check(native.SongContext(handle, in frame, out FrameContext context));
+            return context;
+        }
+
+        internal int Evaluate(FrameSample frame, ref EvaluatedPaint[] paints)
+        {
+            fixed (EvaluatedPaint* output = paints)
+            {
+                Status status = native.EvaluateFrame(handle, in frame, output, (uint)paints.Length, out uint count);
+                if (status != Status.BufferTooSmall)
+                {
+                    Check(status);
+                    return (int)count;
+                }
+                Array.Resize(ref paints, (int)count);
+            }
+            fixed (EvaluatedPaint* output = paints)
+            {
+                Check(native.EvaluateFrame(handle, in frame, output, (uint)paints.Length, out uint count));
+                return (int)count;
+            }
+        }
+
+        internal int Geometry(uint hand, uint index, TrailFrame frame, TrailProjection* projection, ref TrailSection[] sections)
+        {
+            // The non-null buffer commits an initial pose even when there is no section yet.
+            fixed (TrailSection* output = sections)
+            {
+                Status status = native.TrailGeometry(handle, hand, index, in frame, projection, output, (uint)sections.Length, out uint count);
+                if (status != Status.BufferTooSmall)
+                {
+                    Check(status);
+                    return (int)count;
+                }
+                Array.Resize(ref sections, (int)count);
+            }
+            fixed (TrailSection* output = sections)
+            {
+                Check(native.TrailGeometry(handle, hand, index, in frame, projection, output, (uint)sections.Length, out uint count));
+                return (int)count;
+            }
+        }
+
+        internal int PoseCount(uint hand, uint index)
+        {
+            Check(native.TrailPoseCount(handle, hand, index, out uint count));
+            return (int)count;
+        }
+
+        internal void TrailColors(uint index, FrameSample frame, uint player, float[] ages, TrailColorSample[] colors, int count)
+        {
+            fixed (float* input = ages)
+            fixed (TrailColorSample* output = colors)
+                Check(native.TrailColors(handle, index, &frame, player, input, (uint)count, output, (uint)colors.Length, out _));
+        }
+
+        internal static bool ValidSpeed(float speed) => speed >= 0f && !float.IsInfinity(speed);
+        private static void CheckSize(Status status) => Check(status == Status.BufferTooSmall ? Status.Ok : status);
+
+        internal static void Check(Status status)
+        {
+            if (status != Status.Ok)
+                throw new InvalidOperationException($"ScriptSaber runtime returned {status}.");
+        }
+
+        public void Dispose()
+        {
+            if (handle == 0) return;
+            native.Destroy(handle);
+            handle = 0;
+        }
+    }
+
+    internal sealed class MeshBuffer
+    {
+        internal MeshBuffer(MeshInfo info, MeshVertex[] vertices, uint[] indices)
+        {
+            Info = info;
+            Vertices = new ArraySegment<MeshVertex>(vertices);
+            Indices = new ArraySegment<uint>(indices);
+        }
+
+        internal MeshInfo Info { get; set; }
+        internal ArraySegment<MeshVertex> Vertices { get; }
+        internal ArraySegment<uint> Indices { get; }
+    }
+}

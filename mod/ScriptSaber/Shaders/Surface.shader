@@ -2,21 +2,19 @@ Shader "ScriptSaber/Surface"
 {
     Properties
     {
-        _Color ("Base color and bloom alpha", Color) = (1, 1, 1, 0)
+        _BaseColorLinear ("Base color (Linear RGB)", Vector) = (1, 1, 1, 0)
         _StripeParams ("Stripe repeat, axis (U=0, V=1)", Vector) = (0, 0, 0, 0)
-        _StripeColorA ("Stripe first color", Color) = (1, 1, 1, 1)
-        _StripeColorB ("Stripe second color", Color) = (1, 1, 1, 1)
+        _StripeColorA ("Stripe first color (Linear RGB)", Vector) = (1, 1, 1, 0)
+        _StripeColorB ("Stripe second color (Linear RGB)", Vector) = (1, 1, 1, 0)
         _NoiseColorParams ("Noise scale (m), minimum and maximum brightness", Vector) = (0, 1, 1, 0)
         _NoiseColorSeed ("Color noise seed, low and high 16 bits", Vector) = (0, 0, 0, 0)
         _NoiseNormalParams ("Normal noise scale and height (m)", Vector) = (0, 0, 0, 0)
         _NoiseNormalSeed ("Normal noise seed, low and high 16 bits", Vector) = (0, 0, 0, 0)
-        _MatCapEnabled ("MatCap enabled", Float) = 0
-        _MatCapColor ("MatCap base color", Color) = (1, 1, 1, 1)
-        _MatCapLight0 ("First light view direction and cosine of width", Vector) = (0, 0, 1, 0)
-        _MatCapLight0Color ("First light color", Color) = (1, 1, 1, 1)
-        _MatCapLight1 ("Second light view direction and cosine of width", Vector) = (0, 0, 1, 0)
-        _MatCapLight1Color ("Second light color", Color) = (1, 1, 1, 1)
-        _MatCapLightIntensities ("First and second light intensity", Vector) = (0, 0, 0, 0)
+        _LightingEnabled ("Lighting enabled", Float) = 0
+        _Optics ("Metallic, roughness, Fresnel F0", Vector) = (0, 0.5, 0.04, 0)
+        _Emission ("Emission", Float) = 1
+        _Bloom ("Bloom weight", Float) = 0
+        [HideInInspector] _GammaOutput ("Gamma output", Float) = 0
     }
 
     SubShader
@@ -37,7 +35,7 @@ Shader "ScriptSaber/Surface"
             #pragma multi_compile _ STEREO_INSTANCING_ON
             #include "UnityCG.cginc"
 
-            float4 _Color;
+            float4 _BaseColorLinear;
             float4 _StripeParams;
             float4 _StripeColorA;
             float4 _StripeColorB;
@@ -45,13 +43,11 @@ Shader "ScriptSaber/Surface"
             float4 _NoiseColorSeed;
             float4 _NoiseNormalParams;
             float4 _NoiseNormalSeed;
-            float _MatCapEnabled;
-            float4 _MatCapColor;
-            float4 _MatCapLight0;
-            float4 _MatCapLight0Color;
-            float4 _MatCapLight1;
-            float4 _MatCapLight1Color;
-            float4 _MatCapLightIntensities;
+            float _LightingEnabled;
+            float4 _Optics;
+            float _Emission;
+            float _Bloom;
+            float _GammaOutput;
 
             struct Attributes
             {
@@ -169,20 +165,51 @@ Shader "ScriptSaber/Surface"
                 return dot(shifted, shifted) > 1e-30 ? normalize(shifted) : normal;
             }
 
-            float AngularLight(float3 normal, float4 light)
+            static const float BRDF_PI = 3.141592653589793;
+            static const float3 VIEW = float3(0.0, 0.0, 1.0);
+
+            float3 DirectLight(float3 baseColor, float3 normal, float3 light, float intensity,
+                float a2, float3 f0)
             {
-                // Smooth falloff from full intensity at the center to zero at the angular width.
-                // For normalized vectors, squared chord distance is 2 * (1 - cos(angle)).
-                float3 offset = normal - light.xyz;
-                float radiusSquared = max(2.0 * (1.0 - light.w), 1e-7);
-                float weight = saturate(1.0 - dot(offset, offset) / radiusSquared);
-                return weight * weight * (3.0 - 2.0 * weight);
+                float noL = saturate(dot(normal, light));
+                float noV = saturate(dot(normal, VIEW));
+                float3 halfSum = VIEW + light;
+                if (noL <= 0.0 || noV <= 0.0 || dot(halfSum, halfSum) < 1e-12)
+                    return 0.0;
+
+                float3 halfDir = normalize(halfSum);
+                float noH = saturate(dot(normal, halfDir));
+                float voH = saturate(dot(VIEW, halfDir));
+                float d = (1.0 - noH * noH) + a2 * noH * noH;
+                float distribution = a2 / (BRDF_PI * d * d);
+                float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - voH, 5.0);
+                float gV = noL * sqrt(a2 + (1.0 - a2) * noV * noV);
+                float gL = noV * sqrt(a2 + (1.0 - a2) * noL * noL);
+                float visibility = 0.5 / max(gV + gL, 1e-6);
+                float3 diffuse = (1.0 - fresnel) * (1.0 - _Optics.x) * baseColor / BRDF_PI;
+                return (diffuse + distribution * visibility * fresnel) * intensity * noL;
+            }
+
+            float3 LightSurface(float3 baseColor, float3 normal)
+            {
+                float a = max(_Optics.y * _Optics.y, 0.0025);
+                float a2 = a * a;
+                float3 f0 = lerp(_Optics.zzz, baseColor, _Optics.x);
+                float3 ambient = 0.12 * (1.0 - _Optics.x) * baseColor;
+                return ambient
+                    + DirectLight(baseColor, normal, normalize(float3(-0.35, 0.65, 0.75)), 2.0, a2, f0)
+                    + DirectLight(baseColor, normal, normalize(float3(0.65, -0.4, 0.15)), 0.55, a2, f0);
+            }
+
+            float LinearToSrgbChannel(float value)
+            {
+                return value <= 0.0031308 ? 12.92 * value : 1.055 * pow(value, 1.0 / 2.4) - 0.055;
             }
 
             float4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                float3 rgb = _Color.rgb;
+                float3 rgb = _BaseColorLinear.rgb;
                 if (_StripeParams.x > 0.0)
                     rgb *= StripeColor(input.uv);
 
@@ -195,7 +222,7 @@ Shader "ScriptSaber/Surface"
                     rgb *= lerp(_NoiseColorParams.y, _NoiseColorParams.z, noise.x);
                 }
 
-                if (_MatCapEnabled > 0.0)
+                if (_LightingEnabled > 0.0)
                 {
                     float3 normal = normalize(input.objectNormal);
                     float normalScale = _NoiseNormalParams.x;
@@ -209,13 +236,13 @@ Shader "ScriptSaber/Surface"
                     }
 
                     float3 viewNormal = normalize(mul((float3x3)UNITY_MATRIX_V, UnityObjectToWorldNormal(normal)));
-                    float3 lighting = _MatCapColor.rgb;
-                    lighting += _MatCapLight0Color.rgb * (_MatCapLightIntensities.x * AngularLight(viewNormal, _MatCapLight0));
-                    lighting += _MatCapLight1Color.rgb * (_MatCapLightIntensities.y * AngularLight(viewNormal, _MatCapLight1));
-                    rgb *= lighting;
+                    rgb = LightSurface(rgb, viewNormal);
                 }
 
-                return float4(rgb, _Color.a);
+                rgb *= _Emission;
+                if (_GammaOutput > 0.0)
+                    rgb = float3(LinearToSrgbChannel(rgb.r), LinearToSrgbChannel(rgb.g), LinearToSrgbChannel(rgb.b));
+                return float4(rgb, _Bloom);
             }
             ENDCG
         }

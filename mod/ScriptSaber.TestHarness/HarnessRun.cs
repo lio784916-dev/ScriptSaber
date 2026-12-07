@@ -35,6 +35,7 @@ namespace ScriptSaber.TestHarness
         private string? inputSha256;
         private int sourceReads;
         private Action? writeResult;
+        private Func<object>? eventDiagnostics;
         private string outcome = "error";
 
         internal HarnessRun(string runDirectory, string id, string? session, int pid, Logger log)
@@ -132,12 +133,14 @@ namespace ScriptSaber.TestHarness
                     inputSha256,
                     phase = failurePhase,
                     error = failure.ToString(),
+                    gameplayEvents = eventDiagnostics?.Invoke(),
                     gameErrors = FinishGameErrors(),
                 });
             }
 
             WriteLog(failure == null ? "Run complete." : $"Run failed in {failurePhase}: {failure}");
-            string[] artifacts = new[] { "result.json", "error.json", "harness.log" }.Concat(MotionCapture.ImageNames)
+            string[] artifacts = new[] { "result.json", "error.json", "harness.log" }
+                .Concat(MotionCapture.ImageNames).Concat(GameplayEventProbe.ImageNames).Concat(SaberMenuProbe.ImageNames)
                 .Where(name => File.Exists(Path.Combine(directory, name)))
                 .ToArray();
             WriteJson("done.json", new { runId, caseId = CaseId, sessionId, processId, inputSha256, outcome, artifacts });
@@ -150,7 +153,22 @@ namespace ScriptSaber.TestHarness
                 || string.IsNullOrEmpty(inputPath) || !Path.IsPathRooted(inputPath))
                 throw new InvalidDataException("The request must supply the active run ID, case ID 01, and an absolute input path.");
 
+            string? eventCheck = (string?)request["eventCheck"];
+            var difficulty = eventCheck switch
+            {
+                null => BeatmapDifficulty.Normal,
+                "Cuts" => BeatmapDifficulty.Hard,
+                "FullCombo" => BeatmapDifficulty.Expert,
+                _ => throw new InvalidDataException("Unknown gameplay events check."),
+            };
+            if (eventCheck != null && (sessionId != null || request["requirePixels"]?.HasValues == true
+                || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SCRIPTSABER_VERIFY_MENU"))))
+                throw new InvalidDataException("The gameplay events check requires its own standalone run.");
+
             RequiredPartPixels[] requirePixels = SaberExpectation.ReadRequirePixels(request["requirePixels"]);
+            bool measureSurface = (bool?)request["measureSurface"] == true;
+            if (measureSurface && (eventCheck != null || requirePixels.Length == 0))
+                throw new InvalidDataException("Surface measurements require at least one named part and a motion case.");
             string expectedInputSha256;
             using (var stream = File.OpenRead(inputPath!))
             using (var hash = SHA256.Create())
@@ -162,14 +180,14 @@ namespace ScriptSaber.TestHarness
             if (!string.IsNullOrEmpty(menuProbeMode))
             {
                 phase = "menuProbe";
-                var menuSteps = SaberMenuProbe.OpenSolo(deadline);
+                menuMeasurements = new SaberMenuProbe.Measurements();
+                using var probe = new SaberMenuProbe();
+                var menuSteps = probe.Run(menuProbeMode!, input, deadline, menuMeasurements, WriteAtomic);
                 while (menuSteps.MoveNext()) yield return menuSteps.Current;
-                menuValues = SaberMenuProbe.Run(menuProbeMode!, input, out var measured);
-                menuMeasurements = measured;
-                var previewSteps = SaberMenuProbe.VerifyPreview(menuProbeMode!, input, menuValues, measured);
-                while (previewSteps.MoveNext()) yield return previewSteps.Current;
+                menuValues = menuMeasurements.Values;
             }
-            SaberExpectation? expectedSaber = SaberExpectation.Open(input, requirePixels, menuValues);
+            SaberAppearance appearance = menuMeasurements?.Appearance ?? default;
+            using SaberExpectation? expectedSaber = SaberExpectation.Open(input, requirePixels, menuValues, appearance);
             IReadOnlyList<TrailDefinition>? expectedTrails = expectedSaber?.Trails;
 
             phase = "levelLoad";
@@ -199,69 +217,44 @@ namespace ScriptSaber.TestHarness
 
             var characteristic = level.beatmapBasicData.Keys.Select(key => key.Item1)
                 .FirstOrDefault(value => value.serializedName == "Standard");
-            const BeatmapDifficulty difficulty = BeatmapDifficulty.Normal;
             if (characteristic == null || !level.beatmapBasicData.ContainsKey((characteristic, difficulty))
                 || (string)level.GetEnvironmentName(characteristic, difficulty) != EnvironmentName)
-                throw new InvalidDataException($"The fixture must provide Standard Normal in {EnvironmentName}.");
+                throw new InvalidDataException($"The fixture must provide Standard {difficulty} in {EnvironmentName}.");
 
             phase = "soloTransition";
             WriteLog($"Starting {level.levelID} using the game's Solo transition.");
             var key = new BeatmapKey(level.levelID, characteristic, difficulty);
+            var modifiers = new GameplayModifiers();
+            if (eventCheck == "Cuts")
+                modifiers = modifiers.CopyWith(noFailOn0Energy: true);
             transitions.StartStandardLevel(
                 "Solo", key, level, null, null, false, level.GetColorScheme(characteristic, difficulty),
-                new GameplayModifiers(), new PlayerSpecificSettings(), null, environments, "Menu",
+                modifiers, new PlayerSpecificSettings(), null, environments, "Menu",
                 false, false, null, null, null, null, null);
 
-            while (setup == null || scenes.isInTransition)
+            SoloGameplay solo = null!;
+            foreach (object? step in WaitForSolo(scenes, key, null, deadline, value => solo = value))
+                yield return step;
+            Scene gameplay = solo.Scene;
+            BeatmapKey loadedKey = solo.Setup.beatmapKey;
+            Camera camera = solo.Camera;
+            SaberManager sabers = solo.Sabers;
+
+            if (eventCheck != null)
             {
-                if (Time.realtimeSinceStartup >= deadline)
-                    throw new TimeoutException("The game's Solo transition did not finish.");
-                yield return null;
+                var eventSteps = RunEvents(eventCheck, expectedInputSha256, expectedSaber != null, scenes, key, solo, deadline);
+                try
+                {
+                    while (eventSteps.MoveNext()) yield return eventSteps.Current;
+                }
+                finally
+                {
+                    (eventSteps as IDisposable)?.Dispose();
+                }
+                yield break;
             }
 
-            Scene gameplay = SceneManager.GetSceneByName(GameplaySceneName);
-            BeatmapKey loadedKey = setup.beatmapKey;
-            if (!gameplay.IsValid() || !gameplay.isLoaded || setup.gameMode != "Solo"
-                || loadedKey.levelId != key.levelId || loadedKey.beatmapCharacteristic != key.beatmapCharacteristic
-                || loadedKey.difficulty != key.difficulty
-                || setup.targetEnvironmentInfo.serializedName != EnvironmentName
-                || !SceneManager.GetSceneByName(setup.targetEnvironmentInfo.sceneInfo.sceneName).isLoaded)
-                throw new InvalidOperationException("The finished transition did not load the requested Solo gameplay and environment.");
-
-            phase = "capture";
-            Camera[] activeCameras;
-            Camera? camera;
-            SaberManager? sabers;
-            MainEffectController? effect;
-            do
-            {
-                sabers = UnityEngine.Object.FindObjectOfType<SaberManager>();
-                activeCameras = UnityEngine.Object.FindObjectsOfType<Camera>();
-                camera = activeCameras.SingleOrDefault(candidate => candidate.gameObject.scene == gameplay
-                    && candidate.isActiveAndEnabled && !candidate.stereoEnabled && candidate.targetTexture == null
-                    && candidate.GetComponent<MainEffectController>()?.isActiveAndEnabled == true);
-                effect = camera != null ? camera.GetComponent<MainEffectController>() : null;
-                if (sabers != null && sabers.leftSaber != null && sabers.rightSaber != null && camera != null && effect != null)
-                    break;
-
-                yield return null;
-            }
-            while (Time.realtimeSinceStartup < deadline);
-
-            if (sabers == null || sabers.leftSaber == null || sabers.rightSaber == null || camera == null || effect == null)
-            {
-                string cameras = string.Join(", ", activeCameras.Select(candidate =>
-                    $"{candidate.name} ({candidate.gameObject.scene.name}, enabled={candidate.isActiveAndEnabled}, "
-                    + $"stereo={candidate.stereoEnabled}, rendersToDisplay={candidate.targetTexture == null}, "
-                    + $"effect={candidate.GetComponent<MainEffectController>()?.isActiveAndEnabled})"));
-                throw new InvalidOperationException("The active gameplay FPFC capture prerequisites were unavailable. "
-                    + $"Saber manager={sabers != null}, left={sabers?.leftSaber != null}, right={sabers?.rightSaber != null}, "
-                    + $"cameras=[{cameras}].");
-            }
-
-            WriteLog($"Using FPFC camera {camera.name} in scene {camera.gameObject.scene.name}.");
-
-            using var capture = new MotionCapture(sabers, camera, effect, WriteAtomic, expectedSaber);
+            using var capture = new MotionCapture(sabers, camera, solo.Effect, WriteAtomic, expectedSaber, measureSurface);
             var captureSteps = capture.Run(deadline);
             try
             {
@@ -283,6 +276,9 @@ namespace ScriptSaber.TestHarness
             int replacementRendererCount = MotionCapture.CountReplacementRenderers();
             foreach (var assertion in capture.BuildAssertions(replacementRendererCount))
                 assertions.Add(assertion.Key, assertion.Value);
+            if (menuValues != null)
+                assertions["menuStockTrailRestored"] = expectedSaber?.UsesStock != true
+                    || (RestoresStockTrail(sabers.leftSaber) && RestoresStockTrail(sabers.rightSaber));
 
             string? appliedInputSha256 = assertions["allFramesPartPresence"]
                 && assertions["replacementRendererCounts"] && sourceReads == 1 ? inputSha256 : null;
@@ -294,18 +290,23 @@ namespace ScriptSaber.TestHarness
             {
                 scene = gameplay.name,
                 gameplaySceneHandle = gameplay.handle,
-                mode = setup.gameMode,
+                mode = solo.Setup.gameMode,
                 levelId = loadedKey.levelId,
-                song = setup.beatmapLevel.songName,
+                song = solo.Setup.beatmapLevel.songName,
                 characteristic = loadedKey.beatmapCharacteristic.serializedName,
                 difficulty = loadedKey.difficulty.ToString(),
-                environment = setup.targetEnvironmentInfo.serializedName,
-                environmentScene = setup.targetEnvironmentInfo.sceneInfo.sceneName,
+                environment = solo.Setup.targetEnvironmentInfo.serializedName,
+                environmentScene = solo.Setup.targetEnvironmentInfo.sceneInfo.sceneName,
                 processId,
                 inputSha256,
                 expectedInputSha256,
-                menuCheck = menuValues == null ? null : new { mode = menuProbeMode, value = menuValues[0], values = menuValues,
-                    horizontalGaps = menuMeasurements!.HorizontalGaps, verticalGaps = menuMeasurements.VerticalGaps,
+                menuCheck = menuValues == null ? null : new { mode = menuProbeMode,
+                    value = menuValues.Length > 0 ? (double?)menuValues[0] : null, values = menuValues,
+                    appearance = new { thickness = appearance.Thickness, length = appearance.Length,
+                        trailLength = appearance.TrailLength, opacity = appearance.TrailOpacity,
+                        color = appearance.TrailColor?.ToString("X6"), trailsVisible = appearance.TrailsVisible },
+                    full = menuMeasurements!.Full, compact = menuMeasurements.Compact, laserHits = menuMeasurements.Hits,
+                    studio = new { full = menuMeasurements.StudioFull, compact = menuMeasurements.StudioCompact },
                     preview = new { partCount = menuMeasurements.PreviewPartCount, restored = menuMeasurements.PreviewRestored,
                         laserPreserved = menuMeasurements.LaserPreserved } },
                 appliedInputSha256,
@@ -349,25 +350,184 @@ namespace ScriptSaber.TestHarness
                 var errors = FinishGameErrors();
                 assertions["noGameErrors"] = errors.Length == 0;
                 string resultOutcome = assertions.Values.All(value => value) ? "passed" : "failed";
-                WriteJson("result.json", new
+                var result = new Dictionary<string, object?>
                 {
-                    runId,
-                    caseId = CaseId,
-                    sessionId,
-                    processId,
-                    inputSha256,
-                    outcome = resultOutcome,
-                    screenshot = reference.Image,
-                    assertions,
-                    observed,
-                    frames,
-                    warnings,
-                    gameErrors = errors,
-                });
+                    ["runId"] = runId,
+                    ["caseId"] = CaseId,
+                    ["sessionId"] = sessionId,
+                    ["processId"] = processId,
+                    ["inputSha256"] = inputSha256,
+                    ["outcome"] = resultOutcome,
+                    ["screenshot"] = reference.Image,
+                    ["assertions"] = assertions,
+                    ["observed"] = observed,
+                    ["frames"] = frames,
+                    ["warnings"] = warnings,
+                    ["gameErrors"] = errors,
+                };
+                if (capture.CustomTrailFailure is object trailFailure)
+                    result.Add("customTrailFailure", trailFailure);
+                WriteJson("result.json", result);
                 string failedChecks = string.Join(", ", assertions.Where(check => !check.Value).Select(check => check.Key));
                 WriteLog(failedChecks.Length == 0 ? $"Case {CaseId} passed." : $"Case {CaseId} failed: {failedChecks}.");
                 outcome = resultOutcome;
             };
+        }
+
+        private IEnumerable WaitForSolo(GameScenesManager scenes, BeatmapKey key, int? priorScene, float deadline,
+            Action<SoloGameplay> ready)
+        {
+            phase = priorScene.HasValue ? "restartTransition" : "soloTransition";
+            while (setup == null || scenes.isInTransition || SceneManager.GetSceneByName(GameplaySceneName).handle == priorScene)
+            {
+                if (Time.realtimeSinceStartup >= deadline)
+                    throw new TimeoutException("The game's Solo transition did not finish.");
+                yield return null;
+            }
+            var levelSetup = setup;
+            Scene gameplay = SceneManager.GetSceneByName(GameplaySceneName);
+            BeatmapKey loadedKey = levelSetup.beatmapKey;
+            if (!gameplay.IsValid() || !gameplay.isLoaded || levelSetup.gameMode != "Solo"
+                || loadedKey.levelId != key.levelId || loadedKey.beatmapCharacteristic != key.beatmapCharacteristic
+                || loadedKey.difficulty != key.difficulty || levelSetup.targetEnvironmentInfo.serializedName != EnvironmentName
+                || !SceneManager.GetSceneByName(levelSetup.targetEnvironmentInfo.sceneInfo.sceneName).isLoaded)
+                throw new InvalidOperationException("The finished transition did not load the requested Solo gameplay and environment.");
+
+            phase = "capture";
+            Camera[] cameras;
+            SaberManager? sabers;
+            do
+            {
+                sabers = UnityEngine.Object.FindObjectOfType<SaberManager>();
+                cameras = UnityEngine.Object.FindObjectsOfType<Camera>();
+                Camera? camera = cameras.SingleOrDefault(candidate => candidate.gameObject.scene == gameplay
+                    && candidate.isActiveAndEnabled && !candidate.stereoEnabled && candidate.targetTexture == null
+                    && candidate.GetComponent<MainEffectController>()?.isActiveAndEnabled == true);
+                if (sabers != null && sabers.leftSaber != null && sabers.rightSaber != null && camera != null)
+                {
+                    WriteLog($"Using FPFC camera {camera.name} in scene {camera.gameObject.scene.name}.");
+                    ready(new SoloGameplay(gameplay, levelSetup, sabers, camera, camera.GetComponent<MainEffectController>()));
+                    yield break;
+                }
+                yield return null;
+            }
+            while (Time.realtimeSinceStartup < deadline);
+
+            string cameraDetails = string.Join(", ", cameras.Select(candidate =>
+                $"{candidate.name} ({candidate.gameObject.scene.name}, enabled={candidate.isActiveAndEnabled}, "
+                + $"stereo={candidate.stereoEnabled}, rendersToDisplay={candidate.targetTexture == null}, "
+                + $"effect={candidate.GetComponent<MainEffectController>()?.isActiveAndEnabled})"));
+            throw new InvalidOperationException("The active gameplay FPFC capture prerequisites were unavailable. "
+                + $"Saber manager={sabers != null}, left={sabers?.leftSaber != null}, right={sabers?.rightSaber != null}, "
+                + $"cameras=[{cameraDetails}].");
+        }
+
+        private IEnumerator RunEvents(string check, string expectedHash, bool definitionOpened,
+            GameScenesManager scenes, BeatmapKey key, SoloGameplay solo, float deadline)
+        {
+            bool fullCombo = check == "FullCombo";
+            var frames = new List<GameplayEventProbe.Frame>();
+            GameplayEventProbe CreateProbe(SoloGameplay level) => new GameplayEventProbe(level.Scene, level.Setup,
+                level.Sabers, level.Camera, level.Effect, deadline, frames, WriteAtomic);
+
+            var levelInfo = new
+            {
+                scene = solo.Scene.name,
+                gameplaySceneHandle = solo.Scene.handle,
+                mode = solo.Setup.gameMode,
+                levelId = key.levelId,
+                song = solo.Setup.beatmapLevel.songName,
+                characteristic = key.beatmapCharacteristic.serializedName,
+                difficulty = key.difficulty.ToString(),
+                environment = solo.Setup.targetEnvironmentInfo.serializedName,
+                fpfc = true,
+                camera = solo.CameraName,
+            };
+            phase = "gameplayEvents";
+            WriteLog($"Running the opt-in {check} gameplay events check.");
+            using var probe = CreateProbe(solo);
+            eventDiagnostics = () => new { check, levelInfo, frames, notes = probe.Notes,
+                comboChanges = probe.ComboChanges, finishes = probe.Finishes };
+            foreach (object step in probe.Run(fullCombo))
+                yield return step;
+
+            var assertions = new Dictionary<string, bool>
+            {
+                ["expectedDefinitionOpened"] = definitionOpened,
+                ["gameNoteNotifications"] = probe.CutInputsMatched && probe.Notes.Count == (fullCombo ? 2 : 9),
+            };
+            if (fullCombo)
+                assertions["naturalFullCombo"] = probe.NaturalFullCombo;
+            else
+            {
+                assertions["pauseAndResume"] = probe.PauseAndResumeMatched;
+                assertions["seekResetsHistory"] = probe.SeekMatched;
+                setup = null;
+                scenes.currentScenesContainer.Resolve<ILevelRestartController>().RestartLevel();
+                probe.Dispose();
+
+                SoloGameplay restarted = null!;
+                foreach (object? step in WaitForSolo(scenes, key, solo.Scene.handle, deadline, value => restarted = value))
+                    yield return step;
+                using (var restartedProbe = CreateProbe(restarted))
+                    foreach (object step in restartedProbe.Capture("restart"))
+                        yield return step;
+                var restart = frames[frames.Count - 1];
+                assertions["restartStartsFresh"] = probe.RestartRequested && restart.Name == "restart"
+                    && restart.SceneHandle != solo.Scene.handle && restart.SongTime < 4f && restart.HistoryMatches;
+            }
+
+            FinishSourceRead();
+            assertions["inputMatchesRequest"] = sourceReads == (fullCombo ? 1 : 2) && inputSha256 == expectedHash;
+            assertions["eventFrames"] = frames.Count == (fullCombo ? 4 : 15) && frames.All(frame => frame.HistoryMatches);
+            assertions["eventRenderers"] = frames.All(frame => frame.MaterialMatches);
+            assertions["eventPixels"] = frames.All(frame => frame.PixelsMatch);
+            var observations = new
+            {
+                eventCheck = check,
+                levelInfo,
+                processId,
+                inputSha256,
+                expectedInputSha256 = expectedHash,
+                sourceReads,
+                notes = probe.Notes,
+                comboChanges = probe.ComboChanges,
+                finishes = probe.Finishes,
+            };
+            writeResult = () =>
+            {
+                var errors = FinishGameErrors();
+                assertions["noGameErrors"] = errors.Length == 0;
+                outcome = assertions.Values.All(value => value) ? "passed" : "failed";
+                WriteJson("result.json", new
+                {
+                    runId, caseId = CaseId, sessionId, processId, inputSha256, outcome,
+                    screenshot = frames[frames.Count - 1].Image,
+                    assertions, observed = observations, frames, gameErrors = errors,
+                });
+                WriteLog($"The gameplay events check {check} {outcome}.");
+            };
+        }
+
+        private sealed class SoloGameplay
+        {
+            internal SoloGameplay(Scene scene, StandardLevelScenesTransitionSetupDataSO setup,
+                SaberManager sabers, Camera camera, MainEffectController effect)
+            {
+                Scene = scene;
+                Setup = setup;
+                Sabers = sabers;
+                Camera = camera;
+                CameraName = camera.name;
+                Effect = effect;
+            }
+
+            internal Scene Scene { get; }
+            internal StandardLevelScenesTransitionSetupDataSO Setup { get; }
+            internal SaberManager Sabers { get; }
+            internal Camera Camera { get; }
+            internal string CameraName { get; }
+            internal MainEffectController Effect { get; }
         }
 
         private static BeatmapLevel? FindFixture(IEnumerable<BeatmapLevelPack> packs) =>
@@ -377,6 +537,26 @@ namespace ScriptSaber.TestHarness
                 .GroupBy(level => level.levelID, StringComparer.Ordinal)
                 .Select(matches => matches.First())
                 .SingleOrDefault();
+
+        private static bool RestoresStockTrail(Saber saber)
+        {
+            SaberVisual? visual = Plugin.GetGameplayBlade(saber);
+            Behaviour? original = visual != null ? SaberObservation.GetStockTrail(visual.Model) : null;
+            if (visual == null || original == null) return false;
+            float originalDuration = StockTrailObservation.Read<float>(original, "_trailDuration");
+            Color originalColor = StockTrailObservation.Read<Color>(original, "_color");
+            Vector3 logicRoot = saber.saberBladeBottomPosForLogic;
+            Vector3 logicTip = saber.saberBladeTopPosForLogic;
+            visual.Hide();
+            try
+            {
+                return original.isActiveAndEnabled && SaberObservation.GetAdjustedStockTrail(original) == null
+                    && StockTrailObservation.Read<float>(original, "_trailDuration") == originalDuration
+                    && StockTrailObservation.Read<Color>(original, "_color") == originalColor
+                    && saber.saberBladeBottomPosForLogic == logicRoot && saber.saberBladeTopPosForLogic == logicTip;
+            }
+            finally { visual.Show(); }
+        }
 
         private IEnumerator ReturnToMenu(GameScenesManager scenes, float deadline)
         {

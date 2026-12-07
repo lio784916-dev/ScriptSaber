@@ -12,182 +12,140 @@ namespace ScriptSaber.TestHarness
     /// The expected saber that the product mod should build, derived from the trial input with the
     /// shared core. This is the only source of part, frame color, and trail expectations.
     /// </summary>
-    internal sealed class SaberExpectation
+    internal sealed class SaberExpectation : IDisposable
     {
-        private SaberExpectation(IReadOnlyList<PartExpectation> parts, FrameProgram? frameProgram,
-            IReadOnlyList<TrailDefinition> trails, IReadOnlyList<RequiredPartPixels> requirePixels)
+        private const string Id = "trial.scriptsaber";
+        private readonly NativeMethods native;
+        private readonly RuntimeSession runtime;
+        private EvaluatedPaint[] paints = Array.Empty<EvaluatedPaint>();
+
+        private SaberExpectation(NativeMethods native, RuntimeSession runtime, IReadOnlyList<RequiredPartPixels> requirePixels,
+            SaberAppearance appearance)
         {
-            Parts = parts;
-            FrameProgram = frameProgram;
-            Trails = trails;
+            this.native = native;
+            this.runtime = runtime;
             RequiredPixels = requirePixels;
+            Appearance = appearance;
+            SaberInfo saber = runtime.Saber(RuntimeSession.Right);
+            UsesStock = saber.StockTrail != 0;
+            var parts = new PartExpectation[saber.MeshCount];
+            var leftParts = new PartExpectation[saber.MeshCount];
+            var trails = new List<TrailDefinition>();
+            int initialUpdates = runtime.Evaluate(new FrameSample { Hand = RuntimeSession.Right }, ref paints);
+            HasFrame = initialUpdates != 0;
+            for (uint index = 0; index < saber.MeshCount; index++)
+            {
+                bool changes = paints.Take(initialUpdates).Any(paint => paint.Target == 0 && paint.Index == index);
+                parts[index] = new PartExpectation(runtime, RuntimeSession.Right, index, changes);
+                leftParts[index] = new PartExpectation(runtime, RuntimeSession.Left, index, changes);
+            }
+            for (uint index = 0; index < saber.TrailCount; index++)
+            {
+                TrailInfo trail = runtime.Trail(RuntimeSession.Right, index);
+                if (trail.Visible != 0)
+                    trails.Add(new TrailDefinition(index, runtime.Name(RuntimeSession.Right, 1, index), trail));
+            }
+            foreach (RequiredPartPixels required in requirePixels)
+                if (!parts.Any(part => part.Kind == required.Kind && part.Name == required.Name))
+                    throw new InvalidDataException($"RequirePixels names a part this script does not contain: {required}");
+
+            Parts = parts;
+            LeftParts = leftParts;
+            Trails = trails;
         }
 
         internal IReadOnlyList<PartExpectation> Parts { get; }
-        internal FrameProgram? FrameProgram { get; }
+        internal IReadOnlyList<PartExpectation> LeftParts { get; }
+        internal bool HasFrame { get; }
         internal IReadOnlyList<TrailDefinition> Trails { get; }
         internal IReadOnlyList<RequiredPartPixels> RequiredPixels { get; }
+        internal SaberAppearance Appearance { get; }
+        internal bool UsesStock { get; }
 
-        /// <summary>
-        /// The stored color of every part at one hand's measured speed. A part updated by the frame
-        /// program uses that update as a fixed color; every other part keeps its base material.
-        /// </summary>
-        internal MaterialExpectation?[] MaterialsAt(float? speed)
+        internal MaterialExpectation?[] MaterialsAt(float? speed, uint hand)
         {
-            var frameColors = new uint?[Parts.Count];
-            if (FrameProgram != null && speed.HasValue && FrameProgram.ValidSpeed(speed.Value))
+            var colors = new ColorStop?[Parts.Count];
+            int count = Evaluate(speed, hand);
+            for (int index = 0; index < count; index++)
+                if (paints[index].Target == 0)
+                    colors[paints[index].Index] = paints[index].Paint.First;
+            return Parts.Select((part, index) => colors[index] is ColorStop stop
+                ? new MaterialExpectation(new TrailMaterial(stop, part.Material.Emission))
+                : new MaterialExpectation(part.Material)).ToArray();
+        }
+
+        internal PaintInfo?[] TrailUpdatesAt(float? speed, uint hand = RuntimeSession.Right)
+        {
+            var result = new PaintInfo?[Trails.Count];
+            int count = Evaluate(speed, hand);
+            for (int trail = 0; trail < Trails.Count; trail++)
+                for (int index = 0; index < count; index++)
+                    if (paints[index].Target == 1 && paints[index].Index == Trails[trail].Index)
+                        result[trail] = paints[index].Paint;
+            return result;
+        }
+
+        internal MaterialExpectation?[] TrailMaterialsAt(float? speed, uint hand)
+        {
+            PaintInfo?[] frame = TrailUpdatesAt(speed, hand);
+            return Trails.Select((trail, index) => new MaterialExpectation(frame[index] is PaintInfo paint
+                ? new TrailMaterial(paint.First, trail.Material.Emission) : trail.Material)).ToArray();
+        }
+
+        internal TrailColorSample[] TrailSamplesAt(int trailIndex, float[] ages, uint playerColor, float speed, uint hand)
+        {
+            var result = new TrailColorSample[ages.Length];
+            runtime.TrailColors(Trails[trailIndex].Index, new FrameSample { Hand = hand, Speed = speed },
+                playerColor, ages, result, ages.Length);
+            return result;
+        }
+
+        private int Evaluate(float? speed, uint hand) => speed.HasValue && RuntimeSession.ValidSpeed(speed.Value)
+            ? runtime.Evaluate(new FrameSample { Hand = hand, Speed = speed.Value }, ref paints) : 0;
+
+        internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels,
+            double[]? overrides = null, SaberAppearance appearance = default)
+        {
+            var native = new NativeMethods(Path.Combine(IPA.Utilities.UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
+            RuntimeSession? runtime = null;
+            bool transferred = false;
+            try
             {
-                FrameUpdate[] updates = FrameProgram.CreateUpdateBuffer();
-                int updateCount = FrameProgram.Evaluate(speed.Value, updates);
-                for (int index = 0; index < updateCount; index++)
+                runtime = new RuntimeSession(native);
+                runtime.SyncCatalog(System.Text.Encoding.UTF8.GetBytes("[{\"id\":\"" + Id + "\",\"name\":\"Trial\"}]"));
+                runtime.Select(Id);
+                Status status = runtime.Register(Id, source);
+                if (status == Status.InvalidSource)
+                    return null;
+                RuntimeSession.Check(status);
+                string content = (string)JObject.Parse(System.Text.Encoding.UTF8.GetString(runtime.State()))["partContentIds"]![0]!;
+                var state = new JObject
                 {
-                    if (updates[index].TargetKind != 0 || updates[index].ColorKind != 0)
-                        continue;
-                    uint meshIndex = updates[index].TargetIndex;
-                    if (meshIndex >= frameColors.Length)
-                        throw new InvalidOperationException("Native EvaluateFrame returned an invalid mesh color.");
-                    frameColors[meshIndex] = updates[index].Color0;
+                    ["version"] = 1,
+                    ["parts"] = new JArray(Id, Id, Id),
+                    ["adjustments"] = new JObject { [content] = appearance.Json(overrides) },
+                };
+                runtime.LoadState(System.Text.Encoding.UTF8.GetBytes(state.ToString(Newtonsoft.Json.Formatting.None)));
+                if (runtime.Saber(RuntimeSession.Right).MeshCount == 0)
+                    return null;
+                var expectation = new SaberExpectation(native, runtime, requirePixels, appearance);
+                transferred = true;
+                return expectation;
+            }
+            finally
+            {
+                if (!transferred)
+                {
+                    runtime?.Dispose();
+                    native.Dispose();
                 }
             }
-
-            var materials = new MaterialExpectation?[Parts.Count];
-            for (int index = 0; index < Parts.Count; index++)
-            {
-                BladeMaterial material = Parts[index].Material;
-                materials[index] = frameColors[index] is uint color
-                    ? new MaterialExpectation(BladeColorSource.FixedSrgb, (int)((color >> 16) & 0xFF),
-                        (int)((color >> 8) & 0xFF), (int)(color & 0xFF), material.Emission)
-                    : new MaterialExpectation(material);
-            }
-            return materials;
         }
 
-        internal FrameUpdate?[] TrailUpdatesAt(float? speed)
+        public void Dispose()
         {
-            var frameUpdates = new FrameUpdate?[Trails.Count];
-            if (FrameProgram != null && speed.HasValue && FrameProgram.ValidSpeed(speed.Value))
-            {
-                FrameUpdate[] updates = FrameProgram.CreateUpdateBuffer();
-                int updateCount = FrameProgram.Evaluate(speed.Value, updates);
-                for (int index = 0; index < updateCount; index++)
-                {
-                    if (updates[index].TargetKind != 1)
-                        continue;
-                    uint trailIndex = updates[index].TargetIndex;
-                    if (trailIndex >= frameUpdates.Length)
-                        throw new InvalidOperationException("Native EvaluateFrame returned an invalid trail update.");
-                    frameUpdates[trailIndex] = updates[index];
-                }
-            }
-            return frameUpdates;
-        }
-
-        /// <summary>
-        /// Samples a static trail gradient at the given ages. Player color is supplied as sRGB bytes.
-        /// </summary>
-        internal NativeMethods.TrailColorSample[]? TrailSamplesAt(
-            int trailIndex,
-            float[] ages,
-            uint playerColorSrgb,
-            IReadOnlyList<TrailStop>? gradient = null)
-        {
-            gradient ??= Trails[trailIndex].Gradient;
-            return gradient == null
-                ? null
-                : TrailSampling.Sample(gradient, ages, playerColorSrgb,
-                    Trails[trailIndex].Material.Emission);
-        }
-
-        internal static IReadOnlyList<TrailStop>? TrailStops(FrameUpdate update)
-        {
-            if (update.ColorKind != 1 || update.StopCount < 2 || update.StopCount > 4)
-                return null;
-            uint[] colors = { update.Color0, update.Color1, update.Color2, update.Color3 };
-            float[] positions = { update.Position0, update.Position1, update.Position2, update.Position3 };
-            var stops = new TrailStop[update.StopCount];
-            for (int index = 0; index < stops.Length; index++)
-            {
-                uint color = colors[index];
-                stops[index] = color == 0x01000000
-                    ? new TrailStop(positions[index], BladeColorSource.PlayerColor, 0, 0, 0)
-                    : new TrailStop(positions[index], BladeColorSource.FixedSrgb,
-                        (byte)(color >> 16), (byte)(color >> 8), (byte)color);
-            }
-            return stops;
-        }
-
-        /// <summary>
-        /// The stored color of every trail at one hand's measured speed. A trail updated by the frame
-        /// program uses that update as a fixed color; every other trail keeps its base material.
-        /// </summary>
-        internal MaterialExpectation?[] TrailMaterialsAt(float? speed)
-        {
-            FrameUpdate?[] frameUpdates = TrailUpdatesAt(speed);
-            var materials = new MaterialExpectation?[Trails.Count];
-            for (int index = 0; index < Trails.Count; index++)
-            {
-                BladeMaterial material = Trails[index].Material;
-                materials[index] = frameUpdates[index] is FrameUpdate update && update.ColorKind == 0
-                    ? new MaterialExpectation(BladeColorSource.FixedSrgb, (int)((update.Color0 >> 16) & 0xFF),
-                        (int)((update.Color0 >> 8) & 0xFF), (int)(update.Color0 & 0xFF), material.Emission)
-                    : new MaterialExpectation(material);
-            }
-            return materials;
-        }
-
-        /// <summary>
-        /// Opens the trial input with the core. Returns null when the core rejects the input or the
-        /// input defines no parts. Required part names are checked against the opened definition.
-        /// </summary>
-        internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels, double[]? overrides = null)
-        {
-            var definition = new SaberDefinitionBuffer();
-            if (definition.Open(source, overrides) != null)
-                return null;
-
-            IReadOnlyList<NamedMesh> meshes = definition.BuildMeshes();
-            if (meshes.Count == 0)
-                return null;
-
-            FrameProgram? program = definition.ReadFrameProgram();
-            IReadOnlyList<TrailDefinition> trails = definition.ReadTrails();
-            var frameTargets = new bool[meshes.Count];
-            if (program != null)
-            {
-                // Every evaluation writes the same targets, including at zero speed.
-                FrameUpdate[] updates = program.CreateUpdateBuffer();
-                int updateCount = program.Evaluate(0f, updates);
-                for (int index = 0; index < updateCount; index++)
-                {
-                    uint kind = updates[index].TargetKind;
-                    uint target = updates[index].TargetIndex;
-                    if (kind == 0)
-                    {
-                        if (target >= meshes.Count)
-                            throw new InvalidOperationException("A frame update targets an unknown mesh.");
-                        frameTargets[target] = true;
-                    }
-                    else if (kind == 1)
-                    {
-                        if (target >= trails.Count || trails[(int)target].Kind == TrailKind.Stock)
-                            throw new InvalidOperationException("A frame update targets an unknown trail.");
-                    }
-                    else
-                    {
-                        throw new InvalidOperationException("A frame update has an unknown target kind.");
-                    }
-                }
-            }
-
-            var parts = new PartExpectation[meshes.Count];
-            for (int index = 0; index < meshes.Count; index++)
-                parts[index] = new PartExpectation(meshes[index], frameTargets[index]);
-            foreach (RequiredPartPixels required in requirePixels)
-            {
-                if (!parts.Any(part => part.Kind == required.Kind && string.Equals(part.Name, required.Name, StringComparison.Ordinal)))
-                    throw new InvalidDataException($"RequirePixels names a part this script does not contain: {required}");
-            }
-            return new SaberExpectation(parts, program, trails, requirePixels);
+            runtime.Dispose();
+            native.Dispose();
         }
 
         /// <summary>
@@ -237,28 +195,26 @@ namespace ScriptSaber.TestHarness
         /// <summary>The core's part list in the order the product mod builds the meshes.</summary>
         internal sealed class PartExpectation
         {
-            internal PartExpectation(NamedMesh mesh, bool usesFrameColor)
+            internal PartExpectation(RuntimeSession runtime, uint hand, uint index, bool usesFrameColor)
             {
-                Name = mesh.Name;
-                Kind = mesh.Kind;
-                Mesh = mesh.Mesh;
-                Material = mesh.Material;
-                Surface = mesh.Surface;
+                Name = runtime.Name(hand, 0, index);
+                Mesh = runtime.Mesh(hand, index);
+                Kind = Mesh.Info.Part;
+                Material = runtime.Material(hand, index);
                 UsesFrameColor = usesFrameColor;
-                BoundsMinMm = Bounds(mesh.Mesh, minimum: true);
-                BoundsMaxMm = Bounds(mesh.Mesh, minimum: false);
-                ExpectedSurface = mesh.Surface.HasValue ? new SurfaceExpectation(mesh.Surface.Value) : null;
+                BoundsMinMm = Bounds(Mesh, minimum: true);
+                BoundsMaxMm = Bounds(Mesh, minimum: false);
+                ExpectedSurface = new SurfaceExpectation(Material);
             }
 
             internal string Name { get; }
             internal MeshKind Kind { get; }
             internal MeshBuffer Mesh { get; }
-            internal BladeMaterial Material { get; }
-            internal MeshSurface? Surface { get; }
+            internal MeshMaterial Material { get; }
             internal bool UsesFrameColor { get; }
             internal float[] BoundsMinMm { get; }
             internal float[] BoundsMaxMm { get; }
-            internal SurfaceExpectation? ExpectedSurface { get; }
+            internal SurfaceExpectation ExpectedSurface { get; }
 
             internal object ToJson() => new
             {
@@ -270,7 +226,7 @@ namespace ScriptSaber.TestHarness
                 boundsMaxMm = BoundsMaxMm,
                 colorSource = Material.ColorSource == BladeColorSource.PlayerColor ? "context.playerColor" : "fixedSrgb",
                 colorRgb = Material.ColorSource == BladeColorSource.PlayerColor
-                    ? null : new[] { (int)Material.Red, (int)Material.Green, (int)Material.Blue },
+                    ? null : new[] { (int)(byte)Material.Color, (int)(byte)(Material.Color >> 8), (int)(byte)(Material.Color >> 16) },
                 emission = Material.Emission,
                 usesFrameColor = UsesFrameColor,
                 surface = ExpectedSurface,

@@ -9,7 +9,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $shaders = @(
     (Join-Path $root 'mod\ScriptSaber\Shaders\Surface.shader'),
-    (Join-Path $root 'mod\ScriptSaber\Shaders\Trail.shader')
+    (Join-Path $root 'mod\ScriptSaber\Shaders\Trail.shader'),
+    (Join-Path $root 'mod\ScriptSaber\Shaders\Ui.shader')
 )
 $builder = Join-Path $PSScriptRoot 'ShaderBundleBuild.cs'
 $unity = Get-Item -LiteralPath $UnityPath -ErrorAction SilentlyContinue
@@ -46,8 +47,7 @@ try {
         $null = [IO.Directory]::CreateDirectory($directory)
     }
 
-    Copy-Item -LiteralPath $shaders[0] -Destination $assets -Force
-    Copy-Item -LiteralPath $shaders[1] -Destination $assets -Force
+    Copy-Item -LiteralPath $shaders -Destination $assets -Force
     Copy-Item -LiteralPath $builder -Destination $editor -Force
     $manifest = Join-Path $packages 'manifest.json'
     [IO.File]::WriteAllText($manifest, '{"dependencies":{"com.unity.modules.assetbundle":"1.0.0"}}')

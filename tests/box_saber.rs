@@ -1,7 +1,7 @@
-use scriptsaber_core::{BladeColor, BladeMaterial, Mesh, MeshKind, build, build_handle, open};
+use scriptsaber_core::{BladeColor, Mesh, MeshKind, MeshMaterial, build, build_handle, open};
 
 const SAMPLE: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
-const FIXED_BLADE: &str = "blade {\n    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)\n}\n\ngrip {}\n\ntrail {\n    let ribbon = plane(bottom = 0mm, top = 700mm, emission = 1.5)\n}\n\non frame {}\n";
+const FIXED_BLADE: &str = "blade {\n    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)\n}\n\ngrip {}\n\ntrail {\n    let ribbon = plane(bottom = 0mm, top = 700mm, emission = 1.5)\n}\n";
 const BLADE_AND_GRIP: &[u8] = include_bytes!("../examples/blade-and-grip.scriptsaber");
 
 #[test]
@@ -65,7 +65,7 @@ fn assert_prism_faces(mesh: &Mesh, center: [f32; 3]) {
 
 #[test]
 fn units_and_text_line_endings_do_not_change_the_mesh() {
-    let source = "\u{feff}// 混在する改行\r\nblade {\rlet body = box(5.2cm, 0.032m, 70cm)\n    .move(z = 35cm) }\ngrip {}\ntrail {}\non frame {}";
+    let source = "\u{feff}// 混在する改行\r\nblade {\rlet body = box(5.2cm, 0.032m, 70cm)\n    .move(z = 35cm) }\ngrip {}\ntrail {}";
     assert_eq!(
         build(&open(source.as_bytes()).unwrap()),
         build(&open(SAMPLE).unwrap()),
@@ -137,14 +137,15 @@ fn reports_invalid_utf8_using_byte_and_character_positions() {
 
 #[test]
 fn material_defaults_to_the_player_color_and_unit_emission() {
-    let default = BladeMaterial {
+    let default = MeshMaterial {
         color: BladeColor::PlayerColor,
         emission: 1.0,
+        ..MeshMaterial::default()
     };
-    assert_eq!(open(SAMPLE).unwrap().material(), default);
+    assert_eq!(default, MeshMaterial::default());
     for methods in ["", ".color(context.playerColor)", ".emission(1)"] {
         let source = format!(
-            "blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm){methods} }}\ngrip {{}}\ntrail {{}}\non frame {{}}"
+            "blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm){methods} }}\ngrip {{}}\ntrail {{}}"
         );
         assert_eq!(open(source.as_bytes()).unwrap().material(), default);
     }
@@ -155,14 +156,15 @@ fn material_accepts_srgb_channels_and_bounded_emission_without_changing_the_mesh
     let mesh = build(&open(SAMPLE).unwrap());
     for (text, expected) in [("0", 0.0), ("1.5", 1.5), ("8.000", 8.0)] {
         let source = format!(
-            "blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm).emission({text}// test comment\n    ).color(#00fF2A)\n}}\ngrip {{}}\ntrail {{}}\non frame {{}}"
+            "blade {{ let body = box(52mm, 32mm, 700mm).move(z = 350mm).emission({text}// test comment\n    ).color(#00fF2A)\n}}\ngrip {{}}\ntrail {{}}"
         );
         let definition = open(source.as_bytes()).unwrap();
         assert_eq!(
             definition.material(),
-            BladeMaterial {
+            MeshMaterial {
                 color: BladeColor::FixedSrgb([0, 255, 42]),
                 emission: expected,
+                ..MeshMaterial::default()
             },
         );
         assert_eq!(build(&definition), mesh);
@@ -211,17 +213,26 @@ fn prism_definitions_keep_their_meshes_and_materials() {
     let compact = open(SAMPLE).unwrap();
     let fixed = open(FIXED_BLADE.as_bytes()).unwrap();
     let combined = open(BLADE_AND_GRIP).unwrap();
-    let fixed_material = BladeMaterial {
+    let fixed_material = MeshMaterial {
         color: BladeColor::FixedSrgb([0x40, 0xC0, 0x80]),
         emission: 1.5,
+        ..MeshMaterial::default()
     };
-    let grip_material = BladeMaterial {
+    let grip_material = MeshMaterial {
         color: BladeColor::FixedSrgb([0xC0, 0x60, 0x30]),
         emission: 0.5,
+        ..MeshMaterial::default()
     };
     let blade = build(&compact);
     for (definition, material, grip) in [
-        (&compact, BladeMaterial::default(), None),
+        (
+            &compact,
+            MeshMaterial {
+                bloom: 1.0,
+                ..MeshMaterial::default()
+            },
+            None,
+        ),
         (&fixed, fixed_material, None),
         (&combined, fixed_material, Some(grip_material)),
     ] {
@@ -238,7 +249,6 @@ fn prism_definitions_keep_their_meshes_and_materials() {
                 (mesh.name(), mesh.kind(), mesh.material()),
                 ("body", kind, material)
             );
-            assert!(mesh.surface().is_none());
         }
     }
 

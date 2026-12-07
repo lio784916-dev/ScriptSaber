@@ -2,10 +2,7 @@
 
 use std::ops::Range;
 
-use crate::{
-    MAX_EMISSION,
-    surface::{MAX_LIGHT_INTENSITY, MAX_STRIPE_REPEAT},
-};
+use crate::{MAX_EMISSION, surface::MAX_STRIPE_REPEAT};
 
 use super::{
     Analysis, Dimension, Scope, ValueType,
@@ -144,11 +141,11 @@ const fn named(name: &'static str, value_type: ValueType) -> ParameterHint {
     }
 }
 
-const fn axis(name: &'static str) -> ParameterHint {
+const fn axis(name: &'static str, value_type: ValueType) -> ParameterHint {
     ParameterHint {
         form: ParameterForm::NamedInAnyOrder,
         optional: true,
-        ..positional(name, LENGTH)
+        ..positional(name, value_type)
     }
 }
 
@@ -190,8 +187,12 @@ const fn non_negative(parameter: ParameterHint) -> ParameterHint {
 
 const SCALAR: ValueType = Number(Dimension::Scalar);
 const LENGTH: ValueType = Number(Dimension::Length);
-const TIME: ValueType = Number(Dimension::Time);
 const ANGLE: ValueType = Number(Dimension::Angle);
+const ROUND_MESH: &[ParameterHint] = &[
+    positive(positional("radius", LENGTH), None),
+    positive(positional("length", LENGTH), None),
+];
+const TIME: ValueType = Number(Dimension::Time);
 const XY: &[ParameterHint] = &[positional("x", LENGTH), positional("y", LENGTH)];
 const EMISSION: &[ParameterHint] = &[between(
     positional("emission", SCALAR),
@@ -280,11 +281,21 @@ const TRAIL_LINE: &[ParameterHint] = &[
 ];
 
 use ValueType::{
-    Axis, ClosedPath2, Color, ColorPair, ColorTexture, Context, FrameMesh, FrameTrail, MatCap,
-    Material, Mesh, Noise, NormalTexture, Number, Path2, Point2, Saber, TextureNamespace, Trail,
+    Axis, ClosedPath2, Color, ColorPair, ColorTexture, Context, Event, EventHistory, Events,
+    FrameMesh, FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, Point2, Saber,
+    TextureNamespace, Trail,
 };
 
 const OPERATIONS: &[Operation] = &[
+    call(Some(Events), "latest", Event, &[]),
+    property(Events, "combo", SCALAR),
+    property(Events, "noteCut", EventHistory),
+    property(Events, "wrongDirection", EventHistory),
+    property(Events, "wrongHand", EventHistory),
+    property(Events, "bombCut", EventHistory),
+    property(Events, "fullCombo", EventHistory),
+    property(EventHistory, "elapsed", TIME),
+    property(EventHistory, "count", SCALAR),
     call(None, "path2", Path2, XY),
     call(
         None,
@@ -296,17 +307,9 @@ const OPERATIONS: &[Operation] = &[
             positive(positional("z", LENGTH), None),
         ],
     ),
-    call(
-        None,
-        "cylinder",
-        Mesh,
-        &[
-            positive(positional("radius", LENGTH), None),
-            positive(positional("length", LENGTH), None),
-        ],
-    ),
+    call(None, "cylinder", Mesh, ROUND_MESH),
+    call(None, "cone", Mesh, ROUND_MESH),
     call(None, "material", Material, &[]),
-    call(None, "matcap", MatCap, &[]),
     call(None, "plane", Trail, TRAIL_PLANE),
     call(None, "line", Trail, TRAIL_LINE),
     call(
@@ -343,7 +346,18 @@ const OPERATIONS: &[Operation] = &[
             },
         ],
     ),
-    call(Some(Mesh), "move", Mesh, &[axis("x"), axis("y"), axis("z")]),
+    call(
+        Some(Mesh),
+        "move",
+        Mesh,
+        &[axis("x", LENGTH), axis("y", LENGTH), axis("z", LENGTH)],
+    ),
+    call(
+        Some(Mesh),
+        "rotate",
+        Mesh,
+        &[axis("x", ANGLE), axis("y", ANGLE), axis("z", ANGLE)],
+    ),
     call(
         Some(Mesh),
         "material",
@@ -356,9 +370,27 @@ const OPERATIONS: &[Operation] = &[
     call(Some(Material), "emission", Material, EMISSION),
     call(
         Some(Material),
-        "matcap",
+        "metallic",
         Material,
-        &[positional("matcap", MatCap)],
+        &[between(positional("metallic", SCALAR), 0.0, 1.0)],
+    ),
+    call(
+        Some(Material),
+        "roughness",
+        Material,
+        &[between(positional("roughness", SCALAR), 0.0, 1.0)],
+    ),
+    call(
+        Some(Material),
+        "fresnel",
+        Material,
+        &[between(positional("fresnel", SCALAR), 0.0, 1.0)],
+    ),
+    call(
+        Some(Material),
+        "bloom",
+        Material,
+        &[between(positional("bloom", SCALAR), 0.0, 1.0)],
     ),
     call(
         Some(Material),
@@ -374,19 +406,6 @@ const OPERATIONS: &[Operation] = &[
         "normalMap",
         Material,
         &[positional("normalMap", NormalTexture)],
-    ),
-    call(Some(MatCap), "color", MatCap, COLOR),
-    call(
-        Some(MatCap),
-        "light",
-        MatCap,
-        &[
-            between(named("angle", ANGLE), 0.0, 360.0),
-            between(named("tilt", ANGLE), 0.0, 90.0),
-            between(named("intensity", SCALAR), 0.0, MAX_LIGHT_INTENSITY as f64),
-            named("color", Color),
-            positive(named("width", ANGLE), Some(90.0)),
-        ],
     ),
     call(
         Some(TextureNamespace),
@@ -482,7 +501,23 @@ impl Analysis<'_> {
 
         if tokens.last().is_some_and(|token| token.text == ".") {
             let receiver = self.receiver_type(&tokens, tokens.len() - 1);
-            self.member_candidates(scope, receiver, offset, &mut candidates);
+            self.member_candidates(scope, receiver, &mut candidates);
+            if matches!(
+                (scope, receiver),
+                (Scope::Blade | Scope::Grip, Mesh) | (Scope::Trail, Trail)
+            ) && tokens
+                .iter()
+                .rev()
+                .nth(1)
+                .is_none_or(|token| token.text != "stock")
+            {
+                candidates.push(
+                    "onFrame",
+                    "onFrame { }",
+                    CompletionKind::Operation,
+                    receiver,
+                );
+            }
         } else if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail)
             && matches!(tokens.as_slice(), [word] if word.text == "delete")
         {
@@ -499,6 +534,58 @@ impl Analysis<'_> {
             }
         } else if let Some(call) = &call {
             self.argument_candidates(call, &tokens, edited, offset, &mut candidates);
+        } else if tokens.is_empty() && matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) {
+            candidates.push("event", "event ", CompletionKind::Operation, EventHistory);
+        } else if matches!(tokens.as_slice(), [keyword, _, equals] if keyword.text == "event" && equals.text == "=")
+            && matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail)
+        {
+            candidates.push(
+                "when",
+                "when ",
+                CompletionKind::Operation,
+                ValueType::Unknown,
+            );
+        } else if scope.is_frame_expression() {
+            if scope == Scope::Frame && tokens.is_empty() {
+                candidates.push("self", "self", CompletionKind::Value, ValueType::Unknown);
+            }
+            let expression_slot = tokens.last().is_some_and(|token| {
+                matches!(token.text, "=" | "when" | "(" | "!" | "{")
+                    || crate::frame::Binary::at(token.text)
+                        .is_some_and(|op| op.text() == token.text)
+            });
+            if expression_slot {
+                candidates.push("events", "events", CompletionKind::Value, Events);
+                for word in ["if", "match"] {
+                    candidates.push(word, word, CompletionKind::Operation, ValueType::Unknown);
+                }
+                for value in ["true", "false"] {
+                    candidates.push(value, value, CompletionKind::Value, ValueType::Bool);
+                }
+                if scope == Scope::Frame {
+                    candidates.push(
+                        "saber.speed",
+                        "saber.speed",
+                        CompletionKind::Value,
+                        Number(Dimension::Speed),
+                    );
+                    candidates.push("mix", "mix", CompletionKind::Operation, Color);
+                }
+                for declaration in self.visible_declarations(offset) {
+                    let ty = declaration.value_type;
+                    if matches!(ty, Number(d) if d.usable_in_frame())
+                        || matches!(ty, Color | Event | ValueType::Bool)
+                        || (scope == Scope::Frame && ty == EventHistory)
+                    {
+                        candidates.push(
+                            &declaration.name,
+                            &declaration.name,
+                            CompletionKind::Binding,
+                            ty,
+                        );
+                    }
+                }
+            }
         } else if matches!(tokens.as_slice(), [keyword, _, equals] if keyword.text == "let" && equals.text == "=")
         {
             for operation in OPERATIONS.iter().filter(|operation| {
@@ -519,14 +606,6 @@ impl Analysis<'_> {
                     TextureNamespace,
                 );
             }
-            if scope == Scope::Frame {
-                candidates.push(
-                    "saber.speed",
-                    "saber.speed",
-                    CompletionKind::Value,
-                    Number(Dimension::Speed),
-                );
-            }
             if scope == Scope::Trail {
                 candidates.push("stock", "stock", CompletionKind::Value, Trail);
             }
@@ -540,10 +619,7 @@ impl Analysis<'_> {
                         matches!(declaration.value_type, Path2 | ClosedPath2 | Number(_))
                     }
                     Scope::Trail => false,
-                    Scope::Frame => {
-                        declaration.scope == Scope::Frame
-                            && matches!(declaration.value_type, Number(_))
-                    }
+                    Scope::Frame | Scope::Condition => false,
                 };
                 if valid {
                     candidates.push(
@@ -566,43 +642,18 @@ impl Analysis<'_> {
         &self,
         scope: Scope,
         receiver: ValueType,
-        offset: usize,
         candidates: &mut Candidates<'_>,
     ) {
-        let group = match receiver {
-            ValueType::BladeGroup => Some((Scope::Blade, Mesh, FrameMesh)),
-            ValueType::GripGroup => Some((Scope::Grip, Mesh, FrameMesh)),
-            ValueType::TrailGroup => Some((Scope::Trail, Trail, FrameTrail)),
-            _ => None,
-        };
-        if let Some((group, value_type, frame_type)) = group {
-            for declaration in self.declarations().iter().filter(|declaration| {
-                declaration.scope == group
-                    && declaration.value_type == value_type
-                    && declaration.expression.end <= offset
-                    && declaration
-                        .deleted_at
-                        .is_none_or(|deleted| offset < deleted)
-            }) {
-                candidates.push(
-                    &declaration.name,
-                    &declaration.name,
-                    CompletionKind::Binding,
-                    frame_type,
-                );
-            }
-        } else {
-            for operation in OPERATIONS.iter().filter(|operation| {
-                operation.receiver == Some(receiver)
-                    && (receiver != Context || scope != Scope::Frame)
-            }) {
-                candidates.push(
-                    operation.name,
-                    operation.name,
-                    CompletionKind::Operation,
-                    operation.result,
-                );
-            }
+        for operation in OPERATIONS.iter().filter(|operation| {
+            operation.receiver == Some(receiver)
+                && (receiver != Context || !scope.is_frame_expression())
+        }) {
+            candidates.push(
+                operation.name,
+                operation.name,
+                CompletionKind::Operation,
+                operation.result,
+            );
         }
     }
 
@@ -638,7 +689,7 @@ impl Analysis<'_> {
                 let receiver = self.receiver_type(tokens, index - 1);
                 operation(Some(receiver), name.text)
             } else if is_constructor(name.text, scope)
-                || (name.text == "mix" && scope == Scope::Frame)
+                || (name.text == "mix" && scope.is_frame_expression())
             {
                 operation(None, name.text)
             } else {
@@ -723,6 +774,14 @@ impl Analysis<'_> {
         if !binding_slot {
             return;
         }
+        if expected_type == Color && matches!(call.operation.receiver, Some(FrameMesh | FrameTrail))
+        {
+            candidates.push("if", "if", CompletionKind::Operation, Color);
+            candidates.push("mix", "mix", CompletionKind::Operation, Color);
+            if call.operation.receiver == Some(FrameTrail) {
+                candidates.push("gradient", "gradient", CompletionKind::Operation, Color);
+            }
+        }
         if expected_type == Axis {
             for axis in ["u", "v"] {
                 candidates.push(axis, axis, CompletionKind::Value, Axis);
@@ -744,9 +803,13 @@ impl Analysis<'_> {
             let value_type = declaration.value_type;
             let allowed = !matches!(value_type, Number(_))
                 || match call.operation.name {
-                    "path2" | "lineTo" | "cubicTo" | "plane" | "line" => true,
-                    "mix" => declaration.scope == Scope::Frame,
-                    "clamp" => declaration.scope == Scope::Frame && declaration.value.is_some(),
+                    "box" | "cylinder" | "cone" | "rotate" | "path2" | "lineTo" | "cubicTo"
+                    | "plane" | "line" | "metallic" | "roughness" | "fresnel" | "bloom" => true,
+                    "mix" => matches!(value_type, Number(d) if d.usable_in_frame()),
+                    "clamp" => {
+                        declaration.value.is_some()
+                            && matches!(value_type, Number(d) if d.usable_in_frame())
+                    }
                     _ => false,
                 };
             if allowed && (value_type == expected_type || parameter.accepts(value_type)) {
@@ -783,10 +846,10 @@ impl Analysis<'_> {
 
 fn is_constructor(name: &str, scope: Scope) -> bool {
     match scope {
-        Scope::Global => matches!(name, "material" | "matcap"),
-        Scope::Blade | Scope::Grip => matches!(name, "path2" | "box" | "cylinder"),
+        Scope::Global => name == "material",
+        Scope::Blade | Scope::Grip => matches!(name, "path2" | "box" | "cylinder" | "cone"),
         Scope::Trail => matches!(name, "plane" | "line"),
-        Scope::Frame => false,
+        Scope::Frame | Scope::Condition => false,
     }
 }
 

@@ -7,8 +7,11 @@ param(
     [ValidateRange(1, 3600)]
     [int] $CaseTimeoutSeconds = 60,
     [string[]] $RequirePixels = @(),
-    [ValidateSet('Save', 'Restore')]
+    [switch] $MeasureSurface,
+    [ValidateSet('Save', 'Restore', 'Hide', 'Reset')]
     [string] $MenuCheck,
+    [ValidateSet('Cuts', 'FullCombo')]
+    [string] $EventCheck,
     [string] $RestartSessionId
 )
 
@@ -36,6 +39,19 @@ $cleanupMessages = @()
 try {
     [Console]::OutputEncoding = $utf8
     Assert-RequiredPixels $RequirePixels
+    if ($MeasureSurface -and ($RequirePixels.Count -eq 0 -or $MenuCheck -or $EventCheck)) {
+        throw 'MeasureSurface requires one or more named parts and a motion case.'
+    }
+    if ($EventCheck) {
+        if ($MenuCheck -or $InputPath -or $RequirePixels.Count -ne 0) {
+            throw 'The gameplay events check uses its dedicated input and cannot be combined with InputPath, MenuCheck, or RequirePixels.'
+        }
+        if ($EventCheck -eq 'FullCombo' -and $CaseTimeoutSeconds -lt 120) {
+            throw 'FullCombo checks natural song completion. Specify -CaseTimeoutSeconds 120 or greater.'
+        }
+        $EventCheck = if ($EventCheck -eq 'Cuts') { 'Cuts' } else { 'FullCombo' }
+        $InputPath = Join-Path $PSScriptRoot 'fixtures\gameplay-events.scriptsaber'
+    }
     $repo = Get-HarnessRepository
     $runDirectory = Join-Path $repo ('target\harness\runs\' + $runId)
     $null = [IO.Directory]::CreateDirectory($runDirectory)
@@ -62,6 +78,7 @@ try {
         }
         $phase = 'setup'
     }
+    Assert-SteamVrStopped
     $instanceLock = Open-InstanceLock $instance.lockPath
     Assert-GameStopped $executable
     $inputSnapshot = Join-Path $runDirectory 'input.scriptsaber'
@@ -69,10 +86,11 @@ try {
 
     $deploymentInput = $inputSnapshot
     if (Test-SameHarnessPath $inputFile $instance.activeInputPath) { $deploymentInput = '' }
-    Install-Harness $instance $runDirectory $deploymentInput ([ref] $phase) -PreserveSelection:($MenuCheck -eq 'Restore')
+    Install-Harness $instance $runDirectory $deploymentInput ([ref] $phase) -PreserveSelection:($MenuCheck -in @('Restore', 'Hide', 'Reset')) -MenuSelection:($MenuCheck -eq 'Save')
 
     $phase = 'launch'
     Assert-GameStopped $executable
+    Assert-SteamVrStopped
     $bsipaLogPath = Join-Path $gameDirectory 'Logs\_latest.log'
     $bsipaLogBefore = [IO.File]::GetLastWriteTimeUtc($bsipaLogPath)
     $unityLog = Join-Path $runDirectory 'unity.log'
@@ -107,17 +125,25 @@ try {
         inputPath = $inputSnapshot
         requirePixels = @($RequirePixels)
     }
+    if ($EventCheck) { $request.eventCheck = $EventCheck }
+    if ($MeasureSurface) { $request.measureSurface = $true }
     Write-JsonFile (Join-Path $runDirectory 'request.json') $request
 
-    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck
+    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck $EventCheck ([bool]$MeasureSurface)
     $exitCode = $case.exitCode
     $message = $case.message
 } catch {
     $message = $_.Exception.Message
+    if (Test-VrBusyError $_) {
+        $phase = 'vr-busy'
+        $exitCode = $vrBusyExitCode
+    }
 } finally {
     if ($null -ne $gameProcess) {
         try {
-            if (-not $gameProcess.HasExited -and -not $gameProcess.WaitForExit(10000)) {
+            # Free the machine at once when the user starts VR.
+            $grace = if ($exitCode -eq $vrBusyExitCode) { 0 } else { 10000 }
+            if (-not $gameProcess.HasExited -and -not $gameProcess.WaitForExit($grace)) {
                 try {
                     $gameProcess.Kill()
                 } catch {
@@ -163,7 +189,7 @@ try {
     }
 }
 
-if ($exitCode -ne 1 -and ($gameExitCode -ne 0 -or $cleanupMessages.Count -gt 0)) {
+if ($exitCode -in @(0, 2) -and ($gameExitCode -ne 0 -or $cleanupMessages.Count -gt 0)) {
     $exitCode = 1
     $phase = 'shutdown'
     $message = 'Beat Saber did not shut down cleanly after the test.'
@@ -185,7 +211,12 @@ if ($PSBoundParameters.ContainsKey('RestartSessionId')) {
 if ($message) {
     $summary.message = $message
 }
-Add-RunArtifacts $summary (@('ready.json') + $motionImages) $cleanupMessages
+$images = $motionImages
+if ($EventCheck) {
+    $summary.eventCheck = $EventCheck
+    $images = Get-EventImages $EventCheck
+}
+Add-RunArtifacts $summary (@('ready.json') + $images) $cleanupMessages
 try {
     Write-Output ($summary | ConvertTo-Json -Depth 12 -Compress)
 } finally {

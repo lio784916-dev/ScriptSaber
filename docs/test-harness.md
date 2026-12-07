@@ -1,8 +1,8 @@
 # TestHarness CLI
 
-Windows x64 の Beat Saber 1.40.8、BSIPA 4.3.6、BeatSaberMarkupLanguage 1.12.5 を使う。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、Unity Editor 2022.3.22f1 を用意する。[シェーダーのビルド手順](pc-mod.md)
+Windows x64 の Beat Saber 1.40.8、BSIPA 4.3.6、BeatSaberMarkupLanguage（BSML）1.12.5 を使う。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、Unity Editor 2022.3.22f1 を用意する。[シェーダーのビルド手順](pc-mod.md)
 
-BSIPA と BeatSaberMarkupLanguage を導入したゲームのコピーを検証専用に用意し、Steam の `steamapps\common` 以外のローカルドライブに置く。ジャンクションやシンボリックリンクを経由しないパスを指定する。ゲームを終了した状態で、リポジトリのルートから Windows PowerShell で実行する。
+BSIPA と BSML を導入したゲームのコピーを検証専用に用意し、Steam の `steamapps\common` 以外のローカルドライブに置く。ジャンクションやシンボリックリンクを経由しないパスを指定する。ゲームを終了した状態で、リポジトリのルートから Windows PowerShell で実行する。
 
 ```powershell
 $harnessDir = 'C:\path\to\ScriptSaber-TestHarness\1.40.8'
@@ -15,6 +15,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 `Run.ps1` は Rust DLL と `ScriptSaber.sln` をビルドし、検証用コピーに Mod DLL、Rust DLL、固定曲、`UserData\ScriptSaber\active.scriptsaber` を配置する。ゲームを FPFC で起動し、ケース完了後に自分が起動したプロセスの終了を確認する。起動準備は `-ReadyTimeoutSeconds`（既定 180 秒）、ケース実行は `-CaseTimeoutSeconds`（既定 60 秒）で待機期限を指定できる。
 
+## 通常ソロの曲中イベント
+
+`-EventCheck` を指定した試行は、専用のスクリプトと `ScriptSaber Harness` のイベント用難易度を使う。普段の試行は空譜面の `Normal` を使う。イベント試行は独立起動用で、`-InputPath`、`-MenuCheck`、`-RequirePixels` と併用できない。
+
+```powershell
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -EventCheck Cuts
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -EventCheck FullCombo -CaseTimeoutSeconds 140
+```
+
+- `Cuts` は `Standard Hard` で左右の成功、方向違い、手違い、両方の違いを含む 1 回の接触、Bomb、取り逃しを確認する。譜面に接触しないミスでゲーム側のコンボが途切れ、手別の履歴が増えないことも照合する。失敗の累積で曲が中断されないように、この難易度でだけ No Fail を有効にする。ミスの後に一時停止と再開を行い、経過時間が停止してから再び進むことを確認する。シーク直後の履歴リセット、シーク後の新しいカット、ゲームのリトライによる別シーンでの再初期化を順に確認する。
+- `FullCombo` は `Standard Expert` の左右 1 ノーツずつを成功させ、約 90 秒の曲が自然終了するまで待つ。ゲームが `Cleared`・`None` とフルコンボ成立を通知し、シーンが消える前に両手へ `fullCombo` が渡って色が変わることを確認する。CLI のケース期限に 120 秒以上を指定する。
+
+ハーネスは実際の曲時刻でスポーン済みノーツを見つけ、ゲームのセイバーの運動履歴に速度計算用のサンプルを入れてから、ゲームが衝突時に使う `CuttableBySaber.Cut` に接触を渡す。カット通知・手と方向の判定・コンボ・自然終了はゲームから取得する。測定点の両手の配置は撮影用に固定しているため、この試行では衝突検出の精度や手振りの軌跡は評価対象外とする。
+
+各チェックポイントで、ゲーム通知、その内容から期待する手別と曲共通の履歴・コンボ・色、製品 Mod が同じフレームに適用した値を `result.json` に記録する。未発生の経過時間は JSON の `null`、発生したイベントの経過時間は曲内秒として記録する。フレームごとにレンダラーの表示と Linear RGB を確認し、各刃の投影範囲から 64 画素以上の RGB 平均も計測する。期待する色の最弱成分は 0.25 以上、期待色に含まれない最強成分との差は 0.10 以上を必要とする。撮影は通常ソロ中の `events-*.png` で行う。実測値や撮影が欠けた場合、期限に達した場合、またはゲートに不一致があった場合は不合格となる。失敗時の `error.json` には取得済みの観測を記録する。
+
 ## ゲーム内の選択と調整値の復元
 
 ```powershell
@@ -22,34 +38,49 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Restore
 ```
 
-`Save` はソロの選曲画面左にある `Mods` → `ScriptSaber` タブの操作を使い、専用のセイバーを選び、幅を既定の 30 mm から 40 mm に変えて保存する。`Restore` は検証用コピーの設定を引き継いで新しいプロセスを起動し、メニュー上の選択と調整値を確認する。どちらも別名のセイバーが通常ソロプレイで使われ、両手の実メッシュの幅が 40 mm になることを確認する。保存前の調整値でメニューのプレビューが生成されることを確認する。タブを離れると標準ポインターが戻り、開き直すとプレビューが再表示されることと、その間レーザーが有効なままであることを両方のケースで確認する。結果の `observed.menuCheck` に操作、宣言順の調整値、ボタンとグループの横・縦の実測間隔を、`observed.menuCheck.preview` に部品数、プレビューの再表示とレーザーの維持を記録する。各回の PID は CLI の出力で照合できる。両方のコマンドに `-InputPath .\examples\parameter-lab.scriptsaber` を追加すると、全 5 型の作例で保存・復元を検証する。
+メインメニュー左の Mod 一覧と Solo の **Mods → ScriptSaber** を標準レーザーで開く。入口は `menu-left.png` と `menu-mods.png` に記録する。検証用の別タブとの切替、Solo への再入場、正面への重複登録がないこと、登録対象が Solo 限定であることも確認する。
 
-通常の `Run.ps1` と `Start.ps1` は入力の差し替えに `active.scriptsaber` を使う。専用コピーに既存の選択設定があれば成果物ディレクトリの `previous-settings.json` に保存し、起動前に選択を初期化する。
+`Save` は専用ビューワーで作品を選ぶ。ゲームの VR 入力モジュールを通じてレーザーを当て、日本語へ切り替え、共通調整を太さ 110%、長さ 110%、トレイル長さ 110%、透明度 90%、色 `#4AB6DE`、表示ありにして保存する。その状態を Solo 選曲画面の ScriptSaber タブで読み直す。`Restore` は新しいゲームプロセスで日本語を含む設定の復元を確認し、両画面を英語に切り替えて保存せずに撮影する。これにより `Save` と合わせて日英両方の Viewer と Studio を確認できる。既定の検証入力では作者の幅を 30 mm から 40 mm に変更し、通常ソロでは共通調整後の幅 44 mm を照合する。
+
+作者の `param` がない作品で、標準トレイルと色が変化する自作トレイルを検証するときは、同じ入力で次の順に実行する。
+
+```powershell
+$input = '.\tools\TestHarness\fixtures\menu-appearance.scriptsaber'
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Save -InputPath $input
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Restore -InputPath $input
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Hide -InputPath $input
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Reset -InputPath $input
+```
+
+`Hide` は両トレイルを隠し、`Reset` は共通調整を解除する。専用画面と選曲タブの Viewer・Studio で、曲面の半径、中央・左右端の照準を逆変換した正規化座標の最大誤差（0.001 未満）、カメラの MSAA 設定とフレーム時間を記録する。Viewer の調整タブで太さをレーザードラッグし、調整と作品一覧のスクロール、イベントの切り替え、**Save（保存）** の状態表示も試す。両画面でベクター描画のクリップ、線形 R8 アトラス、FPFC ゲーム画面の文字画素と空間展示の奥行きを確認する。Viewer では長軸回転、15 BPM での再生開始、スイング時の頂点移動量、倍速と半速、停止時の直立姿勢を確認する。選曲タブの Viewer・Studio は標準キャンバスの接線との角度差を 0.1° 以内、標準視点への水平角を 10° 以内とする。結果は `viewer-full.png`、`viewer-compact.png` と `observed.menuCheck` に残す。同じレーザーで両画面から Studio 子画面を開き、選択中の本文、ステップ、表示されたプレビュー形状、元の選択を保った復帰を `observed.menuCheck.studio` で照合する。子画面の画像は `studio-full.png` と `studio-compact.png` に保存する。画面を閉じると展示が消え、ゲーム標準レーザーが操作を続ける。通常ソロでは保存した設定で左右の外観を確認する。トレイル表示時は、標準トレイルの描画用の残像時間と頂点色、自作トレイルの色と形状を測る。検証後、標準トレイルの有効状態・設定と判定用の刃の端点を照合する。結果の `observed.menuCheck` に作者パラメーター、共通調整値、メニューとプレビューの測定値を記録する。
+
+通常の `Run.ps1` と `Start.ps1` は入力の差し替えに `active.scriptsaber` を使う。専用コピーに既存の選択設定があれば成果物ディレクトリの `previous-settings.json` に保存し、起動前に検証入力の選択を `runtime-state.json` に書く。
+
+`-MenuCheck Save` は専用画面と Solo タブの Viewer・Studio で、レーザーを操作している手に合成の横軸入力を渡す。パネル外での最大入力とパネル内でのデッドゾーン内入力では展示メッシュの頂点が動かず、パネル内での最大入力では動くことを確認してから撮影する。移動量は `observed.menuCheck` の Viewer の `full.stick` と `compact.stick`、Studio の `studio.full.screen.stick` と `studio.compact.screen.stick` に記録する。実機のスティックの左右方向、デッドゾーンと速度は VR で手動確認する。
 
 ## 判定の原則
 
-ハーネスは「製品 Mod が、コアの定義どおりにゲーム内で描くか」を検証する。寸法・押し出し・`mix` の計算などコア自体の正しさは Rust のテストが担う。ハーネスは人が書いた寸法・色・柄の定数を持たず、検証する入力から期待値を導く。
+ハーネスは「製品 Mod が、コアの定義どおりにゲーム内で描くか」を検証する。寸法・押し出し・`mix` の計算などコア自体の正しさは Rust のテストが担う。通常の外観検証では入力から期待値を求める。曲中イベントの専用試行では、各通知の期待値と対応する色を専用の試行で照合する。
 
-ハーネスは、試行の入力のバイト列（`input.scriptsaber`）を `SaberDefinitionBuffer` で開き、次のものを期待値にする。
+ハーネスは、試行の入力のバイト列（`input.scriptsaber`）を同じ DLL の独立セッションで開き、次のものを期待値にする。
 
 | 期待値 | 取得元 |
 | --- | --- |
-| 部品の名前・種類（`blade`/`grip`）・順序 | `BuildMeshes()` の並び |
-| 部品のメッシュ（頂点の位置・法線・UV、インデックス） | `BuildMeshes()` の `MeshBuffer` |
-| 部品の基本材質（色の取得元、sRGB、`emission`） | `BuildMeshes()` の `BladeMaterial` |
-| 部品の表面設定 | `BuildMeshes()` の `MeshSurface?` |
-| `on frame` の更新色 | `ReadFrameProgram()` の `Evaluate(speed, …)`。各フレーム・各手で、その手の実測速度 `saber.bladeSpeed` を渡す |
-| トレイル | `ReadTrails()` |
+| 部品の名前・種類（`blade`/`grip`）・順序 | `active_name` と `active_mesh` |
+| 部品のメッシュ（頂点の位置・法線・UV、インデックス） | `active_mesh` |
+| 部品の材質（色、光学値、発光、Bloom、模様） | `active_material` |
+| `.onFrame` の更新色 | `evaluate_frame` に手と実測速度を渡す。曲中イベント試行ではゲーム通知から期待する色を独立に照合する |
+| トレイル | `active_trail` と `trail_colors` |
 
 - 入力を開けない（診断が返る）か部品が 0 個のときは、期待値を `null` とし、部品とトレイルのゲートをすべて `false` にする。不正入力のケースは終了コード 2 のままである。
-- 期待値の計算に製品 Mod の変換関数（`SaberVisual.ApplyEmission`、`SaberShaders.Configure` など）は使わない。部品とトレイルの色の期待値は、同じ 1 つの計算（材質の基本色に `emission` を掛け、Bloom 用アルファを決める規則）に一本化する。
-- `on frame` が更新した部品は、更新色の sRGB を固定色として扱う（Bloom 用アルファは 0、`emission` は部品の値）。更新がない部品は基本材質のまま。
+- 部品の期待値は sRGB から Linear に変換した色、発光倍率、Bloom 重みをそれぞれ求める。トレイルは固有の色変換と Bloom アルファの規則を使う。期待値はコアの出力から計算する。
+- `.onFrame` で色が更新される部品は、その色を Linear 化し、部品の発光倍率と Bloom 重みを照合する。ほかの部品は基本色を Linear 化する。
 
 ## 計測と撮影
 
 ハーネスは通常のソロ遷移で固定の無音曲 `ScriptSaber Harness` を開始する。環境は `DefaultEnvironment`、譜面特性は `Standard`、難易度は `Normal`。ノーツ・爆弾・障害物は空で、開始時に固定の照明が点灯する。左右のゲーム内セイバーを固定軌道に沿って動かし、正面と斜めから各 3 位相（0.22、0.50、0.78）のゲーム画面を撮影する。
 
-各フレームにカメラ姿勢、実際のフレーム時刻、左右の刃元・刃先、部品ごとの名前・種類・レンダラー・メッシュ・材質・表面プロパティ・画素・縞を記録する。`on frame` の更新を持つ入力では、左右の手で速度を変えて撮影する。撮影フレームで行うのはスクリーンショットの取得と、その時点でしか取れない状態（セイバー・部品・トレイル・カメラ）の記録だけにし、縞の投影は振りの後に測る。各フレームの `captureWorkMilliseconds` は、撮影フレームで行ったこの処理の所要時間である。フレーム間隔の警告は `warnings` に記録する。
+各フレームにカメラ姿勢、実際のフレーム時刻、イベントありのプログラムへ渡した曲内履歴（`eventFrame`）、左右の刃元・刃先、部品ごとの名前・種類・レンダラー・メッシュ・材質・表面プロパティ・画素・縞を記録する。`.onFrame` の更新を持つ入力では、左右の手で速度を変えて撮影する。撮影フレームで行うのはスクリーンショットの取得と、その時点でしか取れない状態（セイバー・部品・トレイル・カメラ）の記録だけにし、縞の投影は振りの後に測る。各フレームの `captureWorkMilliseconds` は、撮影フレームで行ったこの処理の所要時間である。フレーム間隔の警告は `warnings` に記録する。
 
 撮影予定のフレームまでに 100 ms 以上のフレーム間隔があった場合は、そのサンプルを撮らずに、同じ視点の振りを最初からやり直す。やり直しは視点ごとに最大 2 回で、その視点で撮ったフレームとスクリーンショットは捨てる。やり直したときは `warnings` に、視点名・撮影予定だったサンプル番号・引っかかったフレーム間隔（ms）・やり直し回数を記録する。上限に達した後はやり直さずに撮影を続ける。タイミングの警告は、採用した試行のフレーム間隔から作る。
 
@@ -68,16 +99,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `allFramesReplacementShown` | 全フレームの両手で、期待する全部品のレンダラーが表示され、標準のレンダラーが隠れている |
 | `replacementRendererCounts` | シーン全体の置き換えレンダラーが部品数の 2 倍で、各手が部品数と一致する |
 | `allFramesPartPresence` | 全フレームの両手で、部品の名前・種類・順序がコアの並びと一致する |
-| `allFramesPartGeometry` | 各部品の Unity メッシュがコアのメッシュと一致する（頂点数・インデックス数が等しく、位置・法線・UV の各成分の差が 1e-6 以下、インデックスの並びが同一、すべて有限）。同じ部品は両手・全フレームで同じメッシュのインスタンスを使い、部品ごとにメッシュが異なる |
+| `allFramesPartGeometry` | 各部品の Unity メッシュが手ごとのコアのメッシュと一致する（頂点数・インデックス数が等しく、位置・法線・UV の各成分の差が 1e-6 以下、インデックスの並びが同一、すべて有限）。手と部品ごとに異なるメッシュを使い、各手の全フレームでインスタンスが安定する |
 | `allFramesPartPlacement` | 全フレームの両手の各部品で、投影した全頂点がビューポート内にあり、部品のローカル原点とゲーム内の刃元の距離が 1 mm 以下、ローカル +Z とゲーム内の刃の向きの角度が 0.1° 以下、`lossyScale` の各成分と 1 の差が 1e-4 以下 |
-| `allFramesPartMaterial` | 全フレームの両手の各部品で、材質の `_Color` が期待値と一致する。材質とレンダラーのインスタンスは部品ごと・手ごとに異なり（2 × 部品数の種類）、全フレームで変わらない |
-| `allFramesPartSurface` | 表面設定がある部品は、シェーダーが `ScriptSaber/Surface` で、14 個の表面プロパティが期待値と一致する。表面設定がない部品は、シェーダーが `ScriptSaber/Surface` でない |
-| `handSpeedsDiffer` | `on frame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true`。入力を開けないときは `false` |
+| `allFramesPartMaterial` | 全フレームの両手の各部品で、材質の `_BaseColorLinear` が基本色または更新色から求めた値と一致する。イベントを読む入力では左右のスナップショットと曲共通値の一致も確認する。材質とレンダラーのインスタンスは部品ごと・手ごとに異なり（2 × 部品数の種類）、全フレームで変わらない |
+| `allFramesPartSurface` | 全メッシュが `ScriptSaber/Surface` を使い、光学値・照明の有無・発光・Bloom・模様のプロパティが期待値と一致する |
+| `handSpeedsDiffer` | `.onFrame` の更新を持つ入力では、左右の実測速度の差が 0.1 m/s を超えるフレームが 1 つ以上ある。更新がない入力では `true`。入力を開けないときは `false` |
 | `requiredPartPixelsMeasured` | `-RequirePixels` で指定した各部品について、全フレームの両手で画素を採取できた。指定がなければ `true` |
 | `allFramesStripeContrast` | 縞の判定が適用される各部品が、全フレームの両手で合格する |
-| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`customTrailMeasurements` はさらに、`blend` ごとの材質（どちらも `ScriptSaber/Trail` の 2 パスで、Bloom パスの書き込みは `alpha` だけ）、`alpha` の頂点アルファ（`coverage = newness * opacity`）と Bloom 属性、両手をまたぐ `sortingOrder` の遠近順を比較する。`on frame` の単色更新は、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する。`alpha` の単色材質は `_Color.a = 1` とコアの材質・更新色から求めた UV の Bloom アルファを別々に検証する。全描画断面で幅（`line` は 2 頂点が中心で一致し、単位長の接線と符号付き半幅の差が `width` であること）、時刻と頂点の有限性、頂点とインデックスの数・範囲を確認し、先頭とゲーム内の刃の距離は 1 mm 以下とする。結果には観測サンプル数と描画断面数も記録する。静的 gradient と更新 gradient は各描画断面の年齢で補間した頂点色・Bloom アルファと、`_Color` の emission 倍率を比較する。同じトレイルへの複数更新は最後の更新を比較する。検査対象の黒い平板トレイルと白い不透明部品については画素判定も含む |
+| `allFramesStockTrails`、`allFramesCustomTrails`、`customTrailMeasurements` | 標準トレイルの有効/無効、独自トレイルの本数と軌跡、幅と材質色。`customTrailMeasurements` はさらに、`blend` ごとの材質（どちらも `ScriptSaber/Trail` の 2 パスで、Bloom パスの書き込みは `alpha` だけ）、`alpha` の頂点アルファ（`coverage = newness * opacity`）と Bloom 属性、両手をまたぐ `sortingOrder` の遠近順を比較する。`.onFrame` の単色更新は、各フレーム・各手の実測速度で評価した更新色と Bloom アルファ 0 を比較する。`alpha` の単色材質は `_Color.a = 1` とコアの材質・更新色から求めた UV の Bloom アルファを別々に検証する。全描画断面で幅（`line` は 2 頂点が中心で一致し、単位長の接線と符号付き半幅の差が `width` であること）、時刻と頂点の有限性、頂点とインデックスの数・範囲を確認し、先頭とゲーム内の刃の距離は 1 mm 以下とする。結果には観測サンプル数と描画断面数も記録する。静的 gradient と更新 gradient は各描画断面の年齢で補間した頂点色・Bloom アルファと、`_Color` の emission 倍率を比較する。同じトレイルへの複数更新は最後の更新を比較する。検査対象の黒い平板トレイルと白い不透明部品については画素判定も含む |
 
-トレイルの重なりは、入力が黒の単色平板 1 本（静的な黒、または速度 0 で評価した単色更新が黒、`opacity >= 0.24`）を定義し、`-RequirePixels` に発光倍率 1 の白い無加工部品を含むときに検査する。各フレームではコアが実測速度から導くトレイル色を使う。
+トレイルの重なりは、入力が黒の単色平板 1 本（静的な黒、または速度 0 で評価した単色更新が黒、`opacity >= 0.24`）を定義し、`-RequirePixels` に発光倍率 1 の白い無加工部品を含むときに検査する。各フレームでは実測速度とイベントスナップショットからコアが導くトレイル色を使う。
+
+全メッシュと先頭停止色が固定色のときも、後続停止色とフレーム更新には左右それぞれのプレイヤー色が届く。[検証用の作品](../tools/TestHarness/fixtures/trail-player-color.scriptsaber) を `-InputPath` に指定し、`customTrailMeasurements` で静的・動的グラデーションの頂点色を照合する。
+
+固定色と `.onFrame` の単色更新で `alpha` の重なりを回帰検証する場合は、`RunCase.ps1` の `-InputPath` に次の入力を 1 件ずつ指定し、どちらも `-RequirePixels blade.body` を付ける。[固定色の入力](../tools/TestHarness/fixtures/trail-fixed-alpha.scriptsaber) · [単色更新の入力](../tools/TestHarness/fixtures/trail-frame-alpha.scriptsaber)
 
 トレイルの三角形を画面へ投影して候補画素を選び、視線上の白い部品の手前に黒いトレイルが 1 層ある点を採る。実測サンプル時刻と入力の `duration`、`opacity` から被覆率を補間し、0.24 以上の点を測る。`alpha` は白の線形 RGB に `1 - coverage` を掛け、`additive` は白を期待値とする。表示色空間へ変換して実測 RGB と比較し、全フレームで計 6 点以上、各チャンネルの誤差 0.07 以下を合格とする。座標・被覆率・期待値・実測 RGB を `result.json` の `frames[].trailOverlapPixels` に記録する。トレイルなしの対照は同じ白い部品の `pixels.meanRgb` で確認できる。
 
@@ -92,6 +127,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 ```
 
 結果 JSON の `frames[].left.parts` と `frames[].right.parts` には、部品ごとに `pixels`（`sampleCount`、`whitePixelCount`、`meanRgb`、`meanLuma`）が入る。`meanLuma` は PNG の RGB コード値から求める 0〜1 の明るさ指標。`whitePixelCount` は全チャンネルが 255 に達したサンプル数で、`sampleCount` と併せて読む。
+
+## PC と Web のメッシュ材質比較
+
+`-MeasureSurface` は `-RequirePixels` で指定した無模様の平面について、通常ソロのポスト処理前の Linear RGBA と、同じフレームの画面の sRGB を記録する。視点空間法線・材質値・座標とあわせて `frames[-1].surfacePixels` に入る。左右各部品の境界から離れた 3 × 3 画素を採り、左右いずれかで計測できなければ不合格とする。周囲のにじみを測る画素は `halo` に入る。読み込まれた製品シェーダーで巻き順の異なる三角形も描画し、表だけが描かれることを `surfaceWinding` で確認する。比較用入力には固定色、照明ありの金属、フレーム更新色、左右のプレイヤー色が含まれる。
+
+```powershell
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir `
+    -InputPath .\tools\TestHarness\fixtures\surface-material.scriptsaber `
+    -MeasureSurface -RequirePixels blade.matte,blade.metal,blade.glow,blade.player,grip.updated
+```
+
+WSL のリポジトリルートで Web 版をビルドし、`SCRIPTSABER_PC_SURFACE_RESULTS=/mnt/c/.../result.json node hosts/web/tests/run.mjs` を実行すると、同じ視点空間法線・基本色・光学値・発光倍率を WebGL2 の製品シェーダーへ渡す。Linear RGB は独立計算と両シェーダーの結果を比較し、各チャンネル差 0.003 以下とする。Bloom を無効にしたケースの非飽和面は、PC の画面と WebGL の sRGB 出力の各チャンネル差 2/255 以下とする。複数の結果は変数内でパスを `:` で区切る。PC の framebuffer の A は Bloom 重み、Web の Bloom 出力は `rgb × bloom` として照合する。[Web のビルドと検証手順](../hosts/web/README.md#chromium-での検証)
+
+にじみの強さは入力の `.bloom(0.25)` を `.bloom(0)` と `.bloom(1)` に変更したケースと比べる。同じゲームプロセスの `RunCase.ps1 -MeasureSurface` で測り、同座標でポスト処理前の背景 RGB が等しい箇所の画面値を照合する。
 
 ## 縞の判定
 
@@ -168,11 +217,53 @@ try {
 | 0 | アサーションに合格し、成果物を照合できた |
 | 2 | アサーションに不合格 |
 | 1 | セットアップ、ビルド、起動、通信、ハーネスの実行、または待機期限で失敗 |
+| 3 | 人が VR で遊んでいるため中断した（`phase` は `vr-busy`）。失敗ではない |
 
-`result.json` の `observed.expectedParts` には、コアから得た部品の一覧（名前、種類、頂点数、インデックス数、境界、色の取得元、色、`emission`、`on frame` の有無、表面の期待値）が入る。`observed.requirePixels` は要求の値。`frames[]` には視点・位相・フレーム番号・フレーム間隔・撮影処理の所要時間 `captureWorkMilliseconds`・カメラ姿勢が入る。`frames[].left.parts` と `frames[].right.parts` には、部品ごとの名前・種類、レンダラー・メッシュ・材質のインスタンス ID、表示、ビューポート内かどうか、形状の一致、刃元からのずれ、向きのずれ、拡大率のずれ、シェーダー、材質の RGBA、期待色、表面の観測値と期待値、画素、縞が入る。CLI は合格した結果について、これらをコアの期待値と照合する。
+### VR プレイ中は起動しない
+
+`Run.ps1`・`Start.ps1`・`RunCase.ps1`・`Watch.ps1` は、ビルドと起動の前、および起動準備とケース実行の待機中に SteamVR の `vrmonitor` か `vrcompositor` を検出すると終了コード 3 を返す。自分が起動したゲームは猶予なく止める。常駐セッションへのケース実行で検出した場合は `Stop.ps1` でセッションを止め、その要約を `sessionStop` に入れる。`Stop.ps1` は検出の対象外で、常に停止できる。
+
+FPFC のゲームも XR の初期化で `vrserver` を起動し、`vrserver` はゲームの終了後も残る。人のプレイと区別できないため判定に使わない。中断後の扱いは [AGENTS.md](../AGENTS.md#vr-プレイ中の中断) に従う。
+
+`result.json` の `observed.expectedParts` には、コアから得た部品の一覧（名前、種類、頂点数、インデックス数、境界、色の取得元、色、`emission`、`.onFrame` の有無、表面の期待値）が入る。`observed.requirePixels` は要求の値。`frames[]` には視点・位相・フレーム番号・フレーム間隔・撮影処理の所要時間 `captureWorkMilliseconds`・カメラ姿勢が入る。`frames[].left.parts` と `frames[].right.parts` には、部品ごとの名前・種類、レンダラー・メッシュ・材質のインスタンス ID、表示、ビューポート内かどうか、形状の一致、刃元からのずれ、向きのずれ、拡大率のずれ、シェーダー、材質の RGBA、期待色、表面の観測値と期待値、画素、縞が入る。CLI は合格した結果について、これらをコアの期待値と照合する。
+
+静的グラデーションと `.onFrame` の更新グラデーションでは、製品が色のサンプリングに使った断面年齢を `frames[].left.trails[].sampleAges` と `frames[].right.trails[].sampleAges` に記録する。検査側は `sampleTimes`、`now`、入力の `duration` から年齢を独立に求め、絶対差が `max(0.00001, 4 * |now| * FLT_EPSILON / duration)` 以下であることを確認する。Mono と Rust で `now - duration` の f32 の丸めが異なりうるため、ゲーム時刻の f32 の刻み数個分を許す。照合済みの製品年齢をコアの色サンプリングと強度 `(1 - age) * opacity` の計算に使い、頂点色と Bloom アルファを従来の許容差で比較する。
+
+`customTrailMeasurements` が不合格の場合、`result.json` の `customTrailFailure` に最初に失敗した条件名（`condition`）、期待値（`expected`）、実測値（`actual`）を記録する。該当する視点（`view`）、位相（`phase`）、手（`hand`）、トレイル名（`trail`）も記録する。グラデーションの年齢が許容差を超えた場合は `gradientAge` として、断面の添字・時刻・現在時刻・期間も記録する。全フレーム合計の画素数など、個別の観測に紐付かない項目の位置情報は `null` になる。動的グラデーションの材質・頂点検査で失敗した場合は、期待値の計算に使った速度と停止位置、製品側で観測した停止位置も記録する。
 
 試行ごとに `target/harness/runs/<runId>/` を作る。`result.json` にアサーションと観測値、`harness.log` にケースの実行経過が入る。正面は `front-01.png`、`frame.png`、`front-03.png`、斜めは `oblique-01.png`、`oblique-02.png`、`oblique-03.png`。互換用の `frame.png` は正面の第 2 位相。CLI は最後に公開された `done.json` で試行 ID と成果物一覧を照合し、常駐時はセッション ID とプロセス ID も照合する。外観確認では先に `result.json` の定量判定を確認し、合格した試行に対応する PNG だけを開く。
 
 `Run.ps1` のビルド・プロセスログは試行ディレクトリに入り、常駐時のログは `target/harness/sessions/<sessionId>/` に入る。`cargo.log` と `dotnet.log` はビルドログ。`unity.log`、`game.stdout.log`、`game.stderr.log`、取得できた場合の `bsipa.log` はゲームの起動から終了までの記録。ハーネス実行エラーは `error.json`、CLI が失敗した試行の詳細と成果物の欠落は `diagnostics.json` を参照する。
 
 通常の外観確認は、撮影した PC のゲーム画面と計測結果で完了とする。左右眼の描画差、立体視での奥行き、装着時の操作感など、具体的な VR 固有の懸念がある場合に、ヘッドセットの手順を参照する。[VR 固有の懸念をヘッドセットで確認する](pc-mod.md#vr-固有の懸念をヘッドセットで確認する)
+
+### 不合格の段階と実測値を確認する
+
+CLI 要約の `phase` で調査先を選ぶ。保存済みのケースは、Windows PowerShell で要約の `runDirectory` を指定すると、失敗した判定と欠けた成果物を取り出せる。
+
+```powershell
+$dir = '<runDirectory>'
+$d = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dir 'diagnostics.json') | ConvertFrom-Json
+$d.run | Select-Object phase, exitCode, message | Format-List
+$d.run.failedAssertions
+$d.missingArtifacts
+```
+
+たとえば `build-dotnet` で `result.json` と `done.json` が欠けていれば、ゲームの計測に入る前にビルドが止まっている。`Get-Content -LiteralPath $d.run.artifacts.'dotnet.log' -Tail 20 -Encoding UTF8` でコンパイラーのエラー番号と箇所を確認する。`build-rust` では `cargo.log` を見る。
+
+`phase` が `assertions` なら、`failedAssertions` に対応する実測値を読む。たとえば `replacementRendererCounts` では、各フレームの片手ごとのレンダラー数が期待部品数と一致するかを確認する。
+
+```powershell
+$r = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dir 'result.json') | ConvertFrom-Json
+$expectedPerHand = $null
+if ($null -ne $r.observed.expectedParts) { $expectedPerHand = $r.observed.expectedParts.Count }
+[pscustomobject]@{
+    opened = $r.assertions.expectedDefinitionOpened
+    expectedPerHand = $expectedPerHand
+    standardFallbackShown = $r.observed.standardFallbackShown
+} | ConvertTo-Json -Compress
+$r.frames | Select-Object view, phase, @{n='left';e={$_.left.replacementRendererCount}},
+    @{n='right';e={$_.right.replacementRendererCount}}
+```
+
+`expectedDefinitionOpened` が false で `expectedParts` が null の場合、期待部品数は未取得である。両手の実測が 0 でも「期待部品数 0」とは扱わない。`observed.standardFallbackShown` で標準セイバーへの復帰を確認できる。

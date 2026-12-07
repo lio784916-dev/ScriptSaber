@@ -8,7 +8,6 @@ fn classifies_the_complete_etched_saber_without_diagnostics() {
     assert!(analysis.diagnostics().is_empty());
     for (name, expected_type, scope) in [
         ("grain", ValueType::Noise, Scope::Global),
-        ("steelCap", ValueType::MatCap, Scope::Global),
         ("etchedSteel", ValueType::Material, Scope::Global),
         ("wrapStripes", ValueType::ColorTexture, Scope::Global),
         ("section", ValueType::ClosedPath2, Scope::Blade),
@@ -180,19 +179,20 @@ fn checks_recovered_bindings_against_production_semantics() {
     let source = r#"
 let broken = unknown
 let duplicate = material().color(#FFFFFF).color(#000000)
-let inlineCap = material().matcap(matcap())
+let invalidOptics = material().metallic(1.2)
 let fractionalSeed = texture.noise(scale = 1mm, seed = 0.5)
 let good = material()
 blade {
     let guide = box(1mm, 1mm, 1mm)
     let copy = guide.move(x = 1mm)
-    let live = cylinder(1mm, 2mm)
+    let live = cylinder(1mm, 2mm).onFrame {
+        let rate = saber.speed / (1m / 1s)
+        let invalid = rate / rate
+    }
     delete guide
 }
-on frame {
-    let rate = saber.speed / (1m / 1s)
-    let invalid = rate / rate
-}
+grip {}
+trail {}
 "#;
     let analysis = analyze(source);
     assert_eq!(
@@ -203,7 +203,7 @@ on frame {
     );
     for name in [
         "duplicate",
-        "inlineCap",
+        "invalidOptics",
         "fractionalSeed",
         "copy",
         "invalid",
@@ -265,7 +265,7 @@ fn does_not_assume_a_dedented_number_belongs_to_an_unclosed_block() {
 
 #[test]
 fn supports_keyword_spellings_as_names_when_they_do_not_start_statements() {
-    let source = "let let = 4mm\nlet amount =\nlet\n + 1mm\nblade {\n let delete = cylinder(1mm, 2mm)\n delete delete\n let keep = cylinder(1mm, 3mm)\n}\ngrip {}\ntrail {}\non frame {}\n";
+    let source = "let let = 4mm\nlet amount =\nlet\n + 1mm\nblade {\n let delete = cylinder(1mm, 2mm)\n delete delete\n let keep = cylinder(1mm, 3mm)\n}\ngrip {}\ntrail {}\n";
     assert!(scriptsaber_core::open(source.as_bytes()).is_ok());
     let analysis = analyze(source);
     assert!(analysis.diagnostics().is_empty());
@@ -307,6 +307,110 @@ fn stripe_axis_remains_literal_when_shadowed_by_a_global_name() {
                 .declarations()
                 .iter()
                 .any(|binding| binding.name == name && binding.value_type == expected)
+        );
+    }
+}
+
+#[test]
+fn frame_global_numbers_have_the_same_type_during_error_recovery() {
+    let source = "param amount = 0.5 range(0,1) step(0.1)
+let tilt = 30deg
+blade { let body = box(1mm,1mm,1mm).onFrame { let k = amount
+self.color(mix(#000000,#ffffff,k))
+";
+    for (suffix, expected_errors) in [("", 0), ("let broken =", 1), ("let bad = tilt", 1)] {
+        let text = format!("{source}{suffix}\n}} }} grip {{}} trail {{}}");
+        let analysis = analyze(&text);
+        let k = analysis
+            .declarations()
+            .iter()
+            .find(|decl| decl.name == "k")
+            .unwrap();
+        assert_eq!(k.value_type, ValueType::Number(Dimension::Scalar));
+        assert_eq!(
+            analysis.diagnostics().len(),
+            expected_errors,
+            "{:?}",
+            analysis.diagnostics()
+        );
+        if expected_errors > 0 {
+            assert!(analysis.diagnostics()[0].range.start >= text.find(suffix).unwrap());
+            assert!(scriptsaber_core::open(text.as_bytes()).is_err());
+        }
+    }
+}
+
+#[test]
+fn resolves_part_events_in_older_and_newer_handlers_after_recovery() {
+    let source = "let brightness = 0.5
+blade {
+    event pulse = when events.combo > 0
+    let main = box(1mm, 1mm, 1mm).onFrame {
+        let broken =
+        let ready = pulse.count > 0 && true
+        self.color(if ready { #FFFFFF } else { #000000 })
+    }
+    let sibling = box(1mm, 1mm, 1mm).onFrame {
+        let duration = pulse.elapsed
+        let tint = brightness
+    }
+}
+grip {
+    event pulse = when events.combo > 10
+    let handle = box(1mm, 1mm, 1mm).onFrame { let age = pulse.elapsed }
+}
+trail {}";
+    let analysis = analyze(source);
+    assert_eq!(
+        analysis.diagnostics().len(),
+        1,
+        "{:?}",
+        analysis.diagnostics()
+    );
+    let targets: Vec<_> = analysis
+        .references()
+        .iter()
+        .filter(|reference| &source[reference.range.clone()] == "pulse")
+        .map(|reference| reference.declaration.start)
+        .collect();
+    let blade_event = source.find("pulse").unwrap();
+    let grip_event = source.rfind("event pulse").unwrap() + "event ".len();
+    assert_eq!(targets, [blade_event, blade_event, grip_event]);
+    for (name, kind) in [
+        ("pulse", ValueType::EventHistory),
+        ("ready", ValueType::Bool),
+        ("duration", ValueType::Number(Dimension::Time)),
+        ("tint", ValueType::Number(Dimension::Scalar)),
+    ] {
+        assert!(
+            analysis
+                .declarations()
+                .iter()
+                .any(|decl| decl.name == name && decl.value_type == kind),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn recovers_an_unclosed_handler_at_the_next_object_and_part() {
+    let source = "blade {
+        let broken = box(1mm, 1mm, 1mm).onFrame {
+            let ready = true
+        let recovered = box(1mm, 1mm, 1mm).onFrame { self.color(#FFFFFF) }
+    }
+    grip { let handle = box(1mm, 1mm, 1mm) }
+    trail {}";
+    let analysis = analyze(source);
+    assert!(!analysis.diagnostics().is_empty());
+    for name in ["recovered", "handle"] {
+        assert!(
+            analysis
+                .declarations()
+                .iter()
+                .any(|decl| decl.name == name && decl.value_type == ValueType::Mesh),
+            "{name}: {:?}",
+            analysis.diagnostics()
         );
     }
 }

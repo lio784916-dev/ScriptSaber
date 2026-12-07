@@ -5,6 +5,10 @@ param(
     [string]$File,
     [switch]$ReadOnly,
     [string]$Session,
+    [ValidateNotNullOrEmpty()]
+    [string]$Harness = "cli",
+    [ValidateNotNullOrEmpty()]
+    [string]$TaskId,
     [ValidateSet("Codex", "OpenCode")]
     [string]$Backend = "Codex",
     [ValidateNotNullOrEmpty()]
@@ -49,7 +53,7 @@ function Quote-WinArg([string]$Value) {
 }
 
 if ([string]::IsNullOrEmpty($Prompt) -and [string]::IsNullOrEmpty($File)) {
-    [Console]::Error.WriteLine("Usage: .\tools\ai.ps1 [-Backend Codex|OpenCode] [-ReadOnly] [-Session <id>] [-Model <id>] [-Effort <level>] [-Timeout <sec>] (<prompt> | -File <path>)")
+    [Console]::Error.WriteLine("Usage: .\tools\ai.ps1 [-Backend Codex|OpenCode] [-ReadOnly] [-Session <id>] [-Harness <name>] [-TaskId <id>] [-Model <id>] [-Effort <level>] [-Timeout <sec>] (<prompt> | -File <path>)")
     [Console]::Error.WriteLine("-Model and -Effort are available with the Codex backend.")
     exit 2
 }
@@ -94,27 +98,11 @@ $isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 $backendName = if ($useCodex) { "Codex" } else { "OpenCode" }
 $executable = if ($useCodex) { $Codex } else { $Opencode }
 
-$cmd = Get-Command $executable -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $cmd -and $isWindowsHost) {
-    $freshPath = @([Environment]::GetEnvironmentVariable("Path", "Machine"), [Environment]::GetEnvironmentVariable("Path", "User")) -join ";"
-    $env:PATH = "$env:PATH;$freshPath"
-    $cmd = Get-Command $executable -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
-}
-if (-not $cmd) {
-    [Console]::Error.WriteLine("error: $backendName executable not found: $executable")
-    exit 2
-}
-
 $argList = [System.Collections.Generic.List[string]]::new()
-$execFile = $cmd.Source
-if ($isWindowsHost -and $execFile -match '\.(cmd|bat)$') {
-    $shim = [System.IO.Path]::ChangeExtension($execFile, ".ps1")
-    if (Test-Path -LiteralPath $shim -PathType Leaf) { $execFile = $shim }
-}
 
 if ($useCodex) {
     $resolvedModel = if ($overrideModel) { $Model } elseif ($ReadOnly) { "gpt-6-luna" } else { "gpt-6.2-sol" }
-    $resolvedEffort = if ($overrideEffort) { $Effort.ToLowerInvariant() } elseif ($ReadOnly) { "max" } else { "low" }
+    $resolvedEffort = if ($overrideEffort) { $Effort.ToLowerInvariant() } elseif ($ReadOnly) { "high" } else { "medium" }
     $sandbox = if ($ReadOnly) { "read-only" } else { "workspace-write" }
     $argList.AddRange([string[]]@(
         "exec", "--json", "--sandbox", $sandbox, "--model", $resolvedModel,
@@ -141,197 +129,283 @@ Git の履歴、ブランチ、作業ツリーを書き換える Git 操作は�
     $argList.Add($message)
 }
 
-$psi = [System.Diagnostics.ProcessStartInfo]::new()
-$processArgs = $argList
-if ($execFile -match '\.ps1$') {
-    $shellName = if ($PSVersionTable.PSEdition -eq "Desktop") {
-        "powershell.exe"
-    } elseif ($isWindowsHost) {
-        "pwsh.exe"
-    } else {
-        "pwsh"
+$history = Join-Path $PSScriptRoot 'ai-log.ps1'
+$kind = if ($ReadOnly) { 'research' } else { 'implementation' }
+$startArgs = @{
+    Harness = $Harness
+    Backend = $backendName
+    Kind = $kind
+    Model = $resolvedModel
+    Effort = $resolvedEffort
+    Request = $message
+}
+if ($TaskId) { $startArgs.TaskId = $TaskId }
+$attemptId = & $history -Start @startArgs
+if (-not $TaskId) { $TaskId = $attemptId }
+$result = @{ AttemptId = $attemptId; Execution = 'failed' }
+if ($Session) { $result.SessionId = $Session }
+$latestLog = '-'
+
+try {
+    $cmd = Get-Command $executable -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd -and $isWindowsHost) {
+        $freshPath = @([Environment]::GetEnvironmentVariable("Path", "Machine"), [Environment]::GetEnvironmentVariable("Path", "User")) -join ";"
+        $env:PATH = "$env:PATH;$freshPath"
+        $cmd = Get-Command $executable -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     }
-    $processArgs = @("-NoProfile", "-NonInteractive")
-    if ($isWindowsHost) { $processArgs += "-ExecutionPolicy", "Bypass" }
+    if (-not $cmd) {
+        [Console]::Error.WriteLine("error: $backendName executable not found: $executable")
+        $result.ExitCode = 2
+        exit 2
+    }
+
+    $execFile = $cmd.Source
+    if ($isWindowsHost -and $execFile -match '\.(cmd|bat)$') {
+        $shim = [System.IO.Path]::ChangeExtension($execFile, ".ps1")
+        if (Test-Path -LiteralPath $shim -PathType Leaf) { $execFile = $shim }
+    }
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $processArgs = $argList
+    if ($execFile -match '\.ps1$') {
+        $shellName = if ($PSVersionTable.PSEdition -eq "Desktop") {
+            "powershell.exe"
+        } elseif ($isWindowsHost) {
+            "pwsh.exe"
+        } else {
+            "pwsh"
+        }
+        $processArgs = @("-NoProfile", "-NonInteractive")
+        if ($isWindowsHost) { $processArgs += "-ExecutionPolicy", "Bypass" }
+        if ($useCodex) {
+            # Windows PowerShell's -File parser cannot forward Codex's lone "-" argument.
+            $psi.EnvironmentVariables["SCRIPTSABER_AI_SHIM_PATH"] = $execFile
+            $psi.EnvironmentVariables["SCRIPTSABER_AI_SHIM_ARGS"] = ConvertTo-Json -InputObject ($argList.ToArray()) -Compress
+            $processArgs += "-Command", '$shimArgs = ConvertFrom-Json $env:SCRIPTSABER_AI_SHIM_ARGS; & $env:SCRIPTSABER_AI_SHIM_PATH @shimArgs; exit $LASTEXITCODE'
+        } else {
+            $processArgs += @("-File", $execFile) + $argList.ToArray()
+        }
+        $execFile = Join-Path $PSHOME $shellName
+    }
+    $psi.FileName = $execFile
+    if ($psi.PSObject.Properties["ArgumentList"]) {
+        foreach ($argument in $processArgs) { $psi.ArgumentList.Add($argument) }
+    } else {
+        $psi.Arguments = ($processArgs | ForEach-Object { Quote-WinArg $_ }) -join " "
+    }
+    $psi.WorkingDirectory = $repoRoot
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = $utf8NoBom
+    $psi.StandardErrorEncoding = $utf8NoBom
     if ($useCodex) {
-        # Windows PowerShell's -File parser cannot forward Codex's lone "-" argument.
-        $psi.EnvironmentVariables["SCRIPTSABER_AI_SHIM_PATH"] = $execFile
-        $psi.EnvironmentVariables["SCRIPTSABER_AI_SHIM_ARGS"] = ConvertTo-Json -InputObject ($argList.ToArray()) -Compress
-        $processArgs += "-Command", '$shimArgs = ConvertFrom-Json $env:SCRIPTSABER_AI_SHIM_ARGS; & $env:SCRIPTSABER_AI_SHIM_PATH @shimArgs; exit $LASTEXITCODE'
+        if ($psi.PSObject.Properties["StandardInputEncoding"]) {
+            $psi.StandardInputEncoding = $utf8NoBom
+        } else {
+            [Console]::InputEncoding = $utf8NoBom
+        }
     } else {
-        $processArgs += @("-File", $execFile) + $argList.ToArray()
+        $psi.EnvironmentVariables["OPENCODE_CONFIG"] = Join-Path $PSScriptRoot "ai-opencode.jsonc"
     }
-    $execFile = Join-Path $PSHOME $shellName
-}
-$psi.FileName = $execFile
-if ($psi.PSObject.Properties["ArgumentList"]) {
-    foreach ($argument in $processArgs) { $psi.ArgumentList.Add($argument) }
-} else {
-    $psi.Arguments = ($processArgs | ForEach-Object { Quote-WinArg $_ }) -join " "
-}
-$psi.WorkingDirectory = $repoRoot
-$psi.UseShellExecute = $false
-$psi.RedirectStandardInput = $true
-$psi.RedirectStandardOutput = $true
-$psi.RedirectStandardError = $true
-$psi.StandardOutputEncoding = $utf8NoBom
-$psi.StandardErrorEncoding = $utf8NoBom
-if ($useCodex) {
-    if ($psi.PSObject.Properties["StandardInputEncoding"]) {
-        $psi.StandardInputEncoding = $utf8NoBom
-    } else {
-        [Console]::InputEncoding = $utf8NoBom
-    }
-} else {
-    $psi.EnvironmentVariables["OPENCODE_CONFIG"] = Join-Path $PSScriptRoot "ai-opencode.jsonc"
-}
-$psi.EnvironmentVariables["SCRIPTSABER_AI_ACTIVE"] = "1"
+    $psi.EnvironmentVariables["SCRIPTSABER_AI_ACTIVE"] = "1"
 
-$proc = [System.Diagnostics.Process]::new()
-$proc.StartInfo = $psi
-try {
-    [void]$proc.Start()
-} catch {
-    [Console]::Error.WriteLine("error: failed to start ${backendName}: $($_.Exception.Message)")
-    exit 2
-}
-
-$timer = [System.Diagnostics.Stopwatch]::StartNew()
-$timeoutMs = $Timeout * 1000
-$stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-$stderrTask = $proc.StandardError.ReadToEndAsync()
-$timedOut = $false
-$inputError = $null
-try {
-    if ($useCodex) { $timedOut = -not $proc.StandardInput.WriteAsync($message).Wait($timeoutMs) }
-    if (-not $timedOut) { $proc.StandardInput.Close() }
-} catch {
-    $inputError = $_.Exception.GetBaseException().Message
-}
-
-if (-not $timedOut) {
-    $remainingMs = [int][Math]::Max(0, $timeoutMs - $timer.ElapsedMilliseconds)
-    $timedOut = -not $proc.WaitForExit($remainingMs)
-}
-if ($timedOut -and -not $proc.HasExited) {
-    if ($isWindowsHost) {
-        & taskkill /T /F /PID $proc.Id 2>$null | Out-Null
-    } else {
-        try { $proc.Kill($true) } catch { if (-not $proc.HasExited) { throw } }
-    }
-    [void]$proc.WaitForExit(5000)
-}
-
-$stdoutText = $stdoutTask.GetAwaiter().GetResult()
-$stderrText = $stderrTask.GetAwaiter().GetResult()
-$exitCode = if ($timedOut) { -1 } else { $proc.ExitCode }
-$proc.Dispose()
-
-$logDir = Join-Path $repoRoot "target\ai"
-[void](New-Item -ItemType Directory -Force -Path $logDir)
-$logPath = Join-Path $logDir "last.jsonl"
-$stderrPath = Join-Path $logDir "last.stderr.log"
-[System.IO.File]::WriteAllText($logPath, $stdoutText, $utf8NoBom)
-[System.IO.File]::WriteAllText($stderrPath, $stderrText, $utf8NoBom)
-
-$sessionId = ""
-$cost = 0.0
-$stopMessageId = $null
-$texts = [System.Collections.Generic.List[object]]::new()
-$reply = ""
-$completed = $false
-$turnError = ""
-
-foreach ($line in ($stdoutText -split "`r?`n")) {
-    $trimmed = $line.Trim()
-    if ($trimmed.Length -eq 0) { continue }
+    $proc = [System.Diagnostics.Process]::new()
+    $proc.StartInfo = $psi
     try {
-        $ev = $trimmed | ConvertFrom-Json
+        [void]$proc.Start()
     } catch {
-        continue
+        [Console]::Error.WriteLine("error: failed to start ${backendName}: $($_.Exception.Message)")
+        $proc.Dispose()
+        $result.ExitCode = 2
+        exit 2
     }
-    if ($useCodex) {
+
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    $timeoutMs = $Timeout * 1000
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    $timedOut = $false
+    $inputError = $null
+    try {
+        if ($useCodex) { $timedOut = -not $proc.StandardInput.WriteAsync($message).Wait($timeoutMs) }
+        if (-not $timedOut) { $proc.StandardInput.Close() }
+    } catch {
+        $inputError = $_.Exception.GetBaseException().Message
+    }
+
+    if (-not $timedOut) {
+        $remainingMs = [int][Math]::Max(0, $timeoutMs - $timer.ElapsedMilliseconds)
+        $timedOut = -not $proc.WaitForExit($remainingMs)
+    }
+    if ($timedOut) {
+        $result.Execution = 'timed_out'
+        $result.ExitCode = 1
+    }
+    if ($timedOut -and -not $proc.HasExited) {
+        try {
+            if ($isWindowsHost -and $PSVersionTable.PSEdition -eq 'Desktop') {
+                & {
+                    $ErrorActionPreference = 'SilentlyContinue'
+                    & taskkill.exe /T /F /PID $proc.Id 2>$null | Out-Null
+                }
+            } else {
+                $proc.Kill($true)
+            }
+        } catch {
+            if (-not $proc.HasExited) {
+                [Console]::Error.WriteLine("warning: could not stop backend process tree: $_")
+            }
+        }
+        if (-not $proc.HasExited) {
+            try { $proc.Kill() } catch {
+                if (-not $proc.HasExited) {
+                    [Console]::Error.WriteLine("warning: could not stop backend process: $_")
+                }
+            }
+        }
+        [void]$proc.WaitForExit(5000)
+    }
+
+    # A surviving descendant can keep the redirected pipe open after a timeout.
+    $stdoutText = if (-not $timedOut -or $stdoutTask.Wait(1000)) { $stdoutTask.GetAwaiter().GetResult() } else { '' }
+    $stderrText = if (-not $timedOut -or $stderrTask.Wait(1000)) { $stderrTask.GetAwaiter().GetResult() } else { '' }
+    $exitCode = if ($timedOut) { -1 } else { $proc.ExitCode }
+    $proc.Dispose()
+
+    $sessionId = ""
+    $cost = [decimal]0
+    $costReported = $false
+    $missingStepCost = $false
+    $stopMessageId = $null
+    $texts = [System.Collections.Generic.List[object]]::new()
+    $reply = ""
+    $completed = $false
+    $turnError = ""
+
+    foreach ($line in ($stdoutText -split "`r?`n")) {
+        $trimmed = $line.Trim()
+        if ($trimmed.Length -eq 0) { continue }
+        try {
+            $ev = $trimmed | ConvertFrom-Json
+        } catch {
+            continue
+        }
+        if ($useCodex) {
+            switch ($ev.type) {
+                "thread.started" { $sessionId = [string]$ev.thread_id }
+                "item.completed" {
+                    if ($ev.item.type -eq "agent_message") { $reply = [string]$ev.item.text }
+                }
+                "turn.completed" { $completed = $true }
+                "turn.failed" {
+                    $completed = $false
+                    $turnError = [string]$ev.error.message
+                }
+                "error" { $turnError = [string]$ev.message }
+            }
+            continue
+        }
+        if ($ev.PSObject.Properties["sessionID"] -and $ev.sessionID) {
+            $sessionId = [string]$ev.sessionID
+        } elseif ($ev.PSObject.Properties["part"] -and $ev.part -and $ev.part.PSObject.Properties["sessionID"] -and $ev.part.sessionID) {
+            $sessionId = [string]$ev.part.sessionID
+        }
+        if (-not ($ev.PSObject.Properties["part"] -and $ev.part)) { continue }
+        $part = $ev.part
         switch ($ev.type) {
-            "thread.started" { $sessionId = [string]$ev.thread_id }
-            "item.completed" {
-                if ($ev.item.type -eq "agent_message") { $reply = [string]$ev.item.text }
+            "text" {
+                $mid = if ($part.PSObject.Properties["messageID"]) { [string]$part.messageID } else { "" }
+                $txt = if ($part.PSObject.Properties["text"]) { [string]$part.text } else { "" }
+                $texts.Add([PSCustomObject]@{ MessageId = $mid; Text = $txt })
             }
-            "turn.completed" { $completed = $true }
-            "turn.failed" {
-                $completed = $false
-                $turnError = [string]$ev.error.message
-            }
-            "error" { $turnError = [string]$ev.message }
-        }
-        continue
-    }
-    if ($ev.PSObject.Properties["sessionID"] -and $ev.sessionID) {
-        $sessionId = [string]$ev.sessionID
-    } elseif ($ev.PSObject.Properties["part"] -and $ev.part -and $ev.part.PSObject.Properties["sessionID"] -and $ev.part.sessionID) {
-        $sessionId = [string]$ev.part.sessionID
-    }
-    if (-not ($ev.PSObject.Properties["part"] -and $ev.part)) { continue }
-    $part = $ev.part
-    switch ($ev.type) {
-        "text" {
-            $mid = if ($part.PSObject.Properties["messageID"]) { [string]$part.messageID } else { "" }
-            $txt = if ($part.PSObject.Properties["text"]) { [string]$part.text } else { "" }
-            $texts.Add([PSCustomObject]@{ MessageId = $mid; Text = $txt })
-        }
-        "step_finish" {
-            if ($part.PSObject.Properties["cost"] -and $null -ne $part.cost) {
-                $cost += [double]$part.cost
-            }
-            if ($part.PSObject.Properties["reason"] -and $part.reason -eq "stop" -and $part.PSObject.Properties["messageID"]) {
-                $stopMessageId = [string]$part.messageID
+            "step_finish" {
+                if ($part.PSObject.Properties["cost"] -and $null -ne $part.cost) {
+                    $cost += [decimal]$part.cost
+                    $costReported = $true
+                } else {
+                    $missingStepCost = $true
+                }
+                if ($part.PSObject.Properties["reason"] -and $part.reason -eq "stop" -and $part.PSObject.Properties["messageID"]) {
+                    $stopMessageId = [string]$part.messageID
+                }
             }
         }
     }
-}
 
-if (-not $useCodex) {
-    $completed = $null -ne $stopMessageId
-    if ($completed) {
-        $reply = (($texts | Where-Object { $_.MessageId -eq $stopMessageId } | ForEach-Object { $_.Text }) -join "")
-    } elseif ($texts.Count -gt 0) {
-        $lastMid = $texts[$texts.Count - 1].MessageId
-        $reply = (($texts | Where-Object { $_.MessageId -eq $lastMid } | ForEach-Object { $_.Text }) -join "")
+    if (-not $useCodex) {
+        $completed = $null -ne $stopMessageId
+        if ($completed) {
+            $reply = (($texts | Where-Object { $_.MessageId -eq $stopMessageId } | ForEach-Object { $_.Text }) -join "")
+        } elseif ($texts.Count -gt 0) {
+            $lastMid = $texts[$texts.Count - 1].MessageId
+            $reply = (($texts | Where-Object { $_.MessageId -eq $lastMid } | ForEach-Object { $_.Text }) -join "")
+        }
+    }
+
+    if ($reply.Length -gt 0) {
+        [Console]::Out.Write($reply)
+        if (-not $reply.EndsWith("`n")) { [Console]::Out.WriteLine() }
+    }
+
+    if ($timedOut) {
+        [Console]::Error.WriteLine("error: timed out after $Timeout seconds.")
+    }
+    if ($inputError -and -not $timedOut) {
+        [Console]::Error.WriteLine("error: could not send the prompt: $inputError")
+    }
+    if (-not [string]::IsNullOrWhiteSpace($stderrText) -and ($timedOut -or $exitCode -ne 0 -or -not $completed -or $reply.Length -eq 0)) {
+        [Console]::Error.WriteLine($stderrText.TrimEnd())
+    }
+    if (-not $completed -and -not $timedOut) {
+        if ($turnError) {
+            [Console]::Error.WriteLine("error: $turnError")
+        } elseif ($exitCode -eq 0) {
+            [Console]::Error.WriteLine("error: $backendName did not report a completed turn.")
+        }
+    }
+
+    if ($sessionId) { $result.SessionId = $sessionId }
+    $result.Report = $reply
+    if (-not $timedOut) {
+        if ($exitCode -ne 0) {
+            $result.ExitCode = $exitCode
+        } elseif (-not $completed -or $inputError) {
+            $result.ExitCode = 1
+        } else {
+            $result.Execution = 'completed'
+            $result.ExitCode = 0
+        }
+    }
+    if ($costReported) {
+        $result.CostUsd = $cost
+        $result.CostPartial = $missingStepCost -or $result.Execution -ne 'completed'
+    }
+
+    try {
+        $logDir = Join-Path $repoRoot 'target/ai'
+        [void][System.IO.Directory]::CreateDirectory($logDir)
+        [System.IO.File]::WriteAllText((Join-Path $logDir 'last.jsonl'), $stdoutText, $utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $logDir 'last.stderr.log'), $stderrText, $utf8NoBom)
+        $latestLog = 'target/ai/last.jsonl'
+    } catch {
+        [Console]::Error.WriteLine("warning: could not save latest backend output: $_")
+    }
+    exit $result.ExitCode
+} finally {
+    & $history -Finish @result
+    $costLabel = if ($result.ContainsKey('CostUsd')) {
+        '$' + $result.CostUsd.ToString('0.0000', [System.Globalization.CultureInfo]::InvariantCulture)
+    } else {
+        '-'
+    }
+    $sessionLabel = if ($result.SessionId) { $result.SessionId } else { '-' }
+    [Console]::Out.WriteLine("---")
+    [Console]::Out.WriteLine("[ai] backend=$backendName mode=$agent model=$resolvedModel effort=$resolvedEffort session=$sessionLabel cost=$costLabel log=$latestLog task=$TaskId attempt=$attemptId")
+    if ($ReadOnly) {
+        [Console]::Out.WriteLine("[必須確認] 根拠を確認してから、試行 ID を指定して tools/ai-log.ps1 -Review で受け入れ判定と所見を記録してください。")
+    } else {
+        [Console]::Out.WriteLine("[必須確認] 差分とテスト結果を確認してから、試行 ID を指定して tools/ai-log.ps1 -Review で受け入れ判定と所見を記録してください。")
     }
 }
-
-if ($reply.Length -gt 0) {
-    [Console]::Out.Write($reply)
-    if (-not $reply.EndsWith("`n")) { [Console]::Out.WriteLine() }
-}
-
-if ($timedOut) {
-    [Console]::Error.WriteLine("error: timed out after $Timeout seconds.")
-}
-if ($inputError -and -not $timedOut) {
-    [Console]::Error.WriteLine("error: could not send the prompt: $inputError")
-}
-if (-not [string]::IsNullOrWhiteSpace($stderrText) -and ($timedOut -or $exitCode -ne 0 -or -not $completed -or $reply.Length -eq 0)) {
-    [Console]::Error.WriteLine($stderrText.TrimEnd())
-}
-if (-not $completed -and -not $timedOut) {
-    if ($turnError) {
-        [Console]::Error.WriteLine("error: $turnError")
-    } elseif ($exitCode -eq 0) {
-        [Console]::Error.WriteLine("error: $backendName did not report a completed turn.")
-    }
-}
-
-$costLabel = if ($useCodex) { "-" } else { '$' + $cost.ToString("0.0000", [System.Globalization.CultureInfo]::InvariantCulture) }
-$sessionLabel = if ($sessionId) { $sessionId } else { "-" }
-[Console]::Out.WriteLine("---")
-[Console]::Out.WriteLine("[ai] backend=$backendName mode=$agent model=$resolvedModel effort=$resolvedEffort session=$sessionLabel cost=$costLabel log=target/ai/last.jsonl")
-if ($ReadOnly) {
-    [Console]::Out.WriteLine("[必須確認] これは下位モデルの出力です。根拠となるファイルや事実関係を必ず上位モデル自身で確認してください。")
-} else {
-    [Console]::Out.WriteLine("[必須確認] これは下位モデルの出力です。変更内容（git diff / git status）とテスト結果を必ず上位モデル自身で確認・受け入れしてください。")
-}
-
-if ($timedOut) { exit 1 }
-if ($exitCode -ne 0) { exit $exitCode }
-if (-not $completed -or $inputError) { exit 1 }
-exit 0

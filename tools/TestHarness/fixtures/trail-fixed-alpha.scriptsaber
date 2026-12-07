@@ -1,0 +1,5 @@
+blade {
+    let body = box(240mm, 20mm, 730mm).move(y = -45mm, z = 355mm).color(#FFFFFF)
+}
+grip {}
+trail { let ribbon = plane(bottom = 0mm, top = 700mm, duration = 300ms, opacity = 0.5, color = #000000, blend = alpha) }

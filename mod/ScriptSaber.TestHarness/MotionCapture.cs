@@ -40,6 +40,7 @@ namespace ScriptSaber.TestHarness
         private readonly Action<string, byte[]> writeImage;
         private readonly SaberExpectation? expectedSaber;
         private readonly bool requireTrailOverlap;
+        private readonly SurfacePixelProbe? surfaceProbe;
         private readonly List<MotionFrame> frames = new List<MotionFrame>(ImageNames.Count);
         private readonly List<string> warnings = new List<string>();
         private readonly List<double> frameIntervals = new List<double>();
@@ -58,13 +59,15 @@ namespace ScriptSaber.TestHarness
         private bool hitchSinceCapture;
 
         internal MotionCapture(SaberManager sabers, Camera camera, MainEffectController effect,
-            Action<string, byte[]> writeImage, SaberExpectation? expected)
+            Action<string, byte[]> writeImage, SaberExpectation? expected, bool measureSurface)
         {
             this.sabers = sabers;
             this.camera = camera;
             this.effect = effect;
             this.writeImage = writeImage;
             expectedSaber = expected;
+            if (measureSurface)
+                surfaceProbe = new SurfacePixelProbe();
             requireTrailOverlap = expected != null && TrailOverlap.Applies(expected);
             originalCamera = LocalPose(camera.transform);
             var containers = Object.FindObjectsOfType<SaberModelContainer>();
@@ -93,6 +96,13 @@ namespace ScriptSaber.TestHarness
                 if (left.Controller != null || right.Controller != null)
                     harmony.Patch(UpdateMethod<VRController>(),
                         prefix: new HarmonyMethod(typeof(MotionCapture), nameof(AllowControllerTracking)));
+                if (surfaceProbe != null)
+                {
+                    var renderImage = AccessTools.DeclaredMethod(typeof(MainEffectController), "ImageEffectControllerCallback",
+                        new[] { typeof(RenderTexture), typeof(RenderTexture) })
+                        ?? throw new MissingMethodException(nameof(MainEffectController), "ImageEffectControllerCallback");
+                    harmony.Patch(renderImage, prefix: new HarmonyMethod(typeof(MotionCapture), nameof(CaptureSurfaceInput)));
+                }
                 Camera.onPreCull += SetCaptureCamera;
                 effect.afterImageEffectEvent += RecordPostprocess;
 
@@ -162,6 +172,7 @@ namespace ScriptSaber.TestHarness
                 }
                 finally
                 {
+                    surfaceProbe?.Dispose();
                     foreach (var screenshot in screenshots)
                         Object.Destroy(screenshot);
                 }
@@ -216,6 +227,14 @@ namespace ScriptSaber.TestHarness
                 ["handSpeedsDiffer"] = HandSpeedsDiffer(complete),
                 ["requiredPartPixelsMeasured"] = RequiredPixelsMeasured(complete),
             };
+            if (surfaceProbe != null)
+            {
+                MotionFrame last = frames[frames.Count - 1];
+                assertions["surfacePixelsMeasured"] = complete && QualitySettings.activeColorSpace == ColorSpace.Linear
+                    && last.SurfacePixels?.Length == 2 * expectedSaber?.RequiredPixels.Count;
+                assertions["surfaceBackFaceCulled"] = last.SurfaceWinding is float[] winding
+                    && winding[0] > 0.01f && winding[1] == 0f;
+            }
             AddTrailAssertions(assertions, complete);
             return assertions;
         }
@@ -237,17 +256,19 @@ namespace ScriptSaber.TestHarness
                 return false;
 
             var meshIds = new int?[expected.Count];
+            var rightMeshIds = new int?[expected.Count];
             for (int index = 0; index < expected.Count; index++)
             {
-                if (!first[index].MeshInstanceId.HasValue)
+                if (!first[index].MeshInstanceId.HasValue || !frames[0].Right.Parts[index].MeshInstanceId.HasValue)
                     return false;
                 meshIds[index] = first[index].MeshInstanceId;
+                rightMeshIds[index] = frames[0].Right.Parts[index].MeshInstanceId;
                 if (!frames.All(frame => frame.Left.Parts[index].MeshInstanceId == meshIds[index]
-                    && frame.Right.Parts[index].MeshInstanceId == meshIds[index]
+                    && frame.Right.Parts[index].MeshInstanceId == rightMeshIds[index]
                     && frame.Left.Parts[index].GeometryMatches && frame.Right.Parts[index].GeometryMatches))
                     return false;
             }
-            return meshIds.Distinct().Count() == expected.Count;
+            return meshIds.Concat(rightMeshIds).Distinct().Count() == expected.Count * 2;
         }
 
         private static bool AllPartsPlaced(SaberObservation side) => side.Parts.Length > 0 && side.Parts.All(part =>
@@ -264,6 +285,12 @@ namespace ScriptSaber.TestHarness
             PartObservation[] firstLeft = frames[0].Left.Parts;
             PartObservation[] firstRight = frames[0].Right.Parts;
             if (firstLeft.Length != partCount || firstRight.Length != partCount)
+                return false;
+
+            if (expectedSaber?.HasFrame == true && frames.Any(frame =>
+                !(frame.Left.AppliedEventFrame is FrameContext left && frame.Right.AppliedEventFrame is FrameContext right
+                    && left.Combo == right.Combo && left.FullCombo.Count == right.FullCombo.Count
+                    && left.FullCombo.Elapsed == right.FullCombo.Elapsed)))
                 return false;
 
             // Each part gets its own material and renderer on each hand, and they never change.
@@ -294,7 +321,7 @@ namespace ScriptSaber.TestHarness
         {
             if (expectedSaber == null)
                 return false;
-            if (expectedSaber.FrameProgram == null)
+            if (!expectedSaber.HasFrame)
                 return true;
             return complete && frames.Any(frame =>
                 frame.Left.GameBladeSpeedMetresPerSecond is float leftSpeed
@@ -328,6 +355,15 @@ namespace ScriptSaber.TestHarness
             return false;
         }
 
+        internal object? CustomTrailFailure { get; private set; }
+
+        private bool FailTrail(string condition, object? expected, object? actual,
+            MotionFrame? frame = null, string? hand = null, string? trail = null)
+        {
+            CustomTrailFailure ??= new { view = frame?.View, phase = frame?.Phase, hand, trail, condition, expected, actual };
+            return false;
+        }
+
         private void AddTrailAssertions(Dictionary<string, bool> assertions, bool complete)
         {
             IReadOnlyList<TrailDefinition>? expectedTrails = expectedSaber?.Trails;
@@ -335,7 +371,7 @@ namespace ScriptSaber.TestHarness
             {
                 assertions.Add("allFramesStockTrails", false);
                 assertions.Add("allFramesCustomTrails", false);
-                assertions.Add("customTrailMeasurements", false);
+                assertions.Add("customTrailMeasurements", FailTrail("expectedTrails", "available", null));
                 return;
             }
 
@@ -349,22 +385,46 @@ namespace ScriptSaber.TestHarness
                 && (!expectStock || (leftTrail.HasValue && rightTrail.HasValue && leftTrail != rightTrail
                     && frames.All(frame => frame.Left.StockTrailRendererId == leftTrail
                         && frame.Right.StockTrailRendererId == rightTrail)));
+            if (expectStock && expectedSaber!.Appearance.EditsStockTrail)
+                stockFrames &= frames.All(frame => frame.Left.StockTrailAdjustment?.Matches(expectedSaber.Appearance) == true
+                    && frame.Right.StockTrailAdjustment?.Matches(expectedSaber.Appearance) == true);
+            else
+                stockFrames &= frames.All(frame => frame.Left.StockTrailAdjustment == null
+                    && frame.Right.StockTrailAdjustment == null);
             assertions["allFramesStockTrails"] = stockFrames;
 
-            bool customFrames = complete && frames.All(frame =>
-                HasCustomTrails(frame.Left, expectedCustom, expectedTrails)
-                && HasCustomTrails(frame.Right, expectedCustom, expectedTrails));
+            bool customFrames = (complete || FailTrail("completeFrames", ImageNames.Count, frames.Count))
+                && frames.All(frame => HasCustomTrails(frame, "left", frame.Left, expectedCustom, expectedTrails)
+                    && HasCustomTrails(frame, "right", frame.Right, expectedCustom, expectedTrails));
             assertions["allFramesCustomTrails"] = customFrames;
-            bool orderMatches = customFrames && frames.All(frame => TrailOrderMatches(frame, expectedTrails));
-            TrailOverlap[] overlaps = frames.SelectMany(frame => frame.TrailOverlapPixels).ToArray();
-            bool overlapMatches = !requireTrailOverlap || (overlaps.Length >= TrailOverlap.MinimumSamples
-                && overlaps.All(sample => sample.Matches));
-            assertions["customTrailMeasurements"] = customFrames && orderMatches && overlapMatches && frames.All(frame =>
-                TrailMeasurementsMatch(frame.Left, frame.Left.GameBladeSpeedMetresPerSecond, expectedTrails)
-                && TrailMeasurementsMatch(frame.Right, frame.Right.GameBladeSpeedMetresPerSecond, expectedTrails));
+            assertions["customTrailMeasurements"] = customFrames
+                && frames.All(frame => TrailOrderMatches(frame, expectedTrails))
+                && OverlapMatches(expectedTrails)
+                && frames.All(frame => TrailMeasurementsMatch(frame, "left", frame.Left, expectedTrails)
+                    && TrailMeasurementsMatch(frame, "right", frame.Right, expectedTrails));
         }
 
-        private static bool TrailOrderMatches(MotionFrame frame, IReadOnlyList<TrailDefinition> expected)
+        private bool OverlapMatches(IReadOnlyList<TrailDefinition> expected)
+        {
+            if (!requireTrailOverlap)
+                return true;
+            string trail = expected[0].Name;
+            int count = frames.Sum(frame => frame.TrailOverlapPixels.Length);
+            if (count < TrailOverlap.MinimumSamples)
+                return FailTrail("overlapPixelCount", TrailOverlap.MinimumSamples, count, trail: trail);
+            foreach (MotionFrame frame in frames)
+            {
+                foreach (TrailOverlap sample in frame.TrailOverlapPixels)
+                {
+                    if (!sample.Matches)
+                        return FailTrail("overlapPixelColor", new { rgb = sample.Expected, tolerance = TrailOverlap.Tolerance },
+                            new { sample.X, sample.Y, sample.Rgb, sample.Coverage }, frame, sample.Hand, trail);
+                }
+            }
+            return true;
+        }
+
+        private bool TrailOrderMatches(MotionFrame frame, IReadOnlyList<TrailDefinition> expected)
         {
             var camera = new Vector3(
                 frame.CameraPositionWorld[0], frame.CameraPositionWorld[1], frame.CameraPositionWorld[2]);
@@ -379,7 +439,7 @@ namespace ScriptSaber.TestHarness
                         continue;
                     TrailObservation? observed = blade.Trails?.FirstOrDefault(candidate => candidate.Name == trail.Name);
                     if (observed == null)
-                        return false;
+                        return FailTrail("trailForSorting", trail.Name, null, frame, hand == 0 ? "left" : "right", trail.Name);
                     var center = new Vector3(
                         observed.BoundsCenter[0], observed.BoundsCenter[1], observed.BoundsCenter[2]);
                     entries.Add((observed, hand, definition++, (center - camera).sqrMagnitude));
@@ -395,74 +455,109 @@ namespace ScriptSaber.TestHarness
             });
             for (int order = 0; order < entries.Count; order++)
             {
-                if (entries[order].Trail.SortingOrder != order)
-                    return false;
+                var entry = entries[order];
+                if (entry.Trail.SortingOrder != order)
+                    return FailTrail("sortingOrder", order, new { entry.Trail.SortingOrder, distanceSquared = entry.Distance },
+                        frame, entry.Hand == 0 ? "left" : "right", entry.Trail.Name);
             }
             return true;
         }
 
-        private static bool HasCustomTrails(SaberObservation blade, int count, IReadOnlyList<TrailDefinition> expected)
+        private bool HasCustomTrails(MotionFrame frame, string hand, SaberObservation blade, int count,
+            IReadOnlyList<TrailDefinition> expected)
         {
             if (blade.Trails == null || blade.Trails.Length != count)
-                return false;
-            return expected.Where(trail => trail.Kind != Interop.TrailKind.Stock).All(trail =>
-                blade.Trails.Any(observed => observed.Name == trail.Name
-                    && observed.Kind == trail.Kind.ToString().ToLowerInvariant()
+                return FailTrail("customTrailCount", count, blade.Trails?.Length, frame, hand);
+            foreach (TrailDefinition trail in expected.Where(trail => trail.Kind != Interop.TrailKind.Stock))
+            {
+                string kind = trail.Kind.ToString().ToLowerInvariant();
+                if (!blade.Trails.Any(observed => observed.Name == trail.Name && observed.Kind == kind
                     && observed.RendererInstanceId != 0 && observed.MeshInstanceId != 0
-                    && observed.RendererShown && observed.SampleCount >= 2 && observed.LengthMm > 20f));
+                    && observed.RendererShown && observed.SampleCount >= 2 && observed.LengthMm > 20f))
+                {
+                    bool Fail(string condition, object wanted, object? actual) =>
+                        FailTrail(condition, wanted, actual, frame, hand, trail.Name);
+                    TrailObservation? observed = blade.Trails.FirstOrDefault(candidate => candidate.Name == trail.Name);
+                    if (observed == null)
+                        return Fail("customTrailPresence", trail.Name, null);
+                    if (observed.Kind != kind)
+                        return Fail("customTrailKind", kind, observed.Kind);
+                    if (observed.RendererInstanceId == 0)
+                        return Fail("customTrailRendererInstanceId", "nonzero", observed.RendererInstanceId);
+                    if (observed.MeshInstanceId == 0)
+                        return Fail("customTrailMeshInstanceId", "nonzero", observed.MeshInstanceId);
+                    if (!observed.RendererShown)
+                        return Fail("customTrailRendererShown", true, observed.RendererShown);
+                    if (observed.SampleCount < 2)
+                        return Fail("customTrailSampleCount", 2, observed.SampleCount);
+                    return Fail("customTrailLengthMm", new { greaterThan = 20f }, observed.LengthMm);
+                }
+            }
+            return true;
         }
 
-        private bool TrailMeasurementsMatch(
-            SaberObservation blade,
-            float? speed,
+        private bool TrailMeasurementsMatch(MotionFrame frame, string hand, SaberObservation blade,
             IReadOnlyList<TrailDefinition> expected)
         {
             if (blade.Trails == null)
-                return false;
-            MaterialExpectation?[] materials = expectedSaber?.TrailMaterialsAt(speed)
+                return FailTrail("trailObservations", "available", null, frame, hand);
+            float? speed = blade.GameBladeSpeedMetresPerSecond;
+            MaterialExpectation?[] materials = expectedSaber?.TrailMaterialsAt(speed, blade.Hand)
                 ?? Array.Empty<MaterialExpectation?>();
-            FrameUpdate?[] frameUpdates = expectedSaber?.TrailUpdatesAt(speed)
-                ?? Array.Empty<FrameUpdate?>();
+            PaintInfo?[] frameUpdates = expectedSaber?.TrailUpdatesAt(speed, blade.Hand)
+                ?? Array.Empty<PaintInfo?>();
             for (int index = 0; index < expected.Count; index++)
             {
                 TrailDefinition trail = expected[index];
                 if (trail.Kind == Interop.TrailKind.Stock)
                     continue;
                 TrailObservation? observed = blade.Trails.FirstOrDefault(candidate => candidate.Name == trail.Name);
+                bool Fail(string condition, object? wanted, object? actual) =>
+                    FailTrail(condition, wanted, actual, frame, hand, trail.Name);
                 if (observed == null)
-                    return false;
-                if (!BlendSetupMatches(trail, observed))
+                    return Fail("trailObservation", trail.Name, null);
+                if (!BlendSetupMatches(trail, observed, Fail))
                     return false;
                 float widthMm = trail.Kind == Interop.TrailKind.Line
                     ? trail.Width * 1000f
                     : (trail.Top - trail.Bottom) * 1000f;
                 float widthToleranceMm = Math.Max(0.1f, widthMm * 0.01f);
-                if (!observed.MeshAndTimesValid || !PartObservation.Finite(observed.HeadAlignmentErrorMm)
-                    || observed.HeadAlignmentErrorMm < 0f || observed.HeadAlignmentErrorMm > 1f
-                    || observed.MinimumWidthMm < widthMm - widthToleranceMm
-                    || observed.MaximumWidthMm > widthMm + widthToleranceMm)
-                    return false;
-                FrameUpdate? update = frameUpdates.ElementAtOrDefault(index);
-                if (update is FrameUpdate current && current.ColorKind == 0)
+                if (!observed.MeshAndTimesValid)
+                    return Fail("meshAndTimesValid", true, new { observed.MeshAndTimesValid, observed.SampleCount,
+                        observed.RawSampleCount, observed.IndexCount, observed.Now });
+                if (!PartObservation.Finite(observed.HeadAlignmentErrorMm)
+                    || observed.HeadAlignmentErrorMm < 0f || observed.HeadAlignmentErrorMm > 1f)
+                    return Fail("headAlignmentErrorMm", new { minimum = 0f, maximum = 1f }, observed.HeadAlignmentErrorMm);
+                if (observed.MinimumWidthMm < widthMm - widthToleranceMm)
+                    return Fail("minimumWidthMm", widthMm - widthToleranceMm, observed.MinimumWidthMm);
+                if (observed.MaximumWidthMm > widthMm + widthToleranceMm)
+                    return Fail("maximumWidthMm", widthMm + widthToleranceMm, observed.MaximumWidthMm);
+                PaintInfo? update = frameUpdates.ElementAtOrDefault(index);
+                if (update is PaintInfo current && current.StopCount == 1)
                 {
-                    if (!SolidTrailMatches(blade, trail, materials.ElementAtOrDefault(index), observed))
+                    if (!SolidTrailMatches(blade, trail, materials.ElementAtOrDefault(index), observed, Fail))
                         return false;
                 }
-                else if (update is FrameUpdate gradientUpdate)
+                else if (update is PaintInfo gradientUpdate)
                 {
-                    IReadOnlyList<TrailStop>? stops = SaberExpectation.TrailStops(gradientUpdate);
-                    if (stops == null
-                        || !GradientMaterialMatches(blade, trail, observed)
-                        || !GradientTrailMatches(blade, trail, index, observed, stops))
+                    IReadOnlyList<ColorStop>? stops = TrailDefinition.Stops(gradientUpdate);
+                    if (stops == null)
+                        return Fail("frameGradientStops", "2 to 4 gradient stops",
+                            new { speed, gradientUpdate.StopCount, observed.GradientStopPositions });
+                    bool FailGradient(string condition, object? wanted, object? actual) =>
+                        Fail(condition, new { value = wanted, speed, stopPositions = stops.Select(stop => stop.Age).ToArray() },
+                            new { value = actual, stopPositions = observed.GradientStopPositions });
+                    if (!GradientMaterialMatches(blade, trail, observed, FailGradient)
+                        || !GradientTrailMatches(blade, trail, index, observed, stops, FailGradient))
                         return false;
                 }
                 else if (trail.Gradient != null)
                 {
-                    if (!GradientMaterialMatches(blade, trail, observed)
-                        || !GradientTrailMatches(blade, trail, index, observed, null))
+                    if (!GradientMaterialMatches(blade, trail, observed, Fail)
+                        || !GradientTrailMatches(blade, trail, index, observed, null, Fail))
                         return false;
                 }
-                else if (!SolidTrailMatches(blade, trail, materials.ElementAtOrDefault(index), observed))
+                else if (!SolidTrailMatches(blade, trail, materials.ElementAtOrDefault(index), observed, Fail))
                 {
                     return false;
                 }
@@ -470,42 +565,56 @@ namespace ScriptSaber.TestHarness
             return true;
         }
 
-        private static bool BlendSetupMatches(TrailDefinition trail, TrailObservation observed)
+        private static bool BlendSetupMatches(TrailDefinition trail, TrailObservation observed,
+            Func<string, object?, object?, bool> fail)
         {
             bool alpha = trail.Blend == TrailBlend.Alpha;
-            if (observed.Blend != (alpha ? "alpha" : "additive"))
-                return false;
-            return observed.ShaderName == "ScriptSaber/Trail" && observed.PassCount == 2
-                && observed.BloomPassEnabled == alpha;
+            string blend = alpha ? "alpha" : "additive";
+            return (observed.Blend == blend || fail("blend", blend, observed.Blend))
+                && (observed.ShaderName == "ScriptSaber/Trail" || fail("shaderName", "ScriptSaber/Trail", observed.ShaderName))
+                && (observed.PassCount == 2 || fail("passCount", 2, observed.PassCount))
+                && (observed.BloomPassEnabled == alpha || fail("bloomPassEnabled", alpha, observed.BloomPassEnabled));
         }
 
         private static bool SolidTrailMatches(
             SaberObservation blade,
             TrailDefinition trail,
             MaterialExpectation? expectation,
-            TrailObservation observed)
+            TrailObservation observed,
+            Func<string, object?, object?, bool> fail)
         {
             Color? playerColor = blade.PlayerColorRgba is float[] player && player.Length >= 3
                 ? new Color(player[0], player[1], player[2]) : (Color?)null;
             float[]? expected = expectation?.GetStoredMaterialColor(playerColor);
             if (expected == null)
-                return false;
-            if (trail.Blend != TrailBlend.Alpha)
-                return MaterialExpectation.Matches(observed.ColorRgba, expected);
+                return fail("solidMaterialExpectation", "available", new { colorSource = expectation?.ColorSource, blade.PlayerColorRgba });
+            bool alpha = trail.Blend == TrailBlend.Alpha;
             float bloomAlpha = expected[3];
-            expected[3] = 1f;
+            if (alpha)
+                expected[3] = 1f;
+            if (!MaterialExpectation.Matches(observed.ColorRgba, expected))
+                return fail("solidMaterialColor", expected, observed.ColorRgba);
+            if (!alpha)
+                return true;
             int expectedVertices = observed.SampleTimes.Length * 2;
-            if (!MaterialExpectation.Matches(observed.ColorRgba, expected)
-                || observed.SampleTimes.Length < 2
-                || observed.VertexColors.Length != expectedVertices
-                || observed.VertexUvs.Length != expectedVertices)
-                return false;
+            if (observed.SampleTimes.Length < 2)
+                return fail("solidSectionCount", 2, observed.SampleTimes.Length);
+            if (observed.VertexColors.Length != expectedVertices)
+                return fail("solidVertexColorCount", expectedVertices, observed.VertexColors.Length);
+            if (observed.VertexUvs.Length != expectedVertices)
+                return fail("solidVertexUvCount", expectedVertices, observed.VertexUvs.Length);
             for (int index = 0; index < observed.SampleTimes.Length; index++)
             {
                 float intensity = IntensityAt(trail, observed, index);
-                if (!VertexMatches(observed, index * 2, intensity, bloomAlpha)
-                    || !VertexMatches(observed, index * 2 + 1, intensity, bloomAlpha))
-                    return false;
+                for (int slot = index * 2; slot < index * 2 + 2; slot++)
+                {
+                    if (!Approximately(observed.VertexColors[slot][3], intensity))
+                        return fail("solidVertexAlpha", intensity, new { section = index, vertex = slot,
+                            sampleTime = observed.SampleTimes[index], observed.Now, alpha = observed.VertexColors[slot][3] });
+                    if (!Approximately(observed.VertexUvs[slot][0], bloomAlpha))
+                        return fail("solidBloomAlpha", bloomAlpha, new { section = index, vertex = slot,
+                            bloomAlpha = observed.VertexUvs[slot][0] });
+                }
             }
             return true;
         }
@@ -518,17 +627,7 @@ namespace ScriptSaber.TestHarness
             return newness * trail.Opacity;
         }
 
-        private static bool VertexMatches(
-            TrailObservation observed,
-            int slot,
-            float intensity,
-            float bloomAlpha)
-        {
-            return slot < observed.VertexColors.Length
-                && slot < observed.VertexUvs.Length
-                && Approximately(observed.VertexColors[slot][3], intensity)
-                && Approximately(observed.VertexUvs[slot][0], bloomAlpha);
-        }
+        private const float FloatEpsilon = 1.1920929e-7f;
 
         private static bool Approximately(float actual, float expected)
         {
@@ -539,7 +638,8 @@ namespace ScriptSaber.TestHarness
         private static bool GradientMaterialMatches(
             SaberObservation blade,
             TrailDefinition trail,
-            TrailObservation observed)
+            TrailObservation observed,
+            Func<string, object?, object?, bool> fail)
         {
             Color? playerColor = blade.PlayerColorRgba is float[] player && player.Length >= 3
                 ? new Color(player[0], player[1], player[2]) : (Color?)null;
@@ -547,9 +647,10 @@ namespace ScriptSaber.TestHarness
                 BladeColorSource.FixedSrgb, 255, 255, 255, trail.Material.Emission)
                 .GetStoredMaterialColor(playerColor);
             if (expected == null)
-                return false;
+                return fail("gradientMaterialExpectation", "available", blade.PlayerColorRgba);
             expected[3] = 1f;
-            return MaterialExpectation.Matches(observed.ColorRgba, expected);
+            return MaterialExpectation.Matches(observed.ColorRgba, expected)
+                || fail("gradientMaterialColor", expected, observed.ColorRgba);
         }
 
         private bool GradientTrailMatches(
@@ -557,25 +658,37 @@ namespace ScriptSaber.TestHarness
             TrailDefinition trail,
             int trailIndex,
             TrailObservation observed,
-            IReadOnlyList<TrailStop>? stops)
+            IReadOnlyList<ColorStop>? stops,
+            Func<string, object?, object?, bool> fail)
         {
             int expectedVertices = observed.SampleTimes.Length * 2;
-            if (expectedSaber == null || observed.SampleTimes.Length < 2
-                || observed.VertexColors.Length != expectedVertices)
-                return false;
-            var ages = new float[observed.SampleTimes.Length];
+            if (expectedSaber == null)
+                return fail("gradientExpectation", "available", null);
+            if (observed.SampleTimes.Length < 2)
+                return fail("gradientSectionCount", 2, observed.SampleTimes.Length);
+            if (observed.VertexColors.Length != expectedVertices)
+                return fail("gradientVertexColorCount", expectedVertices, observed.VertexColors.Length);
+            float[]? ages = observed.SampleAges;
+            if (ages == null || ages.Length != observed.SampleTimes.Length)
+                return fail("gradientAgeCount", observed.SampleTimes.Length, ages?.Length);
             for (int index = 0; index < ages.Length; index++)
             {
                 float newness = trail.Duration > 0f
                     ? Mathf.Clamp01((observed.SampleTimes[index] - (observed.Now - trail.Duration)) / trail.Duration)
                     : 1f;
-                ages[index] = 1f - newness;
+                float expectedAge = 1f - newness;
+                // Mono and Rust may round `now - duration` differently, so allow a few f32 steps of the game time.
+                float ageTolerance = trail.Duration > 0f
+                    ? Math.Max(0.00001f, 4f * Math.Abs(observed.Now) * FloatEpsilon / trail.Duration)
+                    : 0.00001f;
+                if (Math.Abs(ages[index] - expectedAge) > ageTolerance)
+                    return fail("gradientAge", expectedAge, new { value = ages[index], section = index,
+                        sampleTime = observed.SampleTimes[index], observed.Now, duration = trail.Duration });
             }
+            // Sampling at the observed age preserves the same sRGB byte rounding as the renderer.
             uint playerColorSrgb = PlayerColorSrgb(blade.PlayerColorRgba);
-            NativeMethods.TrailColorSample[]? samples = expectedSaber.TrailSamplesAt(
-                trailIndex, ages, playerColorSrgb, stops);
-            if (samples == null)
-                return false;
+            TrailColorSample[] samples = expectedSaber.TrailSamplesAt(
+                trailIndex, ages, playerColorSrgb, blade.GameBladeSpeedMetresPerSecond ?? 0f, blade.Hand);
             bool alpha = trail.Blend == TrailBlend.Alpha;
             var expected = new float[samples.Length][];
             var expectedBloom = new float[samples.Length];
@@ -583,9 +696,10 @@ namespace ScriptSaber.TestHarness
             {
                 float intensity = (1f - ages[index]) * trail.Opacity;
                 Color color = new Color(
-                    (samples[index].ColorSrgb >> 16 & 0xFF) / 255f,
-                    (samples[index].ColorSrgb >> 8 & 0xFF) / 255f,
-                    (samples[index].ColorSrgb & 0xFF) / 255f).linear;
+                    (samples[index].Color & 0xFF) / 255f,
+                    (samples[index].Color >> 8 & 0xFF) / 255f,
+                    (samples[index].Color >> 16 & 0xFF) / 255f);
+                if (QualitySettings.activeColorSpace == ColorSpace.Linear) color = color.linear;
                 color.r *= intensity;
                 color.g *= intensity;
                 color.b *= intensity;
@@ -595,25 +709,33 @@ namespace ScriptSaber.TestHarness
             }
             for (int index = 0; index < expected.Length; index++)
             {
-                if (!MaterialExpectation.Matches(observed.VertexColors[index * 2], expected[index])
-                    || !MaterialExpectation.Matches(observed.VertexColors[index * 2 + 1], expected[index]))
-                    return false;
+                for (int slot = index * 2; slot < index * 2 + 2; slot++)
+                {
+                    if (!MaterialExpectation.Matches(observed.VertexColors[slot], expected[index]))
+                        return GradientVertexFailure("gradientVertexColor", index, slot, expected[index], observed.VertexColors[slot]);
+                }
             }
             if (alpha)
             {
                 if (observed.VertexUvs.Length != expectedVertices)
-                    return false;
+                    return fail("gradientVertexUvCount", expectedVertices, observed.VertexUvs.Length);
                 for (int index = 0; index < expectedBloom.Length; index++)
                 {
                     for (int vertex = 0; vertex < 2; vertex++)
                     {
                         int slot = index * 2 + vertex;
                         if (!Approximately(observed.VertexUvs[slot][0], expectedBloom[index]))
-                            return false;
+                            return GradientVertexFailure("gradientBloomAlpha", index, slot, expectedBloom[index],
+                                observed.VertexUvs[slot][0]);
                     }
                 }
             }
             return true;
+
+            bool GradientVertexFailure(string condition, int index, int slot, object expectedValue, object actualValue) =>
+                fail(condition, expectedValue,
+                    new { value = actualValue, section = index, vertex = slot, age = ages[index],
+                        sampleTime = observed.SampleTimes[index], observed.Now });
         }
 
         private static uint PlayerColorSrgb(float[]? rgba)
@@ -622,7 +744,7 @@ namespace ScriptSaber.TestHarness
                 return 0;
             var color = new Color(rgba[0], rgba[1], rgba[2]);
             Color32 bytes = color;
-            return ((uint)bytes.r << 16) | ((uint)bytes.g << 8) | bytes.b;
+            return (uint)bytes.r | ((uint)bytes.g << 8) | ((uint)bytes.b << 16) | 0xFF000000u;
         }
 
         public void Dispose()
@@ -686,7 +808,7 @@ namespace ScriptSaber.TestHarness
                 phase = SamplePhases[sampleIndex];
             left.Apply(SaberPose(-1f, phase));
             // Sample the same pose between camera views while giving each hand a different velocity.
-            float rightPhase = expectedSaber?.FrameProgram != null ? phase + 0.2f * Mathf.Sin(Mathf.PI * phase) : phase;
+            float rightPhase = expectedSaber?.HasFrame == true ? phase + 0.2f * Mathf.Sin(Mathf.PI * phase) : phase;
             right.Apply(SaberPose(1f, rightPhase));
         }
 
@@ -698,6 +820,15 @@ namespace ScriptSaber.TestHarness
             Vector3 position = CameraPositions[viewIndex];
             camera.transform.SetPositionAndRotation(position, Quaternion.LookRotation(CameraTarget - position));
             cameraFrame = Time.frameCount;
+        }
+
+        private static void CaptureSurfaceInput(MainEffectController __instance, RenderTexture __0)
+        {
+            var capture = activeCapture;
+            if (capture?.effect == __instance && capture.surfaceProbe != null
+                && capture.sampleDue && capture.viewIndex == Views.Length - 1
+                && capture.sampleIndex == SamplePhases.Length - 1 && capture.cameraFrame == Time.frameCount)
+                capture.surfaceProbe.Capture(__0);
         }
 
         private void RecordPostprocess(RenderTexture destination) => postprocessedFrame = Time.frameCount;
@@ -780,11 +911,21 @@ namespace ScriptSaber.TestHarness
         {
             frame.AttachStripes();
             Color32[] pixels = screenshot.GetPixels32();
+            if (expectedSaber != null && surfaceProbe?.Frame == frame.Frame)
+            {
+                frame.SurfacePixels = surfaceProbe.Measure(frame, pixels, expectedSaber.RequiredPixels);
+                frame.SurfaceWinding = SurfacePixelProbe.MeasureWinding();
+            }
             if (requireTrailOverlap && expectedSaber != null)
                 frame.TrailOverlapPixels = TrailOverlap.Measure(frame, expectedSaber, pixels);
             frame.Left.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
             frame.Right.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
 
+            writeImage(frame.Image, EncodeDisplayPng(screenshot, pixels));
+        }
+
+        internal static byte[] EncodeDisplayPng(Texture2D screenshot, Color32[] pixels)
+        {
             // The desktop presents the backbuffer RGB; its unused alpha would make the PNG transparent.
             var rgb = new byte[checked(pixels.Length * 3)];
             for (int index = 0; index < pixels.Length; index++)
@@ -802,7 +943,7 @@ namespace ScriptSaber.TestHarness
                 byte[] png = opaque.EncodeToPNG();
                 if (png == null || png.Length == 0)
                     throw new InvalidOperationException("Unity did not encode the gameplay frame.");
-                writeImage(frame.Image, png);
+                return png;
             }
             finally
             {
@@ -810,7 +951,7 @@ namespace ScriptSaber.TestHarness
             }
         }
 
-        private sealed class ControlledSaber
+        internal sealed class ControlledSaber
         {
             private readonly Pose original;
             private readonly SaberModelContainer? modelContainer;
@@ -891,6 +1032,8 @@ namespace ScriptSaber.TestHarness
         public float[] CameraRotationWorld { get; }
         public SaberObservation Left { get; }
         public SaberObservation Right { get; }
+        public object[]? SurfacePixels { get; internal set; }
+        public float[]? SurfaceWinding { get; internal set; }
         public TrailOverlap[] TrailOverlapPixels { get; internal set; } = Array.Empty<TrailOverlap>();
         internal CameraSnapshot Camera { get; }
 

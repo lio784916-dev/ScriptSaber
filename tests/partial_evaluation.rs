@@ -8,7 +8,7 @@ const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
 fn complete_geometry_uses_the_strict_steps_and_selected_scenes() {
     let bytes = ETCHED.as_bytes();
     let steps = geometry_steps(bytes).unwrap();
-    for stop in [0, 4, 7, 14, steps.len()] {
+    for stop in [0, 1, 8, 11, 18, steps.len()] {
         let result = evaluate_geometry(bytes, stop).unwrap();
         assert_eq!(result.steps, steps);
         assert_eq!(result.displayed_stop, stop);
@@ -37,11 +37,11 @@ fn incomplete_receiver_keeps_prefix_without_claiming_the_following_let() {
     let bytes = source.as_bytes();
     let original = ETCHED.as_bytes();
     let result = evaluate_geometry(bytes, 14).unwrap();
-    assert_eq!(result.displayed_stop, 6);
-    assert_eq!(result.steps.len(), 6);
+    assert_eq!(result.displayed_stop, 10);
+    assert_eq!(result.steps.len(), 10);
     assert_eq!(
         result.scene.meshes,
-        geometry_scene(original, 6).unwrap().meshes
+        geometry_scene(original, 10).unwrap().meshes
     );
     let section = result.scene.section.unwrap();
     assert!(section.closed);
@@ -55,9 +55,9 @@ fn incomplete_receiver_keeps_prefix_without_claiming_the_following_let() {
     assert_eq!(operation.name_span, after_dot..after_dot);
     assert_eq!(halt.span, operation.name_span);
 
-    let earlier = evaluate_geometry(bytes, 2).unwrap();
-    assert_eq!(earlier.displayed_stop, 2);
-    assert_eq!(earlier.scene, geometry_scene(original, 2).unwrap());
+    let earlier = evaluate_geometry(bytes, 6).unwrap();
+    assert_eq!(earlier.displayed_stop, 6);
+    assert_eq!(earlier.scene, geometry_scene(original, 6).unwrap());
     assert!(earlier.halt.is_some());
 
     let same_line = "blade { let section = path2(0mm, 0mm).lineTo(5mm, 0mm).lineTo(0mm, 5mm).close() let body = section. let rib = box(1mm, 1mm, 1mm) }";
@@ -73,8 +73,8 @@ fn incomplete_receiver_keeps_prefix_without_claiming_the_following_let() {
 fn failed_calls_do_not_publish_unfinished_geometry() {
     let source = ETCHED.replace(".material(etchedSteel)", ".material(missing)");
     let result = evaluate_geometry(source.as_bytes(), 14).unwrap();
-    assert_eq!(result.displayed_stop, 7);
-    assert_eq!(result.scene, geometry_scene(ETCHED.as_bytes(), 7).unwrap());
+    assert_eq!(result.displayed_stop, 11);
+    assert_eq!(result.scene, geometry_scene(ETCHED.as_bytes(), 11).unwrap());
     let halt = result.halt.unwrap();
     assert_eq!(halt.diagnostic, open(source.as_bytes()).unwrap_err());
     assert_eq!(&source[halt.span], "missing");
@@ -95,8 +95,8 @@ fn failed_calls_do_not_publish_unfinished_geometry() {
 
     for (end_scale, span) in [("1.15", "1.15"), ("💥", "💥")] {
         let source = ETCHED.replace("0.15", end_scale);
-        let result = evaluate_geometry(source.as_bytes(), 8).unwrap();
-        assert_eq!(result.displayed_stop, 6);
+        let result = evaluate_geometry(source.as_bytes(), 12).unwrap();
+        assert_eq!(result.displayed_stop, 10);
         let halt = result.halt.unwrap();
         assert_eq!(&source[halt.span], span);
         assert_eq!(halt.operation.unwrap().name, "extrude");
@@ -129,36 +129,54 @@ fn incomplete_arguments_point_before_the_next_declaration() {
 #[test]
 fn reports_the_failing_nested_surface_and_frame_operations() {
     let prefix = "blade { let a = box(1mm, 1mm, 1mm) }\n";
-    for (suffix, operation, target) in [
-        ("let bad = material().emission(9)", "emission", None),
-        ("let bad = matcap().light(angle = 361deg", "light", None),
+    for (suffix, operation, target, completed) in [
+        ("let bad = material().emission(9)", "emission", None, 1),
+        (
+            "let bad = material().roughness(361deg)",
+            "roughness",
+            None,
+            1,
+        ),
         (
             "let grain = texture.noise(scale = 1mm, seed = 1)\n\
              let bad = material().texture(grain.range(0.5, 1.25))",
             "range",
             None,
+            2,
         ),
         (
             "let grain = texture.noise(scale = 1mm, seed = 1)\n\
              let bad = material().texture(grain.toNormal(height = 1mm))",
             "texture",
             None,
+            3,
         ),
         (
-            "on frame { blade.a.color(mix(#000000, #FFFFFF, 1mm)) }",
+            "blade { let a = box(1mm, 1mm, 1mm).onFrame { self.color(mix(#000000, #FFFFFF, 1mm)) }",
             "mix",
             Some("blade.a"),
+            1,
         ),
         (
-            "on frame { let ratio = saber.speed / (1m / 0s) }",
+            "blade { let a = box(1mm, 1mm, 1mm).onFrame { let ratio = saber.speed / (1m / 0s) }",
             "/",
-            None,
+            Some("blade.a"),
+            1,
         ),
-        ("on frame { let clipped = 1mm.clamp(0, 1) }", "clamp", None),
+        (
+            "blade { let a = box(1mm, 1mm, 1mm).onFrame { let clipped = 1mm.clamp(0, 1) }",
+            "clamp",
+            Some("blade.a"),
+            1,
+        ),
     ] {
-        let source = format!("{prefix}{suffix}");
+        let source = if suffix.starts_with("blade") {
+            suffix.to_owned()
+        } else {
+            format!("{prefix}{suffix}")
+        };
         let result = evaluate_geometry(source.as_bytes(), 5).unwrap();
-        assert_eq!(result.displayed_stop, 1, "{suffix}");
+        assert_eq!(result.displayed_stop, completed, "{suffix}");
         let halt = result.halt.unwrap();
         assert_eq!(halt.diagnostic, open(source.as_bytes()).unwrap_err());
         let failure = halt.operation.unwrap();
@@ -215,7 +233,7 @@ fn coordinate_provenance_distinguishes_literals_shared_names_and_expressions() {
     let bytes = source.as_bytes();
     let strict = open(bytes).unwrap();
     assert_eq!(strict, open(ETCHED.as_bytes()).unwrap());
-    let result = evaluate_geometry(bytes, 4).unwrap();
+    let result = evaluate_geometry(bytes, 8).unwrap();
     assert!(result.halt.is_none());
     let section = result.scene.section.unwrap();
     let first = &section.handles[1];
@@ -265,8 +283,8 @@ fn coordinate_provenance_distinguishes_literals_shared_names_and_expressions() {
         &source[second.provenance[1].expression_span.clone()],
         "(8mm)"
     );
-    assert_eq!(result.steps[3].operation, "cubicTo");
-    assert_eq!(&source[result.steps[3].name_span.clone()], "cubicTo");
+    assert_eq!(result.steps[7].operation, "cubicTo");
+    assert_eq!(&source[result.steps[7].name_span.clone()], "cubicTo");
 }
 
 #[test]
@@ -281,8 +299,8 @@ fn coordinates_require_resolved_length_expressions_in_their_scope() {
         ("missing", "unknown number `missing`", "cubicTo"),
     ] {
         let source = ETCHED.replacen("-15mm", coordinate, 1);
-        let result = evaluate_geometry(source.as_bytes(), 4).unwrap();
-        assert_eq!(result.displayed_stop, 3, "{coordinate}");
+        let result = evaluate_geometry(source.as_bytes(), 8).unwrap();
+        assert_eq!(result.displayed_stop, 7, "{coordinate}");
         let halt = result.halt.unwrap();
         assert_eq!(halt.diagnostic, open(source.as_bytes()).unwrap_err());
         assert!(

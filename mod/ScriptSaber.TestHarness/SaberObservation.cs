@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
+using ScriptSaber.Interop;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -22,6 +23,7 @@ namespace ScriptSaber.TestHarness
         public PartObservation[] Parts { get; private set; } = Array.Empty<PartObservation>();
         public TrailObservation[]? Trails { get; private set; }
         public int? StockTrailRendererId { get; private set; }
+        public StockTrailObservation? StockTrailAdjustment { get; private set; }
         public float[]? PlayerColorRgba { get; private set; }
         public float[]? GameBladeBaseWorld { get; private set; }
         public float[]? GameBladeTipWorld { get; private set; }
@@ -33,10 +35,29 @@ namespace ScriptSaber.TestHarness
         public float? GameBladeSpeedMetresPerSecond { get; private set; }
         public float? GameBladeMovementTimeSeconds { get; private set; }
 
+        internal uint Hand { get; private set; }
+        internal FrameContext? AppliedEventFrame { get; private set; }
+        public object? EventFrame => AppliedEventFrame.HasValue ? DescribeEvents(AppliedEventFrame.Value) : null;
+
+        internal static object DescribeEvents(FrameContext context) => new
+        {
+            latest = context.Latest.ToString(),
+            combo = context.Combo,
+            noteCut = EventState(context.NoteCut),
+            wrongDirection = EventState(context.WrongDirection),
+            wrongHand = EventState(context.WrongHand),
+            bombCut = EventState(context.BombCut),
+            fullCombo = EventState(context.FullCombo),
+        };
+
+        private static object EventState(FrameEventState state) =>
+            new { count = state.Count, elapsed = state.Count == 0 ? (double?)null : state.Elapsed };
+
         internal static SaberObservation Inspect(Saber saber, SaberModelController? stockModel, Camera camera,
             SaberExpectation? expected, bool gameUpdatedAtTargetPose, bool controllerPoseInput)
         {
             var observation = new SaberObservation();
+            observation.Hand = saber.saberType == SaberType.SaberA ? RuntimeSession.Left : RuntimeSession.Right;
             observation.GameBladePoseInput = controllerPoseInput ? "controller" : "saber";
             SaberVisual? visual = Plugin.GetGameplayBlade(saber);
             observation.InspectGameBlade(saber, camera, gameUpdatedAtTargetPose);
@@ -55,19 +76,27 @@ namespace ScriptSaber.TestHarness
                 observation.StandardRenderersShown = renderers.Any(renderer => !SaberVisual.IsReplacementRenderer(renderer)
                     && renderer.GetComponent<MeshFilter>()?.sharedMesh != null
                     && PartObservation.Shown(renderer, camera));
-                observation.StockTrailRendererId = GetStockTrailRendererId(model);
+                Behaviour? original = GetStockTrail(model);
+                Behaviour? adjusted = GetAdjustedStockTrail(original);
+                observation.StockTrailRendererId = GetStockTrailRendererId(adjusted ?? original);
+                if (original != null && adjusted != null)
+                    observation.StockTrailAdjustment = new StockTrailObservation(original, adjusted);
             }
 
-            if (visual == null || visual.Renderer == null)
+            if (visual == null)
                 return observation;
 
             observation.StandardRenderersHidden = visual.StandardRenderersHidden;
-            observation.Trails = visual.Trails.Select(trail => new TrailObservation(trail, saber)).ToArray();
+            if (visual.AppliedFrame is FrameSample frame)
+                observation.AppliedEventFrame = visual.Runtime.SongContext(frame);
+            observation.Trails = visual.Trails.Select(trail =>
+                new TrailObservation(trail, saber, visual.Runtime.PoseCount(visual.HandIndex, trail.Index))).ToArray();
             MaterialExpectation?[] materials = expected != null
-                ? expected.MaterialsAt(observation.GameBladeSpeedMetresPerSecond)
+                ? expected.MaterialsAt(observation.GameBladeSpeedMetresPerSecond, observation.Hand)
                 : Array.Empty<MaterialExpectation?>();
+            var expectedParts = saber.saberType == SaberType.SaberA ? expected?.LeftParts : expected?.Parts;
             observation.Parts = visual.Parts.Select((part, index) => new PartObservation(part,
-                expected != null && index < expected.Parts.Count ? expected.Parts[index] : null,
+                expectedParts != null && index < expectedParts.Count ? expectedParts[index] : null,
                 index < materials.Length ? materials[index] : null, playerColor, saber, camera)).ToArray();
             return observation;
         }
@@ -93,11 +122,20 @@ namespace ScriptSaber.TestHarness
                 part.MeasureDisplayPixels(pixels, width, height);
         }
 
-        private static int? GetStockTrailRendererId(SaberModelController model)
+        internal static Behaviour? GetStockTrail(SaberModelController model)
         {
-            var trail = SaberTrailField?.GetValue(model) as Behaviour
+            return SaberTrailField?.GetValue(model) as Behaviour
                 ?? model.GetComponentsInChildren<MonoBehaviour>(true).FirstOrDefault(
                     behaviour => behaviour != null && behaviour.GetType().Name == "SaberTrail");
+        }
+
+        internal static SaberTrail? GetAdjustedStockTrail(Behaviour? original) =>
+            original?.GetComponentsInChildren<SaberTrail>().FirstOrDefault(trail =>
+                trail != original && trail.gameObject.name == "ScriptSaber adjusted stock trail"
+                    && trail.isActiveAndEnabled);
+
+        private static int? GetStockTrailRendererId(Behaviour? trail)
+        {
             if (trail == null || !trail.isActiveAndEnabled)
                 return null;
 

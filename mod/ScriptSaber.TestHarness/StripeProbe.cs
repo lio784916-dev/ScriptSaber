@@ -31,26 +31,26 @@ namespace ScriptSaber.TestHarness
         internal bool Applicable { get; }
         internal int RequiredPairs { get; }
 
-        internal static bool IsApplicable(MeshSurface surface) =>
-            (surface.Effects & SurfaceEffects.Stripes) != 0
-            && Math.Abs(Luma(surface.StripeColorA) - Luma(surface.StripeColorB)) >= ApplicableBrightnessDifference;
+        internal static bool IsApplicable(MeshMaterial material) =>
+            material.TextureKind == ColorTextureKind.Stripes && material.LightingEnabled == 0
+            && Math.Abs(Luma(material.StripeColorA) - Luma(material.StripeColorB)) >= ApplicableBrightnessDifference;
 
         /// <summary>Every world-space triangle of the replacement parts, used for the occlusion test.</summary>
         internal static Triangle Shape(Vector3 a, Vector3 b, Vector3 c, Vector3 normal) => new Triangle(a, b, c, normal);
 
-        internal static StripeProbe Create(CameraSnapshot camera, int width, int height, MeshSurface surface,
+        internal static StripeProbe Create(CameraSnapshot camera, int width, int height, MeshMaterial material,
             Vector3[] worldVertices, Vector3[] worldNormals, Vector2[] uvs, int[] indices, int firstTriangle,
             IReadOnlyList<Triangle> occluders)
         {
-            bool firstIsLight = Luma(surface.StripeColorA) > Luma(surface.StripeColorB);
-            if (!IsApplicable(surface))
+            bool firstIsLight = Luma(material.StripeColorA) > Luma(material.StripeColorB);
+            if (!IsApplicable(material))
                 return new StripeProbe(false, 0, Array.Empty<(Vector2, Vector2)>());
-            if (!(surface.StripeRepeat > 0) || worldVertices.Length == 0 || indices.Length < 3
+            if (!(material.StripeRepeat > 0) || worldVertices.Length == 0 || indices.Length < 3
                 || indices.Any(index => index < 0 || index >= worldVertices.Length))
                 return new StripeProbe(true, 1, Array.Empty<(Vector2, Vector2)>());
 
-            bool uAxis = surface.StripeAxis == 0;
-            float repeat = surface.StripeRepeat;
+            bool uAxis = material.StripeAxis == 0;
+            float repeat = material.StripeRepeat;
             var coordinate = new float[worldVertices.Length];
             float minimum = float.PositiveInfinity;
             float maximum = float.NegativeInfinity;

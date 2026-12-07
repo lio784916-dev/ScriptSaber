@@ -6,7 +6,7 @@ using UnityEngine;
 namespace ScriptSaber
 {
     /// <summary>
-    /// Loads the surface and trail shaders from the single embedded shader bundle.
+    /// Loads the surface, trail, and viewer shaders from the single embedded shader bundle.
     /// </summary>
     internal sealed class SaberShaders : IDisposable
     {
@@ -16,6 +16,7 @@ namespace ScriptSaber
         private const string TrailAssetName = "scriptsaber/trail.shader";
         private const string TrailShaderName = "ScriptSaber/Trail";
 
+        private Shader? ui;
         private AssetBundle? bundle;
         private Shader? surface;
         private Shader? trail;
@@ -30,6 +31,12 @@ namespace ScriptSaber
         {
             EnsureLoaded();
             return trail!;
+        }
+
+        internal Shader UiShader()
+        {
+            EnsureLoaded();
+            return ui!;
         }
 
         private void EnsureLoaded()
@@ -52,6 +59,7 @@ namespace ScriptSaber
             {
                 Shader surfaceCandidate = LoadShader(loaded, SurfaceAssetName, SurfaceShaderName);
                 Shader trailCandidate = LoadShader(loaded, TrailAssetName, TrailShaderName);
+                ui = LoadShader(loaded, "scriptsaber/ui.shader", "ScriptSaber/Ui");
                 bundle = loaded;
                 surface = surfaceCandidate;
                 trail = trailCandidate;
@@ -72,51 +80,54 @@ namespace ScriptSaber
             return candidate;
         }
 
-        internal static void Configure(Material material, MeshSurface surface)
+        internal static void Configure(Material material, MeshMaterial settings)
         {
-            SurfaceEffects effects = surface.Effects;
-            if ((effects & SurfaceEffects.Stripes) != 0)
+            if (settings.TextureKind == ColorTextureKind.Stripes)
             {
-                material.SetVector("_StripeParams", new Vector4(surface.StripeRepeat, surface.StripeAxis, 0f, 0f));
-                material.SetColor("_StripeColorA", ColorFromSrgb(surface.StripeColorA));
-                material.SetColor("_StripeColorB", ColorFromSrgb(surface.StripeColorB));
+                material.SetVector("_StripeParams", new Vector4(settings.StripeRepeat, settings.StripeAxis, 0f, 0f));
+                material.SetVector("_StripeColorA", LinearRgb(ColorFromSrgb(settings.StripeColorA)));
+                material.SetVector("_StripeColorB", LinearRgb(ColorFromSrgb(settings.StripeColorB)));
             }
-            if ((effects & SurfaceEffects.ColorNoise) != 0)
+            else material.SetVector("_StripeParams", Vector4.zero);
+            if (settings.TextureKind == ColorTextureKind.Noise)
             {
                 material.SetVector("_NoiseColorParams",
-                    new Vector4(surface.ColorNoiseScale, surface.NoiseRangeMin, surface.NoiseRangeMax, 0f));
-                material.SetVector("_NoiseColorSeed", Seed(surface.ColorNoiseSeed));
+                    new Vector4(settings.ColorNoiseScale, settings.NoiseRangeMin, settings.NoiseRangeMax, 0f));
+                material.SetVector("_NoiseColorSeed", Seed(settings.ColorNoiseSeed));
             }
-            if ((effects & SurfaceEffects.NormalNoise) != 0)
+            else material.SetVector("_NoiseColorParams", new Vector4(0f, 1f, 1f, 0f));
+            if (settings.NormalKind != 0)
             {
-                material.SetVector("_NoiseNormalParams", new Vector4(surface.NormalNoiseScale, surface.NormalHeight, 0f, 0f));
-                material.SetVector("_NoiseNormalSeed", Seed(surface.NormalNoiseSeed));
+                material.SetVector("_NoiseNormalParams", new Vector4(settings.NormalNoiseScale, settings.NormalHeight, 0f, 0f));
+                material.SetVector("_NoiseNormalSeed", Seed(settings.NormalNoiseSeed));
             }
-            if ((effects & SurfaceEffects.MatCap) != 0)
-            {
-                material.SetFloat("_MatCapEnabled", 1f);
-                material.SetColor("_MatCapColor", ColorFromSrgb(surface.MatCapColor));
-                if (surface.LightCount > 0)
-                {
-                    material.SetVector("_MatCapLight0", LightDirection(surface.Light0));
-                    material.SetColor("_MatCapLight0Color", ColorFromSrgb(surface.Light0.ColorSrgb));
-                }
-                if (surface.LightCount > 1)
-                {
-                    material.SetVector("_MatCapLight1", LightDirection(surface.Light1));
-                    material.SetColor("_MatCapLight1Color", ColorFromSrgb(surface.Light1.ColorSrgb));
-                }
-                material.SetVector("_MatCapLightIntensities", new Vector4(
-                    surface.LightCount > 0 ? surface.Light0.Intensity : 0f,
-                    surface.LightCount > 1 ? surface.Light1.Intensity : 0f, 0f, 0f));
-            }
+            else material.SetVector("_NoiseNormalParams", Vector4.zero);
+
+            material.SetFloat("_LightingEnabled", settings.LightingEnabled);
+            material.SetVector("_Optics", new Vector4(settings.Metallic, settings.Roughness, settings.Fresnel, 0f));
+            material.SetFloat("_Emission", settings.Emission);
+            material.SetFloat("_Bloom", settings.Bloom);
+            // The bundle project's color space can differ from the game loading it.
+            material.SetFloat("_GammaOutput", QualitySettings.activeColorSpace == ColorSpace.Gamma ? 1f : 0f);
         }
 
-        internal static Color ColorFromSrgb(uint color) =>
-            new Color32((byte)(color >> 16), (byte)(color >> 8), (byte)color, 255);
+        internal static void SetBaseColor(Material material, Color srgb) =>
+            material.SetVector("_BaseColorLinear", LinearRgb(srgb));
 
-        private static Vector4 LightDirection(SurfaceLight light) =>
-            new Vector4(light.DirectionX, light.DirectionY, light.DirectionZ, light.CosWidth);
+        internal static Color ColorFromSrgb(uint color) =>
+            new Color32((byte)color, (byte)(color >> 8), (byte)(color >> 16), (byte)(color >> 24));
+
+        internal static Color ResolveColor(BladeColorSource source, uint color, Color player) =>
+            source == BladeColorSource.PlayerColor ? player : ColorFromSrgb(color);
+
+        internal static uint Rgba(Color32 color) =>
+            (uint)color.r | ((uint)color.g << 8) | ((uint)color.b << 16) | ((uint)color.a << 24);
+
+        private static Vector4 LinearRgb(Color srgb) =>
+            new Vector4(LinearChannel(srgb.r), LinearChannel(srgb.g), LinearChannel(srgb.b), 0f);
+
+        private static float LinearChannel(float srgb) =>
+            srgb <= 0.04045f ? srgb / 12.92f : Mathf.Pow((srgb + 0.055f) / 1.055f, 2.4f);
 
         private static Vector4 Seed(uint seed) => new Vector4(seed & 0xFFFF, seed >> 16, 0f, 0f);
 
@@ -127,6 +138,7 @@ namespace ScriptSaber
             bundle = null;
             surface = null;
             trail = null;
+            ui = null;
         }
     }
 }

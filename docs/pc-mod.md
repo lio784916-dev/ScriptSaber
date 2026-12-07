@@ -1,43 +1,70 @@
 # PC Mod のビルドと実機確認
 
-対象は Windows x64 の Beat Saber 1.40.8、BSIPA 4.3.6、BeatSaberMarkupLanguage (BSML) 1.12.5。BSML は対象インスタンスに導入する。Rust の Windows MSVC ツールチェーン、.NET Framework 4.7.2 Targeting Pack、Direct3D 11 向けシェーダーをビルドする Unity Editor 2022.3.22f1 を使用する。PowerShell でリポジトリのルートから実行する。
+## 配布 ZIP から導入する
+
+配布先は GitHub Releases です。Windows x64 の Beat Saber 1.40.8 に BSIPA 4.3.6 と BeatSaberMarkupLanguage（BSML）1.12.5 を用意し、ゲームを終了します。対象版の Mod ZIP をゲームフォルダーに展開し、`Plugins/ScriptSaber.dll`、`Libs/Native/scriptsaber.dll`、`UserData/ScriptSaber/` の作例が配置されたことを確認します。更新時は同名の同梱作例も更新されるため、自作の編集は別名で保存してください。[GitHub Releases](https://github.com/lio784916-dev/ScriptSaber/releases)
+
+## ソースからビルドする
+
+Windows x64 の Beat Saber 1.40.8 と BSIPA 4.3.6、BSML 1.12.5（`Plugins/BSML.dll`）、Rust の Windows MSVC ツールチェーン、.NET Framework 4.7.2 Targeting Pack、Unity Editor 2022.3.22f1 を使用する。PowerShell でリポジトリのルートから実行する。
 
 ```powershell
 $beatSaberDir = 'C:\path\to\BSManager\BSInstances\1.40.8'
-cargo build --offline --locked --release --target x86_64-pc-windows-msvc
+cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber
 dotnet build .\mod\ScriptSaber\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$beatSaberDir"
 ```
 
-通常のインストール先に Unity Editor があれば、`dotnet build` が必要に応じて `ScriptSaber/Surface` と `ScriptSaber/Trail` を 1 つのシェーダーバンドルへ生成し、Mod DLL に組み込む。Unity の場所が異なる場合は、先に `tools/BuildShaderBundle.ps1 -UnityPath <Unity.exe>` を実行する。生成済みのバンドルは `-p:ScriptSaberShaderBundle=<ファイルのパス>` でも指定できる。
+通常のインストール先に Unity Editor があれば、`dotnet build` が必要に応じて Surface、Trail、Ui の Direct3D 11 シェーダーを 1 つのバンドルへ生成し、Mod DLL に組み込む。Unity の場所が異なる場合は、先に `tools/BuildShaderBundle.ps1 -UnityPath <Unity.exe>` を実行する。生成済みのバンドルは `-p:ScriptSaberShaderBundle=<ファイルのパス>` で指定できる。
 
 ゲームを終了してから、次のファイルを対象インスタンスへ配置する。
 
 | リポジトリ内のファイル | ゲームディレクトリ内の配置先 |
 | --- | --- |
 | `target/dotnet/bin/ScriptSaber/release/ScriptSaber.dll` | `Plugins/ScriptSaber.dll` |
-| `target/dotnet/bin/ScriptSaber/release/scriptsaber_core.dll` | `Libs/Native/scriptsaber_core.dll` |
+| `target/x86_64-pc-windows-msvc/release/scriptsaber.dll` | `Libs/Native/scriptsaber.dll` |
 | `examples/` の作例など | `UserData/ScriptSaber/` 直下に任意の名前で配置 |
+
+Windows デスクトップと PC Mod は同じネイティブ DLL を使う。ゲーム外で変更した作品や設定は、次に選択画面を開いたとき、または通常ソロを始めるときに読み直す。
 
 ## ゲーム内でセイバーを選ぶ
 
-1. `Solo` の選曲画面を開き、左側の `Mods` → `ScriptSaber` を選ぶ。
-2. `Saber` の矢印でファイルを選ぶ。ファイルを追加した直後は `Refresh files` で一覧を更新する。`Standard saber` を選ぶとゲーム標準のセイバーに戻る。
-3. 作者が公開した `param` があれば、`Parameter` の矢印で項目を切り替え、`−` と `+` で刻み分ずつ調整する。`Reset` は表示中の項目を作者の既定値に戻す。
-4. `Apply` で保存する。選択と調整値は次の通常ソロプレイに反映し、ゲームを再起動しても復元する。
+ソースは先頭 BOM を含む UTF-8 の生バイト数で 65,536 バイト以下とする。
 
-`ScriptSaber` タブを開いている間は、操作中の手のポインター本体に選択中のカスタムセイバーを表示する。レーザーはそのまま操作に使える。セイバーの切り替えと調整値は保存前でも表示に反映され、別のタブに移ると通常のポインターに戻る。
+1. メインメニュー左の Mod 一覧から **ScriptSaber** を開く。**Solo** の選曲中は左ペインの **Mods → ScriptSaber** で同じ作品と設定を開ける。
+2. 専用画面と Solo タブはどちらも 2 ペインで、左の **Sabers（作品一覧）** から内蔵作例や `UserData/ScriptSaber/` の作品を選ぶ。一覧の上に **All**、**Blade**、**Grip**、**Trail** があり、全体か部位ごとに選べる。**Stock saber** の本体は刃と柄が一体で、トレイルは独立して選べる。
+3. 左の **Adjustments（調整）** でスイング速度、共通調整、部品の調整、作者のパラメーターを操作する。**Events（イベント）** ではゲーム用の 5 種のイベントを個別に有効化できる。
+4. 右ペインにセイバーを展示し、その下にラベル欄と **Studio**、**Reset（初期値）**、**Save（保存）** を置く。**Reset** は選択中の調整値とイベントを初期化し、長軸回転を 0 に戻す。スイング速度と選択中のタブは維持する。**Save** の結果はヘッダーに表示され、保存した組み合わせと設定は次の通常ソロプレイから適用される。
 
-保存先は `UserData/ScriptSaber/settings.json`。選択はファイル名で保存し、調整値は内容の識別子（Content ID）で管理する。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を 1 つだけ残した UTF-8 の SHA-256 である。元の `.scriptsaber` に調整値を書き戻さない。選択の保存前は従来どおり `active.scriptsaber` を読み込む。選択したファイルが消えたか無効になった場合はゲーム標準のセイバーを表示する。
+Viewer と Studio のプレビューは直立で停止した状態から始まる。**速く** で 15 BPM から再生を始め、再生中は速度を倍にする。**遅く** は 15 BPM を下限として速度を半分にし、15 BPM で押すと振り角が 0° に戻って軌跡が消える。固定視点で切っ先が上を向き、3D 展示の矩形に自動で収まる。ゲーム標準レーザーで矩形内を押したまま左右へ動かすと、展示幅で 1 回転する。長軸の角度は停止で保たれ、セイバーの切り替えや画面の開き直しで 0 に戻る。
+
+VR では Viewer または Studio のパネルをレーザーで指し、同じ手のスティックを左右に倒して長軸周りに回す。倒し量の絶対値が 0.2 以下では止まり、それを超えると最大 180°/秒まで速度が上がる。レーザーがパネルを外れるとその角度で止まる。横軸には選択中の手の XR デバイスの `primary2DAxis.x` を使う。縦スクロールはゲーム標準のポインターイベントで動く。
+
+### 共通調整
+
+作者の `param` の有無にかかわらず、どの作品でも同じ項目を使える。
+
+| 項目 | 効果 |
+| --- | --- |
+| Thickness | 部品の X・Y の太さを 50〜200% にする。自作の線トレイルの幅も同じ倍率で変える |
+| Length | 刃元を基準に部品の Z の長さとトレイルの刃元からの距離を 50〜200% にする |
+| Trail length | トレイルが残る時間を 50〜200% にする |
+| Trail opacity | 作品の透明度設定に 0〜200% を掛ける。自作トレイルの不透明度は最大 1 |
+| Trail color | 作品の単色、グラデーション、フレーム更新色を指定色で置き換える。解除すると作品の色を使う |
+| Show trail | 作品が指定したトレイルを表示または非表示にする |
+
+`stock` を宣言した作品にもトレイルの項目を適用する。標準トレイルの色を指定した間は白い先端も指定色になる。共通調整は外観に作用し、ゲームの当たり判定やスコアは Beat Saber が元の形状で処理する。
+
+保存先は `UserData/ScriptSaber/runtime-state.json`。選択はファイル名で保存し、調整値は内容の識別子（Content ID）で管理する。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を 1 つだけ残した UTF-8 の SHA-256 である。元の `.scriptsaber` に調整値を書き戻さない。初回は内蔵の Compact Prism Core を選択する。選択したファイルが消えたか無効になった場合はゲーム標準のセイバーを表示する。
 
 ### 全 5 型を試す作例
 
-[parameter-lab.scriptsaber](../examples/parameter-lab.scriptsaber) を `UserData/ScriptSaber/` に置き、選曲画面の左側の `Mods` → `ScriptSaber` で選ぶ。各パラメーターの値を変えて `Apply` を押すと、次のソロプレイで違いを確認できる。
+[parameter-lab.scriptsaber](../examples/parameter-lab.scriptsaber) を `UserData/ScriptSaber/` に置き、ゲーム内の **ScriptSaber** で選ぶ。各パラメーターの値を変えて **Save（保存）** を押すと、次のソロプレイで違いを確認できる。
 
 | 表示名 | 型 | 変わるもの |
 | --- | --- | --- |
 | Trail opacity | 単位なし | トレイルの透明度 |
 | Blade width | 長さ | 刃の幅 |
-| Light angle | 角度 | MatCap の光の方位 |
+| Finish angle | 角度 | 刃の粗さ（角度を 360° で割った値） |
 | Trail duration | 時間 | トレイルが残る時間 |
 | Color speed | 速度 | 刃が最も明るい水色に達する振りの速さ |
 
@@ -54,12 +81,21 @@ grip {}
 trail {
     let ribbon = plane(bottom = 0mm, top = 700mm, duration = tail)
 }
-on frame {}
 ```
 
 `param` はトップレベルに最大 32 個書ける。`=` に続く既定値、`range(下限, 上限)`、`step(刻み)` は、他の名前を参照しない同じ次元の数値式とする。既定値は範囲内に置き、刻みは正で範囲の幅以下とする。型は単位なし、長さ、角度、時間、速度を扱う。`label("表示名")` を省略すると変数名を表示する。
 
-宣言より後の数値式から名前で参照できる。たとえば箱・円柱の寸法、輪郭の座標、トレイルの時間や透明度、`on frame` の色更新に使える。角度パラメーターは MatCap の灯の `angle`、`tilt`、`width` に使える。PC Mod は保存時に変更後の値で定義を開き直し、範囲外の値や、構文・形状の診断が出る変更を拒否する。Studio で開いた場合は宣言の既定値で評価する。
+宣言より後の数値式から名前で参照できる。たとえば箱・円柱の寸法、輪郭の座標、トレイルの時間や透明度、`.onFrame` の色更新や `when` の条件に使える。フレーム式で使える数値は単位なし・長さ・時間・速度。角度を使う計算は静的な式で行う。たとえば `finishAngle / 360deg` は角度パラメーターから 0〜1 の粗さを計算する。PC Mod は保存時に変更後の値で定義を開き直し、範囲外の値や、構文・形状の診断が出る変更を拒否する。Studio で開いた場合は宣言の既定値で評価する。
+
+## 言語リファレンス
+
+| 書きたいもの | 書き方と作例 |
+| --- | --- |
+| 刃と柄の形 | [名前付きの部品](#名前付きの部品を組み合わせる)、[断面の押し出し](#輪郭を押し出して先細りの刃を作る)、[円錐と回転](#円錐を回転して刃先に置く) |
+| 色・模様・反射・発光 | [色と発光](#角柱の色と発光)、[材質と照明](#模様と材質の照明を組み合わせる) |
+| セイバーの残像 | [標準・平面・線のトレイルとグラデーション](#トレイルを定義する) |
+| 曲中に変わる色 | [手の速度](#左右の速度でリブの色を更新する)、[イベントの経過時間と分岐](#曲中イベントで色を切り替える) |
+| 作者名や調整項目 | [JSON メタデータ](#メタデータを添える)、[作者定義のパラメーター](#作者が調整値を公開する) |
 
 ## ソロプレイでの確認
 
@@ -79,9 +115,7 @@ blade {
 
 `color` を省略するか `context.playerColor` を指定すると、それぞれの手のゲーム設定色を使う。固定色は不透明な sRGB の6桁の16進数で指定する。
 
-`emission` はゲームの描画色空間で刃の表面の RGB にかける一定倍率。0〜8 の整数または小数を指定でき、省略時は 1。0 では面が黒くなり、1 より大きくすると明るくなる。最終的な画面の明るさや光のにじみは、ゲームのポストエフェクトにも依存する。トレイルも同じ `color` と `emission` の規則を使い、省略時はその手のプレイヤー色になる。
-
-プレイヤー色は倍率 1 で従来どおり白い芯と左右色のにじみを保つ。FPFC の検証環境では、倍率を 1 から 1.5 に上げても、すでに白く飽和した芯は同じ白になる。固定色では刃の面に指定色が見えるよう、ゲームの Bloom に渡すアルファを 0 にして不透明に描く。
+`emission` は描画する面の Linear RGB に掛ける一定倍率。0〜8 の整数または小数を指定でき、省略時は 1。0 では面が黒くなり、Bloom への色の寄与もなくなる。メッシュの Bloom は `material().bloom(重み)` で指定する。固定色、プレイヤー色、フレーム更新色に同じ重みが適用され、省略時は 0。[Compact Prism Core](../examples/compact-prism-core.scriptsaber) は `.bloom(1)` を指定する。
 
 ### 刃と柄を組み合わせる
 
@@ -120,15 +154,42 @@ blade {
 
 Etched Saber の全体作例は、刃本体とリブを `blade`、柄と口金を `grip` に記述する。各ブロックに `let` で複数のメッシュと断面を宣言できる。`delete guide` は先に宣言した仮メッシュを取り除く。残ったメッシュは宣言順に使われる。[動作する全体作例](../examples/etched-saber.scriptsaber)
 
-`box(x, y, z)` と `cylinder(半径, 長さ)` の中心はセイバーのローカル原点で、円柱の軸は Z。`.move(x = ..., y = ..., z = ...)` に符号付きの距離を渡すと、指定した軸だけ移動する。`path2` の押し出しは Z = 0 から +Z へ伸びる。リブは独立した円柱なので、刃の `endScale` を変更しても同じ形状と位置を保つ。
+`box(x, y, z)`、`cylinder(半径, 長さ)`、`cone(底面半径, 高さ)` は部品原点を中心に生成する。円柱と円錐の軸は Z。円錐は −Z 側を閉じ、+Z 側に先端を置く。`.move(x = ..., y = ..., z = ...)` は符号付きの距離を加算する。`path2` の押し出しは Z = 0 から +Z へ伸びる。リブは独立した円柱なので、刃の `endScale` を変更しても同じ形状と位置を保つ。
 
-`.material(名前)` は先に宣言した材質の設定をそのメッシュにコピーする。続く `.color(名前または色)` や `.emission(倍率)` の変更はそのメッシュに適用される。色には `#RRGGBB`、名前付きの固定色、`context.playerColor` を指定できる。既定の材質は各手のプレイヤー色と発光倍率 1。
+### メタデータを添える
+
+```text
+meta {
+    "author": "作例作者",
+    "tags": ["etched", "blue"],
+    "revision": 9007199254740993
+}
+```
+
+`meta` はトップレベルの任意の位置に一つ追加できます。中身は JSON オブジェクトで、配列やオブジェクトの深さは外側を 1 として最大 32 です。JSON 内のコメントや末尾カンマは構文エラーになります。宣言全体は先頭 BOM を含むソースの 65,536 バイト上限に含まれます。
+
+外側の波括弧を含め、空白・改行・キー順・重複キー・数値やエスケープの表記を保持します。`meta {}` は空のオブジェクトを宣言します。メタデータは制作者や管理ツールが利用する情報で、セイバーの形状・色や DSL の名前解決から独立しています。PC Mod の設定キーはソースに基づくため、メタデータを編集すると変わることがあります。重複キーや単独の UTF-16 サロゲートを表すエスケープの解釈は、取り出した JSON を読む処理系に依存します。[RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)
+
+### 円錐を回転して刃先に置く
+
+```text
+let tipTilt = 22deg
+blade {
+    let tip = cone(32mm, 130mm)
+        .move(x = 6mm, z = 640mm)
+        .rotate(y = tipTilt)
+}
+```
+
+`cone` の寸法には正の長さ、または先に宣言した数値名から始まる長さの式を使う。`.rotate()` は少なくとも一軸を `x`、`y`、`z` から選び、角度を指定する。角度には `deg` と、参照可能な `let` や `param` を含む式を使える。未指定の軸は 0 度で、一つの呼び出しは X、Y、Z の順に適用する。円錐の回転中心は、この例では移動後の `(6mm, 0mm, 640mm)`。右手を基準に作り、左手は完成形を X 軸方向に鏡映する。[動作する全体作例](../examples/cone-and-rotate.scriptsaber) · [形状と変換の規約](rendering-contract.md#部品の移動と回転)
+
+`.material(名前)` は先に宣言した材質の設定をそのメッシュにコピーする。続く `.color(名前または色)` や `.emission(倍率)` の変更はそのメッシュに適用される。色には `#RRGGBB`、名前付きの固定色、`context.playerColor` を指定できる。既定の材質は各手のプレイヤー色、発光倍率 1、無照明、Bloom 0。
 
 `blade` と `grip` を合わせて、同時に存在するメッシュは片手あたり 32 個、頂点は合計 20,000 個まで。`delete` で取り除いたメッシュは、それ以降の上限計算から外れる。`trail` の生存束縛は片手あたり 32 個まで。
 
 ### トレイルを定義する
 
-`blade`、`grip`、`trail`、`on frame` の 4 ブロックはすべて必須で、それぞれ 1 回だけ書く。順序は自由。`grip {}` と `on frame {}` は空でよいが、`trail {}` は「その手のトレイルを表示しない」を意味する。`stock` を束縛したときだけゲーム標準のトレイルを残す。
+`blade`、`grip`、`trail` はそれぞれ 1 回書く。順序は自由。`grip {}` は柄の追加部品なし、`trail {}` はトレイルなしを意味する。`stock` を束縛したときだけゲーム標準のトレイルを残す。
 
 ```text
 trail {
@@ -163,53 +224,94 @@ trail {
 
 停止色は固定 sRGB または `context.playerColor`。色は既存の sRGB の `mix` と同じ規則でサンプルし、Bloom アルファも停止色ごとの規則（プレイヤー色は `clamp(emission, 0, 1)`、固定色は 0）で補間する。位置が等しい場合は後ろの停止色を優先する。最初と最後の位置は 0 と 1 でなくてもよく、範囲外の年齢は端の色へクランプする。1 個・5 個以上・範囲外・減少は読み込みエラー。`stock` はグラデーションを使えない。
 
-`on frame` では `plane` と `line` のトレイル色を `trail.名前.color(...)` で更新できる。`stock`、未宣言、削除済み、`on frame` より後に宣言されたトレイルは読み込みエラーになる。単色の更新色は固定 sRGB だけで、`context.playerColor` は使えない。`mix` は使える。更新色の Bloom アルファは 0 になり、更新は手ごと・記述順に適用され、同じトレイルへの複数の更新は最後が勝つ。単色とグラデーションは合成しない。フレーム評価で例外が発生した場合、PC はゲーム標準モデルへ戻る。
+`plane` と `line` は、生成時に付けた `.onFrame` の `self.color(...)` で色を更新できる。単色には `mix` などの固定 sRGB 色式を使い、Bloom アルファは 0 になる。更新は手ごとに記述順で適用され、同じトレイルへの最後の更新が有効になる。`delete` はトレイルとハンドラを削除する。フレーム評価に失敗すると、PC はゲーム標準モデルへ戻る。
 
 トレイルは、現在のメッシュ AABB の中心とカメラの距離が遠い順に描く。距離が等しい場合は左手、次に `trail` 内の定義順とする。`additive` と `alpha` が混在しても同じ順序を使い、1 本のトレイルの内部は古いサンプルから新しいサンプルへ描く。PC は毎フレーム `sortingOrder` を明示的に設定する。
 
-更新にも `color(gradient(...))` を書ける。停止色は 2〜4 個で、`context.playerColor` を使える。位置には `saber.speed` などの動的な値を使え、評価時に 0〜1 に収め、前の位置より小さければ前の位置にそろえる。停止色ごとの Bloom アルファは、プレイヤー色なら `clamp(emission, 0, 1)`、固定色なら 0 として色と同じく補間する。
+更新にも `self.color(gradient(...))` を書ける。停止色は 2〜4 個で、`context.playerColor` を使える。位置には `saber.speed` などの動的な値を使え、評価時に 0〜1 に収め、前の位置より小さければ前の位置にそろえる。停止色ごとの Bloom アルファは、プレイヤー色なら `clamp(emission, 0, 1)`、固定色なら 0 として色と同じく補間する。
 
 ```text
 trail {
     let ribbon = plane(bottom = 0mm, top = 700mm)
-}
-
-on frame {
-    let t = (saber.speed / (8m / 1s)).clamp(0, 1)
-    trail.ribbon.color(mix(#2050FF, #FFD040, t))
-    trail.ribbon.color(gradient(0 context.playerColor, t #00FF00, 1 #FF0000))
+        .onFrame {
+            let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+            self.color(gradient(0 context.playerColor, t #00FF00, 1 #FF0000))
+        }
 }
 ```
 
 ### 左右の速度でリブの色を更新する
 
-`on frame` では `saber.speed` を各手のゲーム内速度（m/s）として読み、`blade.rib` と `blade.body` の材質色を更新できる。次の記述は 0 m/s で `ribRest`、8 m/s 以上で `ribFast` を使い、中間では sRGB の各成分を補間する。
+`.onFrame` はメッシュ・`plane`・`line` の生成チェーンの末尾に一度だけ書ける。ハンドラは各手の速度（`saber.speed`、m/s）を読み、自身の材質色を `self.color(...)` で更新する。次の記述は 0 m/s で `ribRest`、8 m/s 以上で `ribFast` を使い、中間では sRGB の各成分を補間する。
 
 ```text
-on frame {
-    let t = (saber.speed / (8m / 1s)).clamp(0, 1)
-    blade.rib.color(mix(ribRest, ribFast, t))
+blade {
+    let rib = cylinder(1.5mm, 680mm).move(y = 7mm, z = 350mm)
+        .onFrame {
+            let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+            self.color(mix(ribRest, ribFast, t))
+        }
 }
 ```
 
-全体作例は同じ `t` を使って `blade.body` も `bodyRest` から `bodyFast` へ更新する。刃本体は静止時の濃い青から、8 m/s 以上で明るい水色になる。更新対象は先に宣言した名前付きメッシュで、同じフレームに複数の更新を書いたときは記述順に適用する。`.color(...)` は対象部品の色だけを変える。[動作する全体作例](../examples/etched-saber.scriptsaber)
+全体作例では、刃本体のハンドラも速度を使い、静止時の濃い青から 8 m/s 以上で明るい水色に変わる。同じフレームに複数の色更新を書くと、最後の色が適用される。[動作する全体作例](../examples/etched-saber.scriptsaber)
 
-### 模様と MatCap を組み合わせる
+### 曲中イベントで色を切り替える
 
-Etched Saber の全体作例では、各手の速度に合わせて刃本体とリブの両方を着色する。刃全体は静止時の濃い青から、8 m/s 以上で明るい水色になる。振った跡には `trail { let standard = stock }` で束縛した Beat Saber 標準のトレイルが出る。[Etched Saber の全体作例](../examples/etched-saber.scriptsaber)
+`.onFrame` は評価中の手と曲全体の `events` を読める。次の例は刃本体に、最後に成功カットした直後は白、それから 250 ms かけて青を適用する。誤方向と誤手では橙、ボムでは赤、フルコンボ成立時は緑を使う。
 
-柄には `texture.stripes`、鋼材には `texture.noise` と二灯の `matcap` を使う。`stripes(along = v, repeat = 12, colors = (#FFFFFF, #808080))` は UV の V 方向に 2 色の組を 12 回繰り返す。`along = u` も指定でき、端面にもその面の UV に沿って縞が入る。
+```text
+blade {
+    let body = box(40mm, 12mm, 700mm).move(z = 350mm)
+        .onFrame {
+            let recovery = (events.noteCut.elapsed / 250ms).clamp(0, 1)
+            let shade = match events.latest() {
+                noteCut => mix(#FFFFFF, #438ACC, recovery),
+                wrongDirection => #FFB040,
+                wrongHand => #FFB040,
+                bombCut => #FF3040,
+                fullCombo => #40FF80,
+                none => #438ACC,
+            }
+            self.color(shade)
+        }
+}
+```
 
-`texture.noise(scale = 1.5mm, seed = 7)` はセイバーのローカル座標に固定した 3D ノイズを宣言する。`.range(0.82, 1.0)` はノイズを表面色へ掛ける範囲を決め、`.toNormal(height = 0.08mm)` は MatCap の照明に使う表面法線を変化させる。同じシードと座標から同じ模様を計算する。
+| 入力 | 範囲 |
+| --- | --- |
+| `events.noteCut`、`events.wrongDirection`、`events.wrongHand`、`events.bombCut` | 実際に切った手の成功カット、方向違い、手違い、ボム切断 |
+| `events.fullCombo` | 曲に対する公式のフルコンボ成立 |
+| `events.combo` | 曲の現在コンボ数 |
+| `events.latest()` | 現在の手と曲全体の中で最後に起きた種別。未発生は `none` |
 
-`matcap()` にはベース色と最大 2 灯を指定できる。角度は画面の右が 0°、上が 90°、傾きはカメラ方向が 0°。各灯は `intensity`、`color`、光の広がりを指定する `width` を持つ。全体作例は実行時に模様を計算するため、画像ファイルを用意せずに読み込める。[Etched Saber の全体作例](../examples/etched-saber.scriptsaber)
+各イベントの `.elapsed` は最後の発生からの曲内秒数、`.count` は発生回数。未発生時は正の無限大と 0、発生時刻と同時の経過秒数は 0。取り逃しはコンボの変化に反映される。`events.latest()` はコンボ数の変化を数えない。同時刻なら曲全体を優先し、同順位では最後に記録した種別を選ぶ。一回のカットで両方の誤りが成立したときは切った手の方向違い、手違いの順に各 1 回記録する。
+
+`match 値 { 種別 => 式, … }` は選んだ枝の値を返す。すべての種別を指定するか、最後に `_ => 式` で残りを扱う。各枝は同じ型を返す。数値には同じ次元が必要。色やイベント種別も返せて、他の式の引数や `let` に使える。真偽値も返せる。未発生の経過秒数を正の定数で割ると無限大のままで、`clamp`、`mix` の補間係数、グラデーション停止位置では上限に収まる。
+
+`event 名前 = when 真偽式` を `blade`、`grip`、`trail` のブロック内に書くと、同じパーツにある宣言後のハンドラから `名前.elapsed` と `名前.count` を読める。条件は時刻付きのゲーム通知で判定し、偽から真へ変わった通知を記録する。たとえば `when events.combo > 0 && events.combo % 100 == 0` は 100 コンボごとの到達を記録する。[パーツイベントの規則と作例](part-events.md)
+
+### 模様と材質の照明を組み合わせる
+
+Etched Saber の柄には UV 縞、刃と鍔には色ノイズ・法線摂動・光学設定を使う。柄の `texture.stripes(along = v, repeat = 12, colors = (#FFFFFF, #808080))` は UV の V 方向に 2 色の組を 12 回繰り返す。`along = u` も指定でき、端面にもその面の UV に沿って縞が入る。[Etched Saber の全体作例](../examples/etched-saber.scriptsaber)
+
+`texture.noise(scale = 1.5mm, seed = 7)` はセイバーのローカル座標に固定した 3D ノイズを宣言する。`.range(0.82, 1.0)` はノイズを表面色へ掛ける範囲を決め、`.toNormal(height = 0.08mm)` は照明に使う表面法線を変化させる。同じシードと座標から同じ模様を計算する。
+
+| `material()` の設定 | 既定値 | 意味 |
+| --- | --- | --- |
+| `.metallic(値)` | 0 | 金属成分の割合 |
+| `.roughness(値)` | 0.5 | ハイライトの広がり |
+| `.fresnel(値)` | 0.04 | 非金属成分の正面反射率 F0 |
+| `.bloom(重み)` | 0 | ゲームの Bloom に渡す重み |
+
+4 項目はそれぞれ 0〜1 の無次元式を取り、先に宣言した `let` や `param` の数値を参照できる。`color`、`emission`、`texture`、`normalMap` を含め、各設定を一つの `material()` 内に一度ずつ書ける。`metallic`、`roughness`、`fresnel`、`normalMap` のどれかを明示すると、既定値と同じ値を指定した場合も二灯の視点固定照明が有効になる。旧 `matcap()` と `.matcap(名前)` は `material()` の光学設定へ置き換える。[描画・形状の再現契約](rendering-contract.md)
 
 ### VR 固有の懸念をヘッドセットで確認する
 
 左右眼の描画差、立体視での奥行き、装着時の操作感など、具体的な VR 固有の懸念がある場合に限り、ヘッドセットを装着して対象の項目を手動で確認する。
 
-1. BSManager の 1.40.8 を起動し、`Logs/_latest.log` で `ScriptSaber ready to build saber meshes with the Rust core in standard solo play.` を確認する。
-2. ソロの Standard で曲を始め、左右に 52 × 32 × 700 mm の角柱が表示されることを確認する。刃元が標準セイバーの刃元とそろい、刃先が手の前方を向き、左右それぞれに設定したセイバーカラーに従う。成功ログの `ScriptSaber applied` で始まる行には、生成した部品名と頂点数が出る。
-3. メニューへ戻り、別の曲を始める。ファイルはプレイ開始ごとに読み直される。ファイルが見つからない場合や記述エラー時は、標準セイバーでプレイできる。記述エラーのログには行、列、0 始まりのバイト位置が入る。
+1. BSManager の 1.40.8 を起動し、`Logs/_latest.log` で `ScriptSaber runtime ready for standard solo play and the viewer.` を確認する。
+2. ソロの Standard で曲を始め、左右に 52 × 32 × 700 mm の角柱が表示されることを確認する。刃元が標準セイバーの刃元とそろい、刃先が手の前方を向き、左右それぞれに設定したセイバーカラーに従う。成功ログの `ScriptSaber applied` で始まる行には、左右へ適用したメッシュ数が出る。
+3. メニューへ戻り、別の曲を始める。ファイルはプレイ開始ごとに読み直される。ファイルが見つからない場合や記述エラー時は、標準セイバーでプレイできる。記述エラーの詳細はビューワーに表示する。
 
-Mod は曲の開始時に部品ごとの静的メッシュを生成し、それぞれ左右で共有する。色と配置の反映は既存ゲームのセイバー情報を使う。ヒット判定、スコア、コントローラー追跡は Beat Saber が担当する。
+Mod は曲の開始時に部品ごとの静的メッシュを左右それぞれに生成し、左手はローカル X 軸で鏡映する。色と配置の反映は既存ゲームのセイバー情報を使う。ヒット判定、スコア、コントローラー追跡は Beat Saber が担当する。

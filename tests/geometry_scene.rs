@@ -6,13 +6,32 @@ use scriptsaber_core::{
 const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
 
 #[test]
+fn rotated_extrusion_retains_its_editable_source_outline() {
+    let source = b"blade {
+        let outline = path2(0mm, 0mm).lineTo(4mm, 0mm).lineTo(0mm, 6mm).close()
+        let body = outline.extrude(20mm).move(x = 10mm).rotate(y = 90deg)
+    } grip {} trail {}";
+    let closed = geometry_scene(source, 4).unwrap().section.unwrap();
+    assert_eq!(&closed.points_m, &[[0.0, 0.0], [0.004, 0.0], [0.0, 0.006]]);
+    let final_scene = geometry_scene(source, 7).unwrap();
+    let scene_mesh = &final_scene.meshes[0];
+    assert!(scene_mesh.positions_m.contains(&[0.030, 0.0, -0.004]));
+    assert_eq!(
+        scene_mesh.positions_m,
+        build_mesh(&open(source).unwrap().meshes()[0]).positions
+    );
+    let revisited = geometry_scene(source, 4).unwrap().section.unwrap();
+    assert_eq!(closed, revisited);
+}
+
+#[test]
 fn captures_only_the_selected_etched_scene() {
     let source = ETCHED.as_bytes();
     let empty = geometry_scene(source, 0).unwrap();
     assert!(empty.section.is_none());
     assert!(empty.meshes.is_empty());
 
-    let cubic = geometry_scene(source, 4).unwrap();
+    let cubic = geometry_scene(source, 8).unwrap();
     assert_eq!(cubic.meshes.len(), 1);
     assert_eq!(cubic.meshes[0].name, "blade.guide");
     assert_eq!(
@@ -36,25 +55,25 @@ fn captures_only_the_selected_etched_scene() {
             .map(|handle| (handle.step, handle.role.as_str(), handle.position_m))
             .collect::<Vec<_>>(),
         [
-            (3, "start", [-0.020, 0.0]),
-            (4, "control1", [-0.015, 0.008]),
-            (4, "control2", [0.015, 0.008]),
-            (4, "end", [0.020, 0.0]),
+            (7, "start", [-0.020, 0.0]),
+            (8, "control1", [-0.015, 0.008]),
+            (8, "control2", [0.015, 0.008]),
+            (8, "end", [0.020, 0.0]),
         ]
     );
 
-    let closed = geometry_scene(source, 6).unwrap().section.unwrap();
+    let closed = geometry_scene(source, 10).unwrap().section.unwrap();
     assert!(closed.closed);
     assert_eq!(closed.points_m.len(), 26);
     assert_eq!(closed.handles.len(), 5);
     assert_eq!(closed.handles[4].role, "end");
-    assert_eq!(closed.handles[4].step, 5);
-    let extruded = geometry_scene(source, 7).unwrap();
+    assert_eq!(closed.handles[4].step, 9);
+    let extruded = geometry_scene(source, 11).unwrap();
     assert!(extruded.section.is_none());
     assert_eq!(extruded.meshes[1].name, "blade.body");
 
-    let before_delete = geometry_scene(source, 13).unwrap();
-    let after_delete = geometry_scene(source, 14).unwrap();
+    let before_delete = geometry_scene(source, 17).unwrap();
+    let after_delete = geometry_scene(source, 18).unwrap();
     assert_eq!(before_delete.meshes[0].name, "blade.guide");
     assert_eq!(before_delete.meshes[1..], after_delete.meshes);
 }
@@ -69,7 +88,7 @@ fn sources_each_coordinate_from_the_original_signed_literal() {
             1
         )
     );
-    let original = geometry_scene(source.as_bytes(), 4)
+    let original = geometry_scene(source.as_bytes(), 8)
         .unwrap()
         .section
         .unwrap();
@@ -84,7 +103,7 @@ fn sources_each_coordinate_from_the_original_signed_literal() {
 
     let mut updated = source.clone();
     updated.replace_range(x, "-1.20");
-    let changed = geometry_scene(updated.as_bytes(), 4)
+    let changed = geometry_scene(updated.as_bytes(), 8)
         .unwrap()
         .section
         .unwrap();
@@ -99,8 +118,7 @@ fn final_meshes_match_the_production_mesh_builder() {
         include_bytes!("../examples/blade-and-grip.scriptsaber"),
         b"blade { let part = box(1m, 1m, 1m).move(z = 2m).move(z = 3m) }
           grip { let part = box(1m, 1m, 1m) delete part let part = cylinder(1m, 1m) }
-          trail { let ribbon = plane(bottom = 0mm, top = 1m) }
-          on frame {}",
+          trail { let ribbon = plane(bottom = 0mm, top = 1m) }",
     ] {
         let stop = geometry_steps(source).unwrap().len();
         let scene = geometry_scene(source, stop).unwrap();
@@ -118,7 +136,6 @@ fn final_meshes_match_the_production_mesh_builder() {
             assert_eq!(captured.uvs, production.uvs);
             assert_eq!(captured.indices, production.indices);
             assert_eq!(captured.material, definition.material());
-            assert_eq!(captured.surface.as_ref(), definition.surface());
         }
     }
 }
@@ -128,9 +145,8 @@ fn frame_bindings_identify_the_surviving_mesh_lifetime_and_survive_later_parse_e
     let source = b"blade {
         let rib = box(2mm, 2mm, 30mm)
         delete rib
-        let rib = cylinder(2mm, 30mm)
+        let rib = cylinder(2mm, 30mm).onFrame { self.color(#FF0000) }
     }
-    on frame { blade.rib.color(#FF0000) }
     grip { let rib = box(4mm, 4mm, 20mm) }
     trail {";
     let before_delete = evaluate_geometry(source, 1).unwrap();

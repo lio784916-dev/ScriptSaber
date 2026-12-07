@@ -1,0 +1,438 @@
+use std::borrow::Cow;
+
+use crate::{
+    editor::{Editor, FIELD_PADDING, FONT_SIZE, TEXT_ROW},
+    font::{Atlas, SDF_RANGE},
+    layout::ScrollList,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Rect(pub [f32; 4]);
+
+impl Rect {
+    pub fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+        Self([left, top, right.max(left), bottom.max(top)])
+    }
+
+    pub fn left(self) -> f32 {
+        self.0[0]
+    }
+    pub fn top(self) -> f32 {
+        self.0[1]
+    }
+    pub fn right(self) -> f32 {
+        self.0[2]
+    }
+    pub fn bottom(self) -> f32 {
+        self.0[3]
+    }
+    pub fn width(self) -> f32 {
+        self.right() - self.left()
+    }
+    pub fn height(self) -> f32 {
+        self.bottom() - self.top()
+    }
+
+    pub fn baseline(self, size: f32) -> f32 {
+        self.top() + self.height() * 0.5 + size * 0.33
+    }
+
+    pub fn contains(self, [x, y]: [f32; 2]) -> bool {
+        x >= self.left() && x < self.right() && y >= self.top() && y < self.bottom()
+    }
+
+    pub fn intersect(self, other: Self) -> Self {
+        Self::new(
+            self.left().max(other.left()),
+            self.top().max(other.top()),
+            self.right().min(other.right()),
+            self.bottom().min(other.bottom()),
+        )
+    }
+
+    pub fn inset(self, padding: f32) -> Self {
+        Self::new(
+            self.left() + padding,
+            self.top() + padding,
+            self.right() - padding,
+            self.bottom() - padding,
+        )
+    }
+
+    fn has_area(self) -> bool {
+        self.width() > 0.0 && self.height() > 0.0
+    }
+}
+
+pub const UI_SOLID: u32 = 0;
+pub const UI_SDF: u32 = 1;
+pub const NO_ATLAS_PAGE: u32 = u32::MAX;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UiVertex {
+    pub pos: [f32; 2],
+    pub uv: [f32; 2],
+    pub color: u32,
+    pub kind: u32,
+    pub sdf_params: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UiDrawBatch {
+    pub index_offset: u32,
+    pub index_count: u32,
+    pub atlas_page: u32,
+    pub reserved: u32,
+    pub clip_rect: [f32; 4],
+}
+
+#[derive(Default)]
+pub struct UiMesh {
+    pub vertices: Vec<UiVertex>,
+    pub indices: Vec<u32>,
+    pub batches: Vec<UiDrawBatch>,
+}
+
+pub(crate) const fn rgba(rgb: u32) -> u32 {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    u32::from_le_bytes([r, g, b, 255])
+}
+
+pub(crate) struct Painter<'a> {
+    pub mesh: UiMesh,
+    pub atlas: &'a mut Atlas,
+    pub clip: Rect,
+}
+
+impl Painter<'_> {
+    pub fn fill(&mut self, rect: Rect, color: u32) {
+        let vertex = UiVertex {
+            color,
+            ..UiVertex::default()
+        };
+        self.quad(rect, [0.0; 4], NO_ATLAS_PAGE, vertex, self.clip);
+    }
+
+    pub fn line(&mut self, a: [f32; 2], b: [f32; 2], thickness: f32, color: u32) {
+        let direction = [b[0] - a[0], b[1] - a[1]];
+        let length = direction[0].hypot(direction[1]);
+        if length <= f32::EPSILON {
+            return;
+        }
+        let offset = [
+            -direction[1] * thickness / (2.0 * length),
+            direction[0] * thickness / (2.0 * length),
+        ];
+        let bounds = Rect::new(
+            a[0].min(b[0]) - thickness,
+            a[1].min(b[1]) - thickness,
+            a[0].max(b[0]) + thickness,
+            a[1].max(b[1]) + thickness,
+        );
+        if !bounds.intersect(self.clip).has_area() {
+            return;
+        }
+        let points = [a, a, b, b]
+            .into_iter()
+            .zip([1.0, -1.0, -1.0, 1.0])
+            .map(|(p, side)| [p[0] + offset[0] * side, p[1] + offset[1] * side]);
+        self.emit(
+            points.map(|pos| (pos, [0.0; 2])),
+            NO_ATLAS_PAGE,
+            UiVertex {
+                color,
+                ..UiVertex::default()
+            },
+            self.clip,
+        );
+    }
+
+    pub fn text(
+        &mut self,
+        text: &str,
+        [mut x, baseline]: [f32; 2],
+        size: f32,
+        color: u32,
+        clip: Rect,
+    ) {
+        let clip = clip.intersect(self.clip);
+        if !clip.has_area() {
+            return;
+        }
+        for character in text.chars() {
+            let advance = self.atlas.advance(character) * size;
+            if x - size >= clip.right() {
+                break;
+            }
+            if x + size * 2.0 > clip.left()
+                && let Some(image) = self.atlas.image(character)
+            {
+                let [left, top, right, bottom] = image.bounds;
+                let rect = Rect::new(
+                    left.mul_add(size, x),
+                    top.mul_add(size, baseline),
+                    right.mul_add(size, x),
+                    bottom.mul_add(size, baseline),
+                );
+                let vertex = UiVertex {
+                    color,
+                    kind: UI_SDF,
+                    sdf_params: [SDF_RANGE, 0.5],
+                    ..UiVertex::default()
+                };
+                self.quad(rect, image.uv, image.page, vertex, clip);
+            }
+            x += advance;
+        }
+    }
+
+    pub fn label(&mut self, text: &str, rect: Rect, padding: f32, size: f32, color: u32) -> bool {
+        let fitted = ellipsize(
+            self.atlas,
+            text,
+            (rect.width() - 2.0 * padding).max(0.0),
+            size,
+        );
+        self.text(
+            &fitted,
+            [rect.left() + padding, rect.baseline(size)],
+            size,
+            color,
+            rect,
+        );
+        matches!(fitted, Cow::Owned(_))
+    }
+
+    pub fn edit_field(
+        &mut self,
+        rect: Rect,
+        editor: &Editor,
+        placeholder: Option<&str>,
+        text_color: u32,
+        accent: u32,
+    ) {
+        if let Some(placeholder) = placeholder {
+            let text = if editor.text.is_empty() {
+                placeholder
+            } else {
+                &editor.text
+            };
+            self.label(text, rect, FIELD_PADDING, FONT_SIZE, text_color);
+            return;
+        }
+        let clip = rect.inset(4.0);
+        let (caret, offset) = editor.field_position(rect, self.atlas);
+        let x = rect.left() + FIELD_PADDING - offset;
+        let baseline = rect.baseline(FONT_SIZE);
+        let composition_x = x + caret;
+        let caret_x = composition_x + Editor::measure(&editor.preedit, self.atlas);
+        self.text(
+            &editor.text[..editor.caret],
+            [x, baseline],
+            FONT_SIZE,
+            text_color,
+            clip,
+        );
+        self.text(
+            &editor.preedit,
+            [composition_x, baseline],
+            FONT_SIZE,
+            accent,
+            clip,
+        );
+        self.text(
+            &editor.text[editor.caret..],
+            [caret_x, baseline],
+            FONT_SIZE,
+            text_color,
+            clip,
+        );
+        self.fill(
+            Rect::new(composition_x, baseline + 3.0, caret_x, baseline + 5.0).intersect(clip),
+            accent,
+        );
+        self.fill(
+            Rect::new(caret_x, clip.top(), caret_x + 1.5, clip.bottom()).intersect(clip),
+            accent,
+        );
+    }
+
+    fn quad(&mut self, rect: Rect, uv: [f32; 4], page: u32, vertex: UiVertex, clip: Rect) {
+        if !rect.intersect(clip).has_area() {
+            return;
+        }
+        let [left, top, right, bottom] = rect.0;
+        let [u0, v0, u1, v1] = uv;
+        self.emit(
+            [
+                ([left, top], [u0, v0]),
+                ([right, top], [u1, v0]),
+                ([right, bottom], [u1, v1]),
+                ([left, bottom], [u0, v1]),
+            ],
+            page,
+            vertex,
+            clip,
+        );
+    }
+
+    fn emit(
+        &mut self,
+        points: impl IntoIterator<Item = ([f32; 2], [f32; 2])>,
+        page: u32,
+        vertex: UiVertex,
+        clip: Rect,
+    ) {
+        let index_offset = self.mesh.indices.len() as u32;
+        let base = self.mesh.vertices.len() as u32;
+        for (pos, uv) in points {
+            self.mesh.vertices.push(UiVertex { pos, uv, ..vertex });
+        }
+        self.mesh
+            .indices
+            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+
+        if let Some(batch) = self
+            .mesh
+            .batches
+            .last_mut()
+            .filter(|batch| batch.clip_rect == clip.0 && batch.atlas_page == page)
+        {
+            batch.index_count += 6;
+        } else {
+            self.mesh.batches.push(UiDrawBatch {
+                index_offset,
+                index_count: 6,
+                atlas_page: page,
+                reserved: 0,
+                clip_rect: clip.0,
+            });
+        }
+    }
+}
+
+pub(crate) fn ellipsize<'a>(atlas: &Atlas, text: &'a str, width: f32, size: f32) -> Cow<'a, str> {
+    let ellipsis = atlas.advance('…') * size;
+    let mut prefix = 0;
+    let mut measured = 0.0;
+    for (index, character) in text.char_indices() {
+        measured += atlas.advance(character) * size;
+        if measured > width {
+            return Cow::Owned(if ellipsis <= width {
+                format!("{}…", text[..prefix].trim_end())
+            } else {
+                String::new()
+            });
+        }
+        if measured + ellipsis <= width {
+            prefix = index + character.len_utf8();
+        }
+    }
+    Cow::Borrowed(text)
+}
+
+#[derive(Default)]
+pub(crate) struct TextTip {
+    scroll: f32,
+    max_scroll: f32,
+    bounds: Rect,
+}
+
+impl TextTip {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn keeps_hover(&self, point: [f32; 2]) -> bool {
+        self.max_scroll > 0.0 && self.bounds.inset(-4.0).contains(point)
+    }
+
+    pub fn scroll(&mut self, point: [f32; 2], delta: f32) -> bool {
+        if self.max_scroll <= 0.0 || !self.bounds.contains(point) {
+            return false;
+        }
+        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll);
+        true
+    }
+
+    pub fn draw(&mut self, painter: &mut Painter<'_>, viewport: Rect, anchor: Rect, text: &str) {
+        let outer = viewport.inset(6.0);
+        let width = outer.width().min(640.0);
+        let rows = wrap(painter.atlas, text, (width - 27.0).max(0.0));
+        let height = (rows.len() as f32 * TEXT_ROW + 12.0).min(outer.height() * 0.65);
+        let x = anchor.left().clamp(outer.left(), outer.right() - width);
+        let below = anchor.bottom() + 4.0;
+        let above = anchor.top() - height - 4.0;
+        let y = if below + height <= outer.bottom() {
+            below
+        } else if above >= outer.top() {
+            above
+        } else {
+            below.clamp(outer.top(), outer.bottom() - height)
+        };
+        self.bounds = Rect::new(x, y, x + width, y + height);
+        let inner = self.bounds.inset(6.0);
+        let list = ScrollList {
+            rect: Rect::new(
+                inner.left(),
+                inner.top(),
+                inner.right() - 7.0,
+                inner.bottom(),
+            ),
+            height: TEXT_ROW,
+        };
+        self.max_scroll = list.max_scroll(rows.len());
+        self.scroll = list.clamp(self.scroll, rows.len());
+        painter.fill(self.bounds, rgba(0x8dd2fa));
+        painter.fill(self.bounds.inset(1.0), rgba(0x172838));
+        let previous = painter.clip;
+        painter.clip = list.rect;
+        for index in list.visible(self.scroll, rows.len()) {
+            let row = list.row(index, self.scroll);
+            painter.text(
+                rows[index],
+                [row.left() + 4.0, row.baseline(FONT_SIZE)],
+                FONT_SIZE,
+                rgba(0xf1f6fb),
+                row,
+            );
+        }
+        painter.clip = previous;
+        if let Some(thumb) = list.thumb(self.scroll, rows.len()) {
+            painter.fill(thumb, rgba(0x8dd2fa));
+        }
+    }
+}
+
+fn wrap<'a>(atlas: &Atlas, text: &'a str, width: f32) -> Vec<&'a str> {
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut rest = paragraph;
+        while !rest.is_empty() {
+            let mut width_used = 0.0;
+            let mut end = 0;
+            let mut space = 0;
+            for (index, character) in rest.char_indices() {
+                width_used += atlas.advance(character) * FONT_SIZE;
+                if width_used > width && index != 0 {
+                    break;
+                }
+                end = index + character.len_utf8();
+                if character.is_whitespace() {
+                    space = end;
+                }
+            }
+            if end != rest.len() && space != 0 {
+                end = space;
+            }
+            lines.push(rest[..end].trim_end());
+            rest = rest[end..].trim_start();
+        }
+        if paragraph.is_empty() {
+            lines.push("");
+        }
+    }
+    lines
+}

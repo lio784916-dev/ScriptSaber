@@ -1,0 +1,38 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #101720;
+  color: #f1f6fb;
+  font: 14px system-ui, sans-serif;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+textarea {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  font-size: 16px;
+}
+
+[role="status"] {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  max-width: min(38rem, calc(100vw - 4rem));
+  padding: .65rem .85rem;
+  border-radius: .35rem;
+  background: #34465b;
+  pointer-events: none;
+}

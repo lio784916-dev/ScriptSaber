@@ -6,4 +6,3 @@ grip {}
 trail {
     let tip = line(z = 700mm, width = 8mm)
 }
-on frame {}

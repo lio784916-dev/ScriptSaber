@@ -7,33 +7,43 @@
 //! Pass the source bytes to [`open`], then use [`build_mesh`] for each entry
 //! in [`SaberDefinition::meshes`]. [`build`] and [`build_handle`] select the
 //! first blade and grip mesh, respectively. The caller owns the data.
-//! Read each mesh's surface effects through [`MeshDefinition::surface`].
+//! Read each mesh's resolved material through [`MeshDefinition::material`].
 //! Read the surviving trails through [`SaberDefinition::trails`].
 //! Use [`SaberDefinition::frame_program`] to evaluate color updates for one hand.
+//! Use [`SaberDefinition::metadata_json`] to read the original JSON object.
 
 pub mod analysis;
 mod extrusion;
 mod frame;
+mod frame_events;
 mod mesh;
-#[cfg(not(target_family = "wasm"))]
-mod native;
+mod metadata;
 mod surface;
 mod syntax;
+pub mod trail;
 
 pub use analysis::Dimension;
 pub use frame::{
-    FrameEvaluationError, FrameGradient, FramePaint, FrameProgram, FrameTarget, FrameUpdate,
+    FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameEvaluationError, FrameGradient, FramePaint,
+    FrameProgram, FrameTarget, FrameUpdate,
 };
-pub use mesh::{Mesh, build, build_handle, build_mesh};
+pub use frame_events::{
+    FrameContext, FrameEvent, FrameEventState, FrameHand, FrameHistory, FrameNotification,
+    FramePart, SongEventHistory,
+};
+pub use mesh::{Mesh, build, build_handle, build_mesh, mirror_x};
 pub use surface::{
-    ColorTexture, MatCap, MatCapLight, Noise, NormalMap, Stripes, Surface, TextureAxis,
+    ColorTexture, MeshMaterial, Noise, NormalMap, Stripes, TextureAxis, TextureValue,
 };
 pub use syntax::{
     CoordinateProvenance, CoordinateReference, Diagnostic, EditableCoordinate, GeometryChange,
     GeometryHalt, GeometryOperation, GeometryScene, GeometryStep, PartialGeometry,
-    SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, evaluate_geometry, geometry_scene,
-    geometry_steps, open, open_with_parameters,
+    SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, TextureReference, evaluate_geometry,
+    geometry_scene, geometry_steps, open, open_with_parameters,
 };
+/// Maximum UTF-8 source size in bytes, including a leading BOM.
+pub const MAX_SOURCE_BYTES: usize = 65_536;
+
 const MAX_EMISSION: u32 = 8;
 const MAX_MESHES: usize = 32;
 const MAX_TRAILS: usize = 32;
@@ -48,6 +58,7 @@ pub struct SaberDefinition {
     trails: Vec<TrailDefinition>,
     frame: Option<FrameProgram>,
     parameters: Vec<ParameterDefinition>,
+    metadata_json: Option<String>,
 }
 
 /// A user-adjustable numeric parameter in canonical units.
@@ -250,18 +261,20 @@ pub struct MeshDefinition {
     name: String,
     kind: MeshKind,
     geometry: Geometry,
-    material: surface::StaticMaterial,
+    material: MeshMaterial,
     translation: [f32; 3],
+    rotation: mesh::Rotation,
 }
 
 impl MeshDefinition {
-    fn new(name: &str, kind: MeshKind, geometry: Geometry, material: BladeMaterial) -> Self {
+    fn new(name: &str, kind: MeshKind, geometry: Geometry, material: MeshMaterial) -> Self {
         Self {
             name: name.into(),
             kind,
             geometry,
-            material: material.into(),
+            material,
             translation: [0.0; 3],
+            rotation: mesh::Rotation::IDENTITY,
         }
     }
 
@@ -276,16 +289,8 @@ impl MeshDefinition {
     }
 
     /// The render material after all source-ordered updates.
-    pub fn material(&self) -> BladeMaterial {
-        self.material.base
-    }
-
-    /// Returns the evaluated surface settings after all source-ordered updates.
-    /// Returns `None` for a mesh with no texture, normal map, or MatCap.
-    /// The base color and emission are available through [`Self::material`].
-    pub fn surface(&self) -> Option<&Surface> {
-        let surface = &self.material.surface;
-        (!surface.is_empty()).then_some(surface)
+    pub fn material(&self) -> MeshMaterial {
+        self.material
     }
 }
 
@@ -300,10 +305,16 @@ pub enum MeshKind {
 enum Geometry {
     Box([f32; 3]),
     Cylinder { radius: f32, length: f32 },
+    Cone { radius: f32, length: f32 },
     Extrusion(extrusion::Extrusion),
 }
 
 impl SaberDefinition {
+    /// Returns the validated JSON object exactly as written, including braces.
+    pub fn metadata_json(&self) -> Option<&str> {
+        self.metadata_json.as_deref()
+    }
+
     /// Returns parameter declarations in source order.
     pub fn parameters(&self) -> &[ParameterDefinition] {
         &self.parameters
@@ -319,7 +330,7 @@ impl SaberDefinition {
         &self.trails
     }
 
-    /// Returns the reusable frame program if `on frame` writes any mesh colors.
+    /// Returns the compiled event predicates and object color handlers, when present.
     pub fn frame_program(&self) -> Option<&FrameProgram> {
         self.frame.as_ref()
     }
@@ -334,12 +345,12 @@ impl SaberDefinition {
     }
 
     /// Returns the material of the first blade mesh.
-    pub fn material(&self) -> BladeMaterial {
+    pub fn material(&self) -> MeshMaterial {
         self.primary_blade().material()
     }
 
     /// Returns the material of the first grip mesh if present.
-    pub fn handle_material(&self) -> Option<BladeMaterial> {
+    pub fn handle_material(&self) -> Option<MeshMaterial> {
         self.first(MeshKind::Grip).map(MeshDefinition::material)
     }
 }
@@ -350,23 +361,6 @@ pub enum BladeColor {
     #[default]
     PlayerColor,
     FixedSrgb([u8; 3]),
-}
-
-/// The appearance settings for the same part on both hands.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BladeMaterial {
-    pub color: BladeColor,
-    /// The constant emission multiplier, from 0 through 8. The default is 1.
-    pub emission: f32,
-}
-
-impl Default for BladeMaterial {
-    fn default() -> Self {
-        Self {
-            color: BladeColor::PlayerColor,
-            emission: 1.0,
-        }
-    }
 }
 
 fn valid_dimension(meters: f32, centered: bool) -> bool {

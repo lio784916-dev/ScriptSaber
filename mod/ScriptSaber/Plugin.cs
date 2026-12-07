@@ -4,12 +4,10 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Security;
 using HarmonyLib;
 using IPA;
 using IPA.Utilities;
 using ScriptSaber.Interop;
-using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Logger = IPA.Logging.Logger;
@@ -22,13 +20,12 @@ namespace ScriptSaber
     {
         private const string StandardGameplayScene = "StandardGameplay";
         private const string SoloGameMode = "Solo";
-        private const int MaximumTrailsPerHand = 32; // Matches scriptsaber_core::MAX_TRAILS.
         private static Plugin? activePlugin;
 
         private struct TrailOrderEntry
         {
             internal SaberTrailVisual? Trail;
-            internal int Hand;
+            internal uint Hand;
             internal int Definition;
             internal float Distance;
         }
@@ -36,19 +33,19 @@ namespace ScriptSaber
         internal static event Action<ReadOnlyCollection<byte>>? GameplaySourceRead;
 
         private readonly Logger logger;
-        private SaberSettingsMenu? menu;
-        internal SaberLibrary Library { get; private set; } = null!;
+        private ViewerMenu? menu;
+        private NativeMethods? native;
+        private ViewerFiles files = null!;
+        private RuntimeSession? gameplay;
         private readonly Harmony harmony = new Harmony("ScriptSaber");
         private readonly SaberShaders shaders = new SaberShaders();
-        private readonly TrailOrderEntry[] trailOrderEntries =
-            new TrailOrderEntry[MaximumTrailsPerHand * 2];
+        private TrailOrderEntry[] trailOrderEntries = Array.Empty<TrailOrderEntry>();
         private FieldInfo? bladeBottom;
         private FieldInfo? bladeTop;
         private int? gameplaySceneHandle;
         private bool standardLevelIsSolo;
-        private List<SaberPart>? builtSaber;
-        private List<TrailDefinition>? builtTrails;
-        private FrameProgram? frameProgram;
+        private StandardLevelScenesTransitionSetupDataSO? eventSetup;
+        private GameplayEvents? gameplayEvents;
         private SaberVisual? saberA;
         private SaberVisual? saberB;
 
@@ -63,9 +60,10 @@ namespace ScriptSaber
         {
             try
             {
-                Library = new SaberLibrary(Path.Combine(UnityGame.UserDataPath, "ScriptSaber"), message => logger.Warn(message));
-                menu = new SaberSettingsMenu(Library, shaders, logger);
-                menu.Start();
+                native = new NativeMethods(Path.Combine(UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
+                files = new ViewerFiles(Path.Combine(UnityGame.UserDataPath, "ScriptSaber"), message => logger.Warn(message));
+                menu = new ViewerMenu(native, files, shaders, logger);
+                menu.Patch(harmony);
                 bladeBottom = AccessTools.DeclaredField(typeof(Saber), "_saberBladeBottomTransform")
                     ?? throw new MissingFieldException(nameof(Saber), "_saberBladeBottomTransform");
                 bladeTop = AccessTools.DeclaredField(typeof(Saber), "_saberBladeTopTransform")
@@ -80,12 +78,20 @@ namespace ScriptSaber
                 var update = AccessTools.DeclaredMethod(typeof(Saber), nameof(Saber.ManualUpdate), Type.EmptyTypes)
                     ?? throw new MissingMethodException(nameof(Saber), nameof(Saber.ManualUpdate));
 
+                var startCombo = AccessTools.DeclaredMethod(typeof(ComboController), "Start", Type.EmptyTypes)
+                    ?? throw new MissingMethodException(nameof(ComboController), "Start");
+                var seek = AccessTools.DeclaredMethod(typeof(AudioTimeSyncController), "SeekTo", new[] { typeof(float) })
+                    ?? throw new MissingMethodException(nameof(AudioTimeSyncController), "SeekTo");
+
                 harmony.Patch(setup, postfix: new HarmonyMethod(typeof(Plugin), nameof(RecordLevelMode)));
                 harmony.Patch(init, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterModelInitialized)));
                 harmony.Patch(update, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterSaberUpdated)));
+                harmony.Patch(startCombo, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterComboStarted)));
+                harmony.Patch(seek, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterSeek)));
+                StockTrailAppearance.Patch(harmony);
                 activePlugin = this;
                 SceneManager.sceneUnloaded += OnSceneUnloaded;
-                logger.Info("ScriptSaber ready to build saber meshes with the Rust core in standard solo play.");
+                logger.Info("ScriptSaber runtime ready for standard solo play and the viewer.");
             }
             catch (Exception error)
             {
@@ -103,6 +109,8 @@ namespace ScriptSaber
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             ClearSaber();
             shaders.Dispose();
+            native?.Dispose();
+            native = null;
             gameplaySceneHandle = null;
             standardLevelIsSolo = false;
             harmony.UnpatchSelf();
@@ -110,9 +118,47 @@ namespace ScriptSaber
 
         private static void RecordLevelMode(LevelScenesTransitionSetupDataSO __instance)
         {
-            if (activePlugin is Plugin plugin)
-                plugin.standardLevelIsSolo = __instance is StandardLevelScenesTransitionSetupDataSO standard
-                    && string.Equals(standard.gameMode, SoloGameMode, StringComparison.Ordinal);
+            if (!(activePlugin is Plugin plugin))
+                return;
+            plugin.eventSetup = __instance as StandardLevelScenesTransitionSetupDataSO;
+            plugin.standardLevelIsSolo = plugin.eventSetup != null
+                && string.Equals(plugin.eventSetup.gameMode, SoloGameMode, StringComparison.Ordinal);
+        }
+
+        private static void AfterComboStarted(ComboController __instance, BeatmapObjectManager ____beatmapObjectManager,
+            int ____combo)
+        {
+            if (!(activePlugin is Plugin plugin) || !plugin.standardLevelIsSolo
+                || plugin.eventSetup == null || __instance.gameObject.scene.name != StandardGameplayScene)
+                return;
+
+            int sceneHandle = __instance.gameObject.scene.handle;
+            if (plugin.gameplayEvents?.SceneHandle == sceneHandle)
+                return;
+            try
+            {
+                AudioTimeSyncController? audio = Object.FindObjectsOfType<AudioTimeSyncController>(includeInactive: true)
+                    .SingleOrDefault(controller => controller.gameObject.scene.handle == sceneHandle);
+                if (audio == null)
+                    return;
+                plugin.PrepareGame(sceneHandle);
+                if (plugin.gameplay != null)
+                    plugin.gameplayEvents = new GameplayEvents(plugin.gameplay, audio, __instance, ____beatmapObjectManager,
+                        plugin.eventSetup, ____combo);
+            }
+            catch (Exception error)
+            {
+                plugin.logger.Warn($"ScriptSaber could not subscribe to song events. {error.Message}");
+            }
+        }
+
+        private static void AfterSeek(AudioTimeSyncController __instance)
+        {
+            if (!(activePlugin is Plugin plugin) || plugin.gameplayEvents?.SceneHandle != __instance.gameObject.scene.handle)
+                return;
+            plugin.gameplayEvents.Seek(__instance);
+            plugin.saberA?.ClearTrails();
+            plugin.saberB?.ClearTrails();
         }
 
         private static void AfterModelInitialized(SaberModelController __instance, Saber __1, ColorManager ____colorManager)
@@ -130,13 +176,11 @@ namespace ScriptSaber
                 SaberVisual? visual = GetGameplayBlade(__instance);
                 if (visual == null)
                     return;
-                if (plugin.frameProgram is FrameProgram program)
-                {
-                    float speed = __instance.bladeSpeed;
-                    if (FrameProgram.ValidSpeed(speed))
-                        visual.UpdateFrameColors(program, speed);
-                }
-                visual.UpdateTrails();
+                if (plugin.gameplayEvents == null)
+                    return;
+                float speed = __instance.bladeSpeed;
+                var frame = plugin.gameplayEvents.Snapshot(visual.HandIndex, RuntimeSession.ValidSpeed(speed) ? speed : 0f);
+                visual.Update(frame.Sample, frame.TrailTime);
                 plugin.UpdateTrailOrder();
             }
             catch (Exception error)
@@ -218,28 +262,40 @@ namespace ScriptSaber
             return comparison != 0 ? comparison : first.Definition.CompareTo(second.Definition);
         }
 
+        private void PrepareGame(int sceneHandle)
+        {
+            if (gameplaySceneHandle == sceneHandle) return;
+
+            ClearSaber();
+            gameplaySceneHandle = sceneHandle;
+            gameplay = new RuntimeSession(native!);
+            try
+            {
+                files.Refresh(gameplay, describeCatalog: false,
+                    onRead: source => GameplaySourceRead?.Invoke(Array.AsReadOnly(source)));
+                SaberInfo left = gameplay.Saber(RuntimeSession.Left);
+                SaberInfo right = gameplay.Saber(RuntimeSession.Right);
+                trailOrderEntries = new TrailOrderEntry[checked((int)(left.TrailCount + right.TrailCount))];
+            }
+            catch
+            {
+                ClearSaber();
+                throw;
+            }
+        }
+
         private void PrepareVisual(SaberModelController model, Saber saber, ColorManager colors)
         {
+            if (!standardLevelIsSolo)
+                return;
             var standardGameplay = SceneManager.GetSceneByName(StandardGameplayScene);
             if (!standardGameplay.IsValid() || !standardGameplay.isLoaded)
                 return;
 
             try
             {
-                if (gameplaySceneHandle != standardGameplay.handle)
-                {
-                    ClearSaber();
-                    gameplaySceneHandle = standardGameplay.handle;
-                    builtSaber = standardLevelIsSolo ? LoadSaber(out frameProgram, out builtTrails) : null;
-                }
-
-                if (builtSaber == null)
-                    return;
-                if (builtSaber.Any(part => part.Mesh == null))
-                {
-                    ClearSaber();
-                    return;
-                }
+                PrepareGame(standardGameplay.handle);
+                if (gameplay == null) return;
 
                 bool lostSaberA = DiscardDestroyedVisual(ref saberA);
                 bool lostSaberB = DiscardDestroyedVisual(ref saberB);
@@ -247,9 +303,9 @@ namespace ScriptSaber
                 {
                     saberA?.Hide();
                     saberB?.Hide();
+                    gameplay.ResetTrails();
                 }
 
-                // SaberModelContainer initializes the rendered model before Saber.ManualUpdate caches blade positions.
                 var bottom = (Transform)bladeBottom!.GetValue(saber);
                 var top = (Transform)bladeTop!.GetValue(saber);
                 var type = saber.saberType;
@@ -262,106 +318,21 @@ namespace ScriptSaber
                     saberB?.Hide();
                     slot.Dispose();
                     slot = null;
+                    gameplay.ResetTrails();
                 }
 
-                bool usePlayerColor = builtSaber.Any(part => part.Material.ColorSource == BladeColorSource.PlayerColor)
-                    || (builtTrails != null && builtTrails.Any(trail =>
-                        trail.Kind != TrailKind.Stock
-                        && trail.Material.ColorSource == BladeColorSource.PlayerColor));
-                Color playerColor = usePlayerColor ? colors.ColorForSaberType(type) : default;
-                slot = new SaberVisual(model, saber, bottom.position, top.position, playerColor, builtSaber,
-                    builtTrails != null ? (IReadOnlyList<TrailDefinition>)builtTrails : Array.Empty<TrailDefinition>(),
-                    frameProgram, shaders);
-                if (saberA == null || saberB == null)
-                    return;
+                slot = new SaberVisual(model, saber, bottom.position, top.position, colors.ColorForSaberType(type), gameplay, shaders);
+                if (saberA == null || saberB == null) return;
 
                 saberA.Show();
                 saberB.Show();
-                logger.Info($"ScriptSaber applied {builtSaber.Count} Rust meshes and {builtTrails?.Count ?? 0} trails to both sabers: "
-                    + string.Join(", ", builtSaber.Select(part => $"{part.Name} ({part.Mesh.vertexCount} vertices)")) + ".");
+                logger.Info($"ScriptSaber applied {saberA.Parts.Count} left and {saberB.Parts.Count} right meshes.");
             }
             catch (Exception error)
             {
                 ClearSaber();
-                logger.Error("ScriptSaber kept the standard saber models.");
+                logger.Error("ScriptSaber restored the standard saber models.");
                 logger.Error(error);
-            }
-        }
-
-        private List<SaberPart>? LoadSaber(out FrameProgram? loadedProgram, out List<TrailDefinition>? loadedTrails)
-        {
-            loadedProgram = null;
-            loadedTrails = null;
-            string file = Library.SelectedFile;
-            if (file.Length == 0)
-                return null;
-            string relativePath = "UserData/ScriptSaber/" + file;
-            SaberDefinitionBuffer definition;
-            try
-            {
-                SaberOptions options = Library.Read(file, source => GameplaySourceRead?.Invoke(Array.AsReadOnly(source)));
-                definition = options.Definition;
-            }
-            catch (SaberSourceException error)
-            {
-                SourceDiagnostic diagnostic = error.Diagnostic;
-                logger.Warn($"ScriptSaber kept the standard saber models. {relativePath}:{diagnostic.Line}:{diagnostic.Column} "
-                    + $"(byte {diagnostic.ByteOffset}) {diagnostic.Message}");
-                return null;
-            }
-            catch (Exception error) when (error is IOException || error is InvalidDataException
-                || error is UnauthorizedAccessException || error is SecurityException || error is ArgumentException)
-            {
-                logger.Warn($"ScriptSaber kept the standard saber models. Could not load {relativePath}. {error.Message}");
-                return null;
-            }
-
-            IReadOnlyList<NamedMesh> meshes = definition.BuildMeshes();
-            IReadOnlyList<TrailDefinition> trails = definition.ReadTrails();
-            FrameProgram? program = definition.ReadFrameProgram();
-            var frameTargets = new bool[meshes.Count];
-            if (program != null)
-            {
-                // Every evaluation writes the same mesh indices, including at zero speed.
-                FrameUpdate[] updates = program.CreateUpdateBuffer();
-                int updateCount = program.Evaluate(0f, updates);
-                for (int index = 0; index < updateCount; index++)
-                {
-                    uint kind = updates[index].TargetKind;
-                    uint target = updates[index].TargetIndex;
-                    if (kind == 0)
-                    {
-                        if (target >= meshes.Count)
-                            throw new InvalidOperationException("A frame update targets an unknown mesh.");
-                        frameTargets[target] = true;
-                    }
-                    else if (kind == 1)
-                    {
-                        if (target >= trails.Count || trails[(int)target].Kind == TrailKind.Stock)
-                            throw new InvalidOperationException("A frame update targets an unknown trail.");
-                    }
-                    else
-                    {
-                        throw new InvalidOperationException("A frame update has an unknown target kind.");
-                    }
-                }
-            }
-            var parts = new List<SaberPart>(meshes.Count);
-            try
-            {
-                for (int index = 0; index < meshes.Count; index++)
-                {
-                    NamedMesh mesh = meshes[index];
-                    parts.Add(new SaberPart(mesh.Name, mesh.Kind, UnityMeshAdapter.Create(mesh.Mesh), mesh.Material, mesh.Surface, frameTargets[index]));
-                }
-                loadedProgram = program;
-                loadedTrails = new List<TrailDefinition>(trails);
-                return parts;
-            }
-            catch
-            {
-                DestroyMeshes(parts);
-                throw;
             }
         }
 
@@ -376,21 +347,15 @@ namespace ScriptSaber
 
         private void ClearSaber()
         {
-            frameProgram = null;
-            builtTrails = null;
+            gameplayEvents?.Dispose();
+            gameplayEvents = null;
             saberA?.Dispose();
             saberB?.Dispose();
             saberA = null;
             saberB = null;
-            if (builtSaber != null)
-                DestroyMeshes(builtSaber);
-            builtSaber = null;
-        }
-
-        private static void DestroyMeshes(List<SaberPart> parts)
-        {
-            foreach (var part in parts)
-                Object.Destroy(part.Mesh);
+            gameplay?.Dispose();
+            gameplay = null;
+            trailOrderEntries = Array.Empty<TrailOrderEntry>();
         }
 
         private static bool DiscardDestroyedVisual(ref SaberVisual? visual)

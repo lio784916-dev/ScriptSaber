@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 $process = $null
 $ownedProcessId = $null
 $exitCode = 0
+$failureSummary = $null
 try {
     if ([string]::IsNullOrWhiteSpace($InputPath)) {
         throw 'Specify the .scriptsaber file to watch with -InputPath.'
@@ -35,8 +36,13 @@ try {
     $lastRunHash = $null
     $consecutiveFailures = @{}
     $runs = 0
+    $vrCheck = $null
 
     while ($MaxRuns -eq 0 -or $runs -lt $MaxRuns) {
+        if ($null -eq $vrCheck -or $vrCheck.ElapsedMilliseconds -ge 1000) {
+            Assert-SteamVrStopped
+            $vrCheck = [Diagnostics.Stopwatch]::StartNew()
+        }
         if (-not (Assert-ResidentReady $session $process -AllowStopping)) {
             if (Test-ResidentStopRequested $session) { break }
             throw 'The resident session has not published ready.json.'
@@ -76,8 +82,9 @@ try {
                     if ($failureLimit.Count) {
                         $summary.watchStoppedAfterRepeatedFailures = $failureLimit
                     }
+                    if ($exitCode -eq $vrBusyExitCode) { Stop-ResidentForVr $summary }
                     Write-HarnessSummary $summary
-                    if ($exitCode -eq 1 -or $failureLimit.Count) { break }
+                    if ($exitCode -in @(1, $vrBusyExitCode) -or $failureLimit.Count) { break }
                 }
             }
         }
@@ -85,15 +92,24 @@ try {
     }
 } catch {
     $exitCode = 1
-    Write-HarnessSummary ([ordered]@{
+    $phase = 'watch'
+    if (Test-VrBusyError $_) {
+        $exitCode = $vrBusyExitCode
+        $phase = 'vr-busy'
+    }
+    $failureSummary = [ordered]@{
         ok = $false
         sessionId = $SessionId
         processId = $ownedProcessId
-        phase = 'watch'
+        phase = $phase
         exitCode = $exitCode
         message = $_.Exception.Message
-    })
+    }
 } finally {
     if ($process) { $process.Dispose() }
+}
+if ($failureSummary) {
+    if ($exitCode -eq $vrBusyExitCode) { Stop-ResidentForVr $failureSummary }
+    Write-HarnessSummary $failureSummary
 }
 exit $exitCode

@@ -5,4 +5,9 @@ edition = "2024"
 rust-version = "1.88"
 
 [lib]
-crate-type = ["rlib", "cdylib"]
+crate-type = ["rlib"]
+
+[workspace]
+members = ["app", "ffi"]
+default-members = [".", "app", "ffi"]
+resolver = "3"

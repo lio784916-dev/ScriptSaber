@@ -31,7 +31,7 @@ namespace ScriptSaber.TestHarness
             Kind = part.Kind == MeshKind.Blade ? "blade" : "grip";
             ExpectedColor = expectedMaterial?.ColorSource;
             ExpectedEmission = expectedMaterial?.Emission;
-            ExpectedMaterialRgba = expectedMaterial?.GetStoredMaterialColor(playerColor);
+            ExpectedMaterialRgba = expectedMaterial?.GetLinearVector(playerColor);
             MeshRenderer renderer = part.Renderer;
             RendererInstanceId = renderer.GetInstanceID();
             RendererShown = Shown(renderer, camera);
@@ -42,9 +42,12 @@ namespace ScriptSaber.TestHarness
                 MaterialInstanceId = material.GetInstanceID();
                 if (material.shader != null)
                     MaterialShader = material.shader.name;
-                if (material.HasProperty("_Color"))
-                    MaterialRgba = Rgba(material.color);
-                if (expected != null && expected.ExpectedSurface != null)
+                if (material.HasProperty("_BaseColorLinear"))
+                {
+                    Vector4 rgb = material.GetVector("_BaseColorLinear");
+                    MaterialRgba = new[] { rgb.x, rgb.y, rgb.z, rgb.w };
+                }
+                if (expected != null)
                     Surface = new SurfaceComparison(MaterialShader, material, expected.ExpectedSurface);
             }
 
@@ -69,10 +72,11 @@ namespace ScriptSaber.TestHarness
 
             worldVertices = new Vector3[vertices.Length];
             worldNormals = new Vector3[vertices.Length];
+            Matrix4x4 normalMatrix = renderer.transform.worldToLocalMatrix.transpose;
             for (int index = 0; index < vertices.Length; index++)
             {
                 worldVertices[index] = renderer.transform.TransformPoint(vertices[index]);
-                worldNormals[index] = renderer.transform.TransformDirection(normals[index]);
+                worldNormals[index] = normalMatrix.MultiplyVector(normals[index]).normalized;
             }
             meshUvs = uvs;
             meshIndices = indices;
@@ -107,6 +111,7 @@ namespace ScriptSaber.TestHarness
         public float? OriginErrorMm { get; private set; }
         public float? DirectionErrorDegrees { get; private set; }
         public float? ScaleError { get; private set; }
+        public float[]? VisualScale { get; private set; }
         public string? MaterialShader { get; }
         public float[]? MaterialRgba { get; }
         public string? ExpectedColor { get; }
@@ -118,15 +123,21 @@ namespace ScriptSaber.TestHarness
 
         internal bool MaterialMatches => MaterialExpectation.Matches(MaterialRgba, ExpectedMaterialRgba);
 
-        internal bool SurfaceMatches => expected != null
-            && (expected.ExpectedSurface != null
-                ? Surface?.Matches == true
-                : MaterialShader != SurfaceObservation.ShaderName);
+        internal bool SurfaceMatches => Surface?.Matches == true;
 
-        internal bool NeedsStripes => expected?.ExpectedSurface != null;
+        internal bool NeedsStripes => expected?.Material.TextureKind == ColorTextureKind.Stripes;
 
-        internal bool IsWhitePixelTarget => RendererShown && expected?.ExpectedSurface == null
+        internal bool IsWhitePixelTarget => RendererShown && expected != null && expected.Material.LightingEnabled == 0
+            && expected.Material.TextureKind == ColorTextureKind.None
             && ExpectedColor == "#FFFFFF" && ExpectedEmission == 1f;
+
+        internal bool FlatTriangle(int triangle)
+        {
+            int i = triangle * 3;
+            Vector3 normal = worldNormals[meshIndices[i]];
+            return Vector3.Dot(normal, worldNormals[meshIndices[i + 1]]) >= 0.999999f
+                && Vector3.Dot(normal, worldNormals[meshIndices[i + 2]]) >= 0.999999f;
+        }
 
         internal int AppendTriangles(List<StripeProbe.Triangle> triangles)
         {
@@ -145,10 +156,9 @@ namespace ScriptSaber.TestHarness
         internal void AttachStripes(CameraSnapshot camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
             int firstTriangle)
         {
-            if (expected?.ExpectedSurface == null || !expected.Surface.HasValue)
-                return;
-            stripeProbe = StripeProbe.Create(camera, width, height, expected.Surface.Value, worldVertices, worldNormals,
-                meshUvs, meshIndices, firstTriangle, occluders);
+            if (expected != null && NeedsStripes)
+                stripeProbe = StripeProbe.Create(camera, width, height, expected.Material, worldVertices, worldNormals,
+                    meshUvs, meshIndices, firstTriangle, occluders);
         }
 
         internal void MeasureDisplayPixels(Color32[] pixels, int width, int height)
@@ -180,7 +190,10 @@ namespace ScriptSaber.TestHarness
             }
 
             if (Finite(scale))
+            {
+                VisualScale = Components(scale);
                 ScaleError = Math.Max(Math.Abs(scale.x - 1f), Math.Max(Math.Abs(scale.y - 1f), Math.Abs(scale.z - 1f)));
+            }
         }
 
         private static bool MatchesMesh(MeshBuffer expected, Vector3[] vertices, Vector3[] normals, Vector2[] uvs,

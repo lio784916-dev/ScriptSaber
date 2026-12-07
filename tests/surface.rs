@@ -1,116 +1,73 @@
-use scriptsaber_core::{ColorTexture, Noise, NormalMap, Stripes, Surface, TextureAxis, open};
+use scriptsaber_core::{BladeColor, ColorTexture, MeshMaterial, Noise, NormalMap, open};
 
 const PREFIX: &str = "let grain = texture.noise(scale = 1.5mm, seed = 7)\n";
 const BLADE: &str = "\nblade { let b = box(1mm, 1mm, 1mm) }";
-const LIGHT: &str =
-    ".light(angle = 0deg, tilt = 90deg, intensity = 1, color = #FFFFFF, width = 12deg)";
-
 #[test]
-fn reads_the_evaluated_etched_saber_surfaces() {
-    let definition = open(include_bytes!("../examples/etched-saber.scriptsaber")).unwrap();
-    let [body, rib, handle, collar] = definition.meshes() else {
-        panic!("expected four surviving meshes");
-    };
-    assert_eq!(
-        [body.name(), rib.name(), handle.name(), collar.name()],
-        ["body", "rib", "handle", "collar"]
-    );
-
-    let steel: &Surface = body.surface().unwrap();
-    assert_eq!(rib.surface(), Some(steel));
-    assert_eq!(collar.surface(), Some(steel));
-    let grain = Noise {
-        scale: 0.0015,
-        seed: 7,
-    };
-    assert_eq!(
-        steel.texture,
-        Some(ColorTexture::Noise {
-            noise: grain,
-            range: [0.82, 1.0],
-        })
-    );
-    assert_eq!(
-        steel.normal_map,
-        Some(NormalMap {
-            noise: grain,
-            height: 0.00008,
-        })
-    );
-
-    let matcap = steel.matcap.as_ref().unwrap();
-    assert_eq!(matcap.color, [0xC6; 3]);
-    let [first, second] = matcap.lights() else {
-        panic!("expected two MatCap lights");
-    };
-    for (light, direction, cos_width, intensity, color) in [
-        (
-            first,
-            [-0.405580, 0.405580, 0.819152],
-            0.978148,
-            1.0,
-            [255; 3],
-        ),
-        (
-            second,
-            [0.526541, -0.627507, 0.573576],
-            0.906308,
-            0.4,
-            [0xA3, 0xCF, 0xFF],
-        ),
-    ] {
-        for (actual, expected) in light.direction.into_iter().zip(direction) {
-            assert!((actual - expected).abs() < 1e-6);
-        }
-        assert!((light.cos_width - cos_width).abs() < 1e-6);
-        assert_eq!(light.intensity, intensity);
-        assert_eq!(light.color, color);
-    }
-
-    assert_eq!(
-        handle.surface(),
-        Some(&Surface {
-            texture: Some(ColorTexture::Stripes(Stripes {
-                axis: TextureAxis::V,
-                repeat: 12,
-                colors: [[255; 3], [128; 3]],
-            })),
-            normal_map: None,
-            matcap: None,
-        })
-    );
-}
-
-#[test]
-fn plain_meshes_have_no_surface_effects() {
-    let definition = open(
-        br#"
-        let stripes = texture.stripes(along = u, repeat = 3, colors = (#ABCDEF, #012345))
-        let striped = material().texture(stripes)
-        let plain = material().color(#654321).emission(2)
+fn applies_materials_in_source_order_and_keeps_explicit_defaults_lit() {
+    let source = br#"
+        param finish = 90deg range(0deg, 360deg) step(15deg)
+        let ratio = finish / 360deg
+        let grain = texture.noise(scale = 2mm, seed = 42)
+        let paint = material().color(#102030).emission(2)
+            .metallic(0).roughness(ratio * 2).fresnel(0.04)
+            .bloom(1).texture(grain.range(0.25, 1))
+        let bloomOnly = material().bloom(0)
+        let normalOnly = material().normalMap(grain.toNormal(height = 1mm))
+        let bounds = material().metallic(1).roughness(0).fresnel(1)
         blade {
-            let a = box(1mm, 1mm, 1mm).material(striped)
-            let b = box(1mm, 1mm, 1mm).material(striped).material(plain)
-            let c = box(1mm, 1mm, 1mm)
+            let a = box(1mm, 1mm, 1mm).color(#FFFFFF).emission(8)
+                .material(paint).color(#010203).emission(0)
+            let b = box(1mm, 1mm, 1mm).material(paint).material(bloomOnly)
+            let c = box(1mm, 1mm, 1mm).material(normalOnly)
+            let d = box(1mm, 1mm, 1mm).material(bounds)
         }
         grip {}
         trail {}
-        on frame {}
-    "#,
-    )
-    .unwrap();
-    let [striped, replaced, bare] = definition.meshes() else {
-        panic!("expected three meshes");
+    "#;
+    let definition = open(source).unwrap();
+    let [a, b, c, d] = definition.meshes() else {
+        panic!("expected four meshes");
     };
-    assert!(matches!(
-        striped.surface().unwrap().texture,
-        Some(ColorTexture::Stripes(Stripes {
-            axis: TextureAxis::U,
-            ..
-        }))
-    ));
-    assert!(replaced.surface().is_none());
-    assert!(bare.surface().is_none());
+    let noise = Noise {
+        scale: 0.002,
+        seed: 42,
+    };
+    assert_eq!(
+        a.material(),
+        MeshMaterial {
+            color: BladeColor::FixedSrgb([1, 2, 3]),
+            emission: 0.0,
+            bloom: 1.0,
+            lighting_enabled: true,
+            texture: Some(ColorTexture::Noise {
+                noise,
+                range: [0.25, 1.0]
+            }),
+            ..MeshMaterial::default()
+        }
+    );
+    assert_eq!(b.material(), MeshMaterial::default());
+    assert_eq!(
+        c.material(),
+        MeshMaterial {
+            lighting_enabled: true,
+            normal_map: Some(NormalMap {
+                noise,
+                height: 0.001
+            }),
+            ..MeshMaterial::default()
+        }
+    );
+    assert_eq!(
+        d.material(),
+        MeshMaterial {
+            metallic: 1.0,
+            roughness: 0.0,
+            fresnel: 1.0,
+            lighting_enabled: true,
+            ..MeshMaterial::default()
+        }
+    );
 }
 
 #[test]
@@ -175,8 +132,8 @@ fn rejects_invalid_surface_arguments_and_types_at_the_source() {
         ),
         (
             "let bad = material().matcap(grain)",
-            "grain)",
-            "unknown MatCap",
+            "matcap(grain)",
+            "use `material()` with `.metallic()`, `.roughness()`, and `.fresnel()`",
         ),
         (
             "let bad = material().texture(grain).texture(grain)",
@@ -196,39 +153,31 @@ fn rejects_invalid_surface_arguments_and_types_at_the_source() {
 }
 
 #[test]
-fn bounds_matcap_lights_and_reports_bad_angle_intensity_and_width() {
-    for (field, value, message) in [
-        ("angle", "361deg", "light angle must be between 0 and 360"),
-        ("angle", "135rad", "expected angle unit `deg`"),
-        ("tilt", "91deg", "light tilt must be between 0 and 90"),
-        (
-            "intensity",
-            "8.1",
-            "light intensity must be between 0 and 8",
-        ),
-        ("color", "context.playerColor", "must be fixed sRGB"),
-        ("width", "0deg", "light width must be greater than 0"),
-        ("width", "0.000001deg", "too narrow to represent"),
-    ] {
-        let (before, after) = LIGHT.split_once(&format!("{field} = ")).unwrap();
-        let remainder_offset = after.find([',', ')']).unwrap();
-        let light = format!("{before}{field} = {value}{}", &after[remainder_offset..]);
-        let source = format!("let bad = matcap(){light}{BLADE}");
-        let error = open(source.as_bytes()).unwrap_err();
-        assert!(error.message.contains(message), "{light}: {error}");
-        let offset = source
-            .find(if value == "135rad" {
-                "rad"
-            } else if value == "0deg" {
-                "0deg)"
-            } else {
-                value
-            })
-            .unwrap();
-        assert_eq!(error.byte_offset, offset, "{light}: {error}");
+fn validates_optical_properties_before_rounding_and_reports_removed_matcap() {
+    for property in ["metallic", "roughness", "fresnel", "bloom"] {
+        let prefix = format!("let bad = material().{property}(");
+        for (value, message) in [
+            ("1cm / 2", "requires a unitless expression"),
+            ("0.75 + 0.250000001", "must be between 0 and 1"),
+            ("-0.000000001", "must be between 0 and 1"),
+            ("1 / 0", "division by zero"),
+        ] {
+            let source = format!("{prefix}{value}){BLADE}");
+            let error = open(source.as_bytes()).unwrap_err();
+            assert!(error.message.contains(message), "{source}: {error}");
+            assert_eq!(
+                error.byte_offset,
+                prefix.len() + value.find('/').filter(|_| value == "1 / 0").unwrap_or(0)
+            );
+        }
+        let duplicate = format!("let bad = material().{property}(0).{property}(1){BLADE}");
+        let error = open(duplicate.as_bytes()).unwrap_err();
+        assert!(error.message.contains("duplicate material property"));
+        assert_eq!(error.byte_offset, duplicate.rfind(property).unwrap());
     }
-    let source = format!("let bad = matcap(){LIGHT}{LIGHT}{LIGHT}{BLADE}");
+
+    let source = format!("let removed = matcap().color(#FFFFFF){BLADE}");
     let error = open(source.as_bytes()).unwrap_err();
-    assert!(error.message.contains("at most 2 lights"));
-    assert_eq!(error.byte_offset, source.rfind("light(").unwrap());
+    assert!(error.message.contains("use `material()` with"));
+    assert_eq!(error.byte_offset, source.find("matcap").unwrap());
 }

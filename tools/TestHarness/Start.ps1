@@ -24,6 +24,7 @@ try {
     $directory = Get-ResidentDirectory $sessionId
     Assert-LocalPath $directory
     $null = [IO.Directory]::CreateDirectory($directory)
+    Assert-SteamVrStopped
     $instance = Get-HarnessInstance $BeatSaberDir
     $instanceLock = Open-InstanceLock $instance.lockPath
     Assert-GameStopped $instance.executable
@@ -31,6 +32,7 @@ try {
 
     $phase = 'launch'
     Assert-GameStopped $instance.executable
+    Assert-SteamVrStopped
     $logBefore = [IO.File]::GetLastWriteTimeUtc((Join-Path $instance.directory 'Logs\_latest.log'))
     $process = Start-ResidentProcess $instance $directory $ReadyTimeoutSeconds
     $processId = $process.Id
@@ -50,6 +52,10 @@ try {
     $exitCode = 0
 } catch {
     $message = $_.Exception.Message
+    if (Test-VrBusyError $_) {
+        $phase = 'vr-busy'
+        $exitCode = $vrBusyExitCode
+    }
 } finally {
     if ($process) {
         if ($exitCode -ne 0) {
@@ -62,7 +68,8 @@ try {
                 $cleanupMessages += $_.Exception.Message
             }
             try {
-                $null = Stop-OwnedGame $process 10000
+                $grace = if ($exitCode -eq $vrBusyExitCode) { 0 } else { 10000 }
+                $null = Stop-OwnedGame $process $grace
                 $gameExitCode = $process.ExitCode
                 if ($session) { Save-ResidentBsipaLog $session }
             } catch {

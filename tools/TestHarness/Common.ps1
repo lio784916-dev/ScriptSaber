@@ -1,5 +1,18 @@
 $utf8 = [System.Text.UTF8Encoding]::new($false)
+$menuImages = @('viewer-full.png', 'viewer-compact.png', 'studio-full.png', 'studio-compact.png', 'menu-left.png', 'menu-mods.png')
 $motionImages = @('front-01.png', 'frame.png', 'front-03.png', 'oblique-01.png', 'oblique-02.png', 'oblique-03.png')
+
+function Get-EventImages([string] $Check) {
+    $steps = if ($Check -ceq 'FullCombo') {
+        @('initial', 'left-cut', 'right-cut', 'full-combo')
+    } else {
+        @('initial', 'left-cut', 'right-cut', 'wrong-direction', 'wrong-hand', 'both-errors', 'bomb',
+            'right-repeat', 'miss', 'paused', 'paused-held', 'resumed', 'seek', 'before-restart', 'restart')
+    }
+    foreach ($step in $steps) { 'events-' + $step + '.png' }
+}
+
+$eventImages = @((Get-EventImages 'Cuts') + (Get-EventImages 'FullCombo') | Sort-Object -Unique)
 
 function Resolve-FileSystemPath([string] $Path) {
     $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
@@ -46,6 +59,26 @@ function Assert-GameStopped([string] $Executable) {
             }
         }
     }
+}
+
+# SteamVR running means the user is playing in VR. The harness must not start or keep its game alive then.
+# vrserver alone is not a sign of play: the FPFC game's XR initialization starts it and it outlives the game.
+$steamVrProcessNames = @('vrmonitor', 'vrcompositor')
+$vrBusyExitCode = 3
+
+function Assert-SteamVrStopped {
+    $running = @(Get-Process -Name $steamVrProcessNames -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
+    if ($running.Count) {
+        $exception = [InvalidOperationException]::new(
+            "SteamVR is running ($($running -join ', ')). The user is playing in VR, so TestHarness does not run Beat Saber.")
+        $exception.Data['ScriptSaberVrBusy'] = $true
+        throw $exception
+    }
+}
+
+function Test-VrBusyError($ErrorRecord) {
+    return $ErrorRecord.Exception.Data['ScriptSaberVrBusy'] -eq $true
 }
 
 function Invoke-Build([string] $Tool, [string[]] $Arguments, [string] $LogPath) {
@@ -188,15 +221,11 @@ function Assert-MaterialMatch($Part, [string] $Name) {
 }
 
 function Assert-Surface($Surface, [string] $Name) {
-    if ($null -eq $Surface) {
-        return
-    }
-    if ($Surface.matches -isnot [bool] -or -not $Surface.matches) {
+    if ($null -eq $Surface -or $Surface.matches -isnot [bool] -or -not $Surface.matches) {
         throw "The successful result does not show the expected surface properties at $Name."
     }
     $fields = @('stripeParams', 'stripeColorA', 'stripeColorB', 'colorNoiseParams', 'colorNoiseSeed',
-        'normalNoiseParams', 'normalNoiseSeed', 'matCapColor', 'matCapLight0', 'matCapLight0Color',
-        'matCapLight1', 'matCapLight1Color', 'matCapLightIntensities')
+        'normalNoiseParams', 'normalNoiseSeed', 'optics')
     foreach ($field in $fields) {
         Assert-ObservationVector $Surface.observed.$field 4 "$Name.surface.observed.$field"
         Assert-ObservationVector $Surface.expected.$field 4 "$Name.surface.expected.$field"
@@ -208,9 +237,12 @@ function Assert-Surface($Surface, [string] $Name) {
             }
         }
     }
-    if (-not (Test-FiniteNumber $Surface.observed.matCapEnabled) -or
-        [math]::Abs($Surface.observed.matCapEnabled - $Surface.expected.matCapEnabled) -gt 0.0000001) {
-        throw "The observed $Name.surface.matCapEnabled disagrees with the expected value."
+    foreach ($field in @('lightingEnabled', 'emission', 'bloom')) {
+        $expected = $Surface.expected.$field
+        if (-not (Test-FiniteNumber $expected) -or -not (Test-FiniteNumber $Surface.observed.$field) -or
+            [math]::Abs($Surface.observed.$field - $expected) -gt [math]::Max([math]::Abs($expected) * 0.00001, 0.0000001)) {
+            throw "The observed $Name.surface.$field disagrees with the expected value."
+        }
     }
 }
 
@@ -276,13 +308,14 @@ function Assert-Parts($Frames, $ExpectedParts, [string[]] $RequirePixels) {
         }
 
         $mesh = $firstLeft[$index].meshInstanceId
-        if (-not (Test-Integer $mesh) -or $mesh -eq 0) {
+        $rightMesh = $firstRight[$index].meshInstanceId
+        if (-not (Test-Integer $mesh) -or $mesh -eq 0 -or -not (Test-Integer $rightMesh) -or $rightMesh -eq 0 -or $mesh -eq $rightMesh) {
             throw "The successful result does not identify the $($expected[$index].name) mesh."
         }
         foreach ($frame in $Frames) {
             if ($frame.left.parts[$index].meshInstanceId -ne $mesh -or
-                $frame.right.parts[$index].meshInstanceId -ne $mesh) {
-                throw "The observed $($expected[$index].name) mesh changes between hands or frames."
+                $frame.right.parts[$index].meshInstanceId -ne $rightMesh) {
+                throw "The observed $($expected[$index].name) mesh changes between frames."
             }
         }
         foreach ($pair in @(@{ side = 'left'; first = $firstLeft[$index] }, @{ side = 'right'; first = $firstRight[$index] })) {
@@ -398,7 +431,8 @@ function Assert-MotionFrames($Frames, $Observed) {
     }
 }
 
-function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $ProcessId, [string[]] $RequirePixels) {
+function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $ProcessId, [string[]] $RequirePixels,
+    [string] $EventCheck, [bool] $MeasureSurface = $false) {
     if (@('passed', 'failed') -cnotcontains $Result.outcome -or $Done.outcome -cne $Result.outcome) {
         throw 'result.json and done.json have inconsistent outcomes.'
     }
@@ -409,6 +443,13 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
         'allFramesPartMaterial', 'allFramesPartSurface', 'handSpeedsDiffer', 'requiredPartPixelsMeasured',
         'allFramesStripeContrast', 'allFramesStockTrails', 'allFramesCustomTrails', 'customTrailMeasurements'
     )
+    if ($EventCheck) {
+        $gates = @('inputMatchesRequest', 'noGameErrors', 'expectedDefinitionOpened',
+            'gameNoteNotifications', 'eventFrames', 'eventRenderers', 'eventPixels')
+        if ($EventCheck -ceq 'FullCombo') { $gates += 'naturalFullCombo' }
+        else { $gates += @('pauseAndResume', 'seekResetsHistory', 'restartStartsFresh') }
+    } elseif ($null -ne $Result.observed.menuCheck) { $gates += 'menuStockTrailRestored' }
+    if ($MeasureSurface) { $gates += @('surfacePixelsMeasured', 'surfaceBackFaceCulled') }
     $keys = @($Result.assertions.PSObject.Properties.Name)
     if (Compare-Object -CaseSensitive ($keys | Sort-Object) ($gates | Sort-Object)) {
         throw 'result.json does not contain exactly the expected assertions.'
@@ -424,7 +465,8 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
         }
     }
     $gameErrors = $Result.gameErrors
-    if ($gameErrors -isnot [array] -or $Result.warnings -isnot [array] -or $Result.frames -isnot [array]) {
+    if ($gameErrors -isnot [array] -or $Result.frames -isnot [array] -or
+        (-not $EventCheck -and $Result.warnings -isnot [array])) {
         throw 'result.json is missing the gameErrors, warnings, or frames array.'
     }
     foreach ($gameError in $gameErrors) {
@@ -442,9 +484,11 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
         throw 'The reported outcome disagrees with the assertion values.'
     }
 
+    $validImages = $motionImages
+    if ($EventCheck) { $validImages = @(Get-EventImages $EventCheck) }
     $images = @()
     foreach ($frame in $Result.frames) {
-        if ($frame.image -isnot [string] -or $motionImages -cnotcontains $frame.image -or $images -ccontains $frame.image) {
+        if ($frame.image -isnot [string] -or $validImages -cnotcontains $frame.image -or $images -ccontains $frame.image) {
             throw 'result.json contains an unknown or duplicated capture file.'
         }
         $images += $frame.image
@@ -452,18 +496,60 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
     if ($Result.assertions.motionFrames -and $images.Count -ne $motionImages.Count) {
         throw 'The motionFrames assertion disagrees with the frames array.'
     }
+    if ($MeasureSurface -and $Result.assertions.surfacePixelsMeasured) {
+        $frame = $Result.frames[-1]
+        $samples = $frame.surfacePixels
+        Assert-ObservationVector $frame.surfaceWinding 2 'surface winding readback'
+        if (($frame.surfaceWinding[0] -gt 0.01 -and $frame.surfaceWinding[1] -eq 0) -ne
+            $Result.assertions.surfaceBackFaceCulled) {
+            throw 'The surface back-face gate disagrees with the winding readback.'
+        }
+        if ($samples -isnot [array] -or $samples.Count -ne 2 * $RequirePixels.Count) {
+            throw 'The surface measurement is missing requested samples.'
+        }
+        foreach ($hand in @('left', 'right')) {
+            $parts = @($samples | Where-Object { $_.hand -ceq $hand } | ForEach-Object { $_.part })
+            if (Compare-Object -CaseSensitive $parts $RequirePixels) {
+                throw "The surface measurement is missing a requested part on the $hand hand."
+            }
+        }
+        foreach ($sample in $samples) {
+            if ($sample.lighting -isnot [bool] -or -not (Test-FiniteNumber $sample.emission) -or
+                -not (Test-FiniteNumber $sample.bloom) -or -not (Test-Integer $sample.x) -or
+                -not (Test-Integer $sample.y) -or $sample.x -lt 0 -or $sample.x -ge $frame.width -or
+                $sample.y -lt 0 -or $sample.y -ge $frame.height) {
+                throw 'The surface measurement has invalid inputs.'
+            }
+            Assert-ObservationVector $sample.normal 3 'surface view normal'
+            Assert-ObservationVector $sample.baseColor 3 'surface base color'
+            Assert-ObservationVector $sample.optics 3 'surface optical properties'
+            Assert-ObservationVector $sample.linear 4 'surface Linear RGBA'
+            Assert-ObservationVector $sample.srgb 3 'surface display sRGB'
+        }
+    }
     $observed = $Result.observed
+    $level = $observed
+    $expectedDifficulty = 'Normal'
+    $expectedReads = 1
+    if ($EventCheck) {
+        $level = $observed.levelInfo
+        if ($EventCheck -ceq 'FullCombo') { $expectedDifficulty = 'Expert' }
+        else { $expectedDifficulty = 'Hard'; $expectedReads = 2 }
+        if ($observed.eventCheck -cne $EventCheck) {
+            throw 'The result does not identify the requested gameplay events check.'
+        }
+    }
     $reportedPixels = @($observed.requirePixels)
-    if ($null -eq $observed.requirePixels -or $reportedPixels.Count -ne $RequirePixels.Count -or
-        (Compare-Object -CaseSensitive $reportedPixels $RequirePixels)) {
+    if (-not $EventCheck -and ($null -eq $observed.requirePixels -or $reportedPixels.Count -ne $RequirePixels.Count -or
+        (Compare-Object -CaseSensitive $reportedPixels $RequirePixels))) {
         throw 'The result does not identify the requested pixel parts.'
     }
-    if ($observed.scene -cne 'StandardGameplay' -or $observed.mode -cne 'Solo' -or
-        $observed.song -cne 'ScriptSaber Harness' -or $observed.characteristic -cne 'Standard' -or
-        $observed.difficulty -cne 'Normal' -or $observed.environment -cne 'DefaultEnvironment') {
+    if ($level.scene -cne 'StandardGameplay' -or $level.mode -cne 'Solo' -or
+        $level.song -cne 'ScriptSaber Harness' -or $level.characteristic -cne 'Standard' -or
+        $level.difficulty -cne $expectedDifficulty -or $level.environment -cne 'DefaultEnvironment') {
         throw 'The result does not identify the expected solo fixture.'
     }
-    if ($observed.fpfc -isnot [bool] -or -not $observed.fpfc -or
+    if ($level.fpfc -isnot [bool] -or -not $level.fpfc -or
         -not (Test-Integer $observed.processId) -or $observed.processId -ne $ProcessId -or
         -not (Test-Integer $Result.processId) -or $Result.processId -ne $ProcessId -or
         -not (Test-Integer $Done.processId) -or $Done.processId -ne $ProcessId) {
@@ -473,11 +559,15 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
     if (-not (Test-Integer $observed.sourceReads) -or $observed.sourceReads -lt 0 -or
         $observed.expectedInputSha256 -ne $expectedHash -or
         $Result.inputSha256 -ne $observed.inputSha256 -or $Done.inputSha256 -ne $observed.inputSha256 -or
-        $Result.assertions.inputMatchesRequest -ne ($observed.sourceReads -eq 1 -and $observed.inputSha256 -eq $expectedHash)) {
+        $Result.assertions.inputMatchesRequest -ne ($observed.sourceReads -eq $expectedReads -and $observed.inputSha256 -eq $expectedHash)) {
         throw 'The observed input SHA-256 is inconsistent with the result, completion, or input assertion.'
     }
     if ($failed.Count -ne 0) {
         return $failed
+    }
+    if ($EventCheck) {
+        Assert-EventMeasurements $Result $validImages $EventCheck
+        return
     }
     foreach ($name in @('levelId', 'environmentScene', 'camera')) {
         $value = $observed.$name
@@ -501,6 +591,62 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
     Assert-Parts $Result.frames $observed.expectedParts $RequirePixels
 }
 
+function Assert-EventMeasurements($Result, [string[]] $Images, [string] $Check) {
+    $observed = $Result.observed
+    $expectedNotes = if ($Check -ceq 'FullCombo') { 2 } else { 9 }
+    if ([string]::IsNullOrWhiteSpace($observed.levelInfo.camera) -or
+        [string]::IsNullOrWhiteSpace($observed.levelInfo.levelId) -or
+        -not (Test-Integer $observed.levelInfo.gameplaySceneHandle) -or
+        $observed.notes -isnot [array] -or $observed.notes.Count -ne $expectedNotes -or
+        $observed.comboChanges -isnot [array] -or $observed.comboChanges.Count -lt 2 -or
+        $observed.finishes -isnot [array] -or $observed.finishes.Count -ne 1 -or
+        $Result.frames.Count -ne $Images.Count -or $Result.screenshot -cne $Images[-1]) {
+        throw 'The successful events result is missing Solo, notification, completion, or capture measurements.'
+    }
+    foreach ($note in $observed.notes) {
+        if (-not (Test-FiniteNumber $note.chartTime) -or -not (Test-FiniteNumber $note.songTime) -or
+            $note.missed -isnot [bool] -or $note.bomb -isnot [bool] -or
+            (-not $note.missed -and
+                ($note.hand -cnotin @('SaberA', 'SaberB') -or $note.speedOK -isnot [bool] -or
+                 $note.directionOK -isnot [bool] -or $note.handOK -isnot [bool] -or $note.allOK -isnot [bool]))) {
+            throw 'The successful events result has an incomplete note notification.'
+        }
+    }
+    for ($index = 0; $index -lt $Images.Count; $index++) {
+        $frame = $Result.frames[$index]
+        if ($frame.image -cne $Images[$index] -or -not (Test-FiniteNumber $frame.songTime) -or
+            -not (Test-Integer $frame.number) -or $frame.number -le 0 -or
+            -not (Test-Integer $frame.sceneHandle) -or
+            -not (Test-Integer $frame.width) -or $frame.width -le 0 -or
+            -not (Test-Integer $frame.height) -or $frame.height -le 0 -or
+            -not (Test-Integer $frame.gameCombo) -or $frame.gameCombo -ne $frame.expectedCombo -or
+            $frame.historyMatches -cne $true -or $frame.materialMatches -cne $true -or $frame.pixelsMatch -cne $true) {
+            throw "Missing or inconsistent measurements for $($Images[$index])."
+        }
+        foreach ($hand in @($frame.left, $frame.right)) {
+            Assert-ObservationVector $hand.expectedMaterial 4 'event fixture material'
+            if ($hand.historyMatches -cne $true -or $hand.materialMatches -cne $true -or $hand.pixelsMatch -cne $true -or
+                $hand.saber.parts.Count -ne 1 -or $hand.saber.eventFrame.latest -cne $hand.expectedEventFrame.latest) {
+                throw "Missing hand measurements for $($frame.image)."
+            }
+            $part = $hand.saber.parts[0]
+            Assert-ObservationVector $part.materialRgba 4 'rendered event material'
+            Assert-ObservationVector $part.pixels.meanRgb 3 'rendered event pixels'
+            if (-not (Test-Integer $part.pixels.sampleCount) -or $part.pixels.sampleCount -lt 64) {
+                throw "Insufficient blade pixels for $($frame.image)."
+            }
+            foreach ($kind in @('noteCut', 'wrongDirection', 'wrongHand', 'bombCut', 'fullCombo')) {
+                $history = $hand.saber.eventFrame.$kind
+                if (-not (Test-Integer $history.count) -or $history.count -lt 0 -or
+                    ($history.count -eq 0 -and $null -ne $history.elapsed) -or
+                    ($history.count -gt 0 -and (-not (Test-FiniteNumber $history.elapsed) -or $history.elapsed -lt 0))) {
+                    throw "Invalid $kind history for $($frame.image)."
+                }
+            }
+        }
+    }
+}
+
 function Wait-Signal(
     $Run,
     [string] $Name,
@@ -509,7 +655,12 @@ function Wait-Signal(
     [int] $TimeoutSeconds
 ) {
     $processExited = $false
+    $vrCheck = $null
     do {
+        if ($null -eq $vrCheck -or $vrCheck.ElapsedMilliseconds -ge 1000) {
+            Assert-SteamVrStopped
+            $vrCheck = [Diagnostics.Stopwatch]::StartNew()
+        }
         $signal = Read-Signal $Run $Name $ExpectedCaseId
         $harnessError = Read-Signal $Run 'error'
         if ($harnessError) {
@@ -527,7 +678,7 @@ function Wait-Signal(
                     throw 'error.json and done.json have inconsistent outcomes.'
                 }
                 $failureArtifacts = @('error.json', 'harness.log')
-                foreach ($artifact in (@('result.json') + $motionImages)) {
+                foreach ($artifact in (@('result.json') + $motionImages + $eventImages + $menuImages)) {
                     if ([IO.File]::Exists((Join-Path $Run.directory $artifact))) {
                         $failureArtifacts += $artifact
                     }
@@ -564,32 +715,83 @@ function Wait-Signal(
 }
 
 function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $RequirePixels, [ref] $Phase,
-    [string] $MenuCheck) {
+    [string] $MenuCheck, [string] $EventCheck, [bool] $MeasureSurface = $false) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $Phase.Value = 'result'
     $result = Wait-Signal $Run 'result' $Run.caseId $timer $TimeoutSeconds
     $Phase.Value = 'done'
     $done = Wait-Signal $Run 'done' $Run.caseId $timer $TimeoutSeconds
-    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels)
+    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels $EventCheck $MeasureSurface)
     if ($MenuCheck) {
         $menu = $result.observed.menuCheck
         if ($menu.mode -cne $MenuCheck.ToLowerInvariant() -or $menu.values -isnot [array] -or
-            $menu.values.Count -eq 0 -or -not (Test-FiniteNumber $menu.value) -or $menu.value -ne $menu.values[0]) {
+            ($menu.values.Count -gt 0 -and (-not (Test-FiniteNumber $menu.value) -or $menu.value -ne $menu.values[0])) -or
+            ($menu.values.Count -eq 0 -and $null -ne $menu.value)) {
             throw 'result.json does not identify the requested ScriptSaber menu verification and edited values.'
         }
         Assert-ObservationVector $menu.values $menu.values.Count 'edited parameter values'
-        Assert-ObservationVector $menu.horizontalGaps 2 'horizontal menu gaps'
-        Assert-ObservationVector $menu.verticalGaps 2 'vertical menu gaps'
+        $visibility = $MenuCheck -ne 'Hide'
+        $expectedScale = if ($MenuCheck -eq 'Reset') { 100 } else { 110 }
+        $expectedOpacity = if ($MenuCheck -eq 'Reset') { 100 } else { 90 }
+        $expectedColor = if ($MenuCheck -eq 'Reset') { $null } else { '4AB6DE' }
+        if ($menu.appearance.thickness -ne $expectedScale -or $menu.appearance.length -ne $expectedScale -or
+            $menu.appearance.trailLength -ne $expectedScale -or $menu.appearance.opacity -ne $expectedOpacity -or
+            $menu.appearance.color -cne $expectedColor -or $menu.appearance.trailsVisible -cne $visibility) {
+            throw 'result.json does not confirm the requested appearance adjustments.'
+        }
+        if (-not (Test-Integer $menu.laserHits) -or $menu.laserHits -lt 3) {
+            throw 'The viewer did not receive measurable hits through the stock laser.'
+        }
+        foreach ($screen in @($menu.full, $menu.compact, $menu.studio.full.screen, $menu.studio.compact.screen)) {
+            if (-not (Test-FiniteNumber $screen.radius) -or $screen.radius -le 0 -or
+                -not (Test-FiniteNumber $screen.maxPointerError) -or $screen.maxPointerError -ge 0.001 -or
+                -not (Test-FiniteNumber $screen.frameMs) -or $screen.frameMs -le 0 -or
+                -not (Test-Integer $screen.cameraSamples)) {
+                throw 'The curved viewer requires measured pointer accuracy, frame time and camera sampling.'
+            }
+            if ($screen.batches -lt 2 -or $screen.glyphBatches -lt 1 -or $screen.glyphPixels -lt 5 -or
+                $screen.r8Pages -lt 1 -or $screen.exhibitParts -lt 1 -or $screen.exhibitDepth -le 0.01 -or
+                $screen.clippedBatches -lt 1) {
+                throw 'The FPFC viewer must measure clipped vector batches, displayed SDF glyphs, and the separated world exhibit.'
+            }
+        }
+        foreach ($viewer in @($menu.full, $menu.compact)) {
+            if (-not (Test-FiniteNumber $viewer.swingTravel) -or $viewer.swingTravel -le 0.00001) {
+                throw 'Viewer playback must move the selected mesh in both menus.'
+            }
+        }
+        foreach ($tab in @($menu.compact, $menu.studio.compact.screen)) {
+            if (-not (Test-FiniteNumber $tab.tangentError) -or $tab.tangentError -gt 0.1 -or
+                -not (Test-FiniteNumber $tab.playerAngle) -or $tab.playerAngle -gt 10 -or
+                -not (Test-FiniteNumber $tab.panelYaw) -or $tab.panelYaw -ge 0) {
+                throw 'The left tab must face the player and match the tangent of the stock canvas.'
+            }
+        }
+        foreach ($child in @($menu.studio.full, $menu.studio.compact)) {
+            if ($child.sourceMatched -cne $true -or $child.returned -cne $true -or
+                -not (Test-Integer $child.steps) -or $child.steps -lt 1 -or
+                -not (Test-Integer $child.meshes) -or $child.meshes -lt 1 -or
+                $child.screen.glyphPixels -lt 5 -or $child.screen.exhibitParts -lt 1) {
+                throw 'The FPFC laser must open Studio with the selected source, render its preview, and return to the viewer.'
+            }
+        }
         if (-not (Test-Integer $menu.preview.partCount) -or $menu.preview.partCount -lt 1 -or
             $menu.preview.restored -cne $true -or $menu.preview.laserPreserved -cne $true) {
             throw 'result.json does not confirm menu saber rendering, tab visibility, and preservation of the laser.'
         }
     }
     $expectedArtifacts = @('result.json', 'harness.log')
+    if ($MenuCheck) { $expectedArtifacts += $menuImages }
     foreach ($frame in $result.frames) {
         $expectedArtifacts += $frame.image
     }
-    if ($expectedArtifacts -ccontains 'frame.png') {
+    $caseImages = $motionImages
+    if ($EventCheck) {
+        $caseImages = @(Get-EventImages $EventCheck)
+        if ($result.screenshot -cne $result.frames[-1].image) {
+            throw 'result.json does not identify the last gameplay events capture.'
+        }
+    } elseif ($expectedArtifacts -ccontains 'frame.png') {
         if ($result.screenshot -cne 'frame.png') {
             throw 'result.json does not identify the captured frame.png.'
         }
@@ -597,7 +799,7 @@ function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $
         [IO.File]::Exists((Join-Path $Run.directory 'frame.png'))) {
         throw 'result.json does not identify the captured frame.png.'
     }
-    foreach ($image in $motionImages) {
+    foreach ($image in $caseImages) {
         if ($expectedArtifacts -cnotcontains $image -and [IO.File]::Exists((Join-Path $Run.directory $image))) {
             throw "Unexpected capture file outside the result metadata: $image"
         }
@@ -678,7 +880,7 @@ function Get-HarnessInputPath([string] $Path) {
 }
 
 function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnapshot, [ref] $Phase,
-    [switch] $PreserveSelection) {
+    [switch] $PreserveSelection, [switch] $MenuSelection) {
     $repo = Get-HarnessRepository
     $pathExtBefore = $env:PATHEXT
     Push-Location -LiteralPath $repo
@@ -687,7 +889,7 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
             $env:PATHEXT = '.COM;.EXE;.BAT;.CMD;' + $env:PATHEXT
         }
         $Phase.Value = 'build-rust'
-        Invoke-Build 'cargo.exe' @('build', '--offline', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc') (Join-Path $LogDirectory 'cargo.log')
+        Invoke-Build 'cargo.exe' @('build', '--offline', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc', '-p', 'scriptsaber') (Join-Path $LogDirectory 'cargo.log')
         $Phase.Value = 'build-dotnet'
         Invoke-Build 'dotnet.exe' @('build', 'ScriptSaber.sln', '-c', 'Release', "-p:BeatSaberDir=$($Instance.directory)") (Join-Path $LogDirectory 'dotnet.log')
     } finally {
@@ -702,12 +904,12 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
     $deployment = [ordered]@{
         'Plugins\ScriptSaber.dll' = Join-Path $repo 'target\dotnet\bin\ScriptSaber\release\ScriptSaber.dll'
         'Plugins\ScriptSaber.TestHarness.dll' = Join-Path $repo 'target\dotnet\bin\ScriptSaber.TestHarness\release\ScriptSaber.TestHarness.dll'
-        'Libs\Native\scriptsaber_core.dll' = Join-Path $repo 'target\x86_64-pc-windows-msvc\release\scriptsaber_core.dll'
+        'Libs\Native\scriptsaber.dll' = Join-Path $repo 'target\x86_64-pc-windows-msvc\release\scriptsaber.dll'
     }
     if ($InputSnapshot) {
         $deployment['UserData\ScriptSaber\active.scriptsaber'] = $InputSnapshot
     }
-    foreach ($name in @('Info.dat', 'NormalStandard.dat', 'silence.ogg', 'cover.png')) {
+    foreach ($name in @('Info.dat', 'NormalStandard.dat', 'EventCutsStandard.dat', 'EventFullComboStandard.dat', 'silence.ogg', 'cover.png')) {
         $deployment[(Join-Path $levelDirectory $name)] = Join-Path $fixture $name
     }
     foreach ($entry in $deployment.GetEnumerator()) {
@@ -717,12 +919,18 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
         }
     }
     if (-not $PreserveSelection) {
-        $selection = Join-Path $Instance.directory 'UserData\ScriptSaber\settings.json'
+        $selection = Join-Path $Instance.directory 'UserData\ScriptSaber\runtime-state.json'
         Assert-LocalPath $selection
         if ([IO.File]::Exists($selection)) {
             [IO.File]::Copy($selection, (Join-Path $LogDirectory 'previous-settings.json'))
-            [IO.File]::Delete($selection)
         }
+        $state = '{"version":1,"parts":["active.scriptsaber","active.scriptsaber","active.scriptsaber"]}'
+        if ($MenuSelection) {
+            $state = '{"version":1}'
+        }
+        $trialState = Join-Path $LogDirectory 'initial-runtime-state.json'
+        [IO.File]::WriteAllText($trialState, $state, $utf8)
+        Publish-File $trialState $selection
     }
     foreach ($entry in $deployment.GetEnumerator()) {
         Publish-File $entry.Value (Join-Path $Instance.directory $entry.Key)
@@ -746,7 +954,7 @@ function Get-HarnessArtifacts([string] $Directory) {
         'input.scriptsaber', 'cargo.log', 'dotnet.log', 'unity.log', 'bsipa.log', 'harness.log',
         'game.stdout.log', 'game.stderr.log', 'ready.json', 'request.json', 'result.json',
         'done.json', 'error.json', 'session.json', 'stop.json', 'shutdown.json'
-    ) + $motionImages)) {
+    ) + $motionImages + $menuImages)) {
         $artifactPath = Join-Path $Directory $artifact
         if ([IO.File]::Exists($artifactPath)) {
             $artifacts[$artifact] = $artifactPath

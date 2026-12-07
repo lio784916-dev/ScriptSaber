@@ -13,8 +13,9 @@ namespace ScriptSaber.TestHarness
         private const float MinimumCoverage = 0.24f;
         private const float DepthMargin = 0.002f;
 
-        private TrailOverlap(int x, int y, float coverage, float expected, Color32 actual)
+        private TrailOverlap(int x, int y, float coverage, float expected, Color32 actual, string? hand)
         {
+            Hand = hand;
             X = x;
             Y = y;
             Coverage = coverage;
@@ -23,6 +24,7 @@ namespace ScriptSaber.TestHarness
         }
 
         public int X { get; }
+        internal string? Hand { get; }
         public int Y { get; }
         public float Coverage { get; }
         public float Expected { get; }
@@ -36,14 +38,15 @@ namespace ScriptSaber.TestHarness
                 return false;
 
             TrailDefinition trail = expected.Trails[0];
-            FrameUpdate? update = expected.TrailUpdatesAt(0f)[0];
+            PaintInfo? update = expected.TrailUpdatesAt(0f)[0];
             bool black = update.HasValue
-                ? update.Value.ColorKind == 0 && update.Value.Color0 == 0
+                ? update.Value.StopCount == 1 && update.Value.First.Color == 0xFF000000
                 : trail.Gradient == null && trail.Material.ColorSource == BladeColorSource.FixedSrgb
                     && trail.Material.Red == 0 && trail.Material.Green == 0 && trail.Material.Blue == 0;
-            return black && expected.Parts.Any(part => part.ExpectedSurface == null
+            return black && expected.Parts.Any(part => part.Material.LightingEnabled == 0
+                && part.Material.TextureKind == ColorTextureKind.None
                 && part.Material.ColorSource == BladeColorSource.FixedSrgb && part.Material.Emission == 1f
-                && part.Material.Red == 255 && part.Material.Green == 255 && part.Material.Blue == 255
+                && part.Material.Color == 0xFFFFFFFF
                 && expected.RequiredPixels.Any(required => required.Kind == part.Kind && required.Name == part.Name));
         }
 
@@ -53,7 +56,7 @@ namespace ScriptSaber.TestHarness
             SaberObservation[] hands = { frame.Left, frame.Right };
             var parts = new List<StripeProbe.Triangle>();
             var white = new List<bool>();
-            var trails = new List<(StripeProbe.Triangle Shape, float A, float B, float C)>();
+            var trails = new List<(StripeProbe.Triangle Shape, float A, float B, float C, string Hand)>();
             foreach (SaberObservation hand in hands)
             {
                 foreach (PartObservation part in hand.Parts.Where(part => part.RendererShown))
@@ -65,7 +68,7 @@ namespace ScriptSaber.TestHarness
                         white.Add(isTarget);
                 }
 
-                MaterialExpectation? color = expected.TrailMaterialsAt(hand.GameBladeSpeedMetresPerSecond)[0];
+                MaterialExpectation? color = expected.TrailMaterialsAt(hand.GameBladeSpeedMetresPerSecond, hand.Hand)[0];
                 TrailObservation? trail = hand.Trails?.SingleOrDefault();
                 if (color?.ColorSource != "#000000" || trail?.RendererShown != true)
                     return Array.Empty<TrailOverlap>();
@@ -77,7 +80,7 @@ namespace ScriptSaber.TestHarness
                     int b = indices[index + 1];
                     int c = indices[index + 2];
                     trails.Add((StripeProbe.Shape(vertices[a], vertices[b], vertices[c], Vector3.zero),
-                        Coverage(a), Coverage(b), Coverage(c)));
+                        Coverage(a), Coverage(b), Coverage(c), hand == frame.Left ? "left" : "right"));
                 }
 
                 float Coverage(int vertex) => definition.Opacity *
@@ -88,7 +91,7 @@ namespace ScriptSaber.TestHarness
             Vector3 origin = camera.Position;
             var visited = new HashSet<int>();
             var samples = new List<TrailOverlap>();
-            foreach (var (shape, _, _, _) in trails)
+            foreach (var (shape, _, _, _, _) in trails)
             {
                 Vector3 screen = camera.WorldToViewportPoint((shape.A + shape.B + shape.C) / 3f);
                 int x = Mathf.FloorToInt((camera.Rect.x + camera.Rect.width * screen.x) * frame.Width);
@@ -114,13 +117,15 @@ namespace ScriptSaber.TestHarness
                     continue;
 
                 float coverage = 0f;
+                string? trailHand = null;
                 int layers = 0;
-                foreach (var (triangle, a, b, c) in trails)
+                foreach (var (triangle, a, b, c, hand) in trails)
                 {
                     if (!StripeProbe.Intersect(origin, ray, triangle, out float depth, out float u, out float v)
                         || depth >= partDepth)
                         continue;
                     layers++;
+                    trailHand = hand;
                     if (partDepth - depth >= DepthMargin)
                         coverage = a * (1f - u - v) + b * u + c * v;
                 }
@@ -130,7 +135,7 @@ namespace ScriptSaber.TestHarness
                 float display = definition.Blend == TrailBlend.Alpha ? 1f - coverage : 1f;
                 if (QualitySettings.activeColorSpace == ColorSpace.Linear)
                     display = Mathf.LinearToGammaSpace(display);
-                samples.Add(new TrailOverlap(x, y, coverage, display, pixels[offset]));
+                samples.Add(new TrailOverlap(x, y, coverage, display, pixels[offset], trailHand));
             }
             return samples.ToArray();
         }

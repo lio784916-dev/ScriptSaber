@@ -33,7 +33,15 @@ internal static class ShaderBundleBuild
         PassCount = 2,
     };
 
-    private static readonly ShaderSpec[] Shaders = { Surface, Trail };
+    internal static readonly ShaderSpec Ui = new ShaderSpec
+    {
+        ShaderName = "ScriptSaber/Ui",
+        ShaderPath = "Assets/Ui.shader",
+        ShaderAddress = "scriptsaber/ui.shader",
+        PassCount = 1,
+    };
+
+    private static readonly ShaderSpec[] Shaders = { Surface, Trail, Ui };
     internal const string BundleName = "scriptsaber-shaders.bundle";
 
     public static void BuildWindows()
@@ -137,6 +145,7 @@ internal sealed class ShaderVariants : IPreprocessShaders
     {
         [ShaderBundleBuild.Surface.ShaderName] = new ShaderStages(),
         [ShaderBundleBuild.Trail.ShaderName] = new ShaderStages(),
+        [ShaderBundleBuild.Ui.ShaderName] = new ShaderStages(),
     };
 
     public int callbackOrder => 0;

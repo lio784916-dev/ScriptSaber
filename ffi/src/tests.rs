@@ -1,0 +1,414 @@
+use super::{viewer::scriptsaber_viewer_state_v1, *};
+use std::mem::{align_of, offset_of, size_of};
+
+#[test]
+fn c_layout_uses_documented_widths() {
+    assert_eq!((size_of::<UiVertex>(), align_of::<UiVertex>()), (32, 4));
+    assert_eq!(
+        (
+            offset_of!(UiVertex, color),
+            offset_of!(UiVertex, sdf_params)
+        ),
+        (16, 24)
+    );
+    assert_eq!(
+        (size_of::<UiDrawBatch>(), offset_of!(UiDrawBatch, clip_rect)),
+        (32, 16)
+    );
+    assert_eq!(size_of::<InputEvent>(), 24);
+    assert_eq!(size_of::<StepInfo>(), 32);
+    assert_eq!(size_of::<UiMeshInfo>(), 12);
+    assert_eq!(size_of::<AtlasInfo>(), 16);
+    assert_eq!(size_of::<ActionInfo>(), 12);
+    assert_eq!(
+        (size_of::<PreviewScene>(), offset_of!(PreviewScene, studio)),
+        (88, 80)
+    );
+    assert_eq!(size_of::<PreviewTrailInfo>(), 16);
+    assert_eq!(size_of::<PreviewTrailVertex>(), 20);
+    assert_eq!(size_of::<MeshVertex>(), 32);
+    assert_eq!(size_of::<MeshInfo>(), 16);
+}
+
+#[test]
+fn caller_buffers_are_atomic_and_handles_have_independent_lifecycles() {
+    let (mut handle, mut other) = (0, 0);
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
+        assert_eq!(scriptsaber_create_v1(0, &mut other), Status::Ok);
+        assert_ne!(handle, other);
+        assert_eq!(
+            scriptsaber_set_viewport_v1(handle, 960.0, 600.0, 1.0),
+            Status::Ok
+        );
+        assert_eq!(
+            scriptsaber_set_viewport_v1(handle, f32::NAN, 600.0, 1.0),
+            Status::InvalidArgument
+        );
+        let mut step = StepInfo::default();
+        assert_eq!(scriptsaber_step_v1(handle, 0.0, &mut step), Status::Ok);
+        assert_eq!(step.flags, 3);
+        assert_eq!(step.atlas_pages, 1);
+
+        let mut mesh = UiMeshInfo::default();
+        assert_eq!(
+            scriptsaber_ui_mesh_v1(
+                handle,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                0,
+                &mut mesh
+            ),
+            Status::BufferTooSmall
+        );
+        let batch = UiDrawBatch {
+            reserved: 7,
+            ..UiDrawBatch::default()
+        };
+        let vertex = UiVertex {
+            kind: 99,
+            ..UiVertex::default()
+        };
+        let mut batches = vec![batch; mesh.batch_count as usize];
+        let mut vertices = vec![vertex; mesh.vertex_count as usize];
+        let mut indices = vec![u32::MAX; mesh.index_count as usize];
+        assert_eq!(
+            scriptsaber_ui_mesh_v1(
+                handle,
+                batches.as_mut_ptr(),
+                mesh.batch_count,
+                vertices.as_mut_ptr(),
+                mesh.vertex_count,
+                indices.as_mut_ptr(),
+                mesh.index_count - 1,
+                &mut mesh
+            ),
+            Status::BufferTooSmall
+        );
+        assert!(batches.iter().all(|value| *value == batch));
+        assert!(vertices.iter().all(|value| *value == vertex));
+        assert!(indices.iter().all(|&value| value == u32::MAX));
+        assert_eq!(
+            scriptsaber_ui_mesh_v1(
+                handle,
+                batches.as_mut_ptr(),
+                mesh.batch_count,
+                vertices.as_mut_ptr(),
+                mesh.vertex_count,
+                indices.as_mut_ptr(),
+                mesh.index_count,
+                &mut mesh
+            ),
+            Status::Ok
+        );
+        assert!(vertices.iter().any(|vertex| vertex.kind == 1));
+        assert!(indices.iter().all(|&index| index < mesh.vertex_count));
+        let mut atlas = AtlasInfo::default();
+        assert_eq!(
+            scriptsaber_ui_atlas_v1(handle, 0, ptr::null_mut(), 0, &mut atlas),
+            Status::BufferTooSmall
+        );
+        assert_eq!(
+            (atlas.width, atlas.height, atlas.byte_count),
+            (1024, 1024, 1024 * 1024)
+        );
+        let mut data = vec![42; atlas.byte_count as usize];
+        assert_eq!(
+            scriptsaber_ui_atlas_v1(handle, 0, data.as_mut_ptr(), atlas.byte_count, &mut atlas),
+            Status::Ok
+        );
+        assert!(data.iter().any(|&texel| texel > 127));
+        assert_eq!(
+            scriptsaber_ui_atlas_v1(other, 0, ptr::null_mut(), 0, &mut atlas),
+            Status::NotFound
+        );
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+        assert_eq!(
+            scriptsaber_step_v1(handle, 0.0, &mut step),
+            Status::InvalidState
+        );
+        assert_eq!(scriptsaber_destroy_v1(other), Status::Ok);
+    }
+}
+
+#[test]
+fn host_can_load_mesh_and_save_source_through_actions() {
+    let (mut handle, mut action_id) = (0, 0);
+    let id = b"custom.scriptsaber";
+    let catalog = br#"[{"id":"custom.scriptsaber","name":"Custom"}]"#;
+    let source = include_bytes!("../../examples/compact-prism-core.scriptsaber");
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
+        assert_eq!(
+            scriptsaber_sync_catalog_v1(handle, catalog.as_ptr(), catalog.len() as u32),
+            Status::Ok
+        );
+        assert_eq!(
+            scriptsaber_select_source_v1(handle, id.as_ptr(), id.len() as u32),
+            Status::Ok
+        );
+        let mut action = ActionInfo::default();
+        assert_eq!(
+            scriptsaber_poll_action_v1(handle, ptr::null_mut(), 0, &mut action),
+            Status::BufferTooSmall
+        );
+        assert_eq!(action.kind, 2);
+        assert_eq!(action.byte_count as usize, id.len());
+        // A size probe does not make the request eligible for completion.
+        assert_eq!(
+            scriptsaber_complete_io_v1(handle, action.id, 0, source.as_ptr(), source.len() as u32),
+            Status::NotFound
+        );
+        let mut data = [0; 4096];
+        assert_eq!(
+            scriptsaber_poll_action_v1(handle, data.as_mut_ptr(), data.len() as u32, &mut action),
+            Status::Ok
+        );
+        assert_eq!(&data[..id.len()], id);
+        assert_eq!(
+            scriptsaber_complete_io_v1(handle, action.id, 0, source.as_ptr(), source.len() as u32),
+            Status::Ok
+        );
+        assert_eq!(
+            scriptsaber_complete_io_v1(handle, action.id, 0, source.as_ptr(), source.len() as u32),
+            Status::NotFound
+        );
+        let mut scene = PreviewScene::default();
+        assert_eq!(scriptsaber_preview_scene_v1(handle, &mut scene), Status::Ok);
+        assert_eq!(scene.mesh_count, 1);
+        assert_eq!(scene.visible, 1);
+        let mut mesh = MeshInfo::default();
+        assert_eq!(
+            scriptsaber_preview_mesh_v1(
+                handle,
+                0,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                0,
+                &mut mesh
+            ),
+            Status::BufferTooSmall
+        );
+        assert_eq!((mesh.vertex_count, mesh.index_count), (24, 36));
+        let mut vertices = [MeshVertex::default(); 24];
+        let mut indices = [0; 36];
+        assert_eq!(
+            scriptsaber_preview_mesh_v1(
+                handle,
+                0,
+                vertices.as_mut_ptr(),
+                24,
+                indices.as_mut_ptr(),
+                36,
+                &mut mesh
+            ),
+            Status::Ok
+        );
+        assert!(
+            vertices
+                .iter()
+                .any(|vertex| (vertex.position[2] - 0.7).abs() < 0.0001)
+        );
+        assert_eq!(
+            scriptsaber_save_source_v1(
+                handle,
+                id.as_ptr(),
+                id.len() as u32,
+                source.as_ptr(),
+                source.len() as u32,
+                &mut action_id
+            ),
+            Status::Ok
+        );
+        assert_eq!(
+            scriptsaber_poll_action_v1(handle, data.as_mut_ptr(), data.len() as u32, &mut action),
+            Status::Ok
+        );
+        assert_eq!((action.kind, action.id), (6, action_id));
+        let payload = std::str::from_utf8(&data[..action.byte_count as usize]).unwrap();
+        assert!(payload.contains("\"id\":\"custom.scriptsaber\""));
+        assert!(payload.contains("\"source\":"));
+        assert_eq!(
+            scriptsaber_complete_io_v1(handle, action_id, 0, ptr::null(), 0),
+            Status::Ok
+        );
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+}
+
+#[test]
+fn rotation_axis_uses_normalized_panel_positions_and_step_seconds() {
+    let mut handle = 0;
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(0, &mut handle), Status::Ok);
+        let step = |dt| {
+            let mut info = StepInfo::default();
+            assert_eq!(scriptsaber_step_v1(handle, dt, &mut info), Status::Ok);
+            info
+        };
+        let vertices = || {
+            let mut mesh = MeshInfo::default();
+            assert_eq!(
+                scriptsaber_preview_mesh_v1(
+                    handle,
+                    0,
+                    ptr::null_mut(),
+                    0,
+                    ptr::null_mut(),
+                    0,
+                    &mut mesh
+                ),
+                Status::BufferTooSmall
+            );
+            let mut vertices = vec![MeshVertex::default(); mesh.vertex_count as usize];
+            let mut indices = vec![0; mesh.index_count as usize];
+            assert_eq!(
+                scriptsaber_preview_mesh_v1(
+                    handle,
+                    0,
+                    vertices.as_mut_ptr(),
+                    mesh.vertex_count,
+                    indices.as_mut_ptr(),
+                    mesh.index_count,
+                    &mut mesh,
+                ),
+                Status::Ok
+            );
+            vertices
+        };
+        let stick = |x: f32, value: f32| {
+            let event = InputEvent {
+                kind: 8,
+                x,
+                y: 0.1,
+                value,
+                ..InputEvent::default()
+            };
+            scriptsaber_push_input_v1(handle, &event, ptr::null(), 0)
+        };
+
+        step(0.0);
+        let before = vertices();
+        assert_eq!(stick(0.1, f32::NAN), Status::InvalidArgument);
+        assert_eq!(stick(-0.1, 1.0), Status::Ok);
+        assert_eq!(step(0.5).flags, 0);
+        assert_eq!(stick(0.1, 0.2), Status::Ok);
+        assert_eq!(step(0.5).flags, 0);
+        assert_eq!(vertices(), before);
+        assert_eq!(stick(0.1, 1.0), Status::Ok);
+        assert_eq!(step(0.5).flags, 2);
+        let after = vertices();
+        assert_ne!(after, before);
+        for (old, new) in before.iter().zip(after) {
+            let [x, y, z] = old.position;
+            let [turned_x, turned_y, turned_z] = new.position;
+            assert!((turned_x + y).abs() < 1e-6 && (turned_y - x).abs() < 1e-6 && turned_z == z);
+        }
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+}
+
+#[test]
+fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
+    let mut handle = 0;
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
+        assert_eq!(
+            scriptsaber_set_viewport_v1(handle, 960.0, 600.0, 1.0),
+            Status::Ok
+        );
+        let state = || {
+            let mut data = [0; 4096];
+            let mut count = 0;
+            assert_eq!(
+                scriptsaber_viewer_state_v1(
+                    handle,
+                    data.as_mut_ptr(),
+                    data.len() as u32,
+                    &mut count
+                ),
+                Status::Ok
+            );
+            std::str::from_utf8(&data[..count as usize])
+                .unwrap()
+                .to_owned()
+        };
+        let step = |dt| {
+            let mut info = StepInfo::default();
+            assert_eq!(scriptsaber_step_v1(handle, dt, &mut info), Status::Ok);
+        };
+        let click = |x: f32, y: f32| {
+            for kind in [1, 2] {
+                let event = InputEvent {
+                    kind,
+                    x: x / 960.0,
+                    y: y / 600.0,
+                    ..InputEvent::default()
+                };
+                assert_eq!(
+                    scriptsaber_push_input_v1(handle, &event, ptr::null(), 0),
+                    Status::Ok
+                );
+            }
+            step(0.0);
+        };
+
+        let initial = state();
+        assert!(initial.contains(r#""swingPlayback":null"#));
+        assert!(!initial.contains(r#""swing":"#) && !initial.contains(r#""playing":"#));
+        assert!(!initial.contains(r#""scale":"#));
+        step(0.0);
+        let preview = || {
+            let mut scene = PreviewScene::default();
+            assert_eq!(scriptsaber_preview_scene_v1(handle, &mut scene), Status::Ok);
+            scene
+        };
+        let upright = preview();
+        assert!(upright.eye[0] < 0.0);
+        assert_eq!(upright.up, [0.0, 0.0, 1.0]);
+        let [left, top, right, bottom] = upright.clip_rect;
+        let y = top.midpoint(bottom) / 600.0;
+        for (kind, x, y) in [
+            (1, (left + (right - left) * 0.25) / 960.0, y),
+            (0, left.midpoint(right) / 960.0, y),
+            (2, -1.0, -1.0),
+        ] {
+            let event = InputEvent {
+                kind,
+                x,
+                y,
+                ..InputEvent::default()
+            };
+            assert_eq!(
+                scriptsaber_push_input_v1(handle, &event, ptr::null(), 0),
+                Status::Ok
+            );
+        }
+        step(0.0);
+        assert_eq!(preview(), upright);
+        click(223.0, 84.0);
+        assert!(state().contains(r#""page":"adjustments""#));
+        assert!(!state().contains(r#""visible":"#));
+        click(200.0, 126.0);
+        assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.25}"#));
+        step(0.25);
+        assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
+        click(533.0, 561.0);
+        let studio = state();
+        assert!(studio.contains(r#""studio":{"#) && studio.contains(r#""swingPlayback":null"#));
+        click(690.0, 28.0);
+        click(78.0, 126.0);
+        let stopped = state();
+        assert!(
+            stopped.contains(r#""studio":null"#) && stopped.contains(r#""swingPlayback":null"#)
+        );
+        let mut scene = PreviewScene::default();
+        assert_eq!(scriptsaber_preview_scene_v1(handle, &mut scene), Status::Ok);
+        assert_eq!((scene.speed_mps, scene.trail_count), (0.0, 0));
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+}

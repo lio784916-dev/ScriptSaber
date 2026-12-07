@@ -29,6 +29,8 @@ namespace ScriptSaber.TestHarness
         internal Quaternion Rotation => rotation;
         internal Rect Rect => rect;
 
+        internal Vector3 ViewNormal(Vector3 worldNormal) => worldToCamera.MultiplyVector(worldNormal).normalized;
+
         internal Vector3 PixelDirection(int x, int y, int width, int height)
         {
             var clip = new Vector3(2f * ((x + 0.5f) / width - rect.x) / rect.width - 1f,

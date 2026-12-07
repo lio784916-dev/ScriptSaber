@@ -1,40 +1,45 @@
-use crate::BladeMaterial;
+use crate::BladeColor;
 
-pub(crate) const MAX_LIGHTS: usize = 2;
 pub(crate) const MAX_STRIPE_REPEAT: u32 = 256;
-pub(crate) const MAX_LIGHT_INTENSITY: f32 = 8.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct StaticMaterial {
-    pub base: BladeMaterial,
-    pub surface: Surface,
+/// Resolved static mesh material, shared by both hands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshMaterial {
+    pub color: BladeColor,
+    /// RGB multiplier, from 0 through 8.
+    pub emission: f32,
+    /// Fraction of the surface treated as metal, from 0 through 1.
+    pub metallic: f32,
+    /// Highlight spread, from 0 through 1.
+    pub roughness: f32,
+    /// Normal-incidence reflectance of the dielectric component, from 0 through 1.
+    pub fresnel: f32,
+    /// Bloom contribution, from 0 through 1.
+    pub bloom: f32,
+    /// True when an optical property or a normal map was explicitly configured.
+    pub lighting_enabled: bool,
+    pub texture: Option<ColorTexture>,
+    pub normal_map: Option<NormalMap>,
 }
 
-impl From<BladeMaterial> for StaticMaterial {
-    fn from(base: BladeMaterial) -> Self {
+impl Default for MeshMaterial {
+    fn default() -> Self {
         Self {
-            base,
-            surface: Surface::default(),
+            color: BladeColor::PlayerColor,
+            emission: 1.0,
+            metallic: 0.0,
+            roughness: 0.5,
+            fresnel: 0.04,
+            bloom: 0.0,
+            lighting_enabled: false,
+            texture: None,
+            normal_map: None,
         }
     }
 }
 
-/// Evaluated surface effects for a mesh, shared by both hands.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Surface {
-    /// The UV stripe pattern or 3D noise applied to the color.
-    pub texture: Option<ColorTexture>,
-    /// The 3D noise used to perturb the surface normal.
-    pub normal_map: Option<NormalMap>,
-    /// The view-relative lighting settings.
-    pub matcap: Option<MatCap>,
-}
-
-impl Surface {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.texture.is_none() && self.normal_map.is_none() && self.matcap.is_none()
-    }
-}
+pub(crate) const REMOVED_MATCAP: &str =
+    "MatCap was removed; use `material()` with `.metallic()`, `.roughness()`, and `.fresnel()`";
 
 /// The mesh UV coordinate along which a stripe pattern varies.
 #[repr(u32)]
@@ -102,84 +107,16 @@ pub struct NormalMap {
     pub height: f32,
 }
 
+/// A generated texture before it is applied to a material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextureValue {
+    Noise(Noise),
+    Color(ColorTexture),
+    Normal(NormalMap),
+}
+
 impl NormalMap {
     pub(crate) fn new(noise: Noise, height: f32) -> Option<Self> {
         (height.is_finite() && height >= f32::MIN_POSITIVE).then_some(Self { noise, height })
-    }
-}
-
-/// View-relative lighting with a base color and up to two lights.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MatCap {
-    /// The base sRGB color as RGB bytes.
-    pub color: [u8; 3],
-    lights: [MatCapLight; MAX_LIGHTS],
-    light_count: usize,
-}
-
-impl Default for MatCap {
-    fn default() -> Self {
-        Self {
-            color: [255; 3],
-            lights: [MatCapLight::default(); MAX_LIGHTS],
-            light_count: 0,
-        }
-    }
-}
-
-impl MatCap {
-    /// Returns the configured lights in source order.
-    pub fn lights(&self) -> &[MatCapLight] {
-        &self.lights[..self.light_count]
-    }
-
-    pub(crate) fn add_light(&mut self, light: MatCapLight) -> bool {
-        let Some(slot) = self.lights.get_mut(self.light_count) else {
-            return false;
-        };
-        *slot = light;
-        self.light_count += 1;
-        true
-    }
-}
-
-/// Evaluated settings for one view-relative MatCap light.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct MatCapLight {
-    /// A unit direction in view-space XYZ, with +X right, +Y up, and +Z toward the camera.
-    pub direction: [f32; 3],
-    /// The cosine of the angular width of the light.
-    pub cos_width: f32,
-    /// The light intensity multiplier, from 0 through 8.
-    pub intensity: f32,
-    /// The light's sRGB color as RGB bytes.
-    pub color: [u8; 3],
-}
-
-impl MatCapLight {
-    pub(crate) fn from_angles(
-        angle: f64,
-        tilt: f64,
-        width: f64,
-        intensity: f32,
-        color: [u8; 3],
-    ) -> Self {
-        let (angle_sin, angle_cos) = angle.to_radians().sin_cos();
-        let (tilt_sin, tilt_cos) = tilt.to_radians().sin_cos();
-        Self {
-            direction: [tilt_sin * angle_cos, tilt_sin * angle_sin, tilt_cos]
-                .map(|value| value as f32),
-            cos_width: width.to_radians().cos() as f32,
-            intensity,
-            color,
-        }
-    }
-
-    pub(crate) fn is_valid(self) -> bool {
-        let length_sq: f32 = self.direction.iter().map(|value| value * value).sum();
-        self.direction[2] >= 0.0
-            && (length_sq - 1.0).abs() <= 1e-5
-            && (0.0..1.0).contains(&self.cos_width)
-            && (0.0..=MAX_LIGHT_INTENSITY).contains(&self.intensity)
     }
 }

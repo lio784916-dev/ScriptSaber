@@ -1,4 +1,5 @@
 developer_instructions = """
 作業モデルへの委任には Codex のサブエージェントを使い、Codex 内で完結させる。
-作業モデルには、 gpt-6.1-terra を指定し、推論レベルは調査・計画なら high 、実装なら medium を選ぶ。
+親が直接担当するか委任するか、および委任先のモデルと推論レベルは docs/codex-model-routing.md とタスクの計画に従って決める（未指定時の既定は調査 gpt-6-luna / high、実装 gpt-6.2-sol / medium）。
+サブエージェントの呼び出し前後と受け入れ時に tools/ai-log.ps1 で記録する。組み込みサブエージェント用の手順は README.md の「委任履歴の記録」を参照する。
 """

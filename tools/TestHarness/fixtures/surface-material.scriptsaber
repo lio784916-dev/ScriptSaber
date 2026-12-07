@@ -1,0 +1,16 @@
+let matte = material().color(#3E4650).emission(1.2)
+let metal = material().color(#789064).metallic(0.35).roughness(0.4).fresnel(0.08)
+let glow = material().color(#7090B0).bloom(0.25)
+
+blade {
+    let matte = box(60mm, 55mm, 130mm).move(z = 90mm).material(matte)
+    let metal = box(60mm, 55mm, 175mm).move(z = 260mm).material(metal)
+    let glow = box(60mm, 55mm, 160mm).move(z = 445mm).material(glow)
+    let player = box(60mm, 55mm, 140mm).move(z = 610mm)
+}
+
+grip {
+    let updated = box(60mm, 55mm, 130mm).move(z = -78mm).material(glow).color(#202020).onFrame { self.color(#7090B0) }
+}
+
+trail {}

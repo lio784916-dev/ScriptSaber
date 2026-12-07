@@ -16,5 +16,3 @@ grip {}
 trail {
     let standard = stock
 }
-
-on frame {}

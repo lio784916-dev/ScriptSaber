@@ -1,13 +1,13 @@
-use std::{collections::HashMap, error::Error, fmt, str};
+use std::{collections::HashMap, error::Error, fmt, ops::Range, str};
 
 use crate::{
     BladeColor, MAX_EMISSION, MeshDefinition, MeshKind, SaberDefinition,
     analysis::Dimension,
     extrusion::{CUBIC_STEPS, MAX_SECTION_POINTS, Section, SectionPoint, append_cubic},
-    frame::FrameProgram,
     valid_dimension,
 };
 mod frame;
+pub(crate) use frame::frame_reserved;
 mod geometry_scene;
 mod geometry_steps;
 mod number;
@@ -15,6 +15,7 @@ mod parameter;
 mod static_scene;
 mod surface;
 mod trail;
+use frame::FrameSource;
 pub use geometry_scene::{
     CoordinateProvenance, CoordinateReference, EditableCoordinate, GeometryHalt, GeometryScene,
     PartialGeometry, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, evaluate_geometry,
@@ -22,7 +23,9 @@ pub use geometry_scene::{
 };
 use geometry_scene::{SceneCapture, ScenePoint};
 use geometry_steps::{Bounds, GeometryTrace};
-pub use geometry_steps::{GeometryChange, GeometryOperation, GeometryStep, geometry_steps};
+pub use geometry_steps::{
+    GeometryChange, GeometryOperation, GeometryStep, TextureReference, geometry_steps,
+};
 use number::ResolveNumber;
 use static_scene::{GlobalValue, MeshBudget};
 
@@ -36,6 +39,7 @@ pub struct Diagnostic {
     pub line: usize,
     /// One-based column in Unicode scalar values, excluding a leading BOM.
     pub column: usize,
+    explicit_end: Option<usize>,
 }
 
 impl Diagnostic {
@@ -47,7 +51,19 @@ impl Diagnostic {
             byte_offset: prefix.len(),
             line: location.line,
             column: location.column,
+            explicit_end: None,
         }
+    }
+
+    pub(crate) fn with_span(source: &str, range: Range<usize>, message: impl Into<String>) -> Self {
+        let mut diagnostic = Self::at(&source[..range.start], message.into());
+        diagnostic.explicit_end = Some(range.end);
+        diagnostic
+    }
+
+    /// The explicitly identified source span, when available.
+    pub fn explicit_span(&self) -> Option<Range<usize>> {
+        self.explicit_end.map(|end| self.byte_offset..end)
     }
 }
 
@@ -108,6 +124,12 @@ pub fn open_with_parameters(
 }
 
 fn parser(bytes: &[u8]) -> Result<Parser<'_>, Diagnostic> {
+    if bytes.len() > crate::MAX_SOURCE_BYTES {
+        return Err(Diagnostic::at(
+            "",
+            format!("source exceeds the {}-byte limit", crate::MAX_SOURCE_BYTES),
+        ));
+    }
     let source = str::from_utf8(bytes).map_err(|error| {
         let prefix = str::from_utf8(&bytes[..error.valid_up_to()]).expect("valid UTF-8 prefix");
         Diagnostic::at(prefix, "input is not valid UTF-8".into())
@@ -122,6 +144,7 @@ fn parser(bytes: &[u8]) -> Result<Parser<'_>, Diagnostic> {
         offset,
         geometry_trace: None,
         scene: None,
+        frames: FrameSource::default(),
     })
 }
 
@@ -130,6 +153,7 @@ struct Parser<'a> {
     offset: usize,
     geometry_trace: Option<GeometryTrace<'a>>,
     scene: Option<SceneCapture<'a>>,
+    frames: FrameSource<'a>,
 }
 
 impl<'a> Parser<'a> {
@@ -145,110 +169,115 @@ impl<'a> Parser<'a> {
         let mut has_blade = false;
         let mut has_grip = false;
         let mut has_trail = false;
-        let mut has_frame = false;
-        let mut frame = None;
+        let mut metadata_json = None;
         let mut globals = HashMap::new();
         let mut meshes = Vec::new();
         let mut trails = Vec::new();
         let mut budget = MeshBudget::default();
-        self.skip_trivia();
-        while !self.rest().is_empty() {
-            let start = self.offset;
-            let statement = self.take_word();
-            if !statement.is_empty() {
-                self.begin_operation(start, statement, None);
-            }
-            match statement {
-                "param" => {
-                    let (name, binding, parameter) =
-                        self.parameter(&globals, overrides, parameters.len())?;
-                    globals.insert(name, GlobalValue::Number(binding));
-                    parameters.push(parameter);
-                }
-                "let" => {
-                    let (name, name_start) = self.identifier()?;
-                    if globals.contains_key(name) {
-                        return Err(self.error(name_start, format!("duplicate name `{name}`")));
-                    }
-                    self.punctuation('=')?;
-                    let value = self.global_value(&globals, name_start..name_start + name.len())?;
-                    globals.insert(name, value);
-                }
-                "blade" if !has_blade => {
-                    self.punctuation('{')?;
-                    self.skip_trivia();
-                    let body_start = self.offset;
-                    let before_blade = meshes.len();
-                    self.named_block(MeshKind::Blade, &globals, &mut budget, &mut meshes)?;
-                    if meshes.len() == before_blade {
-                        return Err(self.error(body_start, "blade must contain a visible mesh"));
-                    }
-                    has_blade = true;
-                }
-                "grip" if !has_grip => {
-                    self.punctuation('{')?;
-                    self.named_block(MeshKind::Grip, &globals, &mut budget, &mut meshes)?;
-                    has_grip = true;
-                }
-                "trail" if !has_trail => {
-                    self.punctuation('{')?;
-                    self.trail_block(&globals, &meshes, &mut trails)?;
-                    has_trail = true;
-                }
-                "on" => {
-                    self.word("frame")?;
-                    if has_frame {
-                        return Err(self.error(start, "duplicate `on frame` block"));
-                    }
-                    let instructions = self.frame_block(&meshes, &trails, &globals)?;
-                    self.record_scene_frame(&meshes, &trails, &instructions);
-                    frame = Some(instructions);
-                    has_frame = true;
-                }
-                name @ ("blade" | "grip" | "trail") => {
-                    return Err(self.error(start, format!("duplicate `{name}` block")));
-                }
-                _ => {
-                    return Err(self.error(
-                        start,
-                        "expected `let`, `param`, `blade`, `grip`, `trail`, or `on frame`",
-                    ));
-                }
-            }
-            self.end_operation();
+        let result = (|| {
             self.skip_trivia();
-        }
-        if overrides.len() > parameters.len() {
-            return Err(self.error(self.offset, "too many parameter values"));
-        }
-        if !has_blade {
-            return Err(self.error(self.offset, "expected `blade`"));
-        }
-        if !has_grip {
-            return Err(self.error(self.offset, "expected `grip`"));
-        }
-        if !has_trail {
-            return Err(self.error(self.offset, "expected `trail`"));
-        }
-        if !has_frame {
-            return Err(self.error(self.offset, "expected `on frame`"));
-        }
-        let frame = frame
-            .filter(|instructions| {
-                instructions.iter().any(|op| {
-                    matches!(
-                        op,
-                        crate::frame::Instruction::Color { .. }
-                            | crate::frame::Instruction::Gradient { .. }
-                    )
-                })
-            })
-            .map(|instructions| FrameProgram::compile(meshes.len(), trails.len(), &instructions));
+            while !self.rest().is_empty() {
+                let start = self.offset;
+                let statement = self.take_word();
+                if !statement.is_empty() {
+                    self.begin_operation(start, statement, None);
+                }
+                match statement {
+                    "meta" => {
+                        if metadata_json.is_some() {
+                            return Err(Diagnostic::with_span(
+                                self.source,
+                                start..start + statement.len(),
+                                "duplicate `meta` block",
+                            ));
+                        }
+                        self.skip_trivia();
+                        let object_start = self.offset;
+                        let length =
+                            crate::metadata::object_prefix(self.rest()).map_err(|error| {
+                                Diagnostic::with_span(
+                                    self.source,
+                                    object_start + error.range.start
+                                        ..object_start + error.range.end,
+                                    error.message,
+                                )
+                            })?;
+                        self.offset += length;
+                        metadata_json = Some(self.source[object_start..self.offset].into());
+                    }
+                    "param" => {
+                        let (name, binding, parameter) =
+                            self.parameter(&globals, overrides, parameters.len())?;
+                        globals.insert(name, GlobalValue::Number(binding));
+                        parameters.push(parameter);
+                    }
+                    "let" => {
+                        let (name, name_start) = self.identifier()?;
+                        if globals.contains_key(name) {
+                            return Err(self.error(name_start, format!("duplicate name `{name}`")));
+                        }
+                        self.punctuation('=')?;
+                        let value =
+                            self.global_value(&globals, start, name, name_start, &meshes)?;
+                        globals.insert(name, value);
+                    }
+                    "blade" if !has_blade => {
+                        self.punctuation('{')?;
+                        self.skip_trivia();
+                        let body_start = self.offset;
+                        let before_blade = meshes.len();
+                        self.named_block(MeshKind::Blade, &globals, &mut budget, &mut meshes)?;
+                        if meshes.len() == before_blade {
+                            return Err(self.error(body_start, "blade must contain a visible mesh"));
+                        }
+                        has_blade = true;
+                    }
+                    "grip" if !has_grip => {
+                        self.punctuation('{')?;
+                        self.named_block(MeshKind::Grip, &globals, &mut budget, &mut meshes)?;
+                        has_grip = true;
+                    }
+                    "trail" if !has_trail => {
+                        self.punctuation('{')?;
+                        self.trail_block(&globals, &meshes, &mut trails)?;
+                        has_trail = true;
+                    }
+                    name @ ("blade" | "grip" | "trail") => {
+                        return Err(self.error(start, format!("duplicate `{name}` block")));
+                    }
+                    _ => {
+                        return Err(self.error(
+                            start,
+                            "expected `let`, `param`, `meta`, `blade`, `grip`, or `trail`",
+                        ));
+                    }
+                }
+                self.end_operation();
+                self.skip_trivia();
+            }
+            if overrides.len() > parameters.len() {
+                return Err(self.error(self.offset, "too many parameter values"));
+            }
+            if !has_blade {
+                return Err(self.error(self.offset, "expected `blade`"));
+            }
+            if !has_grip {
+                return Err(self.error(self.offset, "expected `grip`"));
+            }
+            if !has_trail {
+                return Err(self.error(self.offset, "expected `trail`"));
+            }
+            Ok(())
+        })();
+        let frame = std::mem::take(&mut self.frames).compile(&meshes, &trails);
+        self.record_scene_frame(&meshes, &trails, frame.as_ref());
+        result?;
         Ok(SaberDefinition {
             meshes,
             trails,
             frame,
             parameters,
+            metadata_json,
         })
     }
 
@@ -627,13 +656,8 @@ impl<'a> Parser<'a> {
     }
 
     fn skip_trivia(&mut self) {
-        loop {
-            self.take_while(|ch| ch.is_ascii_whitespace());
-            if !self.rest().starts_with("//") {
-                break;
-            }
-            self.offset += self.rest().find(['\r', '\n']).unwrap_or(self.rest().len());
-        }
+        let rest = self.rest();
+        self.offset += rest.len() - without_trivia(rest).len();
     }
 
     fn consume(&mut self, ch: char) -> bool {
@@ -658,5 +682,15 @@ impl<'a> Parser<'a> {
 
     fn error(&self, offset: usize, message: impl Into<String>) -> Diagnostic {
         Diagnostic::at(&self.source[..offset], message.into())
+    }
+}
+
+pub(crate) fn without_trivia(mut source: &str) -> &str {
+    loop {
+        source = source.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        if !source.starts_with("//") {
+            return source;
+        }
+        source = &source[source.find(['\r', '\n']).unwrap_or(source.len())..];
     }
 }

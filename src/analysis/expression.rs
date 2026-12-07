@@ -1,10 +1,16 @@
 use std::{collections::HashSet, ops::Range};
 
+use crate::{
+    FrameEvent,
+    frame::{Binary, MAX_FRAME_DEPTH},
+    surface::REMOVED_MATCAP,
+};
+
 use super::{
-    Declaration, Dimension, Reference, Scope, ValueType,
+    Block, Declaration, Dimension, Reference, Scope, ValueType,
     completion::{Operation, ParameterForm, ParameterHint, operation},
     token::{Token, TokenKind},
-    visible,
+    visible_in,
 };
 
 const MAX_LEVELS: usize = 64;
@@ -16,7 +22,7 @@ pub(super) struct Value {
 }
 
 impl Value {
-    fn typed(ty: ValueType) -> Self {
+    pub(super) fn typed(ty: ValueType) -> Self {
         Self { ty, number: None }
     }
 
@@ -59,6 +65,7 @@ pub(super) struct Infer<'a, 's> {
     scope: Scope,
     owner: Option<usize>,
     bindings: &'a [Declaration],
+    blocks: &'a [Block],
     allow_open_path: bool,
     pub references: Vec<Reference>,
 }
@@ -70,6 +77,7 @@ impl<'a, 's> Infer<'a, 's> {
         scope: Scope,
         owner: Option<usize>,
         bindings: &'a [Declaration],
+        blocks: &'a [Block],
     ) -> Self {
         Self {
             tokens,
@@ -78,6 +86,7 @@ impl<'a, 's> Infer<'a, 's> {
             scope,
             owner,
             bindings,
+            blocks,
             allow_open_path: false,
             references: Vec::new(),
         }
@@ -100,28 +109,131 @@ impl<'a, 's> Infer<'a, 's> {
         if depth >= MAX_LEVELS {
             return Err(self.expected("expression is nested too deeply"));
         }
+        if self.scope.is_frame_expression() {
+            return self.frame_expression(depth, 1).map(|(value, _)| value);
+        }
         let mut value = self.product(depth)?;
-        while self.scope != Scope::Frame
-            && let Some(operator) = self.take_operator(&['+', '-'])
-        {
+        while let Some(operator) = self.take_operator(&['+', '-']) {
             let rhs = self.product(depth)?;
-            value = arithmetic(value, operator, rhs, self.scope)?;
+            value = arithmetic(value, operator, rhs)?;
         }
         Ok(value)
     }
 
     fn product(&mut self, depth: usize) -> Result<Value, Problem> {
-        let operators: &[_] = if self.scope == Scope::Frame {
-            &['/']
-        } else {
-            &['*', '/']
-        };
+        let operators = &['*', '/'];
         let mut value = self.postfix(depth)?;
         while let Some(operator) = self.take_operator(operators) {
             let rhs = self.postfix(depth)?;
-            value = arithmetic(value, operator, rhs, self.scope)?;
+            value = arithmetic(value, operator, rhs)?;
         }
         Ok(value)
+    }
+
+    fn frame_expression(
+        &mut self,
+        depth: usize,
+        min_precedence: u8,
+    ) -> Result<(Value, bool), Problem> {
+        let mut left = self.frame_prefix(depth)?;
+        let mut compared = false;
+        while let Some((operator, token)) = self
+            .current()
+            .and_then(|token| {
+                Binary::at(token.text)
+                    .filter(|operator| operator.text() == token.text)
+                    .map(|operator| (operator, token))
+            })
+            .filter(|(operator, _)| operator.precedence() >= min_precedence)
+        {
+            let range = token.range.clone();
+            self.index += 1;
+            let right_start = self.position();
+            let right_depth = depth + usize::from(matches!(operator, Binary::And | Binary::Or));
+            let (right, right_compared) =
+                self.frame_expression(right_depth, operator.precedence() + 1)?;
+            if operator.is_comparison() && (compared || right_compared) {
+                return Err(Problem::new(
+                    range,
+                    "comparison operators cannot be chained",
+                ));
+            }
+            let ty = operator.result_type(left.ty, right.ty).ok_or_else(|| {
+                Problem::new(
+                    range.clone(),
+                    format!(
+                        "`{}` cannot combine {} and {}",
+                        operator.text(),
+                        left.ty.label(),
+                        right.ty.label()
+                    ),
+                )
+            })?;
+            if matches!(operator, Binary::Divide | Binary::Remainder) {
+                let divisor = right
+                    .number
+                    .filter(|value| value.is_finite() && *value > 0.0)
+                    .ok_or_else(|| {
+                        Problem::new(
+                            right_start..self.previous_end(),
+                            "expected a positive constant divisor",
+                        )
+                    })?;
+                let number = left
+                    .number
+                    .map(|value| {
+                        operator.arithmetic(value, divisor).ok_or_else(|| {
+                            Problem::new(range, "constant arithmetic result is unrepresentable")
+                        })
+                    })
+                    .transpose()?;
+                left = Value { ty, number };
+            } else {
+                left = Value::typed(ty);
+            }
+            compared = operator.is_comparison();
+        }
+        Ok((left, compared))
+    }
+
+    fn frame_prefix(&mut self, depth: usize) -> Result<Value, Problem> {
+        if depth > MAX_FRAME_DEPTH {
+            return Err(self.expected("frame expression is nested too deeply"));
+        }
+        if self.consume('!') {
+            let value = self.frame_prefix(depth + 1)?;
+            if value.ty != ValueType::Bool {
+                return Err(self.expected("`!` requires a boolean"));
+            }
+            return Ok(Value::typed(ValueType::Bool));
+        }
+        self.postfix(depth)
+    }
+
+    fn if_value(&mut self, token: &Token<'_>, depth: usize) -> Result<Value, Problem> {
+        if self.expression(depth)?.ty != ValueType::Bool {
+            return Err(Problem::new(
+                token.range.clone(),
+                "`if` requires a boolean condition",
+            ));
+        }
+        self.punctuation('{')?;
+        let yes = self.expression(depth)?;
+        self.punctuation('}')?;
+        let otherwise = self.word("expected `else`")?;
+        if otherwise.text != "else" {
+            return Err(Problem::new(otherwise.range.clone(), "expected `else`"));
+        }
+        self.punctuation('{')?;
+        let no = self.expression(depth)?;
+        self.punctuation('}')?;
+        if yes.ty != no.ty {
+            return Err(Problem::new(
+                token.range.clone(),
+                "if branches must return the same type and dimension",
+            ));
+        }
+        Ok(Value::typed(yes.ty))
     }
 
     fn postfix(&mut self, depth: usize) -> Result<Value, Problem> {
@@ -129,16 +241,8 @@ impl<'a, 's> Infer<'a, 's> {
         let mut seen = HashSet::new();
         while self.consume('.') {
             let member = self.word("expected an operation after `.`")?;
-            if matches!(
-                value.ty,
-                ValueType::BladeGroup | ValueType::GripGroup | ValueType::TrailGroup
-            ) {
-                value = if value.ty == ValueType::TrailGroup {
-                    self.frame_trail(member)?
-                } else {
-                    self.frame_mesh(value.ty, member)?
-                };
-                continue;
+            if value.ty == ValueType::Material && member.text == "matcap" {
+                return Err(Problem::new(member.range.clone(), REMOVED_MATCAP));
             }
             let op = operation(Some(value.ty), member.text).ok_or_else(|| {
                 Problem::new(
@@ -146,10 +250,7 @@ impl<'a, 's> Infer<'a, 's> {
                     format!("{} has no `{}` operation", value.ty.label(), member.text),
                 )
             })?;
-            if ((value.ty == ValueType::Material)
-                || (value.ty == ValueType::MatCap && member.text == "color"))
-                && !seen.insert(member.text)
-            {
+            if value.ty == ValueType::Material && !seen.insert(member.text) {
                 return Err(Problem::new(
                     member.range.clone(),
                     format!("duplicate '{}' property", member.text),
@@ -192,7 +293,38 @@ impl<'a, 's> Infer<'a, 's> {
     }
 
     fn named_atom(&mut self, token: &'a Token<'s>, depth: usize) -> Result<Value, Problem> {
+        if self.scope.is_frame_expression() {
+            match token.text {
+                "match" => return self.match_value(token, depth + 1),
+                "if" => return self.if_value(token, depth + 1),
+                "true" | "false" => return Ok(Value::typed(ValueType::Bool)),
+                "self" if self.scope == Scope::Frame => {
+                    return Ok(Value::typed(
+                        self.owner
+                            .and_then(|owner| self.blocks[owner].receiver)
+                            .unwrap_or(ValueType::Unknown),
+                    ));
+                }
+                "saber" if self.scope == Scope::Condition => {
+                    return Err(Problem::new(
+                        token.range.clone(),
+                        "`when` cannot read `saber.speed`",
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if token.text == "gradient"
+            && self.scope.is_frame_expression()
+            && self.owner.and_then(|owner| self.blocks[owner].receiver)
+                == Some(ValueType::FrameTrail)
+        {
+            return self.gradient(depth + 1);
+        }
         if self.next_symbol('(') {
+            if token.text == "matcap" {
+                return Err(Problem::new(token.range.clone(), REMOVED_MATCAP));
+            }
             let op = operation(None, token.text).ok_or_else(|| {
                 Problem::new(
                     token.range.clone(),
@@ -228,29 +360,17 @@ impl<'a, 's> Infer<'a, 's> {
                 matches!(member, Some("noise" | "stripes")).then_some(ValueType::TextureNamespace)
             }
             "saber" if self.scope == Scope::Frame => Some(ValueType::Saber),
-            "context" if self.scope != Scope::Frame => Some(ValueType::Context),
-            "blade" if self.scope == Scope::Frame => Some(ValueType::BladeGroup),
-            "grip" if self.scope == Scope::Frame => Some(ValueType::GripGroup),
-            "trail" if self.scope == Scope::Frame => Some(ValueType::TrailGroup),
+            "events" if self.scope.is_frame_expression() => Some(ValueType::Events),
+            "context" if !self.scope.is_frame_expression() => Some(ValueType::Context),
             _ => None,
         };
-        if let Some(ty) = namespace.filter(|ty| {
-            self.next_symbol('.')
-                && !(matches!(ty, ValueType::BladeGroup | ValueType::GripGroup)
-                    && self
-                        .tokens
-                        .get(self.index + 1)
-                        .is_some_and(|token| token.text == "clamp")
-                    && self
-                        .tokens
-                        .get(self.index + 2)
-                        .is_some_and(|token| token.text == "("))
-        }) {
+        if let Some(ty) = namespace.filter(|_| self.next_symbol('.')) {
             return Ok(Value::typed(ty));
         }
 
         if let Some(binding) = self.bindings.iter().rev().find(|binding| {
-            binding.name == token.text && visible(binding, self.owner, token.range.start)
+            binding.name == token.text
+                && visible_in(binding, self.owner, token.range.start, self.blocks)
         }) {
             self.references.push(Reference {
                 range: token.range.clone(),
@@ -260,9 +380,15 @@ impl<'a, 's> Infer<'a, 's> {
                 || binding.value_type == ValueType::Path2 && !self.allow_open_path
             {
                 Err(Problem::cascade(token.range.clone()))
-            } else if self.scope == Scope::Frame
-                && binding.scope == Scope::Global
-                && matches!(binding.value_type, ValueType::Number(_))
+            } else if self.scope == Scope::Condition
+                && binding.value_type == ValueType::EventHistory
+            {
+                Err(Problem::new(
+                    token.range.clone(),
+                    "`when` cannot read part events",
+                ))
+            } else if self.scope.is_frame_expression()
+                && matches!(binding.value_type, ValueType::Number(d) if !d.usable_in_frame())
             {
                 Err(Problem::new(
                     token.range.clone(),
@@ -278,6 +404,9 @@ impl<'a, 's> Infer<'a, 's> {
         match token.text {
             "texture" => Ok(Value::typed(ValueType::TextureNamespace)),
             "u" | "v" => Ok(Value::typed(ValueType::Axis)),
+            name if self.scope.is_frame_expression() && FrameEvent::from_name(name).is_some() => {
+                Ok(Value::typed(ValueType::Event))
+            }
             _ if namespace.is_some() => Ok(Value::typed(namespace.expect("known namespace"))),
             _ => Err(Problem::new(
                 token.range.clone(),
@@ -286,61 +415,119 @@ impl<'a, 's> Infer<'a, 's> {
         }
     }
 
-    fn frame_mesh(&mut self, group: ValueType, token: &Token<'_>) -> Result<Value, Problem> {
-        let scope = if group == ValueType::BladeGroup {
-            Scope::Blade
-        } else {
-            Scope::Grip
-        };
-        let Some(binding) = self.bindings.iter().rev().find(|binding| {
-            binding.scope == scope
-                && binding.name == token.text
-                && binding.expression.end <= token.range.start
-                && binding.deleted_at.is_none_or(|end| end > token.range.start)
-        }) else {
+    fn match_value(&mut self, token: &Token<'_>, depth: usize) -> Result<Value, Problem> {
+        let selector = self.expression(depth)?;
+        if selector.ty != ValueType::Event {
             return Err(Problem::new(
                 token.range.clone(),
-                format!("unknown frame mesh `{}`", token.text),
+                "match requires an event kind",
             ));
-        };
-        self.references.push(Reference {
-            range: token.range.clone(),
-            declaration: binding.range.clone(),
-        });
-        match binding.value_type {
-            ValueType::Mesh => Ok(Value::typed(ValueType::FrameMesh)),
-            ValueType::Unknown => Err(Problem::cascade(token.range.clone())),
+        }
+        self.punctuation('{')?;
+        let mut patterns = 0;
+        let mut result: Option<ValueType> = None;
+        while !self.consume('}') {
+            let pattern = self.word("expected an event pattern")?;
+            if patterns == FrameEvent::ALL_PATTERNS {
+                return Err(Problem::new(
+                    pattern.range.clone(),
+                    "unreachable match pattern",
+                ));
+            }
+            if pattern.text == "_" {
+                patterns = FrameEvent::ALL_PATTERNS;
+            } else {
+                let kind = FrameEvent::from_name(pattern.text).ok_or_else(|| {
+                    Problem::new(pattern.range.clone(), "unknown match event pattern")
+                })?;
+                let bit = 1 << kind as u8;
+                if patterns & bit != 0 {
+                    return Err(Problem::new(
+                        pattern.range.clone(),
+                        "duplicate match pattern",
+                    ));
+                }
+                patterns |= bit;
+            }
+            self.punctuation('=')?;
+            self.punctuation('>')?;
+            let start = self.position();
+            let value = self.expression(depth)?;
+            if let Some(kind) = result
+                && kind != value.ty
+            {
+                return Err(Problem::new(
+                    start..self.previous_end(),
+                    format!("match arms must return {}", kind.label()),
+                ));
+            }
+            result = Some(value.ty);
+            if !self.consume(',') {
+                self.punctuation('}')?;
+                break;
+            }
+        }
+        match result {
+            Some(result) if patterns == FrameEvent::ALL_PATTERNS => Ok(Value::typed(result)),
             _ => Err(Problem::new(
                 token.range.clone(),
-                format!("`{}` is not a mesh", token.text),
+                "match requires all event kinds or a final `_` arm",
             )),
         }
     }
 
-    fn frame_trail(&mut self, token: &Token<'_>) -> Result<Value, Problem> {
-        let Some(binding) = self.bindings.iter().rev().find(|binding| {
-            binding.scope == Scope::Trail
-                && binding.name == token.text
-                && binding.expression.end <= token.range.start
-                && binding.deleted_at.is_none_or(|end| end > token.range.start)
-        }) else {
-            return Err(Problem::new(
-                token.range.clone(),
-                format!("unknown frame trail `{}`", token.text),
-            ));
-        };
-        self.references.push(Reference {
-            range: token.range.clone(),
-            declaration: binding.range.clone(),
-        });
-        match binding.value_type {
-            ValueType::Trail => Ok(Value::typed(ValueType::FrameTrail)),
-            ValueType::Unknown => Err(Problem::cascade(token.range.clone())),
-            _ => Err(Problem::new(
-                token.range.clone(),
-                format!("`{}` is not a trail", token.text),
-            )),
+    fn gradient(&mut self, depth: usize) -> Result<Value, Problem> {
+        self.punctuation('(')?;
+        let mut count = 0;
+        let mut previous = None;
+        loop {
+            let start = self.position();
+            let position = self.expression(depth)?;
+            if position.ty != ValueType::Number(Dimension::Scalar) {
+                return Err(Problem::new(
+                    start..self.previous_end(),
+                    "gradient positions must be unitless numbers",
+                ));
+            }
+            if let Some(value) = position.number
+                && (!(0.0..=1.0).contains(&value)
+                    || previous.is_some_and(|previous| value < previous))
+            {
+                return Err(Problem::new(
+                    start..self.previous_end(),
+                    "gradient positions must be between 0 and 1 and must not decrease",
+                ));
+            }
+            previous = position.number;
+            if self.current().is_some_and(|token| token.text == "context") {
+                self.index += 1;
+                self.punctuation('.')?;
+                let member = self.word("expected `playerColor`")?;
+                if member.text != "playerColor" {
+                    return Err(Problem::new(member.range.clone(), "expected `playerColor`"));
+                }
+            } else {
+                let start = self.position();
+                if self.atom(depth)?.ty != ValueType::Color {
+                    return Err(Problem::new(
+                        start..self.previous_end(),
+                        "expected a gradient stop color",
+                    ));
+                }
+            }
+            count += 1;
+            if self.consume(')') {
+                break;
+            }
+            self.punctuation(',')?;
+            if self.consume(')') {
+                break;
+            }
         }
+        if !(2..=4).contains(&count) {
+            return Err(self.expected("`gradient` requires 2 to 4 stops"));
+        }
+        Ok(Value::typed(ValueType::Color))
     }
 
     fn number(&self, token: &Token<'_>, sign: Option<&Token<'_>>) -> Result<Value, Problem> {
@@ -356,7 +543,7 @@ impl<'a, 's> Infer<'a, 's> {
             "m" => (Dimension::Length, 1.0),
             "s" => (Dimension::Time, 1.0),
             "ms" => (Dimension::Time, 1000.0),
-            "deg" if self.scope != Scope::Frame => (Dimension::Angle, 1.0),
+            "deg" if !self.scope.is_frame_expression() => (Dimension::Angle, 1.0),
             _ => {
                 return Err(Problem::new(
                     token.range.start + unit_start..token.range.end,
@@ -383,7 +570,7 @@ impl<'a, 's> Infer<'a, 's> {
 
     fn group(&mut self, depth: usize) -> Result<Value, Problem> {
         let first = self.expression(depth)?;
-        let value = if self.consume(',') {
+        let value = if !self.scope.is_frame_expression() && self.consume(',') {
             let start = self.position();
             let second = self.expression(depth)?;
             let ty = match (first.ty, second.ty) {
@@ -533,28 +720,41 @@ impl<'a, 's> Infer<'a, 's> {
             ));
         }
         let tokens = &self.tokens[first..self.index];
-        if matches!(
-            parameter.value_type,
-            ValueType::Material | ValueType::MatCap
-        ) && !matches!(tokens, [token] if token.kind == TokenKind::Word)
+        if parameter.value_type == ValueType::Material
+            && !matches!(tokens, [token] if token.kind == TokenKind::Word)
         {
             return Err(Problem::new(
                 range,
                 format!("expected a named {}", parameter.value_type.label()),
             ));
         }
-        if parameter.value_type == ValueType::Color && !valid_color_argument(operation, tokens) {
+        if !self.scope.is_frame_expression()
+            && parameter.value_type == ValueType::Color
+            && !valid_color_argument(operation, tokens)
+        {
             return Err(Problem::new(
                 range,
                 "expected a color literal or a named color",
             ));
         }
-        if matches!(value.ty, ValueType::Number(_))
-            && self.scope != Scope::Frame
-            && !matches!(
+        let accepts_numeric_expression = self.scope.is_frame_expression()
+            || matches!(
                 operation.name,
-                "path2" | "lineTo" | "cubicTo" | "plane" | "line"
+                "path2"
+                    | "lineTo"
+                    | "cubicTo"
+                    | "plane"
+                    | "line"
+                    | "rotate"
+                    | "metallic"
+                    | "roughness"
+                    | "fresnel"
+                    | "bloom"
             )
+            || matches!(operation.name, "box" | "cylinder" | "cone")
+                && matches!(tokens.first(), Some(first) if first.kind == TokenKind::Word);
+        if matches!(value.ty, ValueType::Number(_))
+            && !accepts_numeric_expression
             && !numeric_literal(tokens)
         {
             return Err(Problem::new(
@@ -592,7 +792,7 @@ impl<'a, 's> Infer<'a, 's> {
                 return Err(Problem::new(range, "length is unrepresentable in meters"));
             }
             let centered = (operation.name == "box")
-                || (operation.name == "cylinder" && parameter.name == "length");
+                || (matches!(operation.name, "cylinder" | "cone") && parameter.name == "length");
             if centered && !crate::valid_dimension(meters, true) {
                 return Err(Problem::new(range, "size is unrepresentable"));
             }
@@ -687,21 +887,11 @@ fn valid_color_argument(operation: &Operation, tokens: &[&Token<'_>]) -> bool {
                 Some(ValueType::Material | ValueType::Mesh)
             ) || (operation.receiver.is_none() && matches!(operation.name, "plane" | "line"))
         }
-        [head, parenthesis, ..] => {
-            operation.receiver == Some(ValueType::FrameMesh)
-                && head.text == "mix"
-                && parenthesis.text == "("
-        }
         _ => false,
     }
 }
 
-fn arithmetic(
-    left: Value,
-    operator: &Token<'_>,
-    right: Value,
-    scope: Scope,
-) -> Result<Value, Problem> {
+fn arithmetic(left: Value, operator: &Token<'_>, right: Value) -> Result<Value, Problem> {
     let problem = |message: String| Problem::new(operator.range.clone(), message);
     let (ValueType::Number(a), ValueType::Number(b)) = (left.ty, right.ty) else {
         return Err(problem("arithmetic requires two numbers".into()));
@@ -722,14 +912,6 @@ fn arithmetic(
     })?;
     if operator.text == "/" && right.number == Some(0.0) {
         return Err(problem("division requires a nonzero divisor".into()));
-    }
-    if operator.text == "/"
-        && scope == Scope::Frame
-        && !right.number.is_some_and(|value| value > 0.0)
-    {
-        return Err(problem(
-            "division requires a positive constant divisor".into(),
-        ));
     }
     let number = left
         .number

@@ -2,10 +2,14 @@ use std::fmt::Write;
 
 use scriptsaber_core::{FrameEvaluationError, FramePaint, FrameTarget, FrameUpdate, open};
 
-const RIB_MOTION: &str = "let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n}\n\ngrip {}\n\ntrail {}\n\non frame {\n    let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n    blade.rib.color(mix(ribRest, ribFast, t))\n}\n";
+const RIB_MOTION: &str = "let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n        .onFrame {\n            let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n            self.color(mix(ribRest, ribFast, t))\n        }\n}\n\ngrip {}\n\ntrail {}\n";
 const COMPACT: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
 const FULL: &[u8] = include_bytes!("../examples/etched-saber.scriptsaber");
-const BLADE: &str = "blade { let rib = cylinder(1.5mm, 680mm) }\ngrip {}\ntrail {}\n";
+const BLADE_START: &str = "blade { let rib = cylinder(1.5mm, 680mm)";
+
+fn handler(body: &str) -> String {
+    format!("{BLADE_START}.onFrame {{ {body} }} }} grip {{}} trail {{}}")
+}
 
 #[test]
 fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
@@ -46,7 +50,7 @@ fn evaluates_etched_samples_for_either_hand_using_a_reusable_buffer() {
 fn definitions_without_color_updates_have_no_frame_program() {
     assert!(open(COMPACT).unwrap().frame_program().is_none());
     for body in ["", "let t = saber.speed"] {
-        let source = format!("{BLADE}on frame {{ {body} }}");
+        let source = handler(body);
         assert!(open(source.as_bytes()).unwrap().frame_program().is_none());
     }
 }
@@ -56,13 +60,13 @@ fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
     let tiny = format!("0.{}1", "0".repeat(299));
     let huge = format!("1{}", "0".repeat(308));
     for (first, second, speed) in [(&tiny, &huge, f32::MAX), (&huge, &tiny, f32::from_bits(1))] {
-        let source = format!(
-            "{BLADE}on frame {{\n\
-                blade.rib.color(#ABCDEF)\n\
+        let source = handler(&format!(
+            "\n\
+                self.color(#ABCDEF)\n\
                 let t = saber.speed / (8m / 1s) / {first} / {second}\n\
-                blade.rib.color(mix(#000000, #FFFFFF, t))\n\
-             }}"
-        );
+                self.color(mix(#000000, #FFFFFF, t))\n\
+             "
+        ));
         let definition = open(source.as_bytes()).unwrap();
         let program = definition.frame_program().unwrap();
         let sentinel = FrameUpdate {
@@ -149,28 +153,32 @@ fn reports_frame_type_scope_and_target_errors_at_the_source() {
         ("let saber = 1", "saber", "reserved"),
         ("let t = 1 let t = 2", "t = 2", "duplicate frame name"),
         (
-            "blade.rib.color(mix(#000000, #FFFFFF, 1s))",
+            "self.color(mix(#000000, #FFFFFF, 1s))",
             "1s",
             "mix amount must be a unitless number",
         ),
         (
-            "blade.rib.color(context.playerColor)",
+            "self.color(context.playerColor)",
             "context",
             "must be fixed sRGB colors",
         ),
-        ("blade.rib.color(future)", "future", "unknown color"),
+        (
+            "self.color(future)",
+            "future",
+            "unknown frame number or value",
+        ),
         (
             "blade.guide.color(#000000)",
-            "guide",
-            "unknown frame target",
+            "blade.guide",
+            "expected `let`, `self.color(...)`",
         ),
         (
             "grip.rib.color(#000000)",
-            "rib.color",
-            "unknown frame target",
+            "grip.rib",
+            "expected `let`, `self.color(...)`",
         ),
     ] {
-        let source = format!("{BLADE}on frame {{ {body} }}");
+        let source = handler(body);
         let error = open(source.as_bytes()).unwrap_err();
         assert!(error.message.contains(message), "{body}: {error}");
         let expected = source.find(target).unwrap();
@@ -179,46 +187,72 @@ fn reports_frame_type_scope_and_target_errors_at_the_source() {
 }
 
 #[test]
-fn checks_prior_live_targets_and_bounds_frame_syntax() {
-    let late = format!("on frame {{ blade.rib.color(#000000) }} {BLADE}");
-    assert!(
-        open(late.as_bytes())
-            .unwrap_err()
-            .message
-            .contains("surviving mesh first")
+fn binds_handlers_to_one_lifetime_and_rejects_legacy_or_duplicate_syntax() {
+    let source = b"blade {
+        let first = box(1mm, 1mm, 1mm).onFrame { self.color(#FFFFFF) }
+        let keep = box(1mm, 1mm, 1mm).onFrame { self.color(#123456) }
+        delete first
+        let first = box(1mm, 1mm, 1mm)
+    } grip {} trail {}";
+    let definition = open(source).unwrap();
+    let mut output = [FrameUpdate::default(); 1];
+    assert_eq!(
+        definition
+            .frame_program()
+            .unwrap()
+            .evaluate(0.0, &mut output),
+        Ok(1)
     );
-    let deleted = b"blade { let rib = box(1mm, 1mm, 1mm) let keep = box(1mm, 1mm, 1mm) delete rib }
-        on frame { blade.rib.color(#000000) }";
-    assert!(
-        open(deleted)
-            .unwrap_err()
-            .message
-            .contains("surviving mesh first")
+    assert_eq!(
+        output[0],
+        FrameUpdate {
+            target: FrameTarget::Mesh(0),
+            paint: FramePaint::Solid([0x12, 0x34, 0x56])
+        }
     );
-    let duplicate = format!("{BLADE} on frame {{}} on frame {{}}");
-    assert!(
-        open(duplicate.as_bytes())
-            .unwrap_err()
-            .message
-            .contains("duplicate `on frame`")
-    );
+    assert_eq!(definition.meshes()[0].name(), "keep");
 
-    let nested = format!(
-        "{BLADE} on frame {{ let v = {}1{} }}",
-        "(".repeat(30),
-        ")".repeat(30)
-    );
+    for source in [
+        format!("on frame {{}} {BLADE_START} }} grip {{}} trail {{}}"),
+        format!("{BLADE_START}.onFrame {{}}.onFrame {{}} }} grip {{}} trail {{}}"),
+        format!("{BLADE_START}.onFrame {{}}.color(#ABCDEF) }} grip {{}} trail {{}}"),
+        format!("let steel = material().onFrame {{}} {BLADE_START} }} grip {{}} trail {{}}"),
+        "blade { let path = path2(0mm, 0mm).onFrame {} } grip {} trail {}".to_owned(),
+    ] {
+        assert!(open(source.as_bytes()).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn bounds_all_predicates_and_handlers_together() {
+    let nested = handler(&format!("let v = {}1{}", "(".repeat(30), ")".repeat(30)));
     assert!(
         open(nested.as_bytes())
             .unwrap_err()
             .message
             .contains("16 levels")
     );
-    let mut many = format!("{BLADE} on frame {{ ");
-    for i in 0..129 {
-        write!(many, "let v{i} = 0 ").unwrap();
+
+    let logical = (0..10).fold("true".to_owned(), |tail, _| {
+        format!("if true {{ false }} else {{ true && {tail} }}")
+    });
+    let source = handler(&format!("let v = {logical}"));
+    assert!(
+        open(source.as_bytes())
+            .unwrap_err()
+            .message
+            .contains("16 levels")
+    );
+
+    let mut many = String::from("blade { event start = when events.combo > 0 ");
+    for i in 0..3 {
+        write!(many, "let mesh{i} = box(1mm, 1mm, 1mm).onFrame {{ ").unwrap();
+        for j in 0..25 {
+            write!(many, "let value{j} = 0 ").unwrap();
+        }
+        many.push('}');
     }
-    many.push('}');
+    many.push_str("} grip {} trail {}");
     assert!(
         open(many.as_bytes())
             .unwrap_err()

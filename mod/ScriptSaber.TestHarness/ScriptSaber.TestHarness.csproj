@@ -2,6 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>8.0</LangVersion>
     <Nullable>enable</Nullable>
     <ManagedDir>$(BeatSaberDir)/Beat Saber_Data/Managed</ManagedDir>
@@ -9,7 +10,9 @@
 
   <ItemGroup>
     <ProjectReference Include="../ScriptSaber/ScriptSaber.csproj" Private="false" />
+    <EmbeddedResource Include="ProbeTab.bsml" LogicalName="ScriptSaber.TestHarness.ProbeTab.bsml" />
     <EmbeddedResource Include="manifest.json" LogicalName="ScriptSaber.TestHarness.manifest.json" />
+    <Reference Include="BSML" HintPath="$(BeatSaberDir)/Plugins/BSML.dll" Private="false" />
     <Reference Include="0Harmony" HintPath="$(BeatSaberDir)/Libs/0Harmony.dll" Private="false" />
     <Reference Include="BGLib.AppFlow" HintPath="$(ManagedDir)/BGLib.AppFlow.dll" Private="false" />
     <Reference Include="BGLib.DotnetExtension" HintPath="$(ManagedDir)/BGLib.DotnetExtension.dll" Private="false" />
@@ -20,6 +23,7 @@
     <Reference Include="Colors" HintPath="$(ManagedDir)/Colors.dll" Private="false" />
     <Reference Include="DataModels" HintPath="$(ManagedDir)/DataModels.dll" Private="false" />
     <Reference Include="GameplayCore" HintPath="$(ManagedDir)/GameplayCore.dll" Private="false" />
+    <Reference Include="SaberTrail" HintPath="$(ManagedDir)/SaberTrail.dll" Private="false" />
     <Reference Include="HMLib" HintPath="$(ManagedDir)/HMLib.dll" Private="false" />
     <Reference Include="HMUI" HintPath="$(ManagedDir)/HMUI.dll" Private="false" />
     <Reference Include="IPA.Loader" HintPath="$(ManagedDir)/IPA.Loader.dll" Private="false" />
@@ -32,6 +36,11 @@
     <Reference Include="UnityEngine.CoreModule" HintPath="$(ManagedDir)/UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="UnityEngine.ImageConversionModule" HintPath="$(ManagedDir)/UnityEngine.ImageConversionModule.dll" Private="false" />
     <Reference Include="UnityEngine.ScreenCaptureModule" HintPath="$(ManagedDir)/UnityEngine.ScreenCaptureModule.dll" Private="false" />
+    <Reference Include="UnityEngine.XRModule" HintPath="$(ManagedDir)/UnityEngine.XRModule.dll" Private="false" />
+    <Reference Include="Interactable" HintPath="$(ManagedDir)/Interactable.dll" Private="false" />
+    <Reference Include="SegmentedControl" HintPath="$(ManagedDir)/SegmentedControl.dll" Private="false" />
+    <Reference Include="VRUI" HintPath="$(ManagedDir)/VRUI.dll" Private="false" />
+    <Reference Include="UnityEngine.IMGUIModule" HintPath="$(ManagedDir)/UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="Zenject" HintPath="$(ManagedDir)/Zenject.dll" Private="false" />
   </ItemGroup>
 </Project>

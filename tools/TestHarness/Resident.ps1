@@ -127,7 +127,12 @@ function Assert-ResidentReady($Session, [Diagnostics.Process] $Process, [switch]
 
 function Wait-ResidentReady($Session, [Diagnostics.Process] $Process, [int] $TimeoutSeconds) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
+    $vrCheck = $null
     do {
+        if ($null -eq $vrCheck -or $vrCheck.ElapsedMilliseconds -ge 1000) {
+            Assert-SteamVrStopped
+            $vrCheck = [Diagnostics.Stopwatch]::StartNew()
+        }
         if (Assert-ResidentReady $Session $Process) { return }
         Start-Sleep -Milliseconds 125
     } while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds)
@@ -148,6 +153,12 @@ function Stop-OwnedGame([Diagnostics.Process] $Process, [int] $GraceMilliseconds
         throw 'The owned Beat Saber process did not stop.'
     }
     return $true
+}
+
+function Stop-ResidentForVr($Summary) {
+    # Call after releasing the instance lock. Stop.ps1 takes the lock itself.
+    $stop = & (Join-Path $PSScriptRoot 'Stop.ps1') -SessionId $Summary.sessionId -ShutdownTimeoutSeconds 1 | ConvertFrom-Json
+    $Summary.sessionStop = $stop
 }
 
 function Save-ResidentBsipaLog($Session) {
@@ -189,7 +200,8 @@ function Invoke-ResidentCase(
     [string] $InputPath,
     $StableInput,
     [string[]] $RequirePixels,
-    [int] $TimeoutSeconds
+    [int] $TimeoutSeconds,
+    [bool] $MeasureSurface = $false
 ) {
     $runId = [Guid]::NewGuid().ToString('N')
     $runDirectory = Join-Path (Get-HarnessRepository) ('target\harness\runs\' + $runId)
@@ -199,6 +211,7 @@ function Invoke-ResidentCase(
     $failed = @()
     try {
         $null = [IO.Directory]::CreateDirectory($runDirectory)
+        Assert-SteamVrStopped
         if (-not (Assert-ResidentReady $Session $Process)) {
             throw 'The resident session has not published ready.json.'
         }
@@ -228,6 +241,7 @@ function Invoke-ResidentCase(
             caseTimeoutSeconds = $TimeoutSeconds
             requirePixels = @($RequirePixels)
         }
+        if ($MeasureSurface) { $request.measureSurface = $true }
         Write-JsonFile (Join-Path $runDirectory 'request.json') $request
         Write-JsonFile (Join-Path $Session.directory 'pending.json') @{ sessionId = $Session.id; runId = $runId }
         Write-JsonFile (Join-Path $Session.directory 'request.json') $request
@@ -240,7 +254,7 @@ function Invoke-ResidentCase(
             sessionDirectory = $Session.directory
             gameProcess = $Process
         }
-        $case = Complete-Case $run $TimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase)
+        $case = Complete-Case $run $TimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) -MeasureSurface $MeasureSurface
         if ($Process.HasExited) {
             throw 'The resident process exited during the case.'
         }
@@ -250,6 +264,10 @@ function Invoke-ResidentCase(
         $failed = $case.failedAssertions
     } catch {
         $message = $_.Exception.Message
+        if (Test-VrBusyError $_) {
+            $phase = 'vr-busy'
+            $exitCode = $vrBusyExitCode
+        }
     }
     $summary = [ordered]@{
         ok = $exitCode -eq 0
