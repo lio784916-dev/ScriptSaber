@@ -1,6 +1,7 @@
 $utf8 = [System.Text.UTF8Encoding]::new($false)
-$menuImages = @('viewer-full.png', 'viewer-compact.png', 'studio-full.png', 'studio-compact.png', 'menu-left.png', 'menu-mods.png')
-$menuMaterialImages = @('studio-material-full.png', 'studio-material-compact.png')
+$menuImages = @('menu-left.png', 'menu-mods.png', 'viewer-left.png', 'viewer-main.png', 'viewer-right.png',
+    'viewer-solo.png', 'source-main.png', 'source-right.png')
+$menuOffImage = 'gameplay-mod-off.png'
 $motionImages = @('front-01.png', 'frame.png', 'front-03.png', 'oblique-01.png', 'oblique-02.png', 'oblique-03.png')
 
 function Get-EventImages([string] $Check) {
@@ -449,7 +450,12 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
             'gameNoteNotifications', 'eventFrames', 'eventRenderers', 'eventPixels')
         if ($EventCheck -ceq 'FullCombo') { $gates += 'naturalFullCombo' }
         else { $gates += @('pauseAndResume', 'seekResetsHistory', 'restartStartsFresh') }
-    } elseif ($null -ne $Result.observed.menuCheck) { $gates += 'menuStockTrailRestored' }
+    } elseif ($null -ne $Result.observed.menuCheck) {
+        $gates += 'menuStockTrailRestored'
+        if ($Result.observed.menuCheck.mode -ceq 'save') {
+            $gates += @('modOffPreservesStandard', 'modOnRestoresCustom')
+        }
+    }
     if ($MeasureSurface) { $gates += @('surfacePixelsMeasured', 'surfaceBackFaceCulled') }
     $keys = @($Result.assertions.PSObject.Properties.Name)
     if (Compare-Object -CaseSensitive ($keys | Sort-Object) ($gates | Sort-Object)) {
@@ -679,7 +685,7 @@ function Wait-Signal(
                     throw 'error.json and done.json have inconsistent outcomes.'
                 }
                 $failureArtifacts = @('error.json', 'harness.log')
-                foreach ($artifact in (@('result.json') + $motionImages + $eventImages + $menuImages + $menuMaterialImages)) {
+                foreach ($artifact in (@('result.json') + $motionImages + $eventImages + $menuImages + $menuOffImage)) {
                     if ([IO.File]::Exists((Join-Path $Run.directory $artifact))) {
                         $failureArtifacts += $artifact
                     }
@@ -715,6 +721,105 @@ function Wait-Signal(
     throw "Timed out after $TimeoutSeconds seconds waiting for $Name.json."
 }
 
+function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapshot) {
+    $menu = $Result.observed.menuCheck
+    if ($menu.mode -cne $Check.ToLowerInvariant() -or $menu.parentSha256 -cne $Result.observed.expectedInputSha256) {
+        throw 'The menu case or unchanged original file hash differs from the request.'
+    }
+    $source = [IO.File]::ReadAllText($InputSnapshot, $utf8).TrimStart([char]0xFEFF)
+    $normalized = $source.Replace("`r`n", "`n").Replace("`r", "`n").TrimEnd([char]10) + "`n"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $parent = [BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes($normalized))).Replace('-', '').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+    if ($menu.parentContentId -cne $parent -or $menu.adjustedContentIdBefore -cnotmatch '^[0-9a-f]{64}$' -or
+        $menu.adjustedContentIdBefore -ceq $parent) {
+        throw 'The menu did not load a derivative of the original Content ID.'
+    }
+    if ($Check -ceq 'Reset') {
+        if ($null -ne $menu.adjustedContentId -or $null -ne $menu.adjustments -or $menu.appliedContentId -cne $parent) {
+            throw 'Reset did not remove the derivative and return to the original Content ID.'
+        }
+    } else {
+        if ($menu.appliedContentId -cne $menu.adjustedContentId -or $menu.adjustedContentId -cnotmatch '^[0-9a-f]{64}$' -or
+            (($Check -ceq 'Hide') -eq ($menu.adjustedContentId -ceq $menu.adjustedContentIdBefore))) {
+            throw 'The applied source does not identify the expected derivative.'
+        }
+        $values = $menu.adjustments
+        $scales = @{ thickness = 1.1; length = 1.1; trailLength = 1.1; trailOpacity = 0.9 }
+        foreach ($name in $scales.Keys) {
+            $value = 0.0
+            if (-not [double]::TryParse($values.$name, [Globalization.NumberStyles]::Float,
+                [Globalization.CultureInfo]::InvariantCulture, [ref]$value) -or
+                -not (Test-FiniteNumber $value) -or [Math]::Abs($value - $scales[$name]) -gt 0.00001) {
+                throw "The derived adjust block has an unexpected $name."
+            }
+        }
+        if ($values.trailColor -cne '#4AB6DE' -or
+            ($Check -ceq 'Hide' -and $values.showTrail -cne 'false') -or
+            ($Check -cne 'Hide' -and $null -ne $values.showTrail)) {
+            throw 'The derived adjust block has unexpected trail color or visibility.'
+        }
+        if ($source.Contains('param width = 30mm range(20mm, 60mm) step(10mm)') -and
+            $values.'param.width' -cne '0.04m') {
+            throw 'The derived adjust block did not persist the trial author parameter.'
+        }
+    }
+    foreach ($name in @('leftToggleVerified', 'soloTabsVerified', 'previewReleased', 'laserPreserved')) {
+        if ($menu.$name -isnot [bool] -or -not $menu.$name) {
+            throw "The menu observation failed: $name."
+        }
+    }
+    if (-not (Test-Integer $menu.hits) -or $menu.hits -lt 3 -or -not (Test-Integer $menu.sourceSteps) -or $menu.sourceSteps -lt 1) {
+        throw 'The viewer did not report real laser hits and Source steps.'
+    }
+    foreach ($name in @('left', 'main', 'right', 'solo', 'sourceMain', 'sourceRight')) {
+        $screen = $menu.$name
+        foreach ($vector in @('panelCenter', 'panelForward', 'cameraPosition', 'cameraForward')) {
+            Assert-ObservationVector $screen.$vector 3 "$name.$vector"
+        }
+        if (-not (Test-FiniteNumber $screen.radius) -or $screen.radius -le 0 -or
+            -not (Test-FiniteNumber $screen.curveError) -or $screen.curveError -lt 0 -or $screen.curveError -ge 0.01 -or
+            -not (Test-FiniteNumber $screen.maxPointerError) -or $screen.maxPointerError -lt 0 -or $screen.maxPointerError -ge 0.001 -or
+            -not (Test-FiniteNumber $screen.aimAngle) -or $screen.aimAngle -lt 0 -or $screen.aimAngle -gt 0.1 -or
+            -not (Test-FiniteNumber $screen.frameMs) -or $screen.frameMs -le 0 -or
+            -not (Test-Integer $screen.cameraSamples) -or $screen.cameraSamples -lt 0) {
+            throw "The curved panel has invalid mesh, pointer or camera measurements: $name."
+        }
+        if ($screen.batches -lt 2 -or $screen.glyphBatches -lt 1 -or $screen.brightPixels -lt 5 -or
+            $screen.r8Pages -lt 1 -or $screen.mainExhibitParts -lt 1 -or
+            -not (Test-FiniteNumber $screen.clearanceMetres) -or $screen.clearanceMetres -le 0.01) {
+            throw "The panel has incomplete vector drawing or insufficient exhibit clearance: $name."
+        }
+    }
+    foreach ($screen in @($menu.main, $menu.solo)) {
+        if (-not (Test-FiniteNumber $screen.swingTravel) -or $screen.swingTravel -le 0.00001) {
+            throw 'Swing playback did not move the preview in both menus.'
+        }
+    }
+    foreach ($name in @('leftTravel', 'rightTravel', 'deadZoneTravel', 'mainTravel')) {
+        $travel = $menu.stick.$name
+        if (-not (Test-FiniteNumber $travel) -or $travel -lt 0 -or
+            (($travel -gt 0.00001) -ne ($name -ceq 'mainTravel'))) {
+            throw "The stick did not rotate only over Main outside the dead zone: $name."
+        }
+    }
+    if ($Check -ceq 'Save') {
+        $off = $Result.observed.modOff
+        if ($menu.soloOffVerified -cne $true -or $menu.soloOnVerified -cne $true -or
+            -not (Test-Integer $off.gameplaySceneHandle) -or $off.gameplaySceneHandle -eq $Result.observed.gameplaySceneHandle -or
+            $off.difficulty -cne 'Hard' -or $off.note.hand -cne 'SaberA' -or $off.note.allOK -cne $true -or
+            -not (Test-FiniteNumber $off.note.songTime) -or [Math]::Abs($off.note.songTime - 4.0) -gt 0.25 -or
+            $off.replacementRendererCount -ne 0 -or $off.eventsSubscribed -cne $false -or $off.noteCutEvents -ne 0 -or
+            $off.left.standardBody -cne $true -or $off.right.standardBody -cne $true -or
+            -not (Test-Integer $off.left.standardTrailRendererId) -or -not (Test-Integer $off.right.standardTrailRendererId) -or
+            $off.left.standardTrailRendererId -eq $off.right.standardTrailRendererId -or
+            $Result.observed.modOnEventsApplied -cne $true) {
+            throw 'The Solo OFF/ON runs did not establish the standard and custom gameplay behavior.'
+        }
+    }
+}
+
 function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $RequirePixels, [ref] $Phase,
     [string] $MenuCheck, [string] $EventCheck, [bool] $MeasureSurface = $false) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -723,77 +828,13 @@ function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $
     $Phase.Value = 'done'
     $done = Wait-Signal $Run 'done' $Run.caseId $timer $TimeoutSeconds
     $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels $EventCheck $MeasureSurface)
-    if ($MenuCheck) {
-        $menu = $result.observed.menuCheck
-        if ($menu.mode -cne $MenuCheck.ToLowerInvariant() -or $menu.values -isnot [array] -or
-            ($menu.values.Count -gt 0 -and (-not (Test-FiniteNumber $menu.value) -or $menu.value -ne $menu.values[0])) -or
-            ($menu.values.Count -eq 0 -and $null -ne $menu.value)) {
-            throw 'result.json does not identify the requested ScriptSaber menu verification and edited values.'
-        }
-        Assert-ObservationVector $menu.values $menu.values.Count 'edited parameter values'
-        $visibility = $MenuCheck -ne 'Hide'
-        $expectedScale = if ($MenuCheck -eq 'Reset') { 100 } else { 110 }
-        $expectedOpacity = if ($MenuCheck -eq 'Reset') { 100 } else { 90 }
-        $expectedColor = if ($MenuCheck -eq 'Reset') { $null } else { '4AB6DE' }
-        if ($menu.appearance.thickness -ne $expectedScale -or $menu.appearance.length -ne $expectedScale -or
-            $menu.appearance.trailLength -ne $expectedScale -or $menu.appearance.opacity -ne $expectedOpacity -or
-            $menu.appearance.color -cne $expectedColor -or $menu.appearance.trailsVisible -cne $visibility) {
-            throw 'result.json does not confirm the requested appearance adjustments.'
-        }
-        if (-not (Test-Integer $menu.laserHits) -or $menu.laserHits -lt 3) {
-            throw 'The viewer did not receive measurable hits through the stock laser.'
-        }
-        foreach ($screen in @($menu.full, $menu.compact, $menu.studio.full.screen, $menu.studio.compact.screen)) {
-            if (-not (Test-FiniteNumber $screen.radius) -or $screen.radius -le 0 -or
-                -not (Test-FiniteNumber $screen.maxPointerError) -or $screen.maxPointerError -ge 0.001 -or
-                -not (Test-FiniteNumber $screen.frameMs) -or $screen.frameMs -le 0 -or
-                -not (Test-Integer $screen.cameraSamples)) {
-                throw 'The curved viewer requires measured pointer accuracy, frame time and camera sampling.'
-            }
-            if ($screen.batches -lt 2 -or $screen.glyphBatches -lt 1 -or $screen.glyphPixels -lt 5 -or
-                $screen.r8Pages -lt 1 -or $screen.exhibitParts -lt 1 -or $screen.exhibitDepth -le 0.01 -or
-                $screen.clippedBatches -lt 1) {
-                throw 'The FPFC viewer must measure clipped vector batches, displayed SDF glyphs, and the separated world exhibit.'
-            }
-        }
-        foreach ($viewer in @($menu.full, $menu.compact)) {
-            if (-not (Test-FiniteNumber $viewer.swingTravel) -or $viewer.swingTravel -le 0.00001) {
-                throw 'Viewer playback must move the selected mesh in both menus.'
-            }
-        }
-        foreach ($tab in @($menu.compact, $menu.studio.compact.screen)) {
-            if (-not (Test-FiniteNumber $tab.tangentError) -or $tab.tangentError -gt 0.1 -or
-                -not (Test-FiniteNumber $tab.playerAngle) -or $tab.playerAngle -gt 10 -or
-                -not (Test-FiniteNumber $tab.panelYaw) -or $tab.panelYaw -ge 0) {
-                throw 'The left tab must face the player and match the tangent of the stock canvas.'
-            }
-        }
-        foreach ($child in @($menu.studio.full, $menu.studio.compact)) {
-            if ($child.sourceMatched -cne $true -or $child.returned -cne $true -or
-                -not (Test-Integer $child.steps) -or $child.steps -lt 1 -or
-                -not (Test-Integer $child.meshes) -or $child.meshes -lt 1 -or
-                $child.screen.glyphPixels -lt 5 -or $child.screen.exhibitParts -lt 1) {
-                throw 'The FPFC laser must open Studio with the selected source, render its preview, and return to the viewer.'
-            }
-            if (-not (Test-Integer $child.materialMeshes) -or $child.materialMeshes -lt 0 -or
-                $child.materialMeshes -gt 1 -or
-                ($child.materialMeshes -eq 1 -and $child.materialScreen.exhibitParts -ne 1)) {
-                throw 'Studio Material mode must show at most one sphere with no other exhibit parts.'
-            }
-        }
-        if (-not (Test-Integer $menu.preview.partCount) -or $menu.preview.partCount -lt 1 -or
-            $menu.preview.restored -cne $true -or $menu.preview.laserPreserved -cne $true) {
-            throw 'result.json does not confirm menu saber rendering, tab visibility, and preservation of the laser.'
-        }
-    }
     $expectedArtifacts = @('result.json', 'harness.log')
     if ($MenuCheck) {
-        $expectedArtifacts += $menuImages
-        foreach ($panel in @('full', 'compact')) {
-            if ($menu.studio.$panel.materialMeshes -eq 1) {
-                $expectedArtifacts += "studio-material-$panel.png"
-            }
+        if ($failed.Count -eq 0) {
+            Assert-MenuMeasurements $result $MenuCheck $InputSnapshot
         }
+        $expectedArtifacts += $menuImages
+        if ($MenuCheck -ceq 'Save') { $expectedArtifacts += $menuOffImage }
     }
     foreach ($frame in $result.frames) {
         $expectedArtifacts += $frame.image
@@ -931,13 +972,23 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
             throw "A required deploy file is missing: $($entry.Value)"
         }
     }
+    $adjusted = Join-Path $Instance.directory 'UserData\ScriptSaber\adjusted'
+    Assert-LocalPath $adjusted
     if (-not $PreserveSelection) {
+        if ([IO.Directory]::Exists($adjusted)) {
+            foreach ($file in [IO.Directory]::EnumerateFiles($adjusted, '*.scriptsaber')) {
+                if ([IO.Path]::GetFileNameWithoutExtension($file) -cmatch '^[0-9a-f]{64}$') {
+                    Assert-LocalPath $file
+                    [IO.File]::Delete($file)
+                }
+            }
+        }
         $selection = Join-Path $Instance.directory 'UserData\ScriptSaber\runtime-state.json'
         Assert-LocalPath $selection
         if ([IO.File]::Exists($selection)) {
             [IO.File]::Copy($selection, (Join-Path $LogDirectory 'previous-settings.json'))
         }
-        $state = '{"version":1,"parts":["active.scriptsaber","active.scriptsaber","active.scriptsaber"]}'
+        $state = '{"version":1,"enabled":true,"selected":"active.scriptsaber"}'
         if ($MenuSelection) {
             $state = '{"version":1}'
         }
@@ -967,7 +1018,7 @@ function Get-HarnessArtifacts([string] $Directory) {
         'input.scriptsaber', 'cargo.log', 'dotnet.log', 'unity.log', 'bsipa.log', 'harness.log',
         'game.stdout.log', 'game.stderr.log', 'ready.json', 'request.json', 'result.json',
         'done.json', 'error.json', 'session.json', 'stop.json', 'shutdown.json'
-    ) + $motionImages + $menuImages + $menuMaterialImages)) {
+    ) + $motionImages + $menuImages + $menuOffImage)) {
         $artifactPath = Join-Path $Directory $artifact
         if ([IO.File]::Exists($artifactPath)) {
             $artifacts[$artifact] = $artifactPath

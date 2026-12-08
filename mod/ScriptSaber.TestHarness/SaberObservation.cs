@@ -134,7 +134,7 @@ namespace ScriptSaber.TestHarness
                 trail != original && trail.gameObject.name == "ScriptSaber adjusted stock trail"
                     && trail.isActiveAndEnabled);
 
-        private static int? GetStockTrailRendererId(Behaviour? trail)
+        internal static int? GetStockTrailRendererId(Behaviour? trail)
         {
             if (trail == null || !trail.isActiveAndEnabled)
                 return null;

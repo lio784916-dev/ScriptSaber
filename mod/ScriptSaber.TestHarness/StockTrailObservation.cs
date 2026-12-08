@@ -1,5 +1,6 @@
 using System;
 using HarmonyLib;
+using ScriptSaber.Interop;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -29,18 +30,20 @@ namespace ScriptSaber.TestHarness
         public float[]? OriginalColor { get; }
         public float[]? RenderedColor { get; }
 
-        internal bool Matches(SaberAppearance appearance)
+        internal bool Matches(TrailInfo trail)
         {
             if (OriginalEnabled || !(DefaultDuration > 0f)
-                || !RenderedDuration.HasValue || Math.Abs(RenderedDuration.Value - DefaultDuration * appearance.TrailLength / 100f) > 0.0001f
+                || !RenderedDuration.HasValue || Math.Abs(RenderedDuration.Value - DefaultDuration * trail.DurationScale) > 0.0001f
                 || RenderedColor == null || OriginalColor == null)
                 return false;
-            if (!(appearance.TrailColor is uint color)) return true;
-            float opacity = appearance.TrailOpacity / 100f;
-            return Math.Abs(RenderedColor[0] - Mathf.GammaToLinearSpace(((color >> 16) & 255) / 255f) * opacity) <= 0.01f
-                && Math.Abs(RenderedColor[1] - Mathf.GammaToLinearSpace(((color >> 8) & 255) / 255f) * opacity) <= 0.01f
-                && Math.Abs(RenderedColor[2] - Mathf.GammaToLinearSpace((color & 255) / 255f) * opacity) <= 0.01f
-                && Math.Abs(RenderedColor[3] - Mathf.Clamp01(OriginalColor[3] * opacity)) <= 0.01f;
+            float opacity = trail.OpacityScale;
+            if (Math.Abs(RenderedColor[3] - Mathf.Clamp01(OriginalColor[3] * opacity)) > 0.01f)
+                return false;
+            if (trail.HasColorOverride == 0) return true;
+            Color color = SaberShaders.ColorFromSrgb(trail.Paint.First.Color).linear;
+            return Math.Abs(RenderedColor[0] - color.r * opacity) <= 0.01f
+                && Math.Abs(RenderedColor[1] - color.g * opacity) <= 0.01f
+                && Math.Abs(RenderedColor[2] - color.b * opacity) <= 0.01f;
         }
 
         internal static T Read<T>(Component component, string name) =>

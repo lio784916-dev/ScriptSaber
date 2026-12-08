@@ -33,38 +33,35 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 ## ゲーム内の選択と調整値の復元
 
+同じ検証用コピーと入力で、各コマンドの終了結果を確認しながら順に実行する。入力を省略すると作者 `param` を持つ [menu-selection.scriptsaber](../tools/TestHarness/fixtures/menu-selection.scriptsaber) を使い、幅を 30 mm から 40 mm、共通調整適用後の幅を 44 mm として照合する。標準トレイルと自作トレイルをあわせて確認する場合は、全コマンドに `-InputPath .\tools\TestHarness\fixtures\menu-appearance.scriptsaber` を加える。
+
 ```powershell
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Save
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Restore
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Hide
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Reset
 ```
 
-メインメニュー左の Mod 一覧と Solo の **Mods → ScriptSaber** を標準レーザーで開く。入口は `menu-left.png` と `menu-mods.png` に記録する。検証用の別タブとの切替、Solo への再入場、正面への重複登録がないこと、登録対象が Solo 限定であることも確認する。
+| ケース | 確認内容 |
+| --- | --- |
+| `Save` | メインメニューの専用画面で日本語に切り替えて作品を選び、太さ・長さ・残像時間を 110%、透明度を 90%、色を `#4AB6DE` に調整する。自動派生ファイルの `adjust` ブロックと親 Content ID、元ファイルの SHA-256 を照合する。続けて Solo 上部バーで Mod を無効にし、通常ソロの Standard Hard で両手の標準モデルと標準トレイルを確認する。ゲームで最初のノーツを成功カットし、Mod が通知を購読せずカットの発火回数が 0 であることを照合する。選曲画面に戻り、Mod を有効にしてカスタム描画とイベントフレームの適用を確認する。 |
+| `Restore` | 新しいゲームプロセスで選択・言語・派生ソースを復元し、通常ソロの左右に派生版が適用されることを確認する。 |
+| `Hide` | Solo の調整タブでトレイル表示を切り替え、派生ファイルに `showTrail = false` が保存され、通常ソロでトレイルが描画されないことを確認する。 |
+| `Reset` | Solo 上部バーで Reset し、`adjusted/<親 Content ID>.scriptsaber` の削除、イベントの再有効化、親作品の描画を確認する。 |
 
-`Save` は専用ビューワーで作品を選ぶ。ゲームの VR 入力モジュールを通じてレーザーを当て、日本語へ切り替え、共通調整を太さ 110%、長さ 110%、トレイル長さ 110%、透明度 90%、色 `#4AB6DE`、表示ありにして保存する。その状態を Solo 選曲画面の ScriptSaber タブで読み直す。`Restore` は新しいゲームプロセスで日本語を含む設定の復元を確認し、両画面を英語に切り替えて保存せずに撮影する。これにより `Save` と合わせて日英両方の Viewer と Studio を確認できる。既定の検証入力では作者の幅を 30 mm から 40 mm に変更し、通常ソロでは共通調整後の幅 44 mm を照合する。
+各ケースでメインメニューの Left・Main・Right に FPFC カメラを個別に向けて撮影する。3 ペインと Solo で曲面の半径、UI 頂点と曲面の最大半径誤差（パネルローカル単位で 0.01 未満）、標準レーザーを左右端付近と中央に当てた正規化座標誤差（0.001 未満）、カメラの位置・方向・MSAA、フレーム時間を記録する。展示のクリアランスは、Main と Solo では展示頂点から曲面への符号付き半径方向距離、Left と Right では Main の展示頂点から対象ペインの描画範囲までの距離とし、最小値を 10 mm 超とする。
 
-作者の `param` がない作品で、標準トレイルと色が変化する自作トレイルを検証するときは、同じ入力で次の順に実行する。
+Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Right の 4 タブのうち Source を選び、Main の表示切替と先頭・末尾ステップを標準レーザーで操作する。合成横軸入力による展示頂点の移動は、Main でデッドゾーンを超えた場合に確認する。Left・Right 上と Main のデッドゾーン内では元の座標を維持する。Solo では Mods 内で他のタブに移動して再入場し、作品一覧・調整・イベントの 3 タブを操作する。専用画面と Solo でスイングの開始・倍速・半速・停止も確認する。
 
-```powershell
-$input = '.\tools\TestHarness\fixtures\menu-appearance.scriptsaber'
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Save -InputPath $input
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Restore -InputPath $input
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Hide -InputPath $input
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Reset -InputPath $input
-```
+メニュー入口は `menu-left.png` と `menu-mods.png`、各ペインは `viewer-left.png`、`viewer-main.png`、`viewer-right.png`、Solo は `viewer-solo.png`、Source 選択時は `source-main.png` と `source-right.png` に保存する。無効時の通常ソロは `gameplay-mod-off.png`、有効時は通常のモーション撮影を使う。ペイン別計測、横回転、派生版の Content ID と `adjust` の値は `observed.menuCheck`、無効時の標準モデル・トレイル、ゲームの成功カット、発火回数は `observed.modOff` に記録する。
 
-`Hide` は両トレイルを隠し、`Reset` は共通調整を解除する。専用画面と選曲タブの Viewer・Studio で、曲面の半径、中央・左右端の照準を逆変換した正規化座標の最大誤差（0.001 未満）、カメラの MSAA 設定とフレーム時間を記録する。Viewer の調整タブで太さをレーザードラッグし、調整と作品一覧のスクロール、イベントの切り替え、**Save（保存）** の状態表示も試す。両画面でベクター描画のクリップ、線形 R8 アトラス、FPFC ゲーム画面の文字画素と空間展示の奥行きを確認する。Viewer では長軸回転、15 BPM での再生開始、スイング時の頂点移動量、倍速と半速、停止時の直立姿勢を確認する。選曲タブの Viewer・Studio は標準キャンバスの接線との角度差を 0.1° 以内、標準視点への水平角を 10° 以内とする。結果は `viewer-full.png`、`viewer-compact.png` と `observed.menuCheck` に残す。同じレーザーで両画面から Studio 子画面を開き、選択中の本文、ステップ、表示されたプレビュー形状、元の選択を保った復帰を `observed.menuCheck.studio` で照合する。子画面の画像は `studio-full.png` と `studio-compact.png` に保存する。画面を閉じると展示が消え、ゲーム標準レーザーが操作を続ける。通常ソロでは保存した設定で左右の外観を確認する。トレイル表示時は、標準トレイルの描画用の残像時間と頂点色、自作トレイルの色と形状を測る。検証後、標準トレイルの有効状態・設定と判定用の刃の端点を照合する。結果の `observed.menuCheck` に作者パラメーター、共通調整値、メニューとプレビューの測定値を記録する。
-
-通常の `Run.ps1` と `Start.ps1` は入力の差し替えに `active.scriptsaber` を使う。専用コピーに既存の選択設定があれば成果物ディレクトリの `previous-settings.json` に保存し、起動前に検証入力の選択を `runtime-state.json` に書く。
-
-`-MenuCheck Save` は専用画面と Solo タブの Viewer・Studio で、レーザーを操作している手に合成の横軸入力を渡す。パネル外での最大入力とパネル内でのデッドゾーン内入力では展示メッシュの頂点が動かず、パネル内での最大入力では動くことを確認してから撮影する。移動量は `observed.menuCheck` の Viewer の `full.stick` と `compact.stick`、Studio の `studio.full.screen.stick` と `studio.compact.screen.stick` に記録する。実機のスティックの左右方向、デッドゾーンと速度は VR で手動確認する。
-
-Studio の材質タブもレーザーで開き、球の数を `observed.menuCheck.studio` に記録する。材質がある入力では球 1 個の展示を照合し、`studio-material-full.png` と `studio-material-compact.png` を保存する。
+通常の `Run.ps1`・`Start.ps1` と `MenuCheck Save` は、検証コピーで以前の設定を `previous-settings.json` に控え、`adjusted/` の Content ID 名で保存された派生ファイルを取り除いてから初期設定を配置する。`Restore`・`Hide`・`Reset` は同じコピーの設定と派生ファイルを引き継ぐ。設定を引き継ぐケースの間は、検証コピーにクリーンなケースを挟まない。
 
 ## 判定の原則
 
 ハーネスは「製品 Mod が、コアの定義どおりにゲーム内で描くか」を検証する。寸法・押し出し・`mix` の計算などコア自体の正しさは Rust のテストが担う。通常の外観検証では入力から期待値を求める。曲中イベントの専用試行では、各通知の期待値と対応する色を専用の試行で照合する。
 
-ハーネスは、試行の入力のバイト列（`input.scriptsaber`）を同じ DLL の独立セッションで開き、次のものを期待値にする。
+ハーネスは、試行の入力（`input.scriptsaber`）を同じ DLL の独立セッションで開き、次のものを期待値にする。調整ケースでは、検証した派生ソースのバイト列を独立セッションで直接開く。
 
 | 期待値 | 取得元 |
 | --- | --- |
@@ -90,7 +87,7 @@ Studio の材質タブもレーザーで開き、球の数を `observed.menuChec
 
 ## 判定（ゲート）
 
-結果 JSON の `assertions` には、次の 22 個のゲートが入力によらず常に Boolean で入る。該当する部品がない判定（縞のある部品がないなど）は `true` とする。
+通常のモーションケースでは、結果 JSON の `assertions` に次の 22 個のゲートが Boolean で入る。該当する部品がない判定（縞のある部品がないなど）は `true` とする。メニューケースでは `menuStockTrailRestored`、`Save` ではさらに `modOffPreservesStandard` と `modOnRestoresCustom` を加える。
 
 | ゲート | 内容 |
 | --- | --- |

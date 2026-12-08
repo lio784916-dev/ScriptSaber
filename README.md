@@ -4,13 +4,13 @@
 
 ScriptSaber は、Beat Saber のカスタムセイバーを **自己完結した単一のプレーンテキストファイル（`.scriptsaber`）** として記述・配布・利用するための、オープンな記述言語と PC 版 Beat Saber 向け Mod を開発するプロジェクトです。
 
-PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイです。Web、Windows デスクトップ、PC Mod は、作品を選ぶビューワーと編集用の Studio を共通の Rust ランタイムで動かします。Studio では補完・診断・断面編集・試射を使い、AI への相談文や制作セッションの TOML をコピーできます。言語の正式仕様は今後確定します。[Web 版](hosts/web/README.md) · [Windows 版](hosts/desktop/README.md)
+PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイです。Web、Windows デスクトップ、PC Mod は、作品選択・調整・ソース編集を共通の Rust ランタイムで動かします。**Source（ソース）** では補完・診断・断面編集を使い、AI への相談文や制作セッションの TOML をコピーできます。**Events（イベント）** では演出を試射できます。言語の正式仕様は今後確定します。[Web 版](hosts/web/README.md) · [Windows 版](hosts/desktop/README.md)
 
 ## 初めてのセイバーをゲームで使う
 
-1. Web または Windows のビューワーで **Etched Saber** を選び、**Studio** を開きます。**Source** の `bodyRest` を `#36DF5F` に変え、静止した刃が緑になることを確かめます。**Save & apply** は Web でダウンロードし、Windows では選択中のフォルダーへ保存します。[Web 版の起動](hosts/web/README.md#ビルド) · [Studio の編集操作](hosts/desktop/README.md#studio-で作品を編集する)
+1. Web または Windows で **Etched Saber** を選び、右側の **Source（ソース）** を開きます。**Edit（編集）** で `bodyRest` を `#36DF5F` に変え、静止した刃が緑になることを確かめます。**Save（保存）** を押すと、Web ではブラウザー内に保存してダウンロードし、Windows では選択中のフォルダーへ保存します。[Web 版の起動](hosts/web/README.md#ビルド) · [ソースの編集操作](hosts/desktop/README.md#ソースを編集する)
 2. Windows 版 Beat Saber **1.40.8** に BSIPA、BeatSaberMarkupLanguage（BSML）、ScriptSaber を導入し、保存した `.scriptsaber` をゲームの `UserData/ScriptSaber/` へ置きます。[PC Mod の導入](docs/pc-mod.md)
-3. メインメニュー左の Mod 一覧または **Solo** 選曲画面左の **Mods** タブから **ScriptSaber** を開きます。作品一覧でファイルを選び、**Save（保存）** を押して曲を始めます。別の色や形を試すには、Studio で編集したファイルを同じ場所に置き直します。[ゲーム内の選択と調整](docs/pc-mod.md#ゲーム内でセイバーを選ぶ)
+3. メインメニュー左の Mod 一覧または **Solo** 選曲画面左の **Mods** タブから **ScriptSaber** を開きます。**Sabers（作品一覧）** でファイルを選び、Mod が有効になっていることを確認して曲を始めます。選択は自動保存されます。**Adjustments（調整）** で値を変えると、元作品を保ったまま `adjust` ブロックを含む派生ファイルが保存されます。[ゲーム内の選択と調整](docs/pc-mod.md#ゲーム内でセイバーを選ぶ)
 
 円錐を使う刃先、独自トレイル、曲中イベントによる演出も同じファイルに書けます。[言語リファレンス](docs/pc-mod.md#言語リファレンス)
 
@@ -30,7 +30,7 @@ PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイ�
 | [`scriptsaber-core`](src/lib.rs) | PC Mod と Studio が共通で使う Rust の言語処理系。 |
 | [PC 版 Mod](mod/ScriptSaber) | Windows x64 の Beat Saber 1.40.8 のソロプレイでセイバーの外観を置き換える。 [ビルドと導入](docs/pc-mod.md) |
 | [共通ランタイム](app) | ビューワー・Studio・セイバー評価を担当する。[統合ランタイム C ABI](docs/unified-runtime-abi.md) |
-| [Web 版](hosts/web) と [Windows 版](hosts/desktop) | ビューワーから作品を選び、Studio で編集する。Web は WebGL2、Windows は Direct3D 11 で描画する。 |
+| [Web 版](hosts/web) と [Windows 版](hosts/desktop) | 作品を選び、同じ画面のソースタブで編集する。 Web は WebGL2、Windows は Direct3D 11 で描画する。 |
 | [仕様・文書](docs) と [公式作例](examples) | 使い方とビルド手順を案内し、現行の形状・表面・色・発光を再現する規則を記録する。 [描画・形状の再現契約](docs/rendering-contract.md) |
 
 ## 開発・検証・ビルド補助ツール

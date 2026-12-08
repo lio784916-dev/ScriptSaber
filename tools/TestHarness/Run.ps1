@@ -39,6 +39,9 @@ $cleanupMessages = @()
 try {
     [Console]::OutputEncoding = $utf8
     Assert-RequiredPixels $RequirePixels
+    if ($MenuCheck) {
+        $MenuCheck = [Globalization.CultureInfo]::InvariantCulture.TextInfo.ToTitleCase($MenuCheck.ToLowerInvariant())
+    }
     if ($MeasureSurface -and ($RequirePixels.Count -eq 0 -or $MenuCheck -or $EventCheck)) {
         throw 'MeasureSurface requires one or more named parts and a motion case.'
     }
@@ -215,6 +218,11 @@ $images = $motionImages
 if ($EventCheck) {
     $summary.eventCheck = $EventCheck
     $images = Get-EventImages $EventCheck
+}
+if ($MenuCheck) {
+    $summary.menuCheck = $MenuCheck
+    $images += $menuImages
+    if ($MenuCheck -ceq 'Save') { $images += $menuOffImage }
 }
 Add-RunArtifacts $summary (@('ready.json') + $images) $cleanupMessages
 try {

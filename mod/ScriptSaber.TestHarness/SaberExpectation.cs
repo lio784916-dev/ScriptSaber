@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.Interop;
 using UnityEngine;
@@ -19,15 +20,12 @@ namespace ScriptSaber.TestHarness
         private readonly RuntimeSession runtime;
         private EvaluatedPaint[] paints = Array.Empty<EvaluatedPaint>();
 
-        private SaberExpectation(NativeMethods native, RuntimeSession runtime, IReadOnlyList<RequiredPartPixels> requirePixels,
-            SaberAppearance appearance)
+        private SaberExpectation(NativeMethods native, RuntimeSession runtime, IReadOnlyList<RequiredPartPixels> requirePixels)
         {
             this.native = native;
             this.runtime = runtime;
             RequiredPixels = requirePixels;
-            Appearance = appearance;
             SaberInfo saber = runtime.Saber(RuntimeSession.Right);
-            UsesStock = saber.StockTrail != 0;
             var parts = new PartExpectation[saber.MeshCount];
             var leftParts = new PartExpectation[saber.MeshCount];
             var trails = new List<TrailDefinition>();
@@ -42,6 +40,8 @@ namespace ScriptSaber.TestHarness
             for (uint index = 0; index < saber.TrailCount; index++)
             {
                 TrailInfo trail = runtime.Trail(RuntimeSession.Right, index);
+                if (trail.Kind == TrailKind.Stock && trail.Visible != 0)
+                    StockTrail = trail;
                 if (trail.Visible != 0)
                     trails.Add(new TrailDefinition(index, runtime.Name(RuntimeSession.Right, 1, index), trail));
             }
@@ -59,8 +59,7 @@ namespace ScriptSaber.TestHarness
         internal bool HasFrame { get; }
         internal IReadOnlyList<TrailDefinition> Trails { get; }
         internal IReadOnlyList<RequiredPartPixels> RequiredPixels { get; }
-        internal SaberAppearance Appearance { get; }
-        internal bool UsesStock { get; }
+        internal TrailInfo? StockTrail { get; }
 
         internal MaterialExpectation?[] MaterialsAt(float? speed, uint hand)
         {
@@ -103,8 +102,7 @@ namespace ScriptSaber.TestHarness
         private int Evaluate(float? speed, uint hand) => speed.HasValue && RuntimeSession.ValidSpeed(speed.Value)
             ? runtime.Evaluate(new FrameSample { Hand = hand, Speed = speed.Value }, ref paints) : 0;
 
-        internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels,
-            double[]? overrides = null, SaberAppearance appearance = default)
+        internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels)
         {
             var native = new NativeMethods(Path.Combine(IPA.Utilities.UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
             RuntimeSession? runtime = null;
@@ -112,23 +110,16 @@ namespace ScriptSaber.TestHarness
             try
             {
                 runtime = new RuntimeSession(native, HostKind.Vr);
-                runtime.SyncCatalog(System.Text.Encoding.UTF8.GetBytes("[{\"id\":\"" + Id + "\",\"name\":\"Trial\"}]"));
-                runtime.Select(Id);
+                runtime.SyncCatalog(Encoding.UTF8.GetBytes("[{\"id\":\"" + Id + "\",\"name\":\"Trial\"}]"));
                 Status status = runtime.Register(Id, source);
                 if (status == Status.InvalidSource)
                     return null;
                 RuntimeSession.Check(status);
-                string content = (string)JObject.Parse(System.Text.Encoding.UTF8.GetString(runtime.State()))["partContentIds"]![0]!;
-                var state = new JObject
-                {
-                    ["version"] = 1,
-                    ["parts"] = new JArray(Id, Id, Id),
-                    ["adjustments"] = new JObject { [content] = appearance.Json(overrides) },
-                };
-                runtime.LoadState(System.Text.Encoding.UTF8.GetBytes(state.ToString(Newtonsoft.Json.Formatting.None)));
+                runtime.LoadState(Encoding.UTF8.GetBytes("{\"version\":1,\"selected\":\"" + Id + "\"}"));
+
                 if (runtime.Saber(RuntimeSession.Right).MeshCount == 0)
                     return null;
-                var expectation = new SaberExpectation(native, runtime, requirePixels, appearance);
+                var expectation = new SaberExpectation(native, runtime, requirePixels);
                 transferred = true;
                 return expectation;
             }

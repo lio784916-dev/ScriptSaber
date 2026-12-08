@@ -385,9 +385,10 @@ namespace ScriptSaber.TestHarness
                 && (!expectStock || (leftTrail.HasValue && rightTrail.HasValue && leftTrail != rightTrail
                     && frames.All(frame => frame.Left.StockTrailRendererId == leftTrail
                         && frame.Right.StockTrailRendererId == rightTrail)));
-            if (expectStock && expectedSaber!.Appearance.EditsStockTrail)
-                stockFrames &= frames.All(frame => frame.Left.StockTrailAdjustment?.Matches(expectedSaber.Appearance) == true
-                    && frame.Right.StockTrailAdjustment?.Matches(expectedSaber.Appearance) == true);
+            if (expectStock && expectedSaber?.StockTrail is TrailInfo stock && (stock.LengthScale != 1f
+                || stock.DurationScale != 1f || stock.OpacityScale != 1f || stock.HasColorOverride != 0))
+                stockFrames &= frames.All(frame => frame.Left.StockTrailAdjustment?.Matches(stock) == true
+                    && frame.Right.StockTrailAdjustment?.Matches(stock) == true);
             else
                 stockFrames &= frames.All(frame => frame.Left.StockTrailAdjustment == null
                     && frame.Right.StockTrailAdjustment == null);

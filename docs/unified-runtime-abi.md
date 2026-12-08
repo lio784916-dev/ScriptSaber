@@ -10,7 +10,7 @@
 4. ペインごとの世代番号を使って描画データを更新し、`scriptsaber_poll_action_v1` で I/O 要求を取り出して処理します。処理結果を `scriptsaber_complete_io_v1` で返した後に `step` を実行します。
 5. 終了時は `scriptsaber_destroy_v1` を呼びます。ハンドルは `uint32_t` で `0` は無効です。破棄済みハンドルの呼び出しは `InvalidState` です。
 
-`Vr` は `Main=0`、`Left=1`、`Right=2` の 3 ペインを使います。`Desktop`、`Web`、`VrSolo` は `Main` を使います。存在しないペインの `scriptsaber_ui_mesh_v1` は `NotFound` を返します。
+`Vr` は `Main=0`（展示）、`Left=1`（基本操作）、`Right=2`（作業タブ）の 3 ペインを使います。`Desktop`、`Web`、`VrSolo` は `Main` を使います。`VrSolo` の作業タブは `sabers`・`adjustments`・`events` です。存在しないペインの `scriptsaber_ui_mesh_v1` は `NotFound` を返します。
 
 Windows は C の呼び出し規約 `cdecl` を使います。値はヘッダーのフィールド順に並び、個別にパックする必要はありません。長さと容量は `uint32_t` です。配列の容量は要素数、UTF-8 と R8 の容量はバイト数です。UTF-8 に終端 NUL は含めません。
 
@@ -62,7 +62,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 }
 ```
 
-調整操作は元作品を保ったまま、`meta.adjustedFrom` と `adjust` を持つ派生本文を `SaveAdjusted` でホストへ渡します。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を一つだけ残した UTF-8 の SHA-256 を小文字 16 進 64 桁で表した値です。起動やカタログ更新時に、ホストは保存済みの派生本文と親 Content ID を `scriptsaber_register_adjusted_source_v1` に渡します。登録時には `meta.adjustedFrom` と親 Content ID の一致が必要です。対応する派生版があれば選択時に適用します。Reset は派生版を外して元作品に戻し、イベントをすべて有効にして長軸回転を初期化します。
+調整操作は元作品を保ったまま、`meta.adjustedFrom` と `adjust` を持つ派生本文を `SaveAdjusted` でホストへ渡します。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を一つだけ残した UTF-8 の SHA-256 を小文字 16 進 64 桁で表した値です。起動やカタログ更新時に、ホストは保存済みの派生本文と親 Content ID を `scriptsaber_register_adjusted_source_v1` に渡します。登録時には `meta.adjustedFrom` と親 Content ID の一致が必要です。対応する派生版があれば選択時に適用します。ファイルホストは `adjusted/<親 Content ID>.scriptsaber`、Web は IndexedDB の同名キーを使います。Reset は派生版を外して元作品に戻し、イベントをすべて有効にして長軸回転を初期化します。
 
 `scriptsaber_viewer_state_v1` は `settings`、適用中の `contentId`、派生版を適用中かを示す `adjusted`、`page`（`sabers`・`adjustments`・`events`・`source`）、`sourceSubPage`（`edit`・`share`）、リストの `scroll`（論理画素）、`status` と `swingPlayback` を返します。`swingPlayback` は停止時に `null`、再生中は `{"bpm":15.0,"phase":0.25}` のように BPM と周期内の位相（0 以上 1 未満）を返します。ソースワークスペースを読み込み済みなら、選択中のタブにかかわらず `source` にファイル名、`dirty`、本文、診断件数、表示ステップ、試射時刻 `previewTime` などが入ります。
 
@@ -82,7 +82,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 入力イベントの `pane` は対象ペインを指定し、`x,y` はそのペインの左上を `(0,0)`、右下を `(1,1)` とする正規化座標です。ドラッグ中に画面から出た場合も範囲外の位置を渡せます。スクロールの `value` は論理画素単位で、正方向が下です。ウィンドウがフォーカスを失った場合は `FocusLost` を送ります。
 
-`SCRIPTSABER_INPUT_ROTATION_AXIS`（種別 `8`）は、`Main` を指すコントローラーの横軸を各フレームの `step` の前に渡します。`x,y` はパネル上の照準、`value` は左を負、右を正とする有限の軸値（`-1..1` に制限）、`code` とテキスト長は `0` です。各 `step` は最後の軸入力をその呼び出しの経過秒で積分します。照準がパネル外、軸入力がない、または入力後に `FocusLost` を受けた場合、角度は進みません。絶対値 0.2 以下はデッドゾーンで、0.2 から 1.0 までの倒し量に比例して最大 180°/秒で、ドラッグと同じ局所 +Z 周りの角度を更新します。
+`SCRIPTSABER_INPUT_ROTATION_AXIS`（種別 `8`）は、VR の正面ペインを指すコントローラーの横軸を各フレームの `step` の前に渡します。本体は `pane=Main` の横軸入力だけを適用します。`x,y` はパネル上の照準、`value` は左を負、右を正とする有限の軸値（`-1..1` に制限）、`code` とテキスト長は `0` です。各 `step` は最後の軸入力をその呼び出しの経過秒で積分します。照準がパネル外、軸入力がない、または入力後に `FocusLost` を受けた場合、角度は進みません。絶対値 0.2 以下はデッドゾーンで、0.2 から 1.0 までの倒し量に比例して最大 180°/秒で、ドラッグと同じ局所 +Z 周りの角度を更新します。
 
 キー操作はヘッダーに定義した操作コードで送ります。文字入力と IME 確定は `Text` で、IME 変換中の文字列は `Preedit` で渡します。IME 状態を消すときは空の `Preedit` を送ります。この 2 種類だけ UTF-8 のペイロードを取り、上限は 65,536 バイトです。Studio の本文では `SelectLeft` などで選択範囲を伸ばし、Copy と Cut はその範囲、Paste は選択範囲またはカーソル位置に作用します。
 
@@ -106,7 +106,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 ## アクティブセイバーとプレビュー
 
-`Left=0`、`Right=1` を指定して `scriptsaber_active_saber_v1` からメッシュ数、トレイル数、Mod の有効値 `enabled`、標準トレイルの表示指定 `stock_trail`、イベント有効マスクを取得します。構造体は 24 バイトです。`stock_trail` は選択作品に表示が有効な `stock` トレイルがあるときに 1 です。両手は選択作品を共有し、形状とフレーム更新はそれぞれ取得します。
+`Left=0`、`Right=1` を指定して `scriptsaber_active_saber_v1` からメッシュ数、トレイル数、Mod の有効値 `enabled`、標準トレイルの表示指定 `stock_trail`、イベント有効マスクを取得します。構造体は 24 バイトです。`stock_trail` は選択作品に表示が有効な `stock` トレイルがあるときに 1 です。両手は選択作品を共有し、形状とフレーム更新はそれぞれ取得します。PC Mod は `enabled=0` の場合、標準モデルと標準トレイルを維持し、ゲームイベントを購読しません。
 
 | 関数 | 出力 |
 | --- | --- |

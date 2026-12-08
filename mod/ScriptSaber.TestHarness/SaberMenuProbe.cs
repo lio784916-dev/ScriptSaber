@@ -1,6 +1,9 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Linq;
 using System.Text;
 using BeatSaberMarkupLanguage.Components;
@@ -22,10 +25,10 @@ namespace ScriptSaber.TestHarness
     internal sealed class SaberMenuProbe : IDisposable
     {
         private const string Source = "active.scriptsaber";
-        private static readonly string StatePath = Path.Combine(UnityGame.UserDataPath, "ScriptSaber", "runtime-state.json");
+        private static readonly string UserDirectory = Path.Combine(UnityGame.UserDataPath, "ScriptSaber");
         internal static readonly string[] ImageNames = {
-            "viewer-full.png", "viewer-compact.png", "studio-full.png", "studio-compact.png", "menu-left.png", "menu-mods.png",
-            "studio-material-full.png", "studio-material-compact.png"
+            "menu-left.png", "menu-mods.png", "viewer-left.png", "viewer-main.png", "viewer-right.png",
+            "viewer-solo.png", "source-main.png", "source-right.png", "gameplay-mod-off.png"
         };
         private const string Peer = "Harness";
         private static SaberMenuProbe? active;
@@ -37,6 +40,7 @@ namespace ScriptSaber.TestHarness
         private Vector3 position;
         private Quaternion rotation;
         private Vector3 aim;
+        private Vector3 hitPosition;
         private bool down;
         private float scroll;
         private float horizontalStick;
@@ -44,55 +48,61 @@ namespace ScriptSaber.TestHarness
         private string lastRay = "no pointer frame";
         private bool laserPreserved = true;
 
+
         internal sealed class Measurements
         {
-            internal SaberAppearance Appearance;
-            internal double[] Values = Array.Empty<double>();
-            internal int PreviewPartCount;
-            internal bool PreviewRestored;
-            internal bool LaserPreserved;
-            internal int Hits;
-            internal ScreenMeasurement? Full, Compact;
-            internal StudioMeasurement? StudioFull, StudioCompact;
-        }
-
-        internal sealed class StudioMeasurement
-        {
-            public int Steps { get; set; }
-            public uint Meshes { get; set; }
-            public uint MaterialMeshes { get; set; }
-            public ScreenMeasurement? MaterialScreen { get; set; }
-            public bool SourceMatched { get; set; }
-            public bool Returned { get; set; }
-            public ScreenMeasurement? Screen { get; set; }
+            internal byte[] AppliedSource = Array.Empty<byte>();
+            public string Mode { get; set; } = "";
+            public string ParentSha256 { get; set; } = "";
+            public string ParentContentId { get; set; } = "";
+            public string AppliedContentId { get; set; } = "";
+            public string AdjustedContentIdBefore { get; set; } = "";
+            public string? AdjustedContentId { get; set; }
+            public JObject? Adjustments { get; set; }
+            public bool LeftToggleVerified { get; set; }
+            public bool SoloOffVerified { get; set; }
+            public bool SoloOnVerified { get; set; }
+            public bool SoloTabsVerified { get; set; }
+            public bool PreviewReleased { get; set; }
+            public bool LaserPreserved { get; set; }
+            public int Hits { get; set; }
+            public int SourceSteps { get; set; }
+            public ScreenMeasurement? Left { get; set; }
+            public ScreenMeasurement? Main { get; set; }
+            public ScreenMeasurement? Right { get; set; }
+            public ScreenMeasurement? Solo { get; set; }
+            public ScreenMeasurement? SourceMain { get; set; }
+            public ScreenMeasurement? SourceRight { get; set; }
+            public StickMeasurement? Stick { get; set; }
         }
 
         internal sealed class ScreenMeasurement
         {
             public int Batches { get; set; }
             public int GlyphBatches { get; set; }
-            public int GlyphPixels { get; set; }
+            public int BrightPixels { get; set; }
             public int R8Pages { get; set; }
-            public int ExhibitParts { get; set; }
-            public float ExhibitDepth { get; set; }
-            public int ClippedBatches { get; set; }
+            public int MainExhibitParts { get; set; }
             public float Radius { get; set; }
+            public float CurveError { get; set; }
             public float MaxPointerError { get; set; }
+            public float ClearanceMetres { get; set; }
+            public float[] PanelCenter { get; set; } = Array.Empty<float>();
+            public float[] PanelForward { get; set; } = Array.Empty<float>();
+            public float[] CameraPosition { get; set; } = Array.Empty<float>();
+            public float[] CameraForward { get; set; } = Array.Empty<float>();
+            public float AimAngle { get; set; }
             public int CameraSamples { get; set; }
             public float FrameMs { get; set; }
-            public float PlayerAngle { get; set; }
-            public float TangentError { get; set; }
-            public float CanvasOffset { get; set; }
-            public float PanelYaw { get; set; }
             public float? SwingTravel { get; set; }
-            public StickMeasurement? Stick { get; set; }
         }
 
         internal sealed class StickMeasurement
         {
-            public float OutsideTravel { get; set; }
-            public float DeadZoneTravel { get; set; }
-            public float Travel { get; set; }
+            public float LeftTravel { get; set; }
+            public float RightTravel { get; set; }
+            public float? DeadZoneTravel { get; set; }
+            public float MainTravel { get; set; }
         }
 
         internal SaberMenuProbe()
@@ -121,235 +131,305 @@ namespace ScriptSaber.TestHarness
             }
         }
 
-        internal IEnumerator Run(string mode, byte[] input, float deadline, Measurements measured, Action<string, byte[]> write)
+
+        internal IEnumerable Run(string mode, byte[] input, float deadline, Measurements measured, Action<string, byte[]> write)
         {
-            var main = Object.FindObjectOfType<MainMenuViewController>()
-                ?? throw new InvalidDataException("The native main menu is unavailable.");
+            measured.Mode = mode;
+            string parentHash = Hash(input);
+            string parentId = ContentId(input);
+            string derivative = DerivativePath(parentId);
+            var mainMenu = MainMenu();
             yield return new WaitForSecondsRealtime(0.8f);
-            Button open = MainEntry(main);
-            foreach (object? step in CaptureEntry(open, ImageNames[4], write)) yield return step;
-            foreach (object? step in ClickNative(open)) yield return step;
-            ViewerPanel full = null!;
+            Button entry = MainEntry(mainMenu);
+            foreach (object? step in CaptureEntry(entry, "menu-left.png", write)) yield return step;
+            foreach (object? step in ClickNative(entry)) yield return step;
+
+            ViewerPanel[] panes;
+            ViewerFlow flow;
             do
             {
-                CheckDeadline(deadline, "the dedicated viewer");
-                full = Object.FindObjectsOfType<ViewerPanel>()
-                    .SingleOrDefault(panel => !panel.IsSoloTab && panel.TargetPane == Pane.Main)!;
+                CheckDeadline(deadline, "the three viewer panes");
                 yield return null;
-            } while (full == null || !full.HasRuntime || full.Runtime.Preview().Right <= 0f);
-            var flow = Object.FindObjectOfType<ViewerFlow>();
-            while (flow.isInTransition) { CheckDeadline(deadline, "the dedicated viewer transition"); yield return null; }
-            yield return null;
-            // The click is driven through the game's selected VR controller and pointer event dispatcher.
-            string originalLanguage = (string)State(full)["settings"]!["language"]!;
-            if (mode == "save" && originalLanguage == "en")
-                foreach (object? step in Click(full, 912f, 28f)) yield return step;
-            if ((string)State(full)["settings"]!["language"]! != "ja")
-                throw new InvalidDataException("The dedicated viewer did not select or restore Japanese.");
+                flow = Object.FindObjectOfType<ViewerFlow>();
+                panes = Object.FindObjectsOfType<ViewerPanel>().Where(panel => !panel.IsSoloTab).ToArray();
+            } while (flow == null || !flow.isActivated || flow.isInTransition
+                || panes.Length != 3 || panes.Any(panel => !panel.CanReceivePointer));
+            ViewerPanel main = panes.Single(panel => panel.TargetPane == Pane.Main);
+            ViewerPanel left = panes.Single(panel => panel.TargetPane == Pane.Left);
+            ViewerPanel right = panes.Single(panel => panel.TargetPane == Pane.Right);
+            if (panes.Any(panel => panel.Runtime != main.Runtime))
+                throw new InvalidDataException("The flow panes do not share a viewer session.");
 
             if (mode == "save")
             {
-                // Six built-in rows precede the external catalogue; derive the external row from the actual catalogue.
-                JArray catalog = JArray.Parse(Encoding.UTF8.GetString(full.Runtime.Catalog()));
-                int fileRow = Array.FindIndex(catalog.ToArray(), item => (string?)item["id"] == Source);
-                if (fileRow < 0)
-                    throw new InvalidDataException("The trial source is not in the dedicated viewer catalogue.");
-                int rows = Math.Max(0, fileRow - 6);
-                if (rows > 0)
-                    foreach (object? step in Scroll(full, 0.12f, 0.5f, rows * 59f)) yield return step;
-                foreach (object? step in Click(full, 90f, 151f + 59f * (fileRow - rows) + 29f)) yield return step;
-                foreach (object? step in SetAdjustments(full, input)) yield return step;
-                foreach (object? step in Save(full)) yield return step;
-                foreach (object? step in SelectViewerPage(full, "sabers")) yield return step;
+                if (File.Exists(derivative))
+                    throw new InvalidDataException("Save requires a clean adjusted directory.");
+                foreach (object? step in Click(left, 0.5f * Width(left), 156f)) yield return step;
+                JArray catalog = JArray.Parse(Encoding.UTF8.GetString(right.Runtime.Catalog()));
+                int index = catalog.ToList().FindIndex(item => (string?)item["id"] == Source);
+                if (index < 0) throw new InvalidDataException("The trial source is missing from the catalog.");
+                const float rowsTop = 61f, rowHeight = 59f;
+                float center = rowsTop + (index + 0.5f) * rowHeight;
+                if (center >= 581f)
+                    foreach (object? step in Scroll(right, 0.5f, 0.5f, center - 520f)) yield return step;
+                foreach (object? step in Click(right, Width(right) * 0.25f, center - ScrollOffset(right))) yield return step;
+                foreach (object? step in SetAdjustments(right, input)) yield return step;
             }
-            VerifySelection(full);
-            if (mode == "restore")
-                foreach (object? step in SwitchToEnglish(full)) yield return step;
-            bool checkStick = mode == "save";
-            var stickFull = checkStick ? new StickMeasurement() : null;
-            if (stickFull != null)
-                foreach (object? step in ProbeStick(full, stickFull)) yield return step;
-            yield return new WaitForEndOfFrame();
-            measured.Full = Capture(full, MenuCamera(), ImageNames[0], write);
-            measured.Full.Stick = stickFull;
-            foreach (object? step in ProbeSwing(full, measured.Full)) yield return step;
-            var studioFull = new StudioMeasurement();
-            foreach (object? step in ProbeStudio(full, MenuCamera(), ImageNames[2], input, studioFull, write, checkStick))
-                yield return step;
-            measured.StudioFull = studioFull;
 
-            MethodInfoBack(flow, full);
-            while (full.isActiveAndEnabled || flow.isInTransition)
+            byte[] applied = File.ReadAllBytes(derivative);
+            VerifySelection(main, applied, adjusted: true);
+            VerifySettings(main, true);
+            if ((string?)State(main)["settings"]?["language"] != "ja")
+                throw new InvalidDataException("The viewer did not save or restore Japanese.");
+            measured.AdjustedContentIdBefore = ContentId(applied);
+
+            foreach (object? step in SetEnabled(left, false)) yield return step;
+            foreach (object? step in SetEnabled(left, true)) yield return step;
+            measured.LeftToggleVerified = true;
+            foreach (object? step in SelectPage(right, "sabers")) yield return step;
+            var stick = new StickMeasurement();
+            foreach (object? step in ProbeStick(main, left, right, stick)) yield return step;
+            measured.Stick = stick;
+            foreach (object? step in Measure(left, main, "viewer-left.png", write, value => measured.Left = value)) yield return step;
+            foreach (object? step in Measure(main, main, "viewer-main.png", write, value => measured.Main = value)) yield return step;
+            foreach (object? step in Measure(right, main, "viewer-right.png", write, value => measured.Right = value)) yield return step;
+            foreach (object? step in ProbeSwing(main, measured.Main!)) yield return step;
+            foreach (object? step in ProbeSource(main, right, applied, measured, write)) yield return step;
+
+            MethodInfoBack(flow, main);
+            while (flow.isActivated || flow.isInTransition || panes.Any(panel => panel.CanReceivePointer))
             {
                 CheckDeadline(deadline, "return from the dedicated viewer");
                 yield return null;
             }
 
-            MainEntry(main);
-            var solo = (Button)AccessTools.Field(typeof(MainMenuViewController), "_soloButton").GetValue(main);
-            var registration = ((IEnumerable)AccessTools.Field(typeof(GameplaySetup), "menus").GetValue(GameplaySetup.Instance))
-                .Cast<object>().Single(menu => (string)AccessTools.Property(menu.GetType(), "Name").GetValue(menu) == "ScriptSaber");
-            if ((MenuType)AccessTools.Property(registration.GetType(), "MenuType").GetValue(registration) != MenuType.Solo)
-                throw new InvalidDataException("ScriptSaber is not registered exclusively for Solo.");
-
             ViewerPanel compact = null!;
-            Tab mods = null!, peer = null!, entry = null!;
+            Tab mods = null!, peer = null!, soloEntry = null!;
+            SoloFreePlayFlowCoordinator soloFlow = null!;
+            GameplaySetupViewController setup = null!;
             for (int visit = 0; visit < 2; visit++)
             {
-                solo.onClick.Invoke();
-                GameplaySetupViewController setup;
-                SoloFreePlayFlowCoordinator soloFlow;
-                do
+                foreach (object? step in OpenSolo(deadline, (panel, nativeMods, other, tab, selection, selectionFlow) =>
                 {
-                    CheckDeadline(deadline, "the Solo selection transition");
-                    yield return null;
-                    setup = Object.FindObjectOfType<GameplaySetupViewController>();
-                    soloFlow = Object.FindObjectOfType<SoloFreePlayFlowCoordinator>();
-                } while (setup == null || !setup.isActivated || !setup.canvasGroup.interactable ||
-                    soloFlow == null || soloFlow.isInTransition);
-                yield return null;
-                var tabs = setup.GetComponentsInChildren<Tab>(true);
-                entry = tabs.Single(t => t.TabName == "ScriptSaber");
-                peer = tabs.Single(t => t.TabName == Peer);
-                mods = entry.transform.parent.GetComponentInParent<Tab>(true);
-                if (mods == null || mods != ((Transform)AccessTools.Field(typeof(GameplaySetup), "modsTab")
-                    .GetValue(GameplaySetup.Instance)).GetComponent<Tab>() || !peer.transform.IsChildOf(mods.transform)
-                    || entry.Selector == mods.Selector || !entry.IsVisible)
-                    throw new InvalidDataException("The Solo entry must be a visible child of Mods alongside other mods.");
-                if (!mods.isActiveAndEnabled)
-                    foreach (object? step in ClickNative(Cell(mods))) yield return step;
-                if (visit == 0)
-                    foreach (object? step in CaptureEntry(entry.Selector, ImageNames[5], write)) yield return step;
-                if (!entry.isActiveAndEnabled)
-                    foreach (object? step in ClickNative(Cell(entry))) yield return step;
-                yield return null;
-                compact = setup.GetComponentsInChildren<ViewerPanel>().Single(panel => panel.IsSoloTab);
-                if (!compact.transform.IsChildOf(entry.transform) || !compact.HasRuntime || compact.Runtime.Preview().Right <= 0f)
-                    throw new InvalidDataException($"The selected tab did not host the compact viewer. Mount={((RectTransform)compact.transform.parent).rect}");
+                    (compact, mods, peer, soloEntry, setup, soloFlow) = (panel, nativeMods, other, tab, selection, selectionFlow);
+                }, visit == 0 ? write : null)) yield return step;
+                VerifySelection(compact, applied, adjusted: true);
+                VerifySettings(compact, true);
                 if (visit != 0) break;
-                foreach (object? step in Click(compact, 150f, 126f)) yield return step;
-                foreach (object? step in Click(compact, 90f, 240f)) yield return step;
-                var mixed = State(compact)["settings"]!["parts"]!;
-                if ((string?)mixed[0] == Source || (string?)mixed[1] != Source || (string?)mixed[2] != Source)
-                    throw new InvalidDataException($"The Solo blade selector did not preserve the grip and trail: {mixed}");
-                foreach (object? step in Click(compact, 60f, 126f)) yield return step;
                 foreach (object? step in ClickNative(Cell(peer))) yield return step;
-                if (!peer.isActiveAndEnabled || compact.isActiveAndEnabled || compact.CanReceivePointer)
-                    throw new InvalidDataException("Switching mods did not release the viewer.");
-                foreach (object? step in ClickNative(mods.Selector.TextSegmentedControl.cells[0])) yield return step;
-                AccessTools.DeclaredMethod(typeof(SinglePlayerLevelSelectionFlowCoordinator), "BackButtonWasPressed")
-                    .Invoke(soloFlow, new object[] { setup });
-                while (soloFlow.isActivated || !main.isActiveAndEnabled || Object.FindObjectOfType<MainFlowCoordinator>().isInTransition)
-                {
-                    CheckDeadline(deadline, "return from Solo");
-                    yield return null;
-                }
-                MainEntry(main);
+                if (!peer.isActiveAndEnabled || compact.CanReceivePointer || Exhibit(compact).gameObject.activeInHierarchy)
+                    throw new InvalidDataException("Switching Mods tabs did not release the Solo viewer.");
+                foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu)) yield return step;
+                MainEntry(mainMenu);
             }
-            VerifySelection(compact);
-            if ((string)State(compact)["settings"]!["language"]! != "ja")
-                throw new InvalidDataException("The Solo tab did not load the language saved by the dedicated viewer.");
-            if (mode == "restore")
-                foreach (object? step in SwitchToEnglish(compact)) yield return step;
+
+            // The far right of the Solo strip must still be Events. It would be Source with four tabs.
+            foreach (string page in new[] { "adjustments", "events", "sabers" })
+                foreach (object? step in SelectPage(compact, page)) yield return step;
+            measured.SoloTabsVerified = (string?)State(compact)["page"] == "sabers" && soloEntry.isActiveAndEnabled;
             if (mode == "hide")
             {
-                foreach (object? step in SelectViewerPage(compact, "adjustments")) yield return step;
-                foreach (object? step in Scroll(compact, 0.25f, 0.6f, 168f)) yield return step;
-                // "Show trail" is adjustment row 8 (42 px rows from y = 151); aim at its centre after the actual scroll.
-                float showTrail = 151f + 8.5f * 42f - ((float?)State(compact)["scroll"] ?? 0f);
-                if (showTrail < 151f || showTrail > 461f)
-                    throw new InvalidDataException($"The Show trail row is outside the Solo adjustments list: {showTrail}.");
-                foreach (object? step in Click(compact, 102f, showTrail)) yield return step;
-                foreach (object? step in SelectViewerPage(compact, "sabers")) yield return step;
+                foreach (object? step in SelectPage(compact, "adjustments")) yield return step;
+                foreach (object? step in Click(compact, 600f, RowCenter(compact, 5))) yield return step;
+                applied = File.ReadAllBytes(derivative);
             }
             if (mode == "reset")
-                foreach (object? step in Click(compact, 610f, 441f)) yield return step;
-            if (mode == "hide" || mode == "reset")
-                foreach (object? step in Save(compact)) yield return step;
+            {
+                foreach (object? step in SelectPage(compact, "events")) yield return step;
+                foreach (object? step in Click(compact, 510f, 126f)) yield return step;
+                if ((bool?)SavedSettings()["events"]?[0] != false)
+                    throw new InvalidDataException("Reset needs an event disabled before the click.");
+                foreach (object? step in Click(compact, 240f, 29f)) yield return step;
+                if (File.Exists(derivative) || !SavedSettings()["events"]!.Values<bool>().All(enabled => enabled))
+                    throw new InvalidDataException("Reset did not remove the derivative and restore game events.");
+                applied = input;
+            }
+            VerifySelection(compact, applied, adjusted: mode != "reset");
+            foreach (object? step in SelectPage(compact, "sabers")) yield return step;
+            foreach (object? step in Measure(compact, compact, "viewer-solo.png", write, value => measured.Solo = value)) yield return step;
+            foreach (object? step in ProbeSwing(compact, measured.Solo!)) yield return step;
 
-            JObject state = JObject.Parse(File.ReadAllText(StatePath));
-            if ((string?)state["parts"]?[0] != Source || (string?)state["parts"]?[2] != Source)
-                throw new InvalidDataException("Viewer Save did not persist the matching source selection.");
-            JObject viewer = State(compact);
-            string content = (string)viewer["partContentIds"]![0]!;
-            var settings = (JObject?)state["adjustments"]?[content];
-            measured.Appearance = ReadAppearance(settings);
-            measured.Values = HasWidth(input) ? new[] { (double?)settings?["parameters"]?["width"] ?? 0.03d } : Array.Empty<double>();
-            foreach (object? step in Scroll(compact, 0.18f, 0.72f, 120f)) yield return step;
-            Camera camera = MenuCamera();
-            Quaternion originalRotation = camera.transform.rotation;
-            void FaceSoloPanel(Camera rendering)
-            {
-                if (rendering == camera)
-                    camera.transform.rotation = Quaternion.LookRotation(World(compact, 0.5f, 0.5f) - camera.transform.position);
-            }
-            Camera.onPreCull += FaceSoloPanel;
-            try
-            {
-                var stickCompact = checkStick ? new StickMeasurement() : null;
-                if (stickCompact != null)
-                    foreach (object? step in ProbeStick(compact, stickCompact)) yield return step;
-                yield return new WaitForEndOfFrame();
-                measured.Compact = Capture(compact, camera, ImageNames[1], write);
-                measured.Compact.Stick = stickCompact;
-                foreach (object? step in ProbeSwing(compact, measured.Compact)) yield return step;
-                var studioCompact = new StudioMeasurement();
-                foreach (object? step in ProbeStudio(compact, camera, ImageNames[3], input, studioCompact, write, checkStick))
-                    yield return step;
-                measured.StudioCompact = studioCompact;
-            }
-            finally
-            {
-                Camera.onPreCull -= FaceSoloPanel;
-                camera.transform.rotation = originalRotation;
-            }
-            measured.PreviewPartCount = measured.Compact.ExhibitParts;
+            measured.ParentSha256 = Hash(File.ReadAllBytes(Path.Combine(UserDirectory, Source)));
+            if (measured.ParentSha256 != parentHash)
+                throw new InvalidDataException("Adjusting the selected work changed the original file.");
+            measured.ParentContentId = parentId;
+            measured.AppliedContentId = ContentId(applied);
+            measured.AdjustedContentId = mode == "reset" ? null : measured.AppliedContentId;
+            measured.Adjustments = mode == "reset" ? null : ReadAdjustments(applied, parentId);
+            measured.AppliedSource = applied;
 
-            foreach (object? step in ClickNative(mods.Selector.TextSegmentedControl.cells[0])) yield return step;
-            yield return null;
-            measured.PreviewRestored = !full.isActiveAndEnabled && !compact.isActiveAndEnabled
-                && !compact.transform.Find("ScriptSaber world exhibit").gameObject.activeInHierarchy;
+            if (mode == "save")
+            {
+                foreach (object? step in SetEnabled(compact, false)) yield return step;
+                measured.SoloOffVerified = true;
+            }
+            foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu,
+                () => measured.PreviewReleased = !compact.CanReceivePointer && !Exhibit(compact).gameObject.activeInHierarchy))
+                yield return step;
             measured.LaserPreserved = laserPreserved;
             measured.Hits = hits;
         }
 
-        private IEnumerable SwitchToEnglish(ViewerPanel panel)
+        internal IEnumerable EnableFromSolo(float deadline, Measurements measured)
         {
-            foreach (object? step in Click(panel, panel.IsSoloTab ? 792f : 912f, 28f)) yield return step;
-            if ((string?)State(panel)["settings"]?["language"] != "en")
-                throw new InvalidDataException("The laser did not switch the restored viewer to English.");
-        }
-
-        private IEnumerable SelectViewerPage(ViewerPanel panel, string page)
-        {
-            float x;
-            switch (page)
-            {
-                case "sabers": x = panel.IsSoloTab ? 69f : 77f; break;
-                case "adjustments": x = panel.IsSoloTab ? 196f : 223f; break;
-                case "events": x = panel.IsSoloTab ? 322f : 368f; break;
-                default: throw new ArgumentOutOfRangeException(nameof(page));
-            }
-            foreach (object? step in Click(panel, x, 84f)) yield return step;
-            if ((string?)State(panel)["page"] != page)
-                throw new InvalidDataException($"The viewer laser did not open the {page} tab.");
-        }
-
-        private IEnumerable Save(ViewerPanel panel)
-        {
-            foreach (object? step in Click(panel, panel.IsSoloTab ? 751f : 860f, panel.IsSoloTab ? 441f : 561f))
+            MainMenuViewController mainMenu = MainMenu();
+            ViewerPanel compact = null!;
+            Tab mods = null!;
+            GameplaySetupViewController setup = null!;
+            SoloFreePlayFlowCoordinator soloFlow = null!;
+            foreach (object? step in OpenSolo(deadline, (panel, nativeMods, peer, entry, selection, selectionFlow) =>
+                (compact, mods, setup, soloFlow) = (panel, nativeMods, selection, selectionFlow)))
                 yield return step;
-            JObject state = State(panel);
-            string expected = (string?)state["settings"]?["language"] == "ja" ? "設定を保存しました" : "Settings saved";
-            if ((string?)state["status"] != expected)
-                throw new InvalidDataException("Viewer Save did not report success: " + state["status"]);
+            VerifySettings(compact, false);
+            foreach (object? step in SetEnabled(compact, true)) yield return step;
+            VerifySelection(compact, measured.AppliedSource, adjusted: true);
+            foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu))
+                yield return step;
+            measured.SoloOnVerified = true;
+            measured.LaserPreserved &= laserPreserved;
+            measured.Hits += hits;
+        }
+
+        private IEnumerable ExitSolo(float deadline, SoloFreePlayFlowCoordinator soloFlow,
+            GameplaySetupViewController setup, Tab mods, MainMenuViewController mainMenu,
+            Action? afterModsClosed = null)
+        {
+            foreach (object? step in CloseSolo(mods)) yield return step;
+            afterModsClosed?.Invoke();
+            AccessTools.DeclaredMethod(typeof(SinglePlayerLevelSelectionFlowCoordinator), "BackButtonWasPressed")
+                .Invoke(soloFlow, new object[] { setup });
+            while (soloFlow.isActivated || soloFlow.isInTransition || !mainMenu.isActiveAndEnabled)
+            {
+                CheckDeadline(deadline, "return from Solo selection");
+                yield return null;
+            }
+        }
+
+        private static MainMenuViewController MainMenu() => Object.FindObjectOfType<MainMenuViewController>()
+            ?? throw new InvalidDataException("The native main menu is unavailable.");
+
+        private IEnumerable OpenSolo(float deadline,
+            Action<ViewerPanel, Tab, Tab, Tab, GameplaySetupViewController, SoloFreePlayFlowCoordinator> opened,
+            Action<string, byte[]>? write = null)
+        {
+            var registration = ((IEnumerable)AccessTools.Field(typeof(GameplaySetup), "menus").GetValue(GameplaySetup.Instance))
+                .Cast<object>().Single(menu => (string)AccessTools.Property(menu.GetType(), "Name").GetValue(menu) == "ScriptSaber");
+            if ((MenuType)AccessTools.Property(registration.GetType(), "MenuType").GetValue(registration) != MenuType.Solo)
+                throw new InvalidDataException("ScriptSaber is not registered exclusively for Solo.");
+            var solo = (Button)AccessTools.Field(typeof(MainMenuViewController), "_soloButton").GetValue(MainMenu());
+            solo.onClick.Invoke();
+            GameplaySetupViewController setup;
+            SoloFreePlayFlowCoordinator flow;
+            do
+            {
+                CheckDeadline(deadline, "the Solo selection transition");
+                yield return null;
+                setup = Object.FindObjectOfType<GameplaySetupViewController>();
+                flow = Object.FindObjectOfType<SoloFreePlayFlowCoordinator>();
+            } while (setup == null || !setup.isActivated || !setup.canvasGroup.interactable || flow == null || flow.isInTransition);
+
+            Tab[] tabs = setup.GetComponentsInChildren<Tab>(true);
+            Tab entry = tabs.Single(tab => tab.TabName == "ScriptSaber");
+            Tab peer = tabs.Single(tab => tab.TabName == Peer);
+            Tab mods = entry.transform.parent.GetComponentInParent<Tab>(true);
+            if (mods == null || mods != ((Transform)AccessTools.Field(typeof(GameplaySetup), "modsTab")
+                .GetValue(GameplaySetup.Instance)).GetComponent<Tab>() || !peer.transform.IsChildOf(mods.transform)
+                || entry.Selector == mods.Selector || !entry.IsVisible)
+                throw new InvalidDataException("The Solo entry must be a visible child of Mods alongside other mods.");
+            if (!mods.isActiveAndEnabled)
+                foreach (object? step in ClickNative(Cell(mods))) yield return step;
+            if (write != null)
+                foreach (object? step in CaptureEntry(entry.Selector, "menu-mods.png", write)) yield return step;
+            if (!entry.isActiveAndEnabled)
+                foreach (object? step in ClickNative(Cell(entry))) yield return step;
+            ViewerPanel compact;
+            do
+            {
+                CheckDeadline(deadline, "the Solo quick tab");
+                yield return null;
+                compact = entry.GetComponentInChildren<ViewerPanel>();
+            } while (compact == null || !compact.CanReceivePointer);
+            if (!compact.IsSoloTab || compact.TargetPane != Pane.Main)
+                throw new InvalidDataException("The selected tab did not host the Solo viewer.");
+            opened(compact, mods, peer, entry, setup, flow);
+        }
+
+        private IEnumerable CloseSolo(Tab mods) => ClickNative(mods.Selector.TextSegmentedControl.cells[0]);
+
+        private IEnumerable SetEnabled(ViewerPanel panel, bool enabled)
+        {
+            VerifySettings(panel, !enabled);
+            foreach (object? step in Click(panel, panel.IsSoloTab ? 100f : Width(panel) * 0.5f, 29f)) yield return step;
+            VerifySettings(panel, enabled);
+        }
+
+        private static void VerifySettings(ViewerPanel panel, bool enabled)
+        {
+            JObject saved = SavedSettings();
+            var keys = new[] { "version", "enabled", "language", "selected", "events" };
+            if (!new HashSet<string>(saved.Properties().Select(property => property.Name)).SetEquals(keys)
+                || (bool?)saved["enabled"] != enabled || (string?)saved["selected"] != Source
+                || (panel.Runtime.Saber(RuntimeSession.Right).Enabled != 0) != enabled
+                || !JToken.DeepEquals(saved, State(panel)["settings"]))
+                throw new InvalidDataException("The viewer settings and runtime-state.json did not agree: " + saved);
+        }
+
+        private IEnumerable SelectPage(ViewerPanel panel, string page)
+        {
+            float width = Width(panel);
+            float tabsLeft = panel.IsSoloTab ? 31f + 0.48f * (width - 36f) : 19f;
+            float unit = (width - 19f - tabsLeft - (panel.IsSoloTab ? 8f : 12f)) / (panel.IsSoloTab ? 3.38f : 4.38f);
+            float x = page switch
+            {
+                "sabers" => tabsLeft + unit * 0.5f,
+                "adjustments" => tabsLeft + 4f + unit * 1.69f,
+                "events" => panel.IsSoloTab ? width - 22f : tabsLeft + 8f + unit * 2.88f,
+                "source" => width - 22f,
+                _ => throw new ArgumentOutOfRangeException(nameof(page)),
+            };
+            foreach (object? step in Click(panel, x, panel.IsSoloTab ? 80f : 35f)) yield return step;
+            if ((string?)State(panel)["page"] != page || (panel.IsSoloTab && State(panel)["source"]?.Type != JTokenType.Null))
+                throw new InvalidDataException($"The laser did not select the expected {page} tab.");
+        }
+
+        private IEnumerable ProbeSource(ViewerPanel main, ViewerPanel right, byte[] source, Measurements measured,
+            Action<string, byte[]> write)
+        {
+            PreviewScene before = main.Runtime.Preview();
+            foreach (object? step in SelectPage(right, "source")) yield return step;
+            JObject status = (JObject)State(right)["source"]!;
+            int steps = (int)status["steps"]!;
+            if ((string?)status["source"] != Encoding.UTF8.GetString(source).TrimStart('\uFEFF') || steps < 1
+                || (int?)status["diagnostics"] != 0)
+                throw new InvalidDataException("Source did not load the applied DSL and its geometry steps.");
+            foreach (object? step in Click(main, 135f, 70f)) yield return step;
+            if ((int?)State(main)["source"]?["stop"] != 0)
+                throw new InvalidDataException("The Main step strip did not select First.");
+            foreach (object? step in Click(main, 820f, 70f)) yield return step;
+            if ((int?)State(main)["source"]?["stop"] != steps)
+                throw new InvalidDataException("The Main step strip did not select Last.");
+            foreach (object? step in Click(main, 365f, 35f)) yield return step;
+            if ((string?)State(main)["source"]?["displayMode"] != "section")
+                throw new InvalidDataException("The Main display switch did not select XY section.");
+            foreach (object? step in Click(main, 135f, 35f)) yield return step;
+            PreviewScene after = main.Runtime.Preview();
+            if ((string?)State(main)["source"]?["displayMode"] != "preview" || after.Top <= before.Top || after.MeshCount == 0)
+                throw new InvalidDataException("The Main controls did not restore the 3D preview below the Source strip.");
+            measured.SourceSteps = steps;
+            foreach (object? step in Measure(main, main, "source-main.png", write, value => measured.SourceMain = value)) yield return step;
+            foreach (object? step in Measure(right, main, "source-right.png", write, value => measured.SourceRight = value)) yield return step;
+            foreach (object? step in SelectPage(right, "sabers")) yield return step;
+            if (main.Runtime.Preview().Top != before.Top)
+                throw new InvalidDataException("The Source strip stayed visible after changing tabs.");
         }
 
         private IEnumerable ProbeSwing(ViewerPanel panel, ScreenMeasurement screen)
         {
-            foreach (object? step in SelectViewerPage(panel, "adjustments")) yield return step;
-            float slower = panel.IsSoloTab ? 70f : 78f, faster = panel.IsSoloTab ? 176f : 200f;
-            const float y = 126f;
+
+            float right = panel.IsSoloTab ? 12f + 0.48f * (Width(panel) - 36f) : Width(panel) - 12f;
+            float cell = ((right - 28f) * 0.72f - 8f) / 3f;
+            float slower = 20f + cell * 0.5f, faster = 28f + cell * 2.5f;
+            float y = Height(panel) - 39f;
             if (State(panel)["swingPlayback"]?.Type != JTokenType.Null)
                 throw new InvalidDataException("Viewer did not start stopped.");
             var exhibit = panel.transform.Find("ScriptSaber world exhibit");
@@ -393,45 +473,38 @@ namespace ScriptSaber.TestHarness
             if (State(panel)["swingPlayback"]?.Type != JTokenType.Null || stopped.Speed != 0f ||
                 stopped.TrailCount != 0 || !mesh.vertices.SequenceEqual(before))
                 throw new InvalidDataException("Viewer did not stop upright with zero speed and no trails.");
-            foreach (object? step in SelectViewerPage(panel, "sabers")) yield return step;
+
         }
 
-        private IEnumerable ProbeStick(ViewerPanel panel, StickMeasurement result)
+
+        private IEnumerable ProbeStick(ViewerPanel main, ViewerPanel left, ViewerPanel right, StickMeasurement result)
         {
-            const float tolerance = 0.00001f;
-            var mesh = panel.transform.Find("ScriptSaber world exhibit").GetComponentInChildren<MeshFilter>().sharedMesh;
+            Mesh mesh = Exhibit(main).GetComponentInChildren<MeshFilter>().sharedMesh;
             Vector3[] before = mesh.vertices;
-            target = panel.gameObject;
-            try
+            foreach (ViewerPanel panel in new[] { left, right, main, main })
             {
+                bool deadZone = panel == main && result.DeadZoneTravel == null;
+                target = panel.gameObject;
+                aim = World(panel, 0.5f, 0.5f);
                 int previousHits = hits;
-                aim = World(panel, 0.5f, -0.25f);
-                horizontalStick = 1f;
-                yield return null;
-                yield return null;
-                result.OutsideTravel = MeshTravel(before, mesh.vertices);
-                if (hits != previousHits || !(result.OutsideTravel <= tolerance))
-                    throw new InvalidDataException($"The off-panel stick check did not stay still: hits={hits - previousHits}, travel={result.OutsideTravel}, {lastRay}.");
-
-                aim = World(panel, 0.75f, 0.5f);
-                horizontalStick = 0.1f;
-                yield return null;
-                yield return null;
-                result.DeadZoneTravel = MeshTravel(before, mesh.vertices);
-                if (hits == previousHits || !(result.DeadZoneTravel <= tolerance))
-                    throw new InvalidDataException($"The on-panel stick dead zone check failed: hits={hits - previousHits}, travel={result.DeadZoneTravel}, {lastRay}.");
-
-                horizontalStick = 1f;
-                float until = Time.realtimeSinceStartup + 0.2f;
-                do { yield return null; } while (Time.realtimeSinceStartup < until);
-                result.Travel = MeshTravel(before, mesh.vertices);
-                if (!(result.Travel > tolerance))
-                    throw new InvalidDataException($"The on-panel stick did not turn the displayed mesh: travel={result.Travel}, {lastRay}.");
-            }
-            finally
-            {
-                horizontalStick = 0f;
-                target = null;
+                horizontalStick = deadZone ? 0.1f : 1f;
+                try
+                {
+                    float until = Time.realtimeSinceStartup + 0.2f;
+                    do { yield return null; } while (Time.realtimeSinceStartup < until);
+                    if (hits == previousHits)
+                        throw new InvalidDataException($"The stick check did not hit {panel.name}: {lastRay}.");
+                    float travel = MeshTravel(before, mesh.vertices);
+                    if (panel == left) result.LeftTravel = travel;
+                    else if (panel == right) result.RightTravel = travel;
+                    else if (deadZone) result.DeadZoneTravel = travel;
+                    else result.MainTravel = travel;
+                }
+                finally
+                {
+                    horizontalStick = 0f;
+                    target = null;
+                }
             }
         }
 
@@ -443,67 +516,6 @@ namespace ScriptSaber.TestHarness
             return travel;
         }
 
-        private IEnumerable ProbeStudio(ViewerPanel panel, Camera camera, string image, byte[] input,
-            StudioMeasurement result, Action<string, byte[]> write, bool checkStick)
-        {
-            JObject before = State(panel);
-            foreach (object? step in Click(panel, panel.IsSoloTab ? 468f : 533f, panel.IsSoloTab ? 441f : 561f))
-                yield return step;
-            var child = State(panel)["studio"] as JObject
-                ?? throw new InvalidDataException("The viewer laser did not open the Studio child.");
-            result.SourceMatched = (string?)child["source"] == Encoding.UTF8.GetString(input);
-            result.Steps = (int?)child["steps"] ?? 0;
-            if (!result.SourceMatched || result.Steps < 1 || (int?)child["diagnostics"] != 0 ||
-                child["swingPlayback"]?.Type != JTokenType.Null)
-                throw new InvalidDataException("Studio did not open the current source and its geometry steps.");
-            if (panel.IsSoloTab)
-            {
-                foreach (object? step in Click(panel, 217f, 65f)) yield return step;
-                if ((string?)State(panel)["studio"]?["page"] != "preview")
-                    throw new InvalidDataException("The laser did not open the compact Studio preview.");
-            }
-            PreviewScene scene = panel.Runtime.Preview();
-            result.Meshes = scene.MeshCount;
-            if (scene.Studio == 0 || scene.Visible == 0 || result.Meshes == 0)
-                throw new InvalidDataException("Studio preview geometry was not published to the menu host.");
-            var stick = checkStick ? new StickMeasurement() : null;
-            if (stick != null)
-                foreach (object? step in ProbeStick(panel, stick)) yield return step;
-            yield return new WaitForEndOfFrame();
-            result.Screen = Capture(panel, camera, image, write);
-            result.Screen.Stick = stick;
-            foreach (object? step in Click(panel, panel.IsSoloTab ? 392f : 904f, 109f))
-                yield return step;
-            PreviewScene material = panel.Runtime.Preview();
-            if ((string?)State(panel)["studio"]?["displayMode"] != "material"
-                || material.Studio == 0 || material.TrailCount != 0 || material.MeshCount > 1
-                || (material.Visible != 0) != (material.MeshCount == 1))
-                throw new InvalidDataException("The FPFC laser did not select the Studio Material mode.");
-            result.MaterialMeshes = material.MeshCount;
-            if (material.MeshCount == 1)
-            {
-                MeshInfo sphere = panel.Runtime.Mesh(RuntimeSession.Right, 0, preview: true).Info;
-                if (sphere.VertexCount != 559 || sphere.IndexCount != 2880)
-                    throw new InvalidDataException("Studio Material did not publish the sphere mesh.");
-                yield return new WaitForEndOfFrame();
-                result.MaterialScreen = Capture(panel, camera, image.Replace("studio-", "studio-material-"), write);
-            }
-            float first = panel.IsSoloTab ? 68f : 570f;
-            foreach (object? step in Click(panel, first, 170f)) yield return step;
-            if ((int?)State(panel)["studio"]?["stop"] != 0)
-                throw new InvalidDataException("Studio First did not return to the start.");
-            foreach (object? step in Click(panel, panel.IsSoloTab ? 385f : 885f, 170f)) yield return step;
-            if ((int?)State(panel)["studio"]?["stop"] != result.Steps)
-                throw new InvalidDataException("Studio Last did not restore the final operation.");
-            foreach (object? step in Click(panel, panel.IsSoloTab ? 578f : 698f, 28f)) yield return step;
-            JObject after = State(panel);
-            result.Returned = after["studio"]?.Type == JTokenType.Null && panel.Runtime.Preview().Studio == 0
-                && JToken.DeepEquals(before["page"], after["page"])
-                && JToken.DeepEquals(before["settings"], after["settings"])
-                && JToken.DeepEquals(before["partContentIds"], after["partContentIds"]);
-            if (!result.Returned)
-                throw new InvalidDataException("Studio Back did not restore the viewer and its selection.");
-        }
 
         private static void MethodInfoBack(ViewerFlow flow, ViewerPanel full) =>
             AccessTools.DeclaredMethod(typeof(ViewerFlow), "BackButtonWasPressed").Invoke(flow,
@@ -582,58 +594,82 @@ namespace ScriptSaber.TestHarness
             yield return null;
         }
 
-        private static void VerifySelection(ViewerPanel panel)
+
+        private static Transform Exhibit(ViewerPanel panel) => panel.transform.Find("ScriptSaber world exhibit");
+
+        private static void VerifySelection(ViewerPanel panel, byte[] source, bool adjusted)
         {
             JObject state = State(panel);
-            if ((string?)state["settings"]?["parts"]?[0] != Source
-                || (string?)state["settings"]?["parts"]?[1] != Source
-                || (string?)state["settings"]?["parts"]?[2] != Source
-                || state["partContentIds"]?[0]?.Type != JTokenType.String)
-                throw new InvalidDataException($"The {(panel.IsSoloTab ? "Solo tab" : "dedicated viewer")} did not load the selected work. {state}");
+            if ((string?)state["settings"]?["selected"] != Source || (bool?)state["adjusted"] != adjusted
+                || (string?)state["contentId"] != ContentId(source) || panel.Runtime.Preview().MeshCount == 0)
+                throw new InvalidDataException("The viewer did not apply the expected selected source: " + state);
         }
 
         private static JObject State(ViewerPanel panel) => JObject.Parse(Encoding.UTF8.GetString(panel.Runtime.State()));
-        private static bool HasWidth(byte[] input) => Encoding.UTF8.GetString(input).Contains("param width =");
-
-        private IEnumerable SetAdjustments(ViewerPanel full, byte[] input)
+        private static JObject SavedSettings() => JObject.Parse(File.ReadAllText(Path.Combine(UserDirectory, "runtime-state.json")));
+        private static string DerivativePath(string id) => Path.Combine(UserDirectory, "adjusted", id + ".scriptsaber");
+        private static string ContentId(byte[] source) => Hash(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(source)
+            .TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n') + "\n"));
+        private static string Hash(byte[] source)
         {
-            foreach (object? step in SelectViewerPage(full, "adjustments")) yield return step;
-            float Slider(float amount) => 25f + 395.2f * amount;
-            float offset = 0f;
-            float Row(int index) => 172f + 42f * index - offset;
-            foreach (object? step in Click(full, Slider(0.4f), Row(1), Slider(0.33f))) yield return step;
-            foreach (object? step in Click(full, Slider(0.4f), Row(2))) yield return step;
-            foreach (object? step in Click(full, Slider(0.4f), Row(6))) yield return step;
-            foreach (object? step in Click(full, Slider(0.45f), Row(7))) yield return step;
-            foreach (object? step in Click(full, 180f, Row(9))) yield return step;
-            offset = HasWidth(input) ? 200f : 116f;
-            foreach (object? step in Scroll(full, 0.2f, 0.5f, offset)) yield return step;
-            foreach (object? step in Click(full, Slider(74f / 255f), Row(10))) yield return step;
-            foreach (object? step in Click(full, Slider(182f / 255f), Row(11))) yield return step;
-            foreach (object? step in Click(full, Slider(222f / 255f), Row(12))) yield return step;
-            if (HasWidth(input))
-                foreach (object? step in Click(full, Slider(0.5f), Row(14))) yield return step;
-            // Toggle a game event via the same viewer and restore it before the gameplay observation.
-            foreach (object? step in SelectViewerPage(full, "events")) yield return step;
-            foreach (object? step in Click(full, 180f, 130f)) yield return step;
-            if ((bool)State(full)["settings"]!["events"]![0]!)
-                throw new InvalidDataException("The viewer did not disable the selected event kind: " + State(full));
-            foreach (object? step in Click(full, 180f, 130f)) yield return step;
+            using var sha = SHA256.Create();
+            return BitConverter.ToString(sha.ComputeHash(source)).Replace("-", "").ToLowerInvariant();
         }
 
-        private static SaberAppearance ReadAppearance(JObject? settings)
+        private static JObject ReadAdjustments(byte[] source, string parentId)
         {
-            var rgb = settings?["trailColor"] as JArray;
-            uint? color = rgb?.Count == 3 ? (uint?)(((uint)rgb[0] << 16) | ((uint)rgb[1] << 8) | (uint)rgb[2]) : null;
-            return new SaberAppearance((int?)settings?["thickness"] ?? 100, (int?)settings?["length"] ?? 100,
-                (int?)settings?["trailLength"] ?? 100, (int?)settings?["trailOpacity"] ?? 100,
-                color, (bool?)settings?["trailVisible"] ?? true);
+            string text = Encoding.UTF8.GetString(source);
+            if (!Regex.IsMatch(text, "\"adjustedFrom\"\\s*:\\s*\"" + parentId + "\""))
+                throw new InvalidDataException("The saved derivative does not identify its parent Content ID.");
+            Match block = Regex.Match(text, @"(?m)^adjust \{\r?\n(?<rows>[^}]+)\}\s*\z");
+            if (!block.Success) throw new InvalidDataException("The derivative is missing its generated adjust block.");
+            var result = new JObject();
+            foreach (string line in block.Groups["rows"].Value.Trim().Split('\n'))
+            {
+                string[] pair = line.Trim().Split(new[] { " = " }, 2, StringSplitOptions.None);
+                if (pair.Length != 2) throw new InvalidDataException("Invalid generated adjustment: " + line);
+                result.Add(pair[0], pair[1]);
+            }
+            return result;
+        }
+
+        private static float Width(ViewerPanel panel) => panel.IsSoloTab ? 840f : panel.TargetPane == Pane.Main
+            ? 960f : Mathf.Max(1f, Mathf.Round(panel.Bounds.rect.width * 8f));
+        private static float Height(ViewerPanel panel) => panel.IsSoloTab ? 480f : 600f;
+        private static float ScrollOffset(ViewerPanel panel) => (float)State(panel)["scroll"]!;
+        private static float RowCenter(ViewerPanel panel, int row) =>
+            (panel.IsSoloTab ? 105f : 99f) + (row + 0.5f) * 42f - ScrollOffset(panel);
+
+        private IEnumerable SetAdjustments(ViewerPanel panel, byte[] input)
+        {
+            foreach (object? step in SelectPage(panel, "adjustments")) yield return step;
+            float Slider(float amount) => 25f + (Width(panel) - 57f) * amount;
+            foreach (object? step in Click(panel, Slider(0.4f), RowCenter(panel, 1), Slider(0.33f))) yield return step;
+            foreach (object? step in Click(panel, Slider(0.4f), RowCenter(panel, 2))) yield return step;
+            foreach (object? step in Click(panel, Slider(0.4f), RowCenter(panel, 3))) yield return step;
+            foreach (object? step in Click(panel, Slider(0.45f), RowCenter(panel, 4))) yield return step;
+            foreach (object? step in Click(panel, 180f, RowCenter(panel, 6))) yield return step;
+            foreach (object? step in Click(panel, Slider(74f / 255f), RowCenter(panel, 7))) yield return step;
+            foreach (object? step in Click(panel, Slider(182f / 255f), RowCenter(panel, 8))) yield return step;
+            foreach (object? step in Click(panel, Slider(222f / 255f), RowCenter(panel, 9))) yield return step;
+            if (Encoding.UTF8.GetString(input).Contains("param width = 30mm range(20mm, 60mm) step(10mm)"))
+            {
+                foreach (object? step in Scroll(panel, 0.5f, 0.5f, 64f)) yield return step;
+                foreach (object? step in Click(panel, Slider(0.5f), RowCenter(panel, 11))) yield return step;
+            }
+            foreach (object? step in SelectPage(panel, "events")) yield return step;
+            foreach (object? step in Click(panel, 180f, 82f)) yield return step;
+            if ((bool?)SavedSettings()["events"]?[0] != false)
+                throw new InvalidDataException("The selected event was not disabled and saved.");
+            foreach (object? step in Click(panel, 180f, 82f)) yield return step;
+            if ((bool?)SavedSettings()["events"]?[0] != true)
+                throw new InvalidDataException("The selected event was not restored and saved.");
         }
 
         private IEnumerable Click(ViewerPanel panel, float x, float y, float? dragFrom = null)
         {
             target = panel.gameObject;
-            float w = panel.IsSoloTab ? 840f : 960f, h = panel.IsSoloTab ? 480f : 600f;
+            float w = Width(panel), h = Height(panel);
             aim = World(panel, (dragFrom ?? x) / w, y / h);
             int before = hits;
             yield return null;
@@ -680,112 +716,130 @@ namespace ScriptSaber.TestHarness
         private static Camera MenuCamera() => Camera.main ?? Object.FindObjectsOfType<Camera>().First(candidate =>
             candidate.isActiveAndEnabled && candidate.targetTexture == null && !candidate.stereoEnabled);
 
-        private static float CheckPointer(ViewerPanel panel, Camera camera)
+
+        private IEnumerable Measure(ViewerPanel panel, ViewerPanel main, string image, Action<string, byte[]> write,
+            Action<ScreenMeasurement> record)
         {
-            var settings = new CurvedCanvasSettingsHelper().GetCurvedCanvasSettings(panel.GetComponentInParent<Canvas>());
-            float worst = 0f;
-            Rect rect = panel.Bounds.rect;
-            foreach (float x in new[] { 0.01f, 0.5f, 0.99f })
+            float pointerError = 0f;
+            target = panel.gameObject;
+            try
             {
-                var expected = new Vector2(x, 0.5f);
-                Vector3 world = World(panel, x, expected.y);
-                if (settings != null)
+                foreach (float x in new[] { 0.02f, 0.5f, 0.98f })
                 {
-                    Vector3 stock = settings.TransformPointFromCanvasTo3D(new Vector2(rect.xMin + rect.width * x, rect.center.y));
-                    if ((stock - panel.Bounds.InverseTransformPoint(world)).magnitude > 0.01f)
-                        throw new InvalidDataException("The panel does not follow the game's canvas.");
+                    var expected = new Vector2(x, 0.5f);
+                    aim = World(panel, x, expected.y);
+                    int before = hits;
+                    yield return null;
+                    yield return null;
+                    if (hits == before)
+                        throw new InvalidDataException($"The game laser missed {panel.name} at {x}: {lastRay}.");
+                    pointerError = Mathf.Max(pointerError, (panel.Point(hitPosition) - expected).magnitude);
                 }
-                var ray = new Ray(camera.transform.position, world - camera.transform.position);
-                if (!panel.Surface.Intersect(panel.Bounds, ray, out float distance, out _))
-                    throw new InvalidDataException("The pointer missed the curved panel.");
-                worst = Mathf.Max(worst, (panel.Point(ray.GetPoint(distance)) - expected).magnitude);
             }
-            if (panel.Surface.Radius <= 0f || !(worst < 0.001f))
-                throw new InvalidDataException($"Invalid viewer radius or pointer error: {panel.Surface.Radius}, {worst}");
-            return worst;
+            finally { target = null; }
+
+            Camera camera = MenuCamera();
+            Quaternion original = camera.transform.rotation;
+            Vector3 center = World(panel, 0.5f, 0.5f);
+            bool rendered = false;
+            void Face(Camera current)
+            {
+                if (current != camera) return;
+                camera.transform.rotation = Quaternion.LookRotation(center - camera.transform.position, panel.Bounds.up);
+                rendered = true;
+            }
+            Camera.onPreCull += Face;
+            try
+            {
+                yield return new WaitForEndOfFrame();
+                if (!rendered) throw new InvalidDataException("The FPFC camera did not render the oriented panel.");
+                record(Capture(panel, main, camera, pointerError, image, write));
+            }
+            finally
+            {
+                Camera.onPreCull -= Face;
+                camera.transform.rotation = original;
+            }
         }
 
-        private static ScreenMeasurement Capture(ViewerPanel panel, Camera camera, string image, Action<string, byte[]> write)
+        private static ScreenMeasurement Capture(ViewerPanel panel, ViewerPanel main, Camera camera, float pointerError,
+            string image, Action<string, byte[]> write)
         {
-            MeshRenderer ui = panel.transform.Find("ScriptSaber vector UI").GetComponent<MeshRenderer>();
-            Material[] batches = ui.sharedMaterials;
+            Transform ui = panel.transform.Find("ScriptSaber vector UI");
+            Mesh mesh = ui.GetComponent<MeshFilter>().sharedMesh;
+            Material[] batches = ui.GetComponent<MeshRenderer>().sharedMaterials;
             Texture[] atlas = batches.Select(batch => batch.GetTexture("_Atlas")).Where(texture => texture != null).Distinct().ToArray();
-            var parts = panel.transform.Find("ScriptSaber world exhibit").GetComponentsInChildren<MeshRenderer>();
-            // Measure against the curved screen under each vertex, not the center of a different pane.
-            float minDepth = float.PositiveInfinity;
+            float radius = panel.Surface.Radius;
+            float Radial(Vector3 point) => new Vector2(point.x, point.z + radius).magnitude;
+            float meshError = mesh.vertices.Max(vertex => Mathf.Abs(Radial(vertex) - radius));
+            Rect rect = panel.Bounds.rect;
+            var parts = Exhibit(main).GetComponentsInChildren<MeshRenderer>()
+                .Where(part => part.enabled && !part.forceRenderingOff).ToArray();
+            float clearance = float.PositiveInfinity;
             foreach (MeshRenderer part in parts)
             {
-                if (!part.enabled || part.forceRenderingOff) continue;
-                Matrix4x4 toPanel = panel.Bounds.worldToLocalMatrix * part.localToWorldMatrix;
                 foreach (Vector3 vertex in part.GetComponent<MeshFilter>().sharedMesh.vertices)
                 {
-                    Vector3 point = toPanel.MultiplyPoint3x4(vertex);
-                    float radius = panel.Surface.Radius;
-                    var radial = new Vector2(point.x, point.z + radius);
-                    float depth = radius - radial.magnitude;
-                    minDepth = Mathf.Min(minDepth, depth * Mathf.Abs(panel.Bounds.lossyScale.x));
+                    Vector3 world = part.transform.TransformPoint(vertex);
+                    Vector3 local = panel.Bounds.InverseTransformPoint(world);
+                    float distance;
+                    if (main == panel)
+                    {
+                        distance = (radius - Radial(local)) * Mathf.Abs(panel.Bounds.lossyScale.x);
+                    }
+                    else
+                    {
+                        Vector2 flat = panel.Surface.Unbend(local);
+                        Vector3 surface = panel.Surface.Bend(Mathf.Clamp(flat.x, rect.xMin, rect.xMax),
+                            Mathf.Clamp(flat.y, rect.yMin, rect.yMax));
+                        distance = Vector3.Distance(world, panel.Bounds.TransformPoint(surface));
+                    }
+                    clearance = Mathf.Min(clearance, distance);
                 }
             }
+            Vector3 panelCenter = World(panel, 0.5f, 0.5f);
             var result = new ScreenMeasurement
             {
-                Radius = panel.Surface.Radius,
-                MaxPointerError = CheckPointer(panel, camera),
+                Radius = radius,
+                CurveError = meshError,
+                MaxPointerError = pointerError,
+                ClearanceMetres = clearance,
+                PanelCenter = PartObservation.Components(panelCenter),
+                PanelForward = PartObservation.Components(panel.Bounds.forward),
+                CameraPosition = PartObservation.Components(camera.transform.position),
+                CameraForward = PartObservation.Components(camera.transform.forward),
+                AimAngle = Vector3.Angle(camera.transform.forward, panelCenter - camera.transform.position),
                 CameraSamples = camera.allowMSAA ? QualitySettings.antiAliasing : 0,
                 FrameMs = Time.unscaledDeltaTime * 1000f,
                 Batches = batches.Length,
                 GlyphBatches = batches.Count(batch => batch.GetTexture("_Atlas") != null),
                 R8Pages = atlas.Count(texture => texture is Texture2D page && page.format == TextureFormat.R8),
-                ExhibitParts = parts.Count(part => part.enabled && !part.forceRenderingOff),
-                ExhibitDepth = float.IsPositiveInfinity(minDepth) ? 0f : minDepth,
-                ClippedBatches = batches.Count(batch =>
-                {
-                    Vector4 clip = batch.GetVector("_ClipRect");
-                    return clip.x > 0 && clip.y > 0 && clip.z < (panel.IsSoloTab ? 840 : 960) && clip.w < (panel.IsSoloTab ? 480 : 600);
-                }),
+                MainExhibitParts = parts.Length,
             };
 
-            if (panel.IsSoloTab)
-            {
-                var mount = (RectTransform)panel.Bounds.parent;
-                Transform root = mount.GetComponentInParent<Canvas>().rootCanvas.transform;
-                var center = root.InverseTransformPoint(mount.TransformPoint(mount.rect.center));
-                Vector3 front = -panel.Bounds.forward;
-                Vector3 eye = camera.transform.position - panel.Bounds.position;
-                Vector3 tangent = (CanvasPoint(mount) - root.position) + root.forward *
-                    (panel.Surface.Radius * panel.Bounds.lossyScale.x);
-                result.TangentError = Vector3.Angle(Vector3.ProjectOnPlane(tangent, root.up), -front);
-                result.PlayerAngle = Vector3.Angle(Vector3.ProjectOnPlane(front, Vector3.up), Vector3.ProjectOnPlane(eye, Vector3.up));
-                result.CanvasOffset = center.x;
-                result.PanelYaw = Mathf.DeltaAngle(0f, panel.Bounds.eulerAngles.y);
-                if (result.TangentError > 0.1f || Vector3.Distance(CanvasPoint(mount), panel.Bounds.position) > 0.005f)
-                    throw new InvalidDataException($"Tab does not follow the stock canvas: {result.TangentError}°, {center}.");
-            }
             Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture();
             try
             {
                 Vector3[] corners = { World(panel, 0f, 0f), World(panel, 1f, 0f), World(panel, 0f, 1f), World(panel, 1f, 1f) };
-                if (corners.Select(camera.WorldToScreenPoint).Any(corner => corner.z <= 0f || corner.x < 0f || corner.y < 0f
+                Vector3[] bounds = corners.Select(camera.WorldToScreenPoint).ToArray();
+                if (bounds.Any(corner => corner.z <= 0f || corner.x < 0f || corner.y < 0f
                     || corner.x >= shot.width || corner.y >= shot.height))
-                    throw new InvalidDataException("The FPFC camera does not contain the entire viewer panel.");
-                // Read the title's displayed pixels from the game's FPFC framebuffer.
-                Vector3 a = camera.WorldToScreenPoint(World(panel, 0.01f, 0.02f));
-                Vector3 b = camera.WorldToScreenPoint(World(panel, 0.24f, 0.095f));
+                    throw new InvalidDataException($"The FPFC camera does not contain the entire {panel.name}.");
                 Color32[] pixels = shot.GetPixels32();
-                for (int y = Mathf.Max(0, (int)Math.Min(a.y, b.y)); y < Mathf.Min(shot.height, (int)Math.Max(a.y, b.y)); y++)
-                    for (int x = Mathf.Max(0, (int)Math.Min(a.x, b.x)); x < Mathf.Min(shot.width, (int)Math.Max(a.x, b.x)); x++)
+                int minX = Mathf.Max(0, (int)bounds.Min(point => point.x));
+                int minY = Mathf.Max(0, (int)bounds.Min(point => point.y));
+                int maxX = Mathf.Min(shot.width, Mathf.CeilToInt(bounds.Max(point => point.x)));
+                int maxY = Mathf.Min(shot.height, Mathf.CeilToInt(bounds.Max(point => point.y)));
+                for (int y = minY; y < maxY; y++)
+                    for (int x = minX; x < maxX; x++)
                     {
                         Color32 pixel = pixels[y * shot.width + x];
-                        if (pixel.r > 130 && pixel.g > 130 && pixel.b > 130) result.GlyphPixels++;
+                        if (pixel.r > 130 && pixel.g > 130 && pixel.b > 130) result.BrightPixels++;
                     }
                 write(image, MotionCapture.EncodeDisplayPng(shot, pixels));
             }
-            finally
-            {
-                Object.Destroy(shot);
-            }
-            if (result.Batches < 2 || result.GlyphBatches < 1 || result.GlyphPixels < 5 || result.R8Pages < 1
-                || result.ExhibitParts < 1 || result.ExhibitDepth <= 0.01f || result.ClippedBatches < 1)
-                throw new InvalidDataException("The FPFC viewer measurement was incomplete: " + Newtonsoft.Json.JsonConvert.SerializeObject(result));
+            finally { Object.Destroy(shot); }
+
             return result;
         }
 
@@ -833,6 +887,7 @@ namespace ScriptSaber.TestHarness
             active.lastRay = $"name={hit.gameObject?.name ?? "none"} parent={hit.gameObject?.transform.parent?.name} text={hit.gameObject?.GetComponent<TMP_Text>()?.text}, position={hit.worldPosition}, scroll={__0.scrollDelta}, target={active.target.name}";
             if (hit.gameObject == null || !hit.gameObject.transform.IsChildOf(active.target.transform)) return;
             active.hits++;
+            active.hitPosition = hit.worldPosition;
             Transform? laser = active.controller?.viewAnchorTransform.Find("Laser");
             if (laser == null)
             {

@@ -250,7 +250,34 @@ namespace ScriptSaber.TestHarness
             }
         }
 
+        internal IEnumerable CheckFirstCut() => ObserveCut(CutPlan[0]);
+
         private IEnumerable Judge(Cut cut)
+        {
+            int previous = notes.Count;
+            foreach (object? step in ObserveCut(cut))
+                yield return step;
+            NoteNotice notice = notes[previous];
+            if (cut.Hand is SaberType actualHand)
+            {
+                var history = expectedHands[actualHand == SaberType.SaberA ? 0 : 1];
+                if (cut.Bomb)
+                    history.Record(FrameEvent.BombCut, notice.SongTime);
+                else if (cut.DirectionOK && cut.HandOK)
+                    history.Record(FrameEvent.NoteCut, notice.SongTime);
+                else
+                {
+                    if (!cut.DirectionOK) history.Record(FrameEvent.WrongDirection, notice.SongTime);
+                    if (!cut.HandOK) history.Record(FrameEvent.WrongHand, notice.SongTime);
+                }
+            }
+            expectedCombo = cut.Combo;
+
+            foreach (object step in Capture(cut.Name))
+                yield return step;
+        }
+
+        private IEnumerable ObserveCut(Cut cut)
         {
             int previous = notes.Count;
             // Bombs stop accepting contact at the halfway point of their jump (the chart time).
@@ -276,23 +303,6 @@ namespace ScriptSaber.TestHarness
                     && (cut.Bomb || (notice.DirectionOK == cut.DirectionOK && notice.HandOK == cut.HandOK
                         && notice.AllOK == (cut.DirectionOK && cut.HandOK))));
             CutInputsMatched &= matchesNotification;
-            if (cut.Hand is SaberType actualHand)
-            {
-                var history = expectedHands[actualHand == SaberType.SaberA ? 0 : 1];
-                if (cut.Bomb)
-                    history.Record(FrameEvent.BombCut, notice.SongTime);
-                else if (cut.DirectionOK && cut.HandOK)
-                    history.Record(FrameEvent.NoteCut, notice.SongTime);
-                else
-                {
-                    if (!cut.DirectionOK) history.Record(FrameEvent.WrongDirection, notice.SongTime);
-                    if (!cut.HandOK) history.Record(FrameEvent.WrongHand, notice.SongTime);
-                }
-            }
-            expectedCombo = cut.Combo;
-
-            foreach (object step in Capture(cut.Name))
-                yield return step;
         }
 
         private static bool SameNote(NoteController note, float time) => Math.Abs(note.noteData.time - time) < 0.01f;
