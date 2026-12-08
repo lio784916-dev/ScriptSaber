@@ -8,17 +8,18 @@ mod texture;
 
 use std::sync::Arc;
 
-use scriptsaber_core::{FrameEvent, MAX_SOURCE_BYTES};
+use scriptsaber_core::MAX_SOURCE_BYTES;
 use serde_json::{Value, json};
 
 use crate::{
-    ActionKind, App, AppError, Direction, FrameHand, FrameNotification, Input, IoResult, Key, Pane,
-    PreviewMesh, PreviewScene, PreviewTrail, Viewport,
-    authoring::{Result, Session},
+    ActionKind, App, AppError, Direction, FrameHand, Input, IoResult, Key, Pane, PreviewMesh,
+    PreviewScene, PreviewTrail,
+    authoring::{Result, Session, ViewSettings},
     catalog::{Entry, Work},
     editor::{Editor, LABEL_LIMIT, TEXT_ROW, single_line},
     font::Atlas,
-    scene::AxialDrag,
+    layout::Page,
+    runtime::viewer_pose,
     ui::{Rect, TextTip},
 };
 
@@ -29,10 +30,9 @@ use source::SourceEditor;
 use texture::TexturePreview;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Page {
+enum SourcePage {
     #[default]
-    Source,
-    Preview,
+    Edit,
     Share,
 }
 
@@ -104,7 +104,6 @@ enum Paste {
 
 enum Intent {
     None,
-    Back,
     Revert,
     Save,
     Copy(String),
@@ -124,12 +123,10 @@ pub(crate) struct Studio {
     request: Editor,
     source: SourceEditor,
     step_scroll_pending: bool,
-    page: Page,
+    page: SourcePage,
     display_mode: DisplayMode,
-    hand: FrameHand,
     preview: Preview,
     texture: TexturePreview,
-    axial_drag: AxialDrag,
     refresh_preview: bool,
     status: String,
     focus: Option<Control>,
@@ -149,6 +146,11 @@ impl Studio {
         if let Some(draft) = draft {
             session.replace(draft.source.clone())?;
         }
+        session.set_view_settings(ViewSettings {
+            left: viewer_pose(FrameHand::Left),
+            right: viewer_pose(FrameHand::Right),
+            ..ViewSettings::default()
+        })?;
         let (_, total, _) = session.selected_step();
         session.step(Some(total), |_| Ok(()))?;
         let mut editor = Editor::default();
@@ -166,12 +168,10 @@ impl Studio {
             request: Editor::default(),
             source,
             step_scroll_pending: false,
-            page: Page::Source,
+            page: SourcePage::Edit,
             display_mode: DisplayMode::Preview,
-            hand: FrameHand::Right,
             preview: Preview::default(),
             texture: TexturePreview::default(),
-            axial_drag: AxialDrag::default(),
             refresh_preview: true,
             status: String::new(),
             focus: Some(Control::Source),
@@ -198,8 +198,12 @@ impl Studio {
         self.refresh_preview = true;
     }
 
+    pub(crate) fn standalone_name(&self) -> Option<&str> {
+        self.origin.is_empty().then_some(&self.file.text)
+    }
+
     pub(crate) fn sub_page(&self) -> &'static str {
-        if self.page == Page::Share {
+        if self.page == SourcePage::Share {
             "share"
         } else {
             "edit"
@@ -240,9 +244,11 @@ impl Studio {
         self.preview.meshes.get(index as usize)
     }
 
-    pub(crate) fn rotate_preview(&mut self, axis: f32, dt: f32) {
+    pub(crate) fn rotation_clip(&self, pane: Rect) -> Rect {
         if self.display_mode.is_3d() {
-            self.refresh_preview |= self.axial_drag.axis(axis, dt);
+            self.display_mode.scene_clip(pane)
+        } else {
+            Rect::default()
         }
     }
 
@@ -251,7 +257,6 @@ impl Studio {
     }
 
     pub(crate) fn cancel_pointer(&mut self) {
-        self.axial_drag.cancel();
         if let Some(drag) = self.drag.take() {
             let _ = self.session.cancel_edit(drag.id);
             self.refresh_preview = true;
@@ -263,10 +268,9 @@ impl Studio {
         self.diagnostic_tip.reset();
     }
 
-    pub(crate) fn fit_viewport(&mut self, view: Viewport, atlas: &Atlas) {
+    fn fit_viewport(&mut self, layout: &Layout, atlas: &Atlas) {
         self.cancel_pointer();
         self.refresh_preview = true;
-        let layout = Layout::new(view, self.page);
         if layout.code.height() > 0.0 {
             self.source.scroll(&self.session, layout.code, 0.0, atlas);
             self.reveal_step(layout.code, atlas);
@@ -292,19 +296,17 @@ impl Studio {
             .update_analysis(&self.session, source_focused, select_completion);
     }
 
-    fn input(&mut self, input: Input, view: Viewport, atlas: &Atlas) -> Result<Intent> {
-        let layout = Layout::new(view, self.page);
+    fn input(&mut self, input: Input, layout: &Layout, atlas: &Atlas) -> Result<Intent> {
         if self.pending_save.is_some() {
             return Ok(Intent::None);
         }
         match input {
             Input::Move(position) | Input::Press(position) | Input::Release(position) => {
-                let point = [position[0] * view.width, position[1] * view.height];
+                let point = [
+                    position[0] * layout.viewport.width(),
+                    position[1] * layout.viewport.height(),
+                ];
                 self.texture.pointer = layout.preview.contains(point).then_some(point);
-                if self.display_mode.is_3d() {
-                    let clip = self.display_mode.scene_clip(layout.preview);
-                    self.refresh_preview |= self.axial_drag.pointer(&input, clip, point);
-                }
                 if matches!(input, Input::Move(_))
                     && self.pressed.is_none()
                     && self.drag.is_none()
@@ -312,7 +314,7 @@ impl Studio {
                 {
                     return Ok(Intent::None);
                 }
-                let control = self.hit(&layout, point);
+                let control = self.hit(layout, point);
                 if self.hover != control {
                     self.hover = control;
                     self.diagnostic_tip.reset();
@@ -338,6 +340,9 @@ impl Studio {
                                     false,
                                     atlas,
                                 );
+                                if self.display_mode == DisplayMode::Section {
+                                    self.follow_section_line(layout, atlas)?;
+                                }
                             }
                             Some(field @ (Control::File | Control::Request)) => {
                                 let rect = layout
@@ -376,7 +381,7 @@ impl Studio {
                             let _ = self.session.cancel_edit(drag.id);
                         }
                         self.source.anchor = None;
-                        self.source_changed(view, atlas);
+                        self.source_changed(layout, atlas);
                         outcome?;
                     } else {
                         outcome?;
@@ -389,11 +394,14 @@ impl Studio {
                         .take()
                         .filter(|pressed| Some(*pressed) == control)
                 {
-                    return self.activate(control, view, atlas);
+                    return self.activate(control, layout, atlas);
                 }
             }
             Input::Scroll { position, delta_y } => {
-                let point = [position[0] * view.width, position[1] * view.height];
+                let point = [
+                    position[0] * layout.viewport.width(),
+                    position[1] * layout.viewport.height(),
+                ];
                 if self.diagnostic_tip.scroll(point, delta_y) {
                     return Ok(Intent::None);
                 }
@@ -405,7 +413,7 @@ impl Studio {
                         .detail_list
                         .clamp(self.source.detail_scroll + delta_y, self.detail_count());
                 }
-                self.hover = self.hit(&layout, point);
+                self.hover = self.hit(layout, point);
                 self.diagnostic_tip.reset();
             }
             Input::FocusLost => {
@@ -415,7 +423,7 @@ impl Studio {
             Input::Text(text) => match self.focus {
                 Some(Control::Source) => {
                     self.source.insert(&mut self.session, text)?;
-                    self.source_changed(view, atlas);
+                    self.source_changed(layout, atlas);
                 }
                 Some(field @ (Control::File | Control::Request)) => self.field(field).insert(&text),
                 _ => {}
@@ -431,7 +439,7 @@ impl Studio {
                 }
                 _ => {}
             },
-            Input::Key(key) => return self.key(key, view, atlas),
+            Input::Key(key) => return self.key(key, layout, atlas),
             Input::Select(direction)
                 if self.focus == Some(Control::Source) && self.source.composing.is_empty() =>
             {
@@ -486,8 +494,7 @@ impl Studio {
             })
     }
 
-    fn key(&mut self, key: Key, view: Viewport, atlas: &Atlas) -> Result<Intent> {
-        let layout = Layout::new(view, self.page);
+    fn key(&mut self, key: Key, layout: &Layout, atlas: &Atlas) -> Result<Intent> {
         let had_diagnostic_focus = self.diagnostic_focus.take().is_some();
         self.diagnostic_tip.reset();
         if !self.source.composing.is_empty() {
@@ -534,9 +541,9 @@ impl Studio {
         match key {
             Key::Backspace | Key::Delete => {
                 self.source.delete(&mut self.session, key)?;
-                self.source_changed(view, atlas);
+                self.source_changed(layout, atlas);
             }
-            Key::Undo | Key::Redo => self.history(key == Key::Undo, revision, view, atlas)?,
+            Key::Undo | Key::Redo => self.history(key == Key::Undo, revision, layout, atlas)?,
             Key::Copy | Key::Cut => {
                 let range = self.source.range(&self.session);
                 if !range.is_empty() {
@@ -544,7 +551,7 @@ impl Studio {
                     if key == Key::Cut {
                         self.source
                             .replace(&mut self.session, range, String::new())?;
-                        self.source_changed(view, atlas);
+                        self.source_changed(layout, atlas);
                     }
                     return Ok(Intent::Copy(text));
                 }
@@ -577,7 +584,7 @@ impl Studio {
             Key::Enter | Key::Tab if self.source.keyboard_completion => {
                 self.source
                     .accept(&mut self.session, self.source.candidate)?;
-                self.source_changed(view, atlas);
+                self.source_changed(layout, atlas);
             }
             Key::Enter | Key::Tab => {
                 let text = if key == Key::Tab {
@@ -593,7 +600,7 @@ impl Studio {
                     )
                 };
                 self.source.insert(&mut self.session, text)?;
-                self.source_changed(view, atlas);
+                self.source_changed(layout, atlas);
             }
             _ => {
                 let direction = match key {
@@ -613,35 +620,33 @@ impl Studio {
         Ok(Intent::None)
     }
 
-    fn history(&mut self, undo: bool, revision: u64, view: Viewport, atlas: &Atlas) -> Result<()> {
+    fn history(&mut self, undo: bool, revision: u64, layout: &Layout, atlas: &Atlas) -> Result<()> {
         if undo {
             self.session.undo(revision)?;
         } else {
             self.session.redo(revision)?;
         }
         self.source.anchor = None;
-        self.source_changed(view, atlas);
+        self.source_changed(layout, atlas);
         Ok(())
     }
 
-    fn source_changed(&mut self, view: Viewport, atlas: &Atlas) {
+    fn source_changed(&mut self, layout: &Layout, atlas: &Atlas) {
         self.refresh_preview = true;
         self.step_scroll_pending = false;
         self.diagnostic_focus = None;
         self.diagnostic_tip.reset();
-        self.source
-            .reveal(&self.session, Layout::new(view, self.page).code, atlas);
+        self.source.reveal(&self.session, layout.code, atlas);
         self.status.clear();
     }
 
-    fn reveal_range(&mut self, range: std::ops::Range<usize>, view: Viewport, atlas: &Atlas) {
+    fn reveal_range(&mut self, range: std::ops::Range<usize>, layout: &Layout, atlas: &Atlas) {
         self.step_scroll_pending = false;
-        self.page = Page::Source;
+        self.page = SourcePage::Edit;
         self.change_focus(Some(Control::Source));
         self.source.select(&mut self.session, range.start, false);
         self.source.select(&mut self.session, range.end, true);
-        self.source
-            .reveal(&self.session, Layout::new(view, self.page).code, atlas);
+        self.source.reveal(&self.session, layout.code, atlas);
     }
 
     fn reveal_step(&mut self, code: Rect, atlas: &Atlas) {
@@ -658,32 +663,24 @@ impl Studio {
         }
     }
 
-    fn activate(&mut self, control: Control, view: Viewport, atlas: &Atlas) -> Result<Intent> {
+    fn activate(&mut self, control: Control, layout: &Layout, atlas: &Atlas) -> Result<Intent> {
         use Control::*;
         let revision = self.session.revision();
         let (stop, count, stale) = self.session.selected_step();
         match control {
-            Page(page) => {
-                self.axial_drag.cancel();
-                self.texture.pointer = None;
-                self.page = page;
-                self.change_focus((page == self::Page::Source).then_some(Source));
-                self.reveal_step(Layout::new(view, page).code, atlas);
-                self.refresh_preview = true;
-            }
-            Back => return Ok(Intent::Back),
+            Page(page) => self.set_page(page),
             Revert => return Ok(Intent::Revert),
             Save => return Ok(Intent::Save),
-            Undo => self.history(true, revision, view, atlas)?,
-            Redo => self.history(false, revision, view, atlas)?,
+            Undo => self.history(true, revision, layout, atlas)?,
+            Redo => self.history(false, revision, layout, atlas)?,
             Candidate(index) => {
                 self.source.accept(&mut self.session, index)?;
                 self.change_focus(Some(Source));
-                self.source_changed(view, atlas);
+                self.source_changed(layout, atlas);
             }
             Diagnostic(index) => {
                 let range = self.source.diagnostics[index].range.clone();
-                self.reveal_range(range, view, atlas);
+                self.reveal_range(range, layout, atlas);
             }
             StepStart | StepBack | StepNext | StepEnd => {
                 let next = match control {
@@ -692,37 +689,15 @@ impl Studio {
                     StepNext => (stop + 1).min(count),
                     _ => count,
                 };
-                self.select_step(next, view, atlas, |_| Ok(()))?;
+                self.select_step(next, layout, atlas, |_| Ok(()))?;
             }
             StepSource if !stale => {
                 if let Some(operation) = self.session.selected_operation() {
-                    self.reveal_range(operation.call_span.clone(), view, atlas);
+                    self.reveal_range(operation.call_span.clone(), layout, atlas);
+                    self.step_scroll_pending = layout.code.height() < TEXT_ROW;
                 }
             }
             Display(mode) => self.set_display_mode(mode),
-            Tempo(change) => {
-                let mut settings = *self.session.view_settings();
-                settings.swing.change_tempo(change);
-                self.session.set_view_settings(settings)?;
-                self.refresh_preview = true;
-            }
-            Hand(hand) => self.hand = hand,
-            Event(index) => {
-                let event = match index {
-                    4 => FrameNotification::FullCombo,
-                    5 => FrameNotification::Combo(self.session.combo().saturating_add(1)),
-                    _ => FrameNotification::Cut {
-                        hand: self.hand,
-                        kind: FrameEvent::KINDS[index],
-                    },
-                };
-                self.session.shoot(event)?;
-                self.refresh_preview = true;
-            }
-            ResetEvents => {
-                self.session.clear_events();
-                self.refresh_preview = true;
-            }
             CopyPrompt | CopyCommandPrompt => {
                 return Ok(Intent::Copy(
                     self.session
@@ -738,23 +713,48 @@ impl Studio {
         Ok(Intent::None)
     }
 
+    fn set_page(&mut self, page: SourcePage) {
+        self.page = page;
+        self.change_focus((page == SourcePage::Edit).then_some(Control::Source));
+        self.texture.pointer = None;
+    }
+
     fn select_step(
         &mut self,
         stop: usize,
-        view: Viewport,
+        layout: &Layout,
         atlas: &Atlas,
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
         self.session.step(Some(stop), publish)?;
         self.set_display_mode(DisplayMode::for_step(&self.session));
         self.step_scroll_pending = true;
-        self.reveal_step(Layout::new(view, self.page).code, atlas);
+        self.reveal_step(layout.code, atlas);
         self.status.clear();
         Ok(())
     }
 
+    fn follow_section_line(&mut self, layout: &Layout, atlas: &Atlas) -> Result<()> {
+        let (_, _, stale) = self.session.selected_step();
+        if stale {
+            return Ok(());
+        }
+        let (line, _, _) = source::line_at(self.session.current(), self.session.cursor_byte());
+        if let Some(index) = self
+            .session
+            .steps()
+            .steps
+            .iter()
+            .rposition(|step| step.line == line + 1)
+        {
+            self.session.step(Some(index + 1), |_| Ok(()))?;
+            self.refresh_preview = true;
+            self.source.reveal(&self.session, layout.code, atlas);
+        }
+        Ok(())
+    }
+
     fn set_display_mode(&mut self, mode: DisplayMode) {
-        self.axial_drag.cancel();
         self.display_mode = mode;
         self.refresh_preview = true;
     }
@@ -790,7 +790,7 @@ impl Studio {
         Ok(())
     }
 
-    fn paste(&mut self, kind: Paste, text: &str, view: Viewport, atlas: &Atlas) -> Result<()> {
+    fn paste(&mut self, kind: Paste, text: &str, layout: &Layout, atlas: &Atlas) -> Result<()> {
         match kind {
             Paste::Source => self.source.insert(&mut self.session, text.to_owned())?,
             Paste::Field(field) => {
@@ -804,44 +804,64 @@ impl Studio {
                     self.session.paste_command_reply(text)
                 };
                 self.source.anchor = None;
-                self.show_source(view, atlas);
+                self.show_source(layout, atlas);
                 result?;
             }
             Paste::Session => {
-                self.session = Session::restore(text)?;
-                self.axial_drag = AxialDrag::default();
+                let mut session = Session::restore(text)?;
+                let mut view = *session.view_settings();
+                view.left.visible = true;
+                view.right.visible = true;
+                session.set_view_settings(view)?;
+                self.session = session;
                 self.source = SourceEditor::default();
                 self.set_display_mode(DisplayMode::for_step(&self.session));
-                self.show_source(view, atlas);
+                self.show_source(layout, atlas);
             }
         }
-        self.source_changed(view, atlas);
+        self.source_changed(layout, atlas);
         Ok(())
     }
 
-    fn show_source(&mut self, view: Viewport, atlas: &Atlas) {
-        self.page = Page::Source;
+    fn show_source(&mut self, layout: &Layout, atlas: &Atlas) {
+        self.page = SourcePage::Edit;
         self.change_focus(Some(Control::Source));
-        self.source_changed(view, atlas);
+        self.source_changed(layout, atlas);
     }
 }
 
 impl App {
-    pub(crate) fn open_studio(&mut self) {
-        if self.studio.is_some() {
+    pub(crate) fn set_page(&mut self, page: Page) {
+        if self.page == page {
+            return;
+        }
+        self.page = page;
+        self.file_menu_open = false;
+        self.axial_drag.cancel();
+        self.pointers = Default::default();
+        self.catalog_tip.reset();
+        if let Some(studio) = &mut self.studio {
+            studio.cancel_pointer();
+            studio.pending_clipboard = None;
+            if page == Page::Source {
+                studio.set_page(studio.page);
+                studio.invalidate_preview();
+            } else {
+                studio.change_focus(None);
+            }
+        }
+        self.update_source_focus();
+        self.scene_dirty = true;
+        self.ui_dirty = true;
+    }
+
+    pub(crate) fn ensure_source_workspace(&mut self) {
+        if self.page != Page::Source || self.studio.is_some() {
             return;
         }
         let id = self.settings.selected.clone();
-        if self.parent.is_none() && self.pending_sources.values().any(|pending| pending == &id) {
-            self.message(
-                "Wait for the work to load",
-                "作品の読み込み完了を待ってください",
-            );
-            return;
-        }
         let (entry, source) = self.studio_saved_source(&id);
         let Some(source) = source else {
-            self.message("The work could not be opened", "作品を開けませんでした");
             return;
         };
         let name = entry.map_or("saber.scriptsaber", |entry| entry.name.as_str());
@@ -855,6 +875,40 @@ impl App {
             Ok(studio) => self.install_studio(studio),
             Err(error) => self.set_status(&error.to_string()),
         }
+    }
+
+    pub(crate) fn new_source(&mut self) -> Result<()> {
+        if self.source_is_saving() {
+            return Err("Wait for the source save to complete".into());
+        }
+        if self
+            .studio
+            .as_ref()
+            .is_some_and(|studio| studio.origin.is_empty() && studio.dirty())
+        {
+            return Err("Save or revert the current new source first".into());
+        }
+        let name = self.studio_copy_name("saber.scriptsaber");
+        let source = Arc::from(include_str!(
+            "../../../examples/compact-prism-core.scriptsaber"
+        ));
+        self.install_studio(Studio::new(String::new(), name, source, None)?);
+        Ok(())
+    }
+
+    pub(crate) fn refit_source(&mut self, pane: Pane) {
+        let layout = self.layout(pane);
+        if let Some(studio) = &mut self.studio {
+            studio.fit_viewport(&Layout::new(&layout, studio.page), &self.atlas);
+        }
+    }
+
+    fn update_source_focus(&mut self) {
+        self.text_focused = self.page == Page::Source
+            && self
+                .studio
+                .as_ref()
+                .is_some_and(|studio| studio.focus.is_some());
     }
 
     fn studio_saved_source(&self, id: &str) -> (Option<&Entry>, Option<Arc<str>>) {
@@ -871,9 +925,10 @@ impl App {
     }
 
     fn install_studio(&mut self, studio: Studio) {
-        self.close_studio();
+        self.archive_source_workspace();
+        self.set_page(Page::Source);
         self.studio = Some(studio);
-        self.text_focused = true;
+        self.update_source_focus();
         self.scene_dirty = true;
         self.ui_dirty = true;
     }
@@ -902,7 +957,7 @@ impl App {
         }
     }
 
-    pub(crate) fn close_studio(&mut self) {
+    pub(crate) fn archive_source_workspace(&mut self) {
         if let Some(studio) = self.studio.take() {
             if !studio.origin.is_empty() {
                 if studio.dirty() {
@@ -917,16 +972,24 @@ impl App {
                     self.drafts.remove(&studio.origin);
                 }
             }
-            self.axial_drag = AxialDrag::default();
-            self.clear_pointer();
             self.text_focused = false;
             self.ui_dirty = true;
             self.scene_dirty = true;
         }
     }
 
-    fn revert_studio(&mut self) -> Result<()> {
-        let studio = self.studio.as_ref().expect("Studio revert has a Studio");
+    pub(crate) fn invalidate_source_workspace(&mut self) {
+        if self
+            .studio
+            .as_ref()
+            .is_some_and(|studio| !studio.origin.is_empty() && !studio.is_saving())
+        {
+            self.archive_source_workspace();
+        }
+    }
+
+    fn reverted_source(&self) -> Result<Studio> {
+        let studio = self.studio.as_ref().ok_or("No source loaded")?;
         let source = if studio.origin == self.settings.selected {
             self.studio_saved_source(&studio.origin).1
         } else {
@@ -939,15 +1002,19 @@ impl App {
             source,
             None,
         )?;
+        clean.set_page(studio.page);
         clean.status = self
             .settings
             .language
             .text("Changes reverted", "変更を破棄しました")
             .to_owned();
+        Ok(clean)
+    }
+
+    fn apply_reverted_source(&mut self, clean: Studio) {
         let origin = clean.origin.clone();
         self.install_studio(clean);
         self.drafts.remove(&origin);
-        Ok(())
     }
 
     pub(crate) fn remember_invalid(&mut self, index: usize, bytes: &[u8]) {
@@ -956,22 +1023,26 @@ impl App {
         } else {
             None
         };
+        if self.catalog.entries[index].id == self.settings.selected {
+            self.invalidate_source_workspace();
+        }
     }
 
-    pub(crate) fn studio_input(&mut self, input: Input) {
-        let studio = self.studio.as_mut().expect("Studio input has a Studio");
+    pub(crate) fn studio_input(&mut self, input: Input, workspace: &crate::layout::Layout) {
+        let studio = self.studio.as_mut().expect("source input has a workspace");
         self.ui_dirty = true;
         let typed = matches!(&input, Input::Text(text) if !text.is_empty());
         let caret = studio.session.editor_cursor();
-        let outcome = studio.input(input, self.views[Pane::Main as usize], &self.atlas);
+        let layout = Layout::new(workspace, studio.page);
+        let outcome = studio.input(input, &layout, &self.atlas);
         studio.refresh_preview |=
             studio.display_mode == DisplayMode::Material && caret != studio.session.editor_cursor();
         studio.update_analysis(typed && outcome.is_ok());
         match outcome {
-            Ok(Intent::Back) => self.close_studio(),
             Ok(Intent::Revert | Intent::Save) => {
                 let result = if matches!(outcome, Ok(Intent::Revert)) {
-                    self.revert_studio()
+                    self.reverted_source()
+                        .map(|clean| self.apply_reverted_source(clean))
                 } else {
                     self.finish_studio()
                 };
@@ -1000,35 +1071,30 @@ impl App {
             Err(error) => studio.status = error.to_string(),
             Ok(Intent::None) => {}
         }
-        self.text_focused = self
-            .studio
-            .as_ref()
-            .is_some_and(|studio| studio.focus.is_some());
+        self.update_source_focus();
     }
 
-    pub(crate) fn advance_studio_preview(&mut self, dt: f32) {
-        if dt > 0.0
+    pub(crate) fn advance_source_preview(&mut self, dt: f32) {
+        if self.page == Page::Source
             && let Some(studio) = &mut self.studio
         {
-            let changed = studio.session.advance_preview(f64::from(dt));
+            let changed = studio.session.advance_preview(f64::from(dt), self.swing);
             studio.refresh_preview |= changed && studio.display_mode != DisplayMode::Material;
         }
     }
 
-    pub(crate) fn step_studio(&mut self) {
-        if let Some(studio) = &mut self.studio
-            && std::mem::take(&mut studio.refresh_preview)
+    pub(crate) fn step_source_preview(&mut self) {
+        let clip = self.layout(Pane::Main).preview;
+        if self.page == Page::Source
+            && let Some(studio) = &mut self.studio
+            && (std::mem::take(&mut studio.refresh_preview) || self.scene_dirty)
         {
-            // Clock ticks only change the 3D scene unless the error banner changes.
             let previous_error = studio.preview.frame_error.take();
-            let clip = studio
-                .display_mode
-                .scene_clip(Layout::new(self.views[Pane::Main as usize], studio.page).preview);
             studio.preview.rebuild(
                 &studio.session,
-                clip,
+                studio.display_mode.scene_clip(clip),
                 studio.display_mode,
-                &studio.axial_drag,
+                &self.axial_drag,
                 self.preview_player_colors,
             );
             self.ui_dirty |= previous_error != studio.preview.frame_error;
@@ -1036,8 +1102,11 @@ impl App {
         }
     }
 
-    fn finish_studio(&mut self) -> Result<()> {
-        let studio = self.studio.as_ref().expect("Studio finish has a Studio");
+    fn source_for_save(&self) -> Result<(String, Arc<Work>)> {
+        let studio = self.studio.as_ref().ok_or("No source loaded")?;
+        if studio.is_saving() {
+            return Err("Wait for the source save to complete".into());
+        }
         let id = studio.file.text.trim();
         if !source_filename(id) {
             return Err("Set a valid .scriptsaber filename in Share.".into());
@@ -1049,10 +1118,26 @@ impl App {
             .find(|entry| entry.id.eq_ignore_ascii_case(id))
             .map_or(id, |entry| entry.id.as_str())
             .to_owned();
-        if self.catalog.index(&id).is_some() && id != studio.origin {
+        if self
+            .catalog
+            .index(&id)
+            .is_some_and(|index| self.catalog.entries[index].builtin || id != studio.origin)
+        {
             return Err("That file already exists. Choose another filename in Share.".into());
         }
         let work = Work::read(studio.session.current().as_bytes())?;
+        self.actions
+            .reserve(1)
+            .map_err(|_| "Could not queue the source save.")?;
+        Ok((id, work))
+    }
+
+    fn finish_studio(&mut self) -> Result<()> {
+        let (id, work) = self.source_for_save()?;
+        self.queue_source_save(id, work)
+    }
+
+    fn queue_source_save(&mut self, id: String, work: Arc<Work>) -> Result<()> {
         let action = self
             .save_source(&id, &work.source)
             .map_err(|_| "Could not queue the source save.")?;
@@ -1064,16 +1149,12 @@ impl App {
     }
 
     fn commit_studio(&mut self, id: String, work: Arc<Work>) -> Result<()> {
-        let origin = self
-            .studio
-            .as_ref()
-            .expect("Studio commit has a Studio")
-            .origin
-            .clone();
+        let mut studio = self.studio.take().expect("source save has a workspace");
         let mut settings = self.settings.clone();
         settings.selected.clone_from(&id);
         if let Err(error) = self.commit_settings(settings, Some(work.clone()), true) {
-            return Err(format!("Could not apply Studio work ({error:?}): {}", self.status).into());
+            self.studio = Some(studio);
+            return Err(format!("Could not apply saved work ({error:?}): {}", self.status).into());
         }
         if let Some(index) = self.catalog.index(&id) {
             self.catalog.entries[index].describe(&work);
@@ -1082,9 +1163,25 @@ impl App {
         }
         self.catalog.sources.insert(id.clone(), work);
         self.pending_sources.retain(|_, pending| pending != &id);
-        self.close_studio();
-        self.drafts.remove(&origin);
+        self.drafts.remove(&studio.origin);
         self.drafts.remove(&id);
+        studio.saved = Draft {
+            source: studio.session.current_source(),
+            file: id.clone(),
+        };
+        studio.session.mark_saved(studio.saved.source.clone());
+        studio.file.replace(id.clone());
+        studio
+            .session
+            .rename_document(&id)
+            .expect("validated source filename");
+        studio.origin = id;
+        studio.status = self
+            .settings
+            .language
+            .text("Saved and applied", "保存して適用しました")
+            .into();
+        self.studio = Some(studio);
         self.message("Source saved and applied", "作品を保存して適用しました");
         Ok(())
     }
@@ -1096,6 +1193,7 @@ impl App {
         result: IoResult,
         bytes: &[u8],
     ) -> std::result::Result<bool, AppError> {
+        let workspace = self.layout(self.catalog_pane());
         let Some(studio) = &mut self.studio else {
             return Ok(false);
         };
@@ -1128,9 +1226,14 @@ impl App {
             if revision == studio.session.revision() {
                 let outcome = if result == IoResult::Success {
                     std::str::from_utf8(bytes)
-                        .map_err(Into::into)
+                        .map_err(Box::<dyn std::error::Error>::from)
                         .and_then(|text| {
-                            studio.paste(paste, text, self.views[Pane::Main as usize], &self.atlas)
+                            let layout = Layout::new(&workspace, studio.page);
+                            studio.paste(paste, text, &layout, &self.atlas)?;
+                            if paste == Paste::Session {
+                                self.swing = studio.session.view_settings().swing;
+                            }
+                            Ok(())
                         })
                 } else {
                     Err(error(bytes).into())
@@ -1152,10 +1255,7 @@ impl App {
         } else {
             return Ok(false);
         }
-        self.text_focused = self
-            .studio
-            .as_ref()
-            .is_some_and(|studio| studio.focus.is_some());
+        self.update_source_focus();
         self.ui_dirty = true;
         Ok(true)
     }

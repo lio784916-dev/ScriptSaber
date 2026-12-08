@@ -21,19 +21,27 @@ pub(crate) fn viewer_control(app: &App, control: Control) -> ui::Rect {
         .controls
         .into_iter()
         .find_map(|(candidate, rect)| (candidate == control).then_some(rect))
-        .expect("control on the active Viewer tab")
+        .expect("control on the active workspace tab")
 }
 
 fn click_control(app: &mut App, control: Control) {
-    click(app, viewer_control(app, control));
+    if matches!(control, Control::OpenFolder | Control::Language)
+        || (control == Control::Reset && app.page != Page::Adjustments)
+    {
+        click(app, viewer_control(app, Control::FileMenu));
+        let rect = app
+            .layout(Pane::Main)
+            .menu_controls
+            .into_iter()
+            .find_map(|(candidate, rect)| (candidate == control).then_some(rect))
+            .unwrap();
+        click(app, rect);
+    } else {
+        click(app, viewer_control(app, control));
+    }
 }
 
-const VIEWER_SIZES: [(f32, f32, HostKind); 4] = [
-    (1280.0, 720.0, HostKind::Desktop),
-    (390.0, 844.0, HostKind::Web),
-    (960.0, 600.0, HostKind::Desktop),
-    (840.0, 480.0, HostKind::VrSolo),
-];
+const WORKSPACE_SIZES: [(f32, f32); 2] = [(960.0, 600.0), (1280.0, 720.0)];
 
 pub(crate) fn tip_bounds(app: &App) -> Option<ui::Rect> {
     app.ui_mesh(Pane::Main)
@@ -117,9 +125,9 @@ fn retained_ui_has_valid_indices_catalog_clips_and_stable_atlas_pages() {
 }
 
 #[test]
-fn viewer_controls_fit_in_both_languages_and_all_supported_viewports() {
+fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
     use crate::{
-        editor::{FONT_SIZE, TEXT_ROW},
+        editor::FONT_SIZE,
         screen::{SUBTITLE_SIZE, VALUE_SIZE, control_caption, display_value},
     };
 
@@ -133,7 +141,10 @@ fn viewer_controls_fit_in_both_languages_and_all_supported_viewports() {
     )
     .unwrap();
     app.adjust_widget(&Widget::TrailColor, None);
-    for (width, height, host) in VIEWER_SIZES {
+    for (host, (width, height)) in [HostKind::Desktop, HostKind::Web]
+        .into_iter()
+        .flat_map(|host| WORKSPACE_SIZES.map(|size| (host, size)))
+    {
         app.set_viewport(
             Pane::Main,
             Viewport {
@@ -146,7 +157,7 @@ fn viewer_controls_fit_in_both_languages_and_all_supported_viewports() {
         app.set_host(host);
         for language in [Language::En, Language::Ja] {
             app.settings.language = language;
-            for page in [Page::Sabers, Page::Adjustments, Page::Events] {
+            for page in Page::ALL {
                 click_control(&mut app, Control::Page(page));
                 assert_eq!(app.page, page);
                 let layout = app.layout(Pane::Main);
@@ -164,7 +175,7 @@ fn viewer_controls_fit_in_both_languages_and_all_supported_viewports() {
                         FONT_SIZE,
                         6.0,
                     );
-                    assert!(rect.height() >= TEXT_ROW);
+                    assert!(rect.height() >= 30.0);
                     assert_eq!(
                         layout.hit([rect.left() + rect.width() / 2.0, rect.top() + 1.0], 0.0, 0),
                         Some(control)
@@ -182,21 +193,20 @@ fn viewer_controls_fit_in_both_languages_and_all_supported_viewports() {
                     layout.status,
                     layout.rows.rect,
                 ]);
-                if page == Page::Adjustments {
-                    let mut playing = Swing::Stopped;
-                    playing.change_tempo(TempoChange::Faster);
-                    let mut maximum = Swing::Stopped;
-                    maximum.set_tempo(f64::MAX).unwrap();
-                    for swing in [Swing::Stopped, playing, maximum] {
-                        fits(
-                            &swing.tempo_label(language),
-                            layout.tempo_label,
-                            VALUE_SIZE,
-                            8.0,
-                        );
-                    }
-                    regions.push(layout.tempo_label);
+                let mut playing = Swing::Stopped;
+                playing.change_tempo(TempoChange::Faster);
+                let mut maximum = Swing::Stopped;
+                maximum.set_tempo(f64::MAX).unwrap();
+                for swing in [Swing::Stopped, playing, maximum] {
+                    fits(&swing.tempo_label(), layout.tempo_label, VALUE_SIZE, 8.0);
                 }
+                fits(
+                    language.text("Stop", "停止"),
+                    viewer_control(&app, Control::SwingPlayback),
+                    FONT_SIZE,
+                    6.0,
+                );
+                regions.push(layout.tempo_label);
                 for (i, &rect) in regions.iter().enumerate() {
                     assert_eq!(rect.intersect(layout.viewport), rect);
                     for &other in &regions[..i] {
@@ -208,21 +218,28 @@ fn viewer_controls_fit_in_both_languages_and_all_supported_viewports() {
                     }
                 }
 
-                fits("ScriptSaber", layout.title, FONT_SIZE, 10.0);
+                fits(
+                    "ScriptSaber · Parameter Lab",
+                    layout.title,
+                    SUBTITLE_SIZE,
+                    6.0,
+                );
                 for message in [
                     language.text("Settings saved", "設定を保存しました"),
                     language.text("Could not save settings", "設定を保存できませんでした"),
                 ] {
-                    fits(message, layout.status, SUBTITLE_SIZE, 8.0);
+                    fits(message, layout.status, VALUE_SIZE, 6.0);
                 }
-                assert!(layout.preview.height() >= 200.0);
-                assert!(layout.preview.width() * layout.preview.height() >= 400.0 * 200.0);
-                if width < height {
-                    assert!(layout.preview_panel.bottom() < layout.tabs_panel.top());
-                } else {
-                    assert!(layout.preview.width() >= 400.0);
-                    assert!(layout.tabs_panel.right() < layout.preview_panel.left());
-                }
+                assert!(layout.preview.height() >= 300.0 && layout.preview.width() >= 400.0);
+                assert!(layout.preview_panel.right() < layout.tabs_panel.left());
+                assert_eq!(
+                    layout.source_preview_controls.height() > 0.0,
+                    page == Page::Source
+                );
+                assert_eq!(
+                    app.preview_scene().mesh_count,
+                    2 * app.active_saber(FrameHand::Right).mesh_count
+                );
                 assert_eq!(app.preview_scene().visible, 1);
                 let preview = app.preview_scene();
                 assert_eq!(preview.clip_rect, layout.preview.0);
@@ -233,11 +250,12 @@ fn viewer_controls_fit_in_both_languages_and_all_supported_viewports() {
                     let scroll = layout.rows.reveal(index, 0.0, widgets.len());
                     let rect = layout.rows.row(index, scroll);
                     assert_eq!(rect.intersect(layout.rows.rect), rect);
-                    assert!(rect.height() >= TEXT_ROW);
+                    assert!(rect.height() >= 30.0);
                     assert_eq!(
                         layout.hit([rect.left() + 1.0, rect.top() + 1.0], scroll, widgets.len()),
                         Some(Control::Edit(index)),
                     );
+                    let mut label_rect = rect;
                     let padding = match row.widget {
                         Widget::Caption => 10.0,
                         Widget::Slider {
@@ -258,12 +276,36 @@ fn viewer_controls_fit_in_both_languages_and_all_supported_viewports() {
                         Widget::Event(event) => {
                             assert_eq!(event, event_count);
                             event_count += 1;
+                            let (toggle, trial) = Layout::event_controls(rect);
+                            label_rect = toggle;
+                            fits(
+                                control_caption(Control::Trial(event), language, host),
+                                trial.inset(2.0),
+                                FONT_SIZE,
+                                6.0,
+                            );
+                            assert_eq!(
+                                layout.hit(
+                                    [trial.left() + 1.0, trial.top() + 1.0],
+                                    scroll,
+                                    widgets.len()
+                                ),
+                                Some(Control::Trial(event))
+                            );
                             29.0
                         }
                     };
-                    fits(&row.label, rect, FONT_SIZE, padding);
+                    fits(&row.label, label_rect, FONT_SIZE, padding);
                 }
                 assert_eq!(event_count, if page == Page::Events { 5 } else { 0 });
+                for (control, rect) in layout.menu_controls {
+                    fits(
+                        control_caption(control, language, host),
+                        rect,
+                        FONT_SIZE,
+                        6.0,
+                    );
+                }
             }
         }
     }
@@ -275,13 +317,13 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
     app.set_viewport(
         Pane::Main,
         Viewport {
-            width: 390.0,
-            height: 844.0,
+            width: 960.0,
+            height: 600.0,
             dpi_scale: 1.0,
         },
     )
     .unwrap();
-    app.sync_catalog(br#"[{"id":"a","name":"A"},{"id":"b","name":"B"},{"id":"c","name":"C"},{"id":"d","name":"D"}]"#).unwrap();
+    app.sync_catalog(br#"[{"id":"a","name":"A"},{"id":"b","name":"B"},{"id":"c","name":"C"},{"id":"d","name":"D"},{"id":"e","name":"E"},{"id":"f","name":"F"}]"#).unwrap();
     let scroll_list = |app: &mut App, delta_y| {
         let rect = app.layout(Pane::Main).rows.rect;
         app.push_input(
@@ -305,10 +347,18 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
     assert_eq!(layout.hit(p, 59.0, 6), Some(Control::Catalog(1)));
     assert_eq!(layout.hit([p[0], p[1] - 4.0], 59.0, 6), None);
     assert_eq!(layout.hit(p, 59.0, 1), None);
-    click(&mut app, list.row(2, 59.0));
+    let index = app.catalog.index("a").unwrap();
+    click(&mut app, list.row(index, 59.0));
+    app.register_catalog_source(
+        "a",
+        include_bytes!("../../examples/parameter-lab.scriptsaber"),
+    )
+    .unwrap();
+    app.adjust_widget(&Widget::TrailColor, None);
     let selected = app.settings.selected.clone();
     let focus = app.catalog_focus;
-    assert_eq!(focus, Some(2));
+    let adjusted = viewer(&app)["contentId"].clone();
+    assert_eq!(focus, Some(index));
 
     click_control(&mut app, Control::Page(Page::Adjustments));
     scroll_list(&mut app, 1000.0);
@@ -318,7 +368,7 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
     let layout = app.layout(Pane::Main);
     click(&mut app, layout.rows.row(0, 0.0));
     assert_eq!(app.settings.events, [false, true, true, true, true]);
-    assert!(app.adjusted.is_empty());
+    assert_eq!(viewer(&app)["contentId"], adjusted);
 
     click_control(&mut app, Control::Page(Page::Sabers));
     assert_eq!(app.settings.selected, selected);
@@ -329,12 +379,176 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
 }
 
 #[test]
+fn file_menu_dismisses_and_routes_only_its_items() {
+    for host in [HostKind::Desktop, HostKind::Web] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        app.load_state(br#"{"enabled":false}"#).unwrap();
+        let file = viewer_control(&app, Control::FileMenu);
+        assert!(
+            !app.layout(Pane::Main)
+                .controls
+                .iter()
+                .any(|(control, _)| *control == Control::Enabled)
+        );
+        click(&mut app, file);
+        assert!(app.file_menu_open);
+        let layout = app.layout(Pane::Main);
+        assert_eq!(layout.preview.intersect(layout.file_menu).height(), 0.0);
+        let scene = app.preview_scene();
+        assert_eq!(scene.visible, 1);
+        assert_eq!(scene.clip_rect, layout.preview.0);
+        click(&mut app, file);
+        assert!(!app.file_menu_open);
+
+        click(&mut app, file);
+        let events = viewer_control(&app, Control::Page(Page::Events));
+        click(&mut app, events);
+        assert!(!app.file_menu_open);
+        assert_eq!(app.page, Page::Sabers);
+        assert!(app.next_action().is_none());
+
+        click_control(&mut app, Control::OpenFolder);
+        assert!(!app.file_menu_open);
+        let (id, payload) = action(&mut app, ActionKind::ChooseFolder);
+        assert!(payload.is_empty());
+        app.complete_io(id, IoResult::Canceled, &[]).unwrap();
+        click_control(&mut app, Control::Language);
+        let settings = complete_action(&mut app, ActionKind::SaveState);
+        assert_eq!(settings["language"], "ja");
+        assert_eq!(settings["enabled"], false);
+        assert!(!app.file_menu_open);
+    }
+}
+
+#[test]
+fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
+    let event_names = [
+        "noteCut",
+        "wrongDirection",
+        "wrongHand",
+        "bombCut",
+        "fullCombo",
+    ];
+    for (index, name) in event_names.into_iter().enumerate() {
+        let source = format!(
+            "blade {{
+                let body = box(10mm, 10mm, 800mm).onFrame {{
+                    self.color(if events.{name}.elapsed < 200ms {{ #FF0000 }} else {{ #112233 }})
+                }}
+            }}
+            grip {{}}
+            trail {{}}"
+        );
+        let mut app = App::new().unwrap();
+        app.sync_catalog(br#"[{"id":"trial","name":"Trial"}]"#)
+            .unwrap();
+        app.register_catalog_source("trial", source.as_bytes())
+            .unwrap();
+        app.select_source("trial").unwrap();
+        complete_action(&mut app, ActionKind::SaveState);
+        let (id, _) = action(&mut app, ActionKind::ReadSource);
+        app.complete_io(id, IoResult::Success, source.as_bytes())
+            .unwrap();
+        click_control(&mut app, Control::Page(Page::Events));
+        let color = |app: &App| app.preview_mesh(1).unwrap().info.color;
+        assert_eq!(color(&app), 0xff332211);
+        let row = app.layout(Pane::Main).rows.row(index, 0.0);
+        let (toggle, trial) = Layout::event_controls(row);
+        click(&mut app, toggle);
+        let saved = complete_action(&mut app, ActionKind::SaveState);
+        assert_eq!(saved["events"][index], false);
+        assert_eq!(
+            app.active_saber(FrameHand::Right).event_mask,
+            31 & !(1 << index)
+        );
+        click(&mut app, trial);
+        assert_eq!(color(&app), 0xff0000ff);
+        assert!(app.next_action().is_none());
+        assert_eq!(app.song_time(), 0.0);
+        assert_eq!(
+            app.evaluate(FrameHand::Right, 0.0, 0.0).unwrap()[0]
+                .paint
+                .stops[0]
+                .color,
+            0xff332211
+        );
+        app.step(0.25).unwrap();
+        assert_eq!(color(&app), 0xff332211);
+
+        click(&mut app, toggle);
+        assert_eq!(
+            complete_action(&mut app, ActionKind::SaveState)["events"][index],
+            true
+        );
+        assert_eq!(app.active_saber(FrameHand::Right).event_mask, 31);
+    }
+}
+
+#[test]
+fn extreme_viewports_keep_meshes_and_scene_finite() {
+    for host in [
+        HostKind::Desktop,
+        HostKind::Web,
+        HostKind::Vr,
+        HostKind::VrSolo,
+    ] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        for (width, height) in [(200.0, 120.0), (120.0, 200.0), (1.0, 1.0)] {
+            for pane in Pane::ALL
+                .into_iter()
+                .filter(|&pane| pane == Pane::Main || host == HostKind::Vr)
+            {
+                app.set_viewport(
+                    pane,
+                    Viewport {
+                        width,
+                        height,
+                        ..Viewport::default()
+                    },
+                )
+                .unwrap();
+            }
+            for page in Page::ALL {
+                app.set_page(page);
+                app.step(0.0).unwrap();
+                for pane in Pane::ALL.into_iter().filter(|&pane| app.has_pane(pane)) {
+                    let ui = app.ui_mesh(pane).unwrap();
+                    assert!(
+                        ui.vertices
+                            .iter()
+                            .all(|vertex| vertex.pos.iter().all(|v| v.is_finite()))
+                    );
+                    for batch in &ui.batches {
+                        let [x0, y0, x1, y1] = batch.clip_rect;
+                        assert!((0.0..=x1).contains(&x0) && x1 <= width);
+                        assert!((0.0..=y1).contains(&y0) && y1 <= height);
+                    }
+                }
+                let scene = app.preview_scene();
+                let [x0, y0, x1, y1] = scene.clip_rect;
+                assert!(x1 >= x0 && y1 >= y0);
+                assert!(
+                    scene
+                        .eye
+                        .into_iter()
+                        .chain(scene.center_m)
+                        .chain(scene.clip_rect)
+                        .all(f32::is_finite)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
     let mut app = App::new().unwrap();
     let title = "長い作品名と作者の詳細".repeat(14);
     app.catalog.entries[1].title = title.clone();
     app.catalog.entries[1].author = title;
-    for (width, height, _) in VIEWER_SIZES {
+    for (width, height) in WORKSPACE_SIZES {
         app.set_viewport(
             Pane::Main,
             Viewport {
@@ -444,9 +658,10 @@ fn settings_are_saved_only_on_confirmed_changes() {
     assert_eq!(app.status, "Could not save settings");
     let bounds = app.layout(Pane::Main).status;
     app.step(0.0).unwrap();
-    assert!(has_glyph(&mut app, bounds, 'C', screen::SUBTITLE_SIZE));
+    assert!(has_glyph(&mut app, bounds, 'C', screen::VALUE_SIZE));
     assert_eq!(app.active_saber(FrameHand::Right).enabled, 1);
 
+    app.set_host(HostKind::Desktop);
     click_control(&mut app, Control::Language);
     assert_eq!(
         complete_action(&mut app, ActionKind::SaveState)["language"],
@@ -792,7 +1007,7 @@ let edge = line(z = 1.6m, width = 60mm, duration = 150ms)
         }
         app.swing = Swing::Stopped;
         let mut previous = None;
-        for (width, height) in [(960.0, 600.0), (390.0, 844.0)] {
+        for (width, height) in WORKSPACE_SIZES {
             app.set_viewport(
                 Pane::Main,
                 Viewport {
@@ -926,7 +1141,7 @@ fn rotation_axis_is_analog_and_only_applies_for_the_current_panel_sample() {
 
     for studio in [false, true] {
         if studio {
-            app.open_studio();
+            app.set_page(Page::Source);
             app.step(0.0).unwrap();
         }
         app.push_input(Pane::Right, inside(1.0)).unwrap();

@@ -160,11 +160,13 @@ pub struct App {
     pending_sources: HashMap<u32, String>,
     page: Page,
     swing: Swing,
+    paused_swing: Swing,
+    file_menu_open: bool,
     axial_drag: AxialDrag,
     preview_fit: PreviewFit,
     preview_player_colors: [[u8; 3]; 2],
     preview: ViewerPreview,
-    scroll: [f32; 3],
+    scroll: [f32; Page::ALL.len()],
     pointers: [Pointer; 3],
     catalog_focus: Option<usize>,
     catalog_tip: ui::TextTip,
@@ -205,11 +207,13 @@ impl App {
             pending_sources: HashMap::new(),
             page: Page::default(),
             swing: Swing::default(),
+            paused_swing: Swing::default(),
+            file_menu_open: false,
             axial_drag: AxialDrag::default(),
             preview_fit: PreviewFit::default(),
             preview_player_colors: VIEWER_PLAYER_COLORS,
             preview: ViewerPreview::default(),
-            scroll: [0.0; 3],
+            scroll: [0.0; Page::ALL.len()],
             pointers: [Pointer::default(); 3],
             catalog_focus: None,
             catalog_tip: ui::TextTip::default(),
@@ -256,18 +260,17 @@ impl App {
         if *previous != view {
             *previous = view;
             self.clear_pane_pointer(pane);
-            if pane == Pane::Main {
-                if let Some(studio) = &mut self.studio {
-                    studio.fit_viewport(view, &self.atlas);
-                }
-                self.scene_dirty = true;
+            if pane == Pane::Main || pane == self.catalog_pane() {
+                self.refit_source(pane);
             }
+            self.scene_dirty |= pane == Pane::Main;
             self.viewport_dirty |= pane.flag();
         }
         Ok(())
     }
 
     fn clear_pointer(&mut self) {
+        self.file_menu_open = false;
         self.axial_drag.cancel();
         self.pointers = [Pointer::default(); 3];
         self.catalog_focus = None;
@@ -318,6 +321,9 @@ impl App {
         })?;
         if self.settings.selected == id {
             self.commit_settings(self.settings.clone(), Some(work.clone()), false)?;
+            if self.catalog.entries[index].invalid.is_some() {
+                self.invalidate_source_workspace();
+            }
         }
         self.pending_sources.retain(|_, pending| pending != id);
         self.catalog.entries[index].describe(&work);
@@ -360,13 +366,7 @@ impl App {
             "settings": self.settings,
             "contentId": self.assembly.work.as_ref().map(|work| &work.content_id),
             "adjusted": self.parent.as_ref().is_some_and(|work| self.adjusted.contains_key(&work.content_id)),
-            "page": if source.is_some() { "source" } else {
-                match self.page {
-                    Page::Sabers => "sabers",
-                    Page::Adjustments => "adjustments",
-                    Page::Events => "events",
-                }
-            },
+            "page": self.page.key(),
             "sourceSubPage": source.map_or("edit", studio::Studio::sub_page),
             "scroll": self.scroll[self.page as usize],
             "status": self.status,
@@ -386,14 +386,19 @@ impl App {
         let parent = self.known_work(&settings.selected);
         self.commit_settings(settings, parent, false)?;
         self.axial_drag = AxialDrag::default();
-        self.close_studio();
+        self.archive_source_workspace();
         self.request_missing()
     }
 
     pub fn select_source(&mut self, id: &str) -> Result<(), AppError> {
         let row = self.catalog.index(id).ok_or(AppError::NotFound)?;
         let changed = self.settings.selected != id;
-        if changed && self.source_is_saving() {
+        let replace_workspace = changed
+            || self
+                .studio
+                .as_ref()
+                .is_some_and(|studio| studio.standalone_name().is_some());
+        if replace_workspace && self.source_is_saving() {
             return Err(AppError::InvalidState);
         }
         let should_read = !self.catalog.entries[row].builtin
@@ -403,8 +408,8 @@ impl App {
         let mut settings = self.settings.clone();
         settings.selected = id.to_owned();
         self.commit_settings(settings, self.catalog.work(row), true)?;
-        if changed {
-            self.close_studio();
+        if replace_workspace {
+            self.archive_source_workspace();
         }
         self.scroll[Page::Adjustments as usize] = 0.0;
         if should_read {
@@ -494,12 +499,17 @@ impl App {
         settings: &Settings,
         same_parent: bool,
     ) -> Result<(), AppError> {
+        let source_changed = self.assembly.work.as_ref().map(|work| &work.content_id)
+            != work.as_ref().map(|work| &work.content_id);
         if let Err((error, message)) =
             self.assembly
                 .rebuild(work, settings.enabled, settings.mask(), same_parent)
         {
             self.set_status(&message);
             return Err(error);
+        }
+        if source_changed {
+            self.invalidate_source_workspace();
         }
         self.ui_dirty = true;
         self.scene_dirty = true;
@@ -577,16 +587,29 @@ impl App {
     }
 
     fn layout(&self, pane: Pane) -> Layout {
-        Layout::new(self.views[pane as usize], self.page, self.host, pane)
+        let mut layout = Layout::new(self.views[pane as usize], self.page, self.host, pane);
+        if self.file_menu_open && pane == Pane::Main {
+            // Hosts composite the 3D scene after the UI mesh.
+            layout.preview = ui::Rect::new(
+                layout.preview.left(),
+                layout.preview.top().max(layout.file_menu.bottom() + 4.0),
+                layout.preview.right(),
+                layout.preview.bottom(),
+            )
+            .intersect(layout.preview);
+        }
+        layout
     }
 
     pub fn step(&mut self, dt: f32) -> Result<Step, AppError> {
         if !dt.is_finite() || dt < 0.0 {
             return Err(AppError::InvalidArgument);
         }
-        self.advance_studio_preview(dt);
-        if self.studio.is_none() && dt > 0.0 && self.swing.advance(f64::from(dt)) {
-            self.scene_dirty = true;
+        self.ensure_source_workspace();
+        if dt > 0.0 {
+            self.scene_dirty |= self.swing.advance(f64::from(dt));
+            let trial_changed = self.assembly.advance_trials(f64::from(dt));
+            self.scene_dirty |= trial_changed && self.page != Page::Source;
         }
         let mut rotation_axis = None;
         while let Some((pane, input)) = self.inputs.pop_front() {
@@ -599,24 +622,37 @@ impl App {
             if matches!(input, Input::FocusLost) && pane == Pane::Main {
                 rotation_axis = None;
             }
-            if self.studio.is_some() && pane == Pane::Main {
-                self.studio_input(input);
-            } else {
-                let layout = self.layout(pane);
-                self.handle_input(input, &layout, pane);
+            let layout = self.layout(pane);
+            if self.file_menu_open && self.handle_file_menu(&input, &layout, pane) {
+                continue;
             }
+            self.handle_input(&input, &layout, pane);
+            if layout.page == Page::Source
+                && self.page == Page::Source
+                && !self.file_menu_open
+                && self.studio.is_some()
+                && (pane == Pane::Main || pane == self.catalog_pane())
+            {
+                self.studio_input(input, &layout);
+            }
+            self.ensure_source_workspace();
         }
         if let Some((position, axis)) = rotation_axis
+            && !self.file_menu_open
             && position.iter().all(|value| (0.0..1.0).contains(value))
+            && self.active_source().is_none_or(|studio| {
+                studio
+                    .rotation_clip(self.layout(Pane::Main).preview)
+                    .height()
+                    > 0.0
+            })
         {
-            if let Some(studio) = &mut self.studio {
-                studio.rotate_preview(axis, dt);
-            } else {
-                self.scene_dirty |= self.axial_drag.axis(axis, dt);
-            }
+            self.scene_dirty |= self.axial_drag.axis(axis, dt);
         }
-        self.step_studio();
-        if self.studio.is_none() && self.scene_dirty {
+        self.advance_source_preview(dt);
+        if self.active_source().is_some() {
+            self.step_source_preview();
+        } else if self.scene_dirty {
             self.refresh_viewer_preview();
         }
         let ui_dirty = std::mem::take(&mut self.ui_dirty);
@@ -627,18 +663,14 @@ impl App {
             if !self.has_pane(pane) || (!ui_dirty && viewport_dirty & pane.flag() == 0) {
                 continue;
             }
-            if pane == Pane::Main && self.studio.is_some() {
-                self.render_studio();
-            } else {
-                let layout = self.layout(pane);
-                let widgets = self.widgets();
-                if layout.has_rows {
-                    let count = self.row_count(widgets.len());
-                    let scroll = &mut self.scroll[self.page as usize];
-                    *scroll = layout.rows.clamp(*scroll, count);
-                }
-                self.render(&layout, &widgets, pane);
+            let layout = self.layout(pane);
+            let widgets = self.widgets();
+            if layout.has_rows {
+                let count = self.row_count(widgets.len());
+                let scroll = &mut self.scroll[self.page as usize];
+                *scroll = layout.rows.clamp(*scroll, count);
             }
+            self.render(&layout, &widgets, pane);
             let generation = &mut self.mesh_generations[pane as usize];
             *generation = generation.wrapping_add(1).max(1);
             flags |= pane.flag();
@@ -659,7 +691,7 @@ impl App {
             scene_generation: self.scene_generation,
             atlas_pages: self.atlas.pages.len() as u32,
             pending_actions: self.actions.len() as u32,
-            text_focused: self.text_focused,
+            text_focused: self.text_focused && !self.file_menu_open,
         })
     }
 
@@ -677,22 +709,26 @@ impl App {
         self.atlas.pages.get(index as usize)
     }
 
+    fn active_source(&self) -> Option<&studio::Studio> {
+        self.studio.as_ref().filter(|_| self.page == Page::Source)
+    }
+
     pub fn preview_scene(&self) -> PreviewScene {
-        if let Some(studio) = &self.studio {
+        if let Some(studio) = self.active_source() {
             return studio.scene();
         }
         self.preview.scene
     }
 
     pub fn preview_mesh(&self, index: u32) -> Option<&PreviewMesh> {
-        match &self.studio {
+        match self.active_source() {
             Some(studio) => studio.mesh(index),
             None => self.preview.meshes.get(index as usize),
         }
     }
 
     pub fn preview_trail(&self, index: u32) -> Option<&PreviewTrail> {
-        match &self.studio {
+        match self.active_source() {
             Some(studio) => studio.trail(index),
             None => self.preview.trails.get(index as usize),
         }
@@ -878,10 +914,11 @@ impl App {
         match self.page {
             Page::Sabers => self.catalog.entries.len(),
             Page::Adjustments | Page::Events => widgets,
+            Page::Source => 0,
         }
     }
 
-    fn handle_input(&mut self, input: Input, layout: &Layout, pane: Pane) {
+    fn handle_input(&mut self, input: &Input, layout: &Layout, pane: Pane) {
         let index = pane as usize;
         let view = self.views[index];
         let widgets = self.widgets();
@@ -891,12 +928,15 @@ impl App {
             self.scroll[page] = layout.rows.clamp(self.scroll[page], count);
         }
         let scroll = self.scroll[page];
-        match input {
+        match *input {
             Input::Move(point) | Input::Press(point) | Input::Release(point) => {
                 let [u, v] = point;
                 let point = [u * view.width, v * view.height];
-                if pane == Pane::Main && self.axial_drag.pointer(&input, layout.preview, point) {
-                    self.scene_dirty = true;
+                if pane == Pane::Main {
+                    let clip = self.active_source().map_or(layout.preview, |studio| {
+                        studio.rotation_clip(layout.preview)
+                    });
+                    self.scene_dirty |= self.axial_drag.pointer(input, clip, point);
                 }
                 if matches!(input, Input::Move(_))
                     && self.pointers[index].captured.is_none()
@@ -925,7 +965,7 @@ impl App {
                 {
                     self.adjust_widget(&widget.widget, Some(amount));
                 }
-                match input {
+                match *input {
                     Input::Press(_) => {
                         self.pointers[index].captured = control;
                         if layout.has_rows
@@ -1006,6 +1046,57 @@ impl App {
         }
     }
 
+    fn set_file_menu(&mut self, open: bool) {
+        self.file_menu_open = open;
+        self.pointers[Pane::Main as usize] = Pointer::default();
+        self.axial_drag.cancel();
+        self.catalog_tip.reset();
+        self.scene_dirty = true;
+        self.ui_dirty = true;
+    }
+
+    fn handle_file_menu(&mut self, input: &Input, layout: &Layout, pane: Pane) -> bool {
+        let index = pane as usize;
+        match *input {
+            Input::Move([x, y]) | Input::Press([x, y]) | Input::Release([x, y]) => {
+                let point = [x * layout.viewport.width(), y * layout.viewport.height()];
+                let control = layout::hit_control(&layout.menu_controls, point).or_else(|| {
+                    layout::hit_control(&layout.controls, point)
+                        .filter(|&control| control == Control::FileMenu)
+                });
+                let pointer = &mut self.pointers[index];
+                pointer.hover = control;
+                match input {
+                    Input::Press(_) if control.is_none() && !layout.file_menu.contains(point) => {
+                        self.set_file_menu(false)
+                    }
+                    Input::Press(_) => pointer.captured = control,
+                    Input::Release(_) => {
+                        if let Some(control) = pointer
+                            .captured
+                            .take()
+                            .filter(|&captured| Some(captured) == control)
+                        {
+                            self.set_file_menu(false);
+                            if control != Control::FileMenu {
+                                self.activate(control, &[]);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Input::Key(Key::Escape) => self.set_file_menu(false),
+            Input::FocusLost => {
+                self.set_file_menu(false);
+                return false;
+            }
+            _ => {}
+        }
+        self.ui_dirty = true;
+        true
+    }
+
     fn activate(&mut self, control: Control, widgets: &[screen::Row]) {
         match control {
             Control::Language => {
@@ -1038,16 +1129,34 @@ impl App {
                     Err(error) => self.report_change_error(error),
                 }
             }
-            Control::Studio => self.open_studio(),
+            Control::FileMenu => self.set_file_menu(true),
+            Control::NewSource => {
+                if let Err(error) = self.new_source() {
+                    self.set_status(&error.to_string());
+                }
+            }
+            Control::SwingPlayback => {
+                if self.swing == Swing::Stopped {
+                    self.swing = self.paused_swing;
+                    if self.swing == Swing::Stopped {
+                        self.swing.change_tempo(authoring::TempoChange::Faster);
+                    }
+                } else {
+                    self.paused_swing = std::mem::take(&mut self.swing);
+                }
+                self.scene_dirty = true;
+            }
+            Control::Trial(index) => {
+                if let Err(error) = self.assembly.fire_trial(index) {
+                    self.report_change_error(error);
+                }
+                self.scene_dirty = true;
+            }
             Control::Tempo(change) => {
                 self.swing.change_tempo(change);
                 self.scene_dirty = true;
             }
-            Control::Page(page) if !self.source_is_saving() => {
-                self.close_studio();
-                self.page = page;
-            }
-            Control::Page(_) => {}
+            Control::Page(page) => self.set_page(page),
             Control::Catalog(row) => {
                 let id = self.catalog.entries[row].id.clone();
                 if let Err(error) = self.select_source(&id) {

@@ -1,5 +1,6 @@
 use crate::{
     App, HostKind, Pane,
+    authoring::Swing,
     editor::FONT_SIZE,
     layout::{Control, Layout, Page},
     render_data::rgb,
@@ -9,14 +10,14 @@ use crate::{
 use scriptsaber_core::{Dimension, ParameterDefinition, SaberAdjustments};
 
 const BACKGROUND: u32 = rgba(0x101720);
-const PANEL: u32 = rgba(0x1c2632);
-const FIELD: u32 = rgba(0x0c1219);
-const BUTTON: u32 = rgba(0x34465b);
-const HOVER: u32 = rgba(0x465e75);
-const ACTIVE: u32 = rgba(0x36688a);
-const ACCENT: u32 = rgba(0x8dd2fa);
-const TEXT: u32 = rgba(0xf1f6fb);
-const MUTED: u32 = rgba(0xb5c5d4);
+pub(crate) const PANEL: u32 = rgba(0x1c2632);
+pub(crate) const FIELD: u32 = rgba(0x0c1219);
+pub(crate) const BUTTON: u32 = rgba(0x34465b);
+pub(crate) const HOVER: u32 = rgba(0x465e75);
+pub(crate) const ACTIVE: u32 = rgba(0x36688a);
+pub(crate) const ACCENT: u32 = rgba(0x8dd2fa);
+pub(crate) const TEXT: u32 = rgba(0xf1f6fb);
+pub(crate) const MUTED: u32 = rgba(0xb5c5d4);
 const PRESSED: u32 = rgba(0x253648);
 pub(crate) const SUBTITLE_SIZE: f32 = 16.5;
 pub(crate) const VALUE_SIZE: f32 = 13.5;
@@ -88,7 +89,7 @@ impl App {
         let lang = self.settings.language;
         let tr = |en, ja| lang.text(en, ja);
         match self.page {
-            Page::Sabers => return Vec::new(),
+            Page::Sabers | Page::Source => return Vec::new(),
             Page::Events => {
                 return [
                     tr("Note cut", "成功カット"),
@@ -195,8 +196,35 @@ impl App {
         painter.fill(layout.tabs_panel, PANEL);
         painter.fill(layout.preview_panel, PANEL);
         painter.fill(layout.preview, FIELD);
-        label(&mut painter, layout.title, "ScriptSaber", TEXT);
-        painter.label(&self.status, layout.status, 4.0, SUBTITLE_SIZE, MUTED);
+        let entry = self
+            .catalog
+            .index(&self.settings.selected)
+            .map(|index| &self.catalog.entries[index]);
+        let name = self
+            .studio
+            .as_ref()
+            .filter(|_| layout.page == Page::Source)
+            .and_then(crate::studio::Studio::standalone_name)
+            .or_else(|| entry.map(|entry| entry.title()));
+        let work_name = name.map_or_else(
+            || "ScriptSaber".to_owned(),
+            |name| format!("ScriptSaber · {name}"),
+        );
+        painter.label(&work_name, layout.title, 3.0, SUBTITLE_SIZE, TEXT);
+        let adjusted = self
+            .parent
+            .as_ref()
+            .is_some_and(|work| self.adjusted.contains_key(&work.content_id));
+        let status = if !self.status.is_empty() {
+            &self.status
+        } else if entry.is_some_and(|entry| entry.invalid.is_some()) {
+            tr("Source error", "ソースエラー")
+        } else if adjusted {
+            tr("Adjusted", "調整済み")
+        } else {
+            ""
+        };
+        painter.label(status, layout.status, 3.0, VALUE_SIZE, MUTED);
         let pointer = self.pointers[pane as usize];
         let color = |control| control_color(pointer.hover, pointer.captured, control);
         for &(control, rect) in &layout.controls {
@@ -210,24 +238,32 @@ impl App {
                 );
                 continue;
             }
-            let active = matches!(control, Control::Page(page) if layout.page == page && self.studio.is_none())
-                || (control == Control::Studio && self.studio.is_some());
+            let active = matches!(control, Control::Page(page) if layout.page == page)
+                || (control == Control::FileMenu && self.file_menu_open);
+            let caption = if control == Control::SwingPlayback && self.swing != Swing::Stopped {
+                tr("Stop", "停止")
+            } else {
+                control_caption(control, lang, self.host)
+            };
             button(
                 &mut painter,
                 rect,
-                control_caption(control, lang, self.host),
+                caption,
                 if active { ACTIVE } else { color(control) },
             );
         }
-        if layout.page == Page::Adjustments {
-            painter.label(
-                &self.swing.tempo_label(lang),
-                layout.tempo_label,
-                4.0,
-                VALUE_SIZE,
-                ACCENT,
-            );
-        }
+        let tempo = if self.swing == Swing::Stopped {
+            self.paused_swing
+        } else {
+            self.swing
+        };
+        painter.label(
+            &tempo.tempo_label(),
+            layout.tempo_label,
+            4.0,
+            VALUE_SIZE,
+            ACCENT,
+        );
 
         let scroll = self.scroll[layout.page as usize];
         let mut tip = None;
@@ -250,7 +286,7 @@ impl App {
                     },
                 );
                 let title = entry.title();
-                let subline = if entry.title.is_empty() && entry.author.is_empty() {
+                let mut subline = if entry.title.is_empty() && entry.author.is_empty() {
                     if entry.builtin {
                         tr("Built-in", "内蔵").to_owned()
                     } else {
@@ -261,6 +297,9 @@ impl App {
                 } else {
                     format!("{} · {}", entry.author, entry.display_name())
                 };
+                if self.adjusted.contains_key(&entry.content_id) {
+                    subline = format!("{} · {subline}", tr("Adjusted", "調整済み"));
+                }
                 let title_row =
                     Rect::new(row.left(), row.top() + 3.0, row.right(), row.top() + 33.0);
                 let subtitle_row = Rect::new(
@@ -337,13 +376,22 @@ impl App {
                             );
                         }
                     }
-                    Widget::Event(event) => checkbox(
-                        &mut painter,
-                        row,
-                        &widget.label,
-                        self.settings.events[event],
-                        color(Control::Edit(index)),
-                    ),
+                    Widget::Event(event) => {
+                        let (toggle, trial) = Layout::event_controls(row);
+                        checkbox(
+                            &mut painter,
+                            toggle,
+                            &widget.label,
+                            self.settings.events[event],
+                            color(Control::Edit(index)),
+                        );
+                        button(
+                            &mut painter,
+                            trial.inset(2.0).intersect(trial),
+                            control_caption(Control::Trial(event), lang, self.host),
+                            color(Control::Trial(index)),
+                        );
+                    }
                 }
             }
         }
@@ -359,6 +407,30 @@ impl App {
                 self.catalog_tip.reset();
             }
         }
+        if layout.page == Page::Source {
+            if let Some(studio) = &mut self.studio {
+                studio.draw_in_workspace(&mut painter, layout, lang, self.host);
+            } else {
+                painter.label(
+                    tr("No source loaded", "ソースが読み込まれていません"),
+                    layout.tab_body.inset(8.0).intersect(layout.tab_body),
+                    5.0,
+                    SUBTITLE_SIZE,
+                    MUTED,
+                );
+            }
+        }
+        if self.file_menu_open && pane == Pane::Main {
+            painter.fill(layout.file_menu, ACTIVE);
+            for &(control, rect) in &layout.menu_controls {
+                button(
+                    &mut painter,
+                    rect,
+                    control_caption(control, lang, self.host),
+                    color(control),
+                );
+            }
+        }
         self.meshes[pane as usize] = painter.mesh;
     }
 }
@@ -368,13 +440,17 @@ pub(crate) fn control_caption(control: Control, lang: Language, host: HostKind) 
     match control {
         Control::OpenFolder => match host {
             HostKind::Vr | HostKind::VrSolo => tr("Reload list", "作品一覧を更新"),
-            HostKind::Desktop => tr("Open folder", "フォルダー"),
+            HostKind::Desktop => tr("Open folder", "フォルダーを開く"),
             HostKind::Web => tr("Import files", "ファイルを開く"),
         },
         Control::Language => tr("日本語", "English"),
         Control::Enabled => tr("Mod enabled", "Mod 有効"),
         Control::Reset => tr("Reset", "初期値"),
-        Control::Studio => tr("Source", "ソース"),
+        Control::FileMenu => tr("File", "ファイル"),
+        Control::NewSource => tr("New", "新規"),
+        Control::SwingPlayback => tr("Play", "再生"),
+        Control::Trial(_) => tr("Trial fire", "試射"),
+        Control::Page(Page::Source) => tr("Source", "ソース"),
         Control::Page(Page::Sabers) => tr("Sabers", "作品一覧"),
         Control::Page(Page::Adjustments) => tr("Adjustments", "調整"),
         Control::Page(Page::Events) => tr("Events", "イベント"),

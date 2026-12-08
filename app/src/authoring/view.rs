@@ -205,9 +205,9 @@ impl Swing {
         Ok(())
     }
 
-    pub(crate) fn tempo_label(self, language: Language) -> String {
+    pub(crate) fn tempo_label(self) -> String {
         let Self::Playing(cycle) = self else {
-            return language.text("Stopped", "停止").into();
+            return "0 BPM".into();
         };
         let value = if cycle.bpm >= 10_000.0 {
             format!("{:.2e}", cycle.bpm)

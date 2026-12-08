@@ -30,9 +30,9 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 ## I/O とコマンド操作
 
-`scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` で Source を操作できます。`command` は UTF-8 の `open`、`diagnostics`、`steps`、`step N`、`step last`、`view 3d`、`view section`、`view texture` のいずれかです。`open` にはホストが読んだ UTF-8 の本文を `source` で渡し、応答の受領時に Source を開きます。その他の操作では `source_length=0` です。
+`scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` でソースタブを操作できます。`command` は UTF-8 の `open`、`diagnostics`、`steps`、`step N`、`step last`、`view 3d`、`view section`、`view texture`、`view material`、`edit`、`share`、`save`、`revert` のいずれかです。`open` にはホストが読んだ UTF-8 の本文を `source` で渡します。応答を受領するとワークスペースを作成し、ソースタブの編集を表示します。その他の操作では `source_length=0` です。`save` は `SaveSource` を要求し、実際の保存結果は I/O 応答で確定します。
 
-応答は成功時に `{"ok":true,"result":…}`、Studio が閉じている場合などのコマンドエラー時に `{"ok":false,"error":"…"}` です。`count` は UTF-8 応答のバイト数です。`BufferTooSmall` では Studio の状態を変えず、`count` をもとに同じコマンドを再度呼び出せます。成功後は `scriptsaber_step_v1` で描画データを更新します。
+応答は成功時に `{"ok":true,"result":…}`、本文が読み込まれていない場合などのコマンドエラー時に `{"ok":false,"error":"…"}` です。`count` は UTF-8 応答のバイト数です。`BufferTooSmall` ではソースワークスペースの状態を変えず、`count` をもとに同じコマンドを再度呼び出せます。成功後は `scriptsaber_step_v1` で描画データを更新します。
 
 | コマンド | `result` |
 | --- | --- |
@@ -64,7 +64,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 調整操作は元作品を保ったまま、`meta.adjustedFrom` と `adjust` を持つ派生本文を `SaveAdjusted` でホストへ渡します。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を一つだけ残した UTF-8 の SHA-256 を小文字 16 進 64 桁で表した値です。起動やカタログ更新時に、ホストは保存済みの派生本文と親 Content ID を `scriptsaber_register_adjusted_source_v1` に渡します。登録時には `meta.adjustedFrom` と親 Content ID の一致が必要です。対応する派生版があれば選択時に適用します。Reset は派生版を外して元作品に戻し、イベントをすべて有効にして長軸回転を初期化します。
 
-`scriptsaber_viewer_state_v1` は `settings`、適用中の `contentId`、派生版を適用中かを示す `adjusted`、`page`（`sabers`・`adjustments`・`events`・`source`）、`sourceSubPage`（`edit`・`share`）、リストの `scroll`（論理画素）、`status` と `swingPlayback` を返します。`swingPlayback` は停止時に `null`、再生中は `{"bpm":15.0,"phase":0.25}` のように BPM と周期内の位相（0 以上 1 未満）を返します。Source を開いている間は `source` にファイル名、`dirty`、本文、診断件数、表示ステップ、試射時刻 `previewTime` などが入ります。
+`scriptsaber_viewer_state_v1` は `settings`、適用中の `contentId`、派生版を適用中かを示す `adjusted`、`page`（`sabers`・`adjustments`・`events`・`source`）、`sourceSubPage`（`edit`・`share`）、リストの `scroll`（論理画素）、`status` と `swingPlayback` を返します。`swingPlayback` は停止時に `null`、再生中は `{"bpm":15.0,"phase":0.25}` のように BPM と周期内の位相（0 以上 1 未満）を返します。ソースワークスペースを読み込み済みなら、選択中のタブにかかわらず `source` にファイル名、`dirty`、本文、診断件数、表示ステップ、試射時刻 `previewTime` などが入ります。
 
 | `ActionInfo.kind` | 要求のペイロード | 成功時に返すデータ |
 | --- | --- | --- |
@@ -86,7 +86,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 キー操作はヘッダーに定義した操作コードで送ります。文字入力と IME 確定は `Text` で、IME 変換中の文字列は `Preedit` で渡します。IME 状態を消すときは空の `Preedit` を送ります。この 2 種類だけ UTF-8 のペイロードを取り、上限は 65,536 バイトです。Studio の本文では `SelectLeft` などで選択範囲を伸ばし、Copy と Cut はその範囲、Paste は選択範囲またはカーソル位置に作用します。
 
-`StepInfo.flags` のビット 0・2・3 はそれぞれ Main・Left・Right の UI メッシュの更新、ビット 1 はプレビューの更新を示します。40 バイトの構造体に含まれる `mesh_generations[3]` は Main・Left・Right の順で、未使用のペインは 0 です。`atlas_generation` はページへの字形追加、`scene_generation` はプレビューの変更で進みます。`pending_actions` は未受領の要求数、`text_focused` は IME の入力先の有無、`atlas_pages` は利用可能なページ数です。前回の呼び出しからの実時間を有限かつ非負の秒数で渡します。ランタイムは Studio の時計と再生中の姿勢に経過分を反映してから、その呼び出しの入力を取り込みます。
+`StepInfo.flags` のビット 0・2・3 はそれぞれ Main・Left・Right の UI メッシュの更新、ビット 1 はプレビューの更新を示します。40 バイトの構造体に含まれる `mesh_generations[3]` は Main・Left・Right の順で、未使用のペインは 0 です。`atlas_generation` はページへの字形追加、`scene_generation` はプレビューの変更で進みます。`pending_actions` は未受領の要求数、`text_focused` は IME の入力先の有無、`atlas_pages` は利用可能なページ数です。前回の呼び出しからの実時間を有限かつ非負の秒数で渡します。ランタイムはスイングの位相とイベントタブの試射時計に経過分を反映してから、その呼び出しの入力を取り込みます。
 
 ## 2D 描画
 
@@ -126,9 +126,9 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 自作トレイルの `bottom_m`、`top_m`、`z_m`、線幅 `width_m`、`duration_s`、`opacity` は共通調整適用済みです。標準トレイルの `length_scale`、`duration_scale`、`opacity_scale` は、ホストが元の寸法・寿命・透明度に掛けます。標準を含むトレイルの `has_color_override=1` はユーザー指定色を意味します。指定色を解除すると元の色、停止色、フレームによる色の変更が有効になります。
 
-Studio は `scriptsaber_push_input_v1` でビューワーの Source ボタンを操作して開きます。ホストは通常の入力・描画・I/O を継続します。`studio=1` は編集セッションを、`studio=0` はビューワーの選択を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。ビューワーの色にはスイングの速度と空のイベント履歴を使います。Studio の XY 断面とテクスチャは UI メッシュに含まれ、材質の球は `preview_*` で渡します。`scriptsaber_viewer_state_v1` の `source.displayMode` は `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）、`material`（材質）のいずれかです。
+ソースタブは `scriptsaber_push_input_v1` から選べます。ホストは通常の入力・描画・I/O を継続します。`studio=1` はソースワークスペースの評価結果を、`studio=0` は選択中の作品を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。作品の色はスイングの速度とイベントタブの試射履歴で評価します。XY 断面とテクスチャは UI メッシュに含まれ、材質の球は `preview_*` で渡します。`scriptsaber_viewer_state_v1` の `source.displayMode` は `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）、`material`（材質）のいずれかです。
 
-Studio の「保存して適用」は `SaveSource` の成功後にビューワーへ戻り、保存した作品を選びます。選択が変更された場合は `SaveState` を要求します。未保存の本文は作品 ID ごとのセッション内ドラフトとして保持し、Revert で保存済みの本文に戻します。保存に失敗した場合は Studio で再試行できます。AI プロンプト、回答、TOML は既存のクリップボード要求を使います。Studio の時刻、試射、編集中の本文はゲーム側の通知履歴やアクティブ形状と独立しています。
+ソースタブの「保存」は `SaveSource` の成功後に保存した作品を選び、同じタブで編集を続けられます。選択が変更された場合は `SaveState` を要求します。未保存の本文は作品 ID ごとのセッション内ドラフトとして保持し、「戻す」で保存済みの本文を読み直します。保存に失敗した場合は再試行できます。AI プロンプト、回答、セッション TOML はクリップボード要求を使います。編集中の本文とプレビューの試射はゲーム側の履歴やアクティブ形状から独立しています。
 
 ## 曲内通知とフレーム評価
 

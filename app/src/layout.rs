@@ -25,6 +25,20 @@ pub(crate) enum Page {
     Sabers,
     Adjustments,
     Events,
+    Source,
+}
+
+impl Page {
+    pub const ALL: [Self; 4] = [Self::Sabers, Self::Adjustments, Self::Events, Self::Source];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sabers => "sabers",
+            Self::Adjustments => "adjustments",
+            Self::Events => "events",
+            Self::Source => "source",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +47,10 @@ pub(crate) enum Control {
     OpenFolder,
     Enabled,
     Reset,
-    Studio,
+    FileMenu,
+    NewSource,
+    SwingPlayback,
+    Trial(usize),
     Tempo(TempoChange),
     Page(Page),
     Catalog(usize),
@@ -90,20 +107,20 @@ impl ScrollList {
     }
 }
 
-// Studio and Viewer paint and hit-test the same rectangles generated for their tabs.
+// Draw and hit-test each control using the same rectangle.
 pub(crate) fn control_row<'a, C: Copy>(
     rect: Rect,
     controls: &'a [C],
     weight: impl Fn(usize) -> f32 + 'a,
 ) -> impl Iterator<Item = (C, Rect)> + 'a {
     let count = controls.len();
-    let gap = 4.0_f32.min(rect.width() / count as f32);
+    let gap = 4.0_f32.min(rect.width() / count.max(1) as f32);
     let total: f32 = (0..count).map(&weight).sum();
-    let unit = (rect.width() - gap * count.saturating_sub(1) as f32) / total;
+    let unit = (rect.width() - gap * count.saturating_sub(1) as f32) / total.max(f32::EPSILON);
     let mut x = rect.left();
     controls.iter().enumerate().map(move |(index, &control)| {
         let right = (x + unit * weight(index)).min(rect.right());
-        let cell = Rect::new(x, rect.top(), right, rect.bottom() - 2.0);
+        let cell = Rect::new(x, rect.top(), right, rect.bottom() - 2.0).intersect(rect);
         x = right + gap;
         (control, cell)
     })
@@ -120,182 +137,199 @@ pub(crate) struct Layout {
     pub title: Rect,
     pub status: Rect,
     pub tabs_panel: Rect,
+    pub tab_body: Rect,
     pub preview_panel: Rect,
     pub preview: Rect,
+    pub source_preview_controls: Rect,
     pub has_rows: bool,
     pub tempo_label: Rect,
     pub rows: ScrollList,
     pub controls: Vec<(Control, Rect)>,
+    pub file_menu: Rect,
+    pub menu_controls: Vec<(Control, Rect)>,
     pub page: Page,
+}
+
+const ROW_HEIGHT: f32 = 36.0;
+
+pub(crate) fn row(panel: Rect, y: f32, height: f32) -> Rect {
+    Rect::new(panel.left(), y, panel.right(), y + height).intersect(panel)
 }
 
 impl Layout {
     pub fn new(view: Viewport, page: Page, host: HostKind, pane: Pane) -> Self {
-        use Control::{Enabled, Language, OpenFolder, Reset, Studio, Tempo};
+        use Control::{
+            Enabled, FileMenu, Language, NewSource, OpenFolder, Reset, SwingPlayback, Tempo,
+        };
 
         let viewport = Rect::new(0.0, 0.0, view.width, view.height);
-        let outer = viewport.inset(PADDING);
-        let right = outer.right();
-        let left = outer.left();
-        let top = outer.top();
-        let stacked = view.width < 450.0;
-        let header_y = if stacked { top + 40.0 } else { top };
-        let header =
-            |left, right| Rect::new(left, header_y, right, header_y + 36.0).intersect(viewport);
-        let open_folder = (right - 276.0).max(left);
-        let language = (right - 90.0).max(left);
-        let title = Rect::new(left, top, left + 136.0, top + 36.0).intersect(viewport);
-        let status = Rect::new(
-            title.right() + 4.0,
-            top,
-            if stacked { right } else { open_folder - 4.0 },
-            top + 36.0,
-        )
-        .intersect(viewport);
-        let body = Rect::new(left, header_y + 48.0, right, outer.bottom());
-        let (tabs_panel, preview_panel) = if view.width < view.height {
-            let split = body.top() + body.height() * 0.5;
-            (
-                Rect::new(left, split + 6.0, right, body.bottom()),
-                Rect::new(left, body.top(), right, split - 6.0),
-            )
-        } else {
-            let split = left + (body.width() * 0.45).min(500.0);
-            (
-                Rect::new(left, body.top(), split, body.bottom()),
-                Rect::new(split + 12.0, body.top(), right, body.bottom()),
-            )
-        };
-        let content = preview_panel.inset(8.0);
-        let row = |y, height| {
-            Rect::new(content.left(), y, content.right(), y + height).intersect(content)
-        };
-        let actions_y = (content.bottom() - 36.0).max(content.top());
-        let mut controls = vec![
-            (OpenFolder, header(open_folder, language - 6.0)),
-            (Language, header(language, right)),
-        ];
-        let mut preview = row(content.top(), (actions_y - content.top() - 6.0).max(0.0));
-        let mut title = title;
-        let mut status = status;
-        let (mut tabs_panel, mut preview_panel) = (tabs_panel, preview_panel);
-        if host == HostKind::Vr {
-            controls.clear();
-            title = Rect::default();
-            status = Rect::default();
-            tabs_panel = Rect::default();
-            preview_panel = Rect::default();
-            match pane {
-                Pane::Left => {
-                    preview = Rect::default();
-                    let buttons = [Enabled, Reset, OpenFolder, Language];
-                    for (index, control) in buttons.into_iter().enumerate() {
-                        let y = top + index as f32 * 42.0;
-                        controls.push((
-                            control,
-                            Rect::new(left, y, right, y + 36.0).intersect(outer),
-                        ));
-                    }
-                    status = Rect::new(left, top + 168.0, right, outer.bottom()).intersect(outer);
-                }
-                Pane::Main => {
-                    preview_panel = outer;
-                    let panel = outer.inset(7.0);
-                    preview = Rect::new(
-                        panel.left(),
-                        panel.top(),
-                        panel.right(),
-                        panel.bottom() - 44.0,
-                    )
-                    .intersect(panel);
-                    controls.extend(control_row(
-                        Rect::new(
-                            panel.left(),
-                            preview.bottom() + 6.0,
-                            panel.right(),
-                            panel.bottom(),
-                        )
-                        .intersect(panel),
-                        &[Tempo(TempoChange::Slower), Tempo(TempoChange::Faster)],
-                        |_| 1.0,
-                    ));
-                }
-                Pane::Right => {
-                    tabs_panel = outer;
-                    preview = Rect::default();
-                }
-            }
-        } else {
-            let buttons: &[Control] = if host == HostKind::VrSolo {
-                &[Enabled, Reset]
-            } else {
-                &[Studio, Reset]
-            };
-            controls.extend(control_row(row(actions_y, 36.0), buttons, |_| 1.0));
-        }
-
-        let tab_content = tabs_panel.inset(7.0);
-        let tab_row = |y, height| {
-            Rect::new(tab_content.left(), y, tab_content.right(), y + height).intersect(tab_content)
-        };
-        let tab_top = tab_content.top();
-        let has_rows = host != HostKind::Vr || pane == Pane::Right;
-        if has_rows {
-            let tabs: &[Control] = if host == HostKind::Vr {
-                &[
-                    Control::Page(Page::Sabers),
-                    Control::Page(Page::Adjustments),
-                    Control::Page(Page::Events),
-                    Studio,
-                ]
-            } else {
-                &[
-                    Control::Page(Page::Sabers),
-                    Control::Page(Page::Adjustments),
-                    Control::Page(Page::Events),
-                ]
-            };
-            controls.extend(control_row(tab_row(tab_top, 36.0), tabs, |i| {
-                if i == 1 { 1.45 } else { 1.0 }
-            }));
-        }
-        let accessory_y = tab_top + 42.0;
-        let mut tempo_label = Rect::default();
-        let rows_top = match page {
-            Page::Sabers => accessory_y,
-            Page::Adjustments if host != HostKind::Vr => {
-                let tempo = tab_row(accessory_y, 36.0);
-                let split = tempo.left() + tempo.width() * 0.59;
-                controls.extend(control_row(
-                    Rect::new(tempo.left(), tempo.top(), split, tempo.bottom()),
-                    &[Tempo(TempoChange::Slower), Tempo(TempoChange::Faster)],
-                    |_| 1.0,
-                ));
-                tempo_label = Rect::new(split + 4.0, tempo.top(), tempo.right(), tempo.bottom());
-                accessory_y + 42.0
-            }
-            Page::Adjustments | Page::Events => accessory_y,
-        };
-        Self {
+        let outer = viewport.inset(PADDING).intersect(viewport);
+        let mut layout = Self {
             viewport,
-            title,
-            status,
-            tabs_panel,
-            preview_panel,
-            preview,
-            has_rows,
-            tempo_label,
+            title: Rect::default(),
+            status: Rect::default(),
+            tabs_panel: Rect::default(),
+            tab_body: Rect::default(),
+            preview_panel: Rect::default(),
+            preview: Rect::default(),
+            source_preview_controls: Rect::default(),
+            has_rows: false,
+            tempo_label: Rect::default(),
             rows: ScrollList {
-                rect: if has_rows {
-                    tab_row(rows_top, (tab_content.bottom() - rows_top).max(0.0))
-                } else {
-                    Rect::default()
-                },
+                rect: Rect::default(),
                 height: if page == Page::Sabers { 59.0 } else { 42.0 },
             },
-            controls,
+            controls: Vec::new(),
+            file_menu: Rect::default(),
+            menu_controls: Vec::new(),
             page,
+        };
+        let top = outer.top();
+        if host == HostKind::Vr {
+            match pane {
+                Pane::Left => {
+                    for (index, control) in [Enabled, Reset, OpenFolder, Language]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let y = top + index as f32 * 42.0;
+                        layout.controls.push((control, row(outer, y, ROW_HEIGHT)));
+                    }
+                    layout.status = row(outer, top + 168.0, ROW_HEIGHT);
+                }
+                Pane::Main => layout.preview_panel = outer,
+                Pane::Right => layout.tabs_panel = outer,
+            }
+        } else {
+            let divider = outer.left() + (outer.width() - 12.0).max(0.0) * 0.48;
+            let left = Rect::new(outer.left(), top, divider, outer.bottom()).intersect(outer);
+            layout.preview_panel = row(left, top + 44.0, (left.height() - 44.0).max(0.0));
+            layout.tabs_panel =
+                Rect::new(divider + 12.0, top, outer.right(), outer.bottom()).intersect(outer);
+            let header = row(left, top, ROW_HEIGHT);
+            if host == HostKind::VrSolo {
+                layout.controls.extend(control_row(
+                    Rect::new(header.left(), top, header.left() + 214.0, header.bottom())
+                        .intersect(header),
+                    &[Enabled, Reset],
+                    |index| if index == 0 { 1.65 } else { 1.0 },
+                ));
+                layout.status =
+                    Rect::new(header.left() + 218.0, top, header.right(), header.bottom())
+                        .intersect(header);
+            } else {
+                let file = Rect::new(header.left(), top, header.left() + 102.0, header.bottom())
+                    .intersect(header);
+                layout.controls.push((FileMenu, file));
+                let title_left = file.right() + 8.0;
+                layout.title =
+                    Rect::new(title_left, top, header.right(), top + 20.0).intersect(header);
+                layout.status = Rect::new(title_left, top + 20.0, header.right(), header.bottom())
+                    .intersect(header);
+                layout.file_menu = Rect::new(
+                    file.left(),
+                    file.bottom() + 4.0,
+                    file.left() + 202.0,
+                    file.bottom() + 128.0,
+                )
+                .intersect(viewport);
+                let menu = layout.file_menu.inset(5.0).intersect(layout.file_menu);
+                for (index, control) in [OpenFolder, Language, Reset].into_iter().enumerate() {
+                    let y = menu.top() + index as f32 * 38.0;
+                    layout.menu_controls.push((control, row(menu, y, 34.0)));
+                }
+            }
         }
+
+        if layout.preview_panel.width() > 0.0 && layout.preview_panel.height() > 0.0 {
+            let content = layout
+                .preview_panel
+                .inset(8.0)
+                .intersect(layout.preview_panel);
+            let swing_y = (content.bottom() - ROW_HEIGHT).max(content.top());
+            let swing = row(content, swing_y, ROW_HEIGHT);
+            let buttons_right = swing.left() + swing.width() * 0.72;
+            layout.controls.extend(control_row(
+                Rect::new(swing.left(), swing.top(), buttons_right, swing.bottom()),
+                &[
+                    Tempo(TempoChange::Slower),
+                    SwingPlayback,
+                    Tempo(TempoChange::Faster),
+                ],
+                |_| 1.0,
+            ));
+            layout.tempo_label = Rect::new(
+                buttons_right + 4.0,
+                swing.top(),
+                swing.right(),
+                swing.bottom(),
+            )
+            .intersect(swing);
+            let preview_top = if page == Page::Source {
+                layout.source_preview_controls = row(
+                    content,
+                    content.top(),
+                    (swing_y - content.top()).clamp(0.0, 104.0),
+                );
+                layout.source_preview_controls.bottom() + 4.0
+            } else {
+                content.top()
+            };
+            layout.preview = Rect::new(
+                content.left(),
+                preview_top,
+                content.right(),
+                swing.top() - 6.0,
+            )
+            .intersect(content);
+        }
+
+        if layout.tabs_panel.width() > 0.0 && layout.tabs_panel.height() > 0.0 {
+            let tabs = layout.tabs_panel.inset(7.0).intersect(layout.tabs_panel);
+            let top = tabs.top();
+            let headings = Page::ALL.map(Control::Page);
+            layout
+                .controls
+                .extend(control_row(row(tabs, top, ROW_HEIGHT), &headings, |i| {
+                    if i == 1 { 1.38 } else { 1.0 }
+                }));
+            layout.tab_body = row(tabs, top + 42.0, (tabs.bottom() - top - 42.0).max(0.0));
+            let mut rows_top = layout.tab_body.top();
+            if page == Page::Adjustments {
+                layout
+                    .controls
+                    .push((Reset, row(layout.tab_body, rows_top, 32.0)));
+                rows_top += 38.0;
+            }
+            if page == Page::Source {
+                let body = layout.tab_body;
+                layout.controls.push((
+                    NewSource,
+                    Rect::new(
+                        body.right() - body.width() * 0.17,
+                        body.top(),
+                        body.right(),
+                        body.top() + 32.0,
+                    )
+                    .intersect(body),
+                ));
+            } else {
+                layout.has_rows = true;
+                let body = layout.tab_body;
+                layout.rows.rect =
+                    Rect::new(body.left(), rows_top, body.right() - 7.0, body.bottom())
+                        .intersect(body);
+            }
+        }
+        layout
+    }
+
+    pub fn event_controls(row: Rect) -> (Rect, Rect) {
+        let divider = row.left() + row.width() * 0.71;
+        (
+            Rect::new(row.left(), row.top(), divider, row.bottom()),
+            Rect::new(divider + 4.0, row.top(), row.right(), row.bottom()).intersect(row),
+        )
     }
 
     pub fn track(&self, row: Rect) -> Rect {
@@ -317,12 +351,20 @@ impl Layout {
             return None;
         }
         hit_control(&self.controls, point).or_else(|| {
-            self.rows
-                .index(point, scroll, count)
-                .map(|index| match self.page {
-                    Page::Sabers => Control::Catalog(index),
-                    Page::Adjustments | Page::Events => Control::Edit(index),
-                })
+            let index = self.rows.index(point, scroll, count)?;
+            match self.page {
+                Page::Sabers => Some(Control::Catalog(index)),
+                Page::Adjustments => Some(Control::Edit(index)),
+                Page::Events => {
+                    let (toggle, trial) = Self::event_controls(self.rows.row(index, scroll));
+                    if trial.contains(point) {
+                        Some(Control::Trial(index))
+                    } else {
+                        toggle.contains(point).then_some(Control::Edit(index))
+                    }
+                }
+                Page::Source => None,
+            }
         })
     }
 }

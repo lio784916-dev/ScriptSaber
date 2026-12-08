@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 pub use scriptsaber_core::trail::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_core::{
-    BladeColor, FrameHand, FrameHistory, FrameNotification, FramePaint, FramePart, FrameProgram,
-    FrameTarget, FrameUpdate, SaberAdjustments, SongEventHistory, TrailBlend, TrailColor,
-    TrailDefinition, TrailKind,
+    BladeColor, FrameEvent, FrameHand, FrameHistory, FrameNotification, FramePaint, FramePart,
+    FrameProgram, FrameTarget, FrameUpdate, SaberAdjustments, SongEventHistory, TrailBlend,
+    TrailColor, TrailDefinition, TrailKind,
     trail::{
         MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample,
         TrailSettings, TrailState, update_trail_geometry,
@@ -90,7 +90,7 @@ impl ActiveTrail {
     }
 }
 
-fn viewer_pose(hand: FrameHand) -> SaberView {
+pub(crate) fn viewer_pose(hand: FrameHand) -> SaberView {
     SaberView {
         visible: true,
         speed_mps: 0.0,
@@ -109,6 +109,7 @@ pub(crate) struct Assembly {
     trails: Vec<ActiveTrail>,
     programs: [Option<SelectedProgram>; 3],
     song: SongEventHistory,
+    trial_time: Option<f64>,
     mask: u32,
     geometry_scratch: Vec<TrailSection>,
 }
@@ -150,10 +151,17 @@ impl Assembly {
                 if self.mask != mask && previous.is_some() {
                     history.set_event_mask(mask).map_err(frame_error)?;
                 }
-                let preview_history = program
-                    .clone()
-                    .shared_history_for(part, SongEventHistory::default(), mask)
-                    .map_err(frame_error)?;
+                let preview_history = match previous {
+                    Some(old) => old.preview_history.clone(),
+                    None => program
+                        .clone()
+                        .shared_history_for(
+                            part,
+                            SongEventHistory::default(),
+                            (1 << FrameEvent::KINDS.len()) - 1,
+                        )
+                        .map_err(frame_error)?,
+                };
                 programs[slot] = Some(SelectedProgram {
                     program: program.clone(),
                     history,
@@ -216,6 +224,12 @@ impl Assembly {
         }
         self.work = work;
         self.enabled = enabled;
+        if !same_parent
+            || self.programs.iter().flatten().next().map(|p| &p.program)
+                != programs.iter().flatten().next().map(|p| &p.program)
+        {
+            self.trial_time = None;
+        }
         self.programs = programs;
         self.mask = mask;
         Ok(())
@@ -254,7 +268,12 @@ impl Assembly {
             let pose = swing.pose(saber, self.blade_length);
             scene.speed_mps = pose.speed_mps;
             let paints = self
-                .paints(hand, 0.0, scene.speed_mps, true)
+                .paints(
+                    hand,
+                    self.trial_time.unwrap_or_default(),
+                    scene.speed_mps,
+                    true,
+                )
                 .unwrap_or_default();
             let player_color = player_colors[hand as usize];
             let rotation = axial_drag.rotation(pose);
@@ -348,6 +367,46 @@ impl Assembly {
         self.trails
             .get(index as usize)
             .map(|trail| trail.history[hand as usize].state.sample_count as u32)
+    }
+
+    pub fn fire_trial(&mut self, index: usize) -> Result<(), AppError> {
+        let kind = FrameEvent::KINDS[index];
+        let notification = if kind == FrameEvent::FullCombo {
+            FrameNotification::FullCombo
+        } else {
+            FrameNotification::Cut {
+                hand: FrameHand::Right,
+                kind,
+            }
+        };
+        let time = self.trial_time.unwrap_or_default();
+        let mut histories = self
+            .programs
+            .each_ref()
+            .map(|program| program.as_ref().map(|p| p.preview_history.clone()));
+        for history in histories.iter_mut().flatten() {
+            history
+                .notify(time, notification)
+                .map_err(|_| AppError::InvalidSource)?;
+        }
+        for (program, history) in self.programs.iter_mut().zip(histories) {
+            if let (Some(program), Some(history)) = (program, history) {
+                program.preview_history = history;
+            }
+        }
+        if self.programs.iter().any(Option::is_some) {
+            self.trial_time = Some(time);
+        }
+        Ok(())
+    }
+
+    pub fn advance_trials(&mut self, dt: f64) -> bool {
+        if let Some(time) = &mut self.trial_time {
+            *time += dt;
+            true
+        } else {
+            false
+        }
     }
 
     pub fn notify(&mut self, time: f64, notification: FrameNotification) -> Result<(), AppError> {

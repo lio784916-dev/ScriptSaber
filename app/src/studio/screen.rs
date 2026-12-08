@@ -1,84 +1,43 @@
-use scriptsaber_core::{
-    FrameHand,
-    analysis::{
-        Dimension, ValueType,
-        completion::{ParameterForm, ParameterHint},
-    },
+use scriptsaber_core::analysis::{
+    Dimension, ValueType,
+    completion::{ParameterForm, ParameterHint},
 };
 
 use crate::{
-    App, HostKind,
+    HostKind,
     editor::{Editor, FONT_SIZE, LABEL_LIMIT, TEXT_ROW, single_line},
+    layout::{Layout as WorkspaceLayout, row},
+    screen::{ACCENT, ACTIVE, BUTTON, FIELD, HOVER, PANEL, TEXT},
     settings::Language,
-    ui::{Painter, Rect, UiMesh, ellipsize, rgba},
+    ui::{Painter, Rect, ellipsize, rgba},
 };
 
 use super::{
-    DisplayMode, Page, Studio,
+    DisplayMode, SourcePage, Studio,
     layout::{Control, Layout},
     section::Plane,
     source::text_left,
 };
 
-const BACKGROUND: u32 = rgba(0x101720);
-const PANEL: u32 = rgba(0x1c2632);
-const FIELD: u32 = rgba(0x0c1219);
-const BUTTON: u32 = rgba(0x34465b);
-const HOVER: u32 = rgba(0x465e75);
-const ACTIVE: u32 = rgba(0x36688a);
-const ACCENT: u32 = rgba(0x8dd2fa);
-const TEXT: u32 = rgba(0xf1f6fb);
-pub(super) const MUTED: u32 = rgba(0xb5c5d4);
+pub(super) use crate::screen::MUTED;
 const ERROR: u32 = rgba(0xf3ad95);
 const TOGGLE: u32 = rgba(0x24384a);
-const DESTRUCTIVE: u32 = rgba(0x663738);
-const DESTRUCTIVE_HOVER: u32 = rgba(0x804646);
+pub(super) const CONTROL_SIZE: f32 = 15.5;
 pub(super) const BUTTON_PADDING: f32 = 3.0;
 pub(super) const HEADING_SIZE: f32 = 17.0;
-const SHORTCUT_SIZE: f32 = 16.5;
+const SHORTCUT_SIZE: f32 = 13.0;
 const SHORTCUT_PADDING: f32 = 6.0;
 const SHORTCUT_GAP: f32 = 8.0;
 
-impl App {
-    pub(crate) fn render_studio(&mut self) {
-        let studio = self.studio.as_mut().expect("rendering Studio");
-        let layout = Layout::new(self.views[crate::Pane::Main as usize], studio.page);
-        if layout.code.height() > 0.0 {
-            studio
-                .source
-                .layout(&studio.session, layout.code, &self.atlas);
-        }
-        let mut painter = Painter {
-            mesh: UiMesh::default(),
-            atlas: &mut self.atlas,
-            clip: layout.viewport,
-        };
-        studio.draw(&mut painter, &layout, self.settings.language, self.host);
-        self.meshes[crate::Pane::Main as usize] = painter.mesh;
-    }
-}
-
 impl Studio {
-    pub(super) fn control_size(control: Control, rect: Rect) -> f32 {
-        if matches!(control, Control::Display(_)) && rect.width() < 98.0 {
-            15.0
-        } else if matches!(control, Control::Display(_)) && rect.width() < 120.0 {
-            18.0
-        } else {
-            FONT_SIZE
-        }
-    }
-
     pub(super) fn control_caption(control: Control, language: Language) -> Option<&'static str> {
         use Control::*;
         let tr = |en, ja| language.text(en, ja);
         Some(match control {
-            Page(super::Page::Source) => tr("Source", "ソース"),
-            Page(super::Page::Preview) => tr("Preview", "プレビュー"),
-            Page(super::Page::Share) => tr("Share", "共有"),
-            Back => tr("Back", "戻る"),
-            Revert => tr("Revert", "破棄"),
-            Save => tr("Save & apply", "保存して適用"),
+            Page(SourcePage::Edit) => tr("Edit", "編集"),
+            Page(SourcePage::Share) => tr("Share", "共有"),
+            Revert => tr("Revert", "戻す"),
+            Save => tr("Save", "保存"),
             Undo => tr("Undo", "元に戻す"),
             Redo => tr("Redo", "やり直す"),
             StepStart => tr("First", "先頭"),
@@ -89,22 +48,12 @@ impl Studio {
             Display(DisplayMode::Preview) => tr("3D preview", "3D 表示"),
             Display(DisplayMode::Texture) => tr("Texture", "テクスチャ"),
             Display(DisplayMode::Material) => tr("Material", "材質"),
-            Tempo(change) => change.caption(language),
-            Hand(FrameHand::Left) => tr("Left", "左手"),
-            Hand(FrameHand::Right) => tr("Right", "右手"),
-            Event(0) => tr("Note cut", "成功カット"),
-            Event(1) => tr("Wrong direction", "方向違い"),
-            Event(2) => tr("Wrong hand", "手違い"),
-            Event(3) => tr("Bomb", "ボム"),
-            Event(4) => tr("Full combo", "フルコンボ"),
-            Event(_) => tr("Combo +1", "コンボ +1"),
-            ResetEvents => tr("Clear trial history", "試射履歴を消去"),
-            CopyPrompt => tr("Copy prompt for source", "本文用プロンプトをコピー"),
-            CopyCommandPrompt => tr("Copy prompt for commands", "コマンド用プロンプトをコピー"),
+            CopyPrompt => tr("Copy source prompt", "本文の依頼をコピー"),
+            CopyCommandPrompt => tr("Copy command prompt", "コマンドの依頼をコピー"),
             PasteSource => tr("Paste source reply", "本文の回答を貼り付け"),
             PasteCommands => tr("Paste command reply", "コマンドの回答を貼り付け"),
-            CopySession => tr("Copy session TOML", "セッション TOML をコピー"),
-            ImportSession => tr("Import session TOML", "セッション TOML を読み込む"),
+            CopySession => tr("Export session TOML", "セッション TOML を出力"),
+            ImportSession => tr("Import session TOML", "セッション TOML を読込"),
             _ => return None,
         })
     }
@@ -123,16 +72,21 @@ impl Studio {
         caption
     }
 
-    fn draw(
+    pub(crate) fn draw_in_workspace(
         &mut self,
         painter: &mut Painter<'_>,
-        layout: &Layout,
+        workspace: &WorkspaceLayout,
         language: Language,
         host: HostKind,
     ) {
+        let layout = &Layout::new(workspace, self.page);
+        if layout.code.height() > 0.0 {
+            self.source
+                .layout(&self.session, layout.code, painter.atlas);
+            self.reveal_step(layout.code, painter.atlas);
+        }
         let tr = |en, ja| language.text(en, ja);
         let (_, _, stale) = self.session.selected_step();
-        let view = self.session.view_settings();
         let screenshot_status = self.preview.frame_error.as_deref().unwrap_or("");
         let status = if self.status.is_empty() {
             if stale {
@@ -146,20 +100,17 @@ impl Studio {
         } else {
             &self.status
         };
-        painter.fill(layout.viewport, BACKGROUND);
         painter.fill(layout.source, PANEL);
-        painter.fill(layout.preview, FIELD);
         painter.fill(layout.share, PANEL);
-        painter.fill(layout.status, PANEL);
-        let name = format!(
-            "Studio  /  {}",
-            single_line(self.session.name(), LABEL_LIMIT)
-        );
-        text(painter, layout.title, &name, ACCENT);
+        let status = if self.dirty() {
+            format!("* {}  {}", self.file.text, status)
+        } else {
+            status.to_owned()
+        };
         text(
             painter,
             layout.status,
-            &single_line(status, LABEL_LIMIT),
+            &single_line(&status, LABEL_LIMIT),
             if self.preview.frame_error.is_some() {
                 ERROR
             } else {
@@ -180,35 +131,28 @@ impl Studio {
                 painter.edit_field(rect, editor, placeholder, TEXT, ACCENT);
                 continue;
             }
+            if control == StepSource {
+                self.button(painter, rect, control, &self.step_caption(language), false);
+                continue;
+            }
             let Some(caption) = Self::control_caption(control, language) else {
                 continue;
             };
             let selected = match control {
                 Page(page) => self.page == page,
                 Display(mode) => mode == self.display_mode,
-                Hand(hand) => self.hand == hand,
                 _ => false,
             };
             self.button(painter, rect, control, caption, selected);
         }
 
-        if self.page == Page::Share {
+        if self.page == SourcePage::Share {
             let rect = layout.share.inset(10.0);
             for (y, label) in [
                 (0.0, tr("Save as", "保存するファイル名")),
-                (71.0, tr("AI request", "AI に相談する内容")),
+                (64.0, tr("AI request", "AI に相談する内容")),
             ] {
-                text(
-                    painter,
-                    Rect::new(
-                        rect.left(),
-                        rect.top() + y,
-                        rect.right(),
-                        rect.top() + y + 29.0,
-                    ),
-                    label,
-                    ACCENT,
-                );
+                text(painter, row(rect, rect.top() + y, 27.0), label, ACCENT);
             }
             text(
                 painter,
@@ -216,7 +160,6 @@ impl Studio {
                 tr("Session sharing", "セッション共有"),
                 ACCENT,
             );
-            return;
         }
         let mut tip = None;
         if layout.code.height() > 0.0 {
@@ -243,39 +186,6 @@ impl Studio {
             }
         }
         if layout.preview.height() > 0.0 {
-            heading(painter, layout.display_heading, tr("Display", "表示"), true);
-            heading(
-                painter,
-                layout.step_heading,
-                &self.step_caption(language),
-                true,
-            );
-            heading(
-                painter,
-                layout.swing_heading,
-                tr("Swing playback", "スイング再生"),
-                true,
-            );
-            heading(
-                painter,
-                layout.swing_info,
-                &view.swing.tempo_label(language),
-                true,
-            );
-            heading(
-                painter,
-                layout.trial_heading,
-                tr("Trial events", "試射"),
-                true,
-            );
-            let combo = format!("{} {}", tr("Combo", "現在コンボ"), self.session.combo());
-            heading(painter, layout.combo_info, &combo, true);
-            heading(
-                painter,
-                layout.hand_heading,
-                tr("Trial hand", "試射する手"),
-                false,
-            );
             if self.display_mode == DisplayMode::Section {
                 if let Some(section) = &self.session.scene().section {
                     let plane = self
@@ -375,32 +285,17 @@ impl Studio {
     ) -> bool {
         let color = if self.pending_save.is_some() {
             FIELD
-        } else if control == Control::ResetEvents {
-            if self.pressed == Some(control) || self.hover == Some(control) {
-                DESTRUCTIVE_HOVER
-            } else {
-                DESTRUCTIVE
-            }
         } else if self.pressed == Some(control) || selected || matches!(control, Control::Save) {
             ACTIVE
         } else if self.hover == Some(control) {
             HOVER
-        } else if matches!(
-            control,
-            Control::Page(_) | Control::Display(_) | Control::Hand(_)
-        ) {
+        } else if matches!(control, Control::Page(_) | Control::Display(_)) {
             TOGGLE
         } else {
             BUTTON
         };
         painter.fill(rect, color);
-        painter.label(
-            label,
-            rect,
-            BUTTON_PADDING,
-            Self::control_size(control, rect),
-            TEXT,
-        )
+        painter.label(label, rect, BUTTON_PADDING, CONTROL_SIZE, TEXT)
     }
 
     /// Draws the source text and returns the caret's row-height anchor when it is visible.

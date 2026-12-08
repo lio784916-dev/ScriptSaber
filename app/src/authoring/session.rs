@@ -158,12 +158,14 @@ impl Session {
         self.preview_time_s
     }
 
-    pub(crate) fn advance_preview(&mut self, dt: f64) -> bool {
+    pub(crate) fn advance_preview(&mut self, dt: f64, swing: super::Swing) -> bool {
         self.preview_time_s += dt;
-        if self.view.swing.advance(dt) {
-            return true;
-        }
-        !self.events.is_empty() && self.active_preview().displayed.geometry.frame.is_some()
+        let swing_changed = self.view.swing != swing;
+        self.view.swing = swing;
+        swing_changed
+            || (dt > 0.0
+                && !self.events.is_empty()
+                && self.active_preview().displayed.geometry.frame.is_some())
     }
 
     pub fn current(&self) -> &str {

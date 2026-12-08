@@ -55,8 +55,28 @@ impl App {
         if !source.is_empty() {
             return Err("Only the Studio open command takes source text".into());
         }
-        let studio = self.studio.as_mut().ok_or("Studio is not open")?;
         let fields: Vec<_> = command.split_ascii_whitespace().collect();
+        match fields.as_slice() {
+            ["save"] => {
+                let (id, work) = self.source_for_save()?;
+                publish(json!({"file": id}))?;
+                self.queue_source_save(id, work)?;
+                self.set_page(super::Page::Source);
+                return Ok(());
+            }
+            ["revert"] => {
+                if self.source_is_saving() {
+                    return Err("Wait for the source save to complete".into());
+                }
+                let clean = self.reverted_source()?;
+                publish(json!({"file": clean.file.text}))?;
+                self.apply_reverted_source(clean);
+                return Ok(());
+            }
+            _ => {}
+        }
+        let workspace = self.layout(self.catalog_pane());
+        let studio = self.studio.as_mut().ok_or("No source loaded")?;
         let (stop, count, _) = studio.session.selected_step();
         match fields.as_slice() {
             ["diagnostics"] => publish(Value::Array(
@@ -72,6 +92,18 @@ impl App {
                 result["stop"] = json!(stop);
                 publish(result)?;
             }
+            [tab @ ("edit" | "share")] => {
+                publish(json!({"sourceSubPage": tab}))?;
+                let page = if *tab == "share" {
+                    super::SourcePage::Share
+                } else {
+                    super::SourcePage::Edit
+                };
+                studio.set_page(page);
+                self.set_page(super::Page::Source);
+                self.update_source_focus();
+                self.ui_dirty = true;
+            }
             ["step", requested] => {
                 let next = if *requested == "last" {
                     count
@@ -82,10 +114,11 @@ impl App {
                 };
                 studio.select_step(
                     next,
-                    self.views[crate::Pane::Main as usize],
+                    &super::Layout::new(&workspace, studio.page),
                     &self.atlas,
                     |view| publish(json!({"stop": view["stop"]})),
                 )?;
+                self.set_page(super::Page::Source);
                 self.ui_dirty = true;
             }
             ["view", mode] => {
@@ -100,6 +133,7 @@ impl App {
                 };
                 publish(json!({"displayMode": mode.key()}))?;
                 studio.set_display_mode(mode);
+                self.set_page(super::Page::Source);
                 self.ui_dirty = true;
             }
             _ => return Err(format!("Unknown Studio command: {command}").into()),

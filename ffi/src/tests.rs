@@ -510,12 +510,12 @@ fn rotation_axis_uses_normalized_panel_positions_and_step_seconds() {
 }
 
 #[test]
-fn studio_open_commits_only_when_the_reply_fits() {
+fn studio_commands_drive_the_source_tab_and_commit_only_when_the_reply_fits() {
     let mut handle = 0;
     unsafe {
         assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
         let source = b"blade {";
-        let open = |output: *mut u8, capacity, count| {
+        let open = |source: &[u8], output: *mut u8, capacity, count| {
             scriptsaber_studio_command_v1(
                 handle,
                 b"open".as_ptr(),
@@ -528,7 +528,10 @@ fn studio_open_commits_only_when_the_reply_fits() {
             )
         };
         let mut count = 0;
-        assert_eq!(open(ptr::null_mut(), 0, &mut count), Status::BufferTooSmall);
+        assert_eq!(
+            open(source, ptr::null_mut(), 0, &mut count),
+            Status::BufferTooSmall
+        );
         assert_eq!(
             session(handle, |app| {
                 let state = app.viewer_json()?;
@@ -542,7 +545,10 @@ fn studio_open_commits_only_when_the_reply_fits() {
             Status::Ok
         );
         let mut data = vec![0; count as usize];
-        assert_eq!(open(data.as_mut_ptr(), count, &mut count), Status::Ok);
+        assert_eq!(
+            open(source, data.as_mut_ptr(), count, &mut count),
+            Status::Ok
+        );
         let json = std::str::from_utf8(&data[..count as usize]).unwrap();
         assert!(json.contains(r#""ok":true"#));
         assert_eq!(
@@ -553,6 +559,83 @@ fn studio_open_commits_only_when_the_reply_fits() {
                         .unwrap()
                         .contains(r#""source":"blade {""#)
                 );
+                Ok(())
+            }),
+            Status::Ok
+        );
+        let command = |command: &str, data: &mut [u8], count: &mut u32| {
+            scriptsaber_studio_command_v1(
+                handle,
+                command.as_ptr(),
+                command.len() as u32,
+                ptr::null(),
+                0,
+                data.as_mut_ptr(),
+                data.len() as u32,
+                count,
+            )
+        };
+        let mut reply = [0; 4096];
+        assert_eq!(
+            command("share", &mut [], &mut count),
+            Status::BufferTooSmall
+        );
+        assert_eq!(
+            session(handle, |app| {
+                let state = app.viewer_json()?;
+                assert!(
+                    std::str::from_utf8(&state)
+                        .unwrap()
+                        .contains(r#""sourceSubPage":"edit""#)
+                );
+                Ok(())
+            }),
+            Status::Ok
+        );
+        for (name, expected) in [
+            ("share", r#""sourceSubPage":"share""#),
+            ("view section", r#""displayMode":"section""#),
+            ("step 0", r#""stop":0"#),
+            ("revert", r#""file":"saber-edit.scriptsaber""#),
+            ("edit", r#""sourceSubPage":"edit""#),
+        ] {
+            assert_eq!(command(name, &mut reply, &mut count), Status::Ok);
+            let json = std::str::from_utf8(&reply[..count as usize]).unwrap();
+            assert!(
+                json.contains(r#""ok":true"#) && json.contains(expected),
+                "{json}"
+            );
+        }
+        let valid = b"blade { let body = box(10mm, 10mm, 700mm) } grip {} trail {}";
+        assert_eq!(
+            open(valid, reply.as_mut_ptr(), reply.len() as u32, &mut count),
+            Status::Ok
+        );
+        assert_eq!(command("save", &mut [], &mut count), Status::BufferTooSmall);
+        assert_eq!(
+            session(handle, |app| {
+                assert!(app.next_action().is_none());
+                Ok(())
+            }),
+            Status::Ok
+        );
+        assert_eq!(command("save", &mut reply, &mut count), Status::Ok);
+        let mut action = ActionInfo::default();
+        assert_eq!(
+            scriptsaber_poll_action_v1(handle, reply.as_mut_ptr(), reply.len() as u32, &mut action),
+            Status::Ok
+        );
+        assert_eq!(action.kind, 6);
+        assert_eq!(
+            scriptsaber_complete_io_v1(handle, action.id, 0, ptr::null(), 0),
+            Status::Ok
+        );
+        assert_eq!(
+            session(handle, |app| {
+                let state = app.viewer_json()?;
+                let state = std::str::from_utf8(&state).unwrap();
+                assert!(state.contains(r#""page":"source""#));
+                assert!(state.contains(r#""dirty":false"#));
                 Ok(())
             }),
             Status::Ok
@@ -639,24 +722,27 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
         }
         step(0.0);
         assert_eq!(preview(), upright);
-        click(223.0, 84.0);
+        click(653.0, 36.0);
         assert!(state().contains(r#""page":"adjustments""#));
-        assert!(!state().contains(r#""visible":"#));
-        click(200.0, 126.0);
+        click(280.0, 561.0);
         assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.25}"#));
         step(0.25);
         assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
-        click(533.0, 561.0);
-        let studio = state();
-        assert!(studio.contains(r#""source":{"#) && studio.contains(r#""swingPlayback":null"#));
+
+        click(892.0, 36.0);
+        let source = state();
+        assert!(source.contains(r#""source":{"#));
+        assert!(source.contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
         assert!(
-            studio.contains(r#""page":"source""#) && studio.contains(r#""sourceSubPage":"edit""#)
+            source.contains(r#""page":"source""#) && source.contains(r#""sourceSubPage":"edit""#)
         );
-        click(690.0, 28.0);
-        click(78.0, 126.0);
+
+        click(176.0, 561.0);
+        assert!(state().contains(r#""swingPlayback":null"#));
+        click(526.0, 36.0);
         let stopped = state();
         assert!(
-            stopped.contains(r#""source":null"#) && stopped.contains(r#""swingPlayback":null"#)
+            stopped.contains(r#""page":"sabers""#) && stopped.contains(r#""swingPlayback":null"#)
         );
         let mut scene = PreviewScene::default();
         assert_eq!(scriptsaber_preview_scene_v1(handle, &mut scene), Status::Ok);
