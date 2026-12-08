@@ -94,7 +94,6 @@ namespace ScriptSaber
                             if (!paths.TryGetValue(id, out string path))
                                 throw new FileNotFoundException("The selected work is missing from UserData/ScriptSaber.");
                             response = Read(path, MaxSourceBytes);
-                            onRead?.Invoke(response);
                             break;
                         case ActionKind.SaveState:
                             Save(Path.Combine(directory, StateName), payload);
@@ -132,6 +131,19 @@ namespace ScriptSaber
                     warn("The selected ScriptSaber source is invalid.");
                 else
                     RuntimeSession.Check(status);
+
+                if (status == Status.Ok && action.Kind == ActionKind.ReadSource && result == 0
+                    && response != null && onRead != null)
+                {
+                    try
+                    {
+                        onRead(response);
+                    }
+                    catch (Exception error)
+                    {
+                        warn($"ScriptSaber source read observer failed. {error.Message}");
+                    }
+                }
                 completed = true;
             }
             return completed;

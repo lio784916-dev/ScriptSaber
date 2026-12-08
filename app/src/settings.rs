@@ -22,7 +22,7 @@ impl Language {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Adjustments {
     pub thickness: u16,
     pub length: u16,
@@ -58,7 +58,7 @@ impl Adjustments {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Settings {
     pub version: u32,
     pub language: Language,

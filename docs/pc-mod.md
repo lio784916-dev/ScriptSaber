@@ -54,7 +54,7 @@ VR では Viewer または Studio のパネルをレーザーで指し、同じ�
 
 `stock` を宣言した作品にもトレイルの項目を適用する。標準トレイルの色を指定した間は白い先端も指定色になる。共通調整は外観に作用し、ゲームの当たり判定やスコアは Beat Saber が元の形状で処理する。
 
-保存先は `UserData/ScriptSaber/runtime-state.json`。選択はファイル名で保存し、調整値は内容の識別子（Content ID）で管理する。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を 1 つだけ残した UTF-8 の SHA-256 である。元の `.scriptsaber` に調整値を書き戻さない。初回は内蔵の Compact Prism Core を選択する。選択したファイルが消えたか無効になった場合はゲーム標準のセイバーを表示する。
+保存先は `UserData/ScriptSaber/runtime-state.json`。選択はファイル名で保存し、調整値は内容の識別子（Content ID）で管理する。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を 1 つだけ残した UTF-8 の SHA-256 である。元の `.scriptsaber` に調整値を書き戻さない。設定ファイルに未知のキー（廃止済みのキーを含む）がある場合は読み込みに失敗し、初期状態で始まる。初期状態では内蔵の Compact Prism Core を選択する。選択したファイルが消えたか無効になった場合はゲーム標準のセイバーを表示する。
 
 ### 全 5 型を試す作例
 

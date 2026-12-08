@@ -364,6 +364,40 @@ fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
 }
 
 #[test]
+fn load_state_rejects_unknown_settings_and_adjustment_fields() {
+    let mut app = App::new().unwrap();
+    for json in [
+        br#"{"version":1,"scale":100}"#.as_slice(),
+        br#"{"version":1,"adjustments":{"builtin/stock":{"showSaber":false}}}"#,
+    ] {
+        assert!(matches!(
+            app.load_state(json),
+            Err(AppError::InvalidArgument)
+        ));
+    }
+}
+
+#[test]
+fn load_state_fills_omitted_settings_and_adjustment_fields() {
+    let mut app = App::new().unwrap();
+    app.load_state(br#"{"version":1,"adjustments":{"builtin/stock":{"length":125}}}"#)
+        .unwrap();
+
+    let mut expected = Settings::default();
+    expected.adjustments.insert(
+        STOCK.to_owned(),
+        Adjustments {
+            length: 125,
+            ..Adjustments::default()
+        },
+    );
+    assert_eq!(
+        serde_json::to_value(&app.settings).unwrap(),
+        serde_json::to_value(expected).unwrap(),
+    );
+}
+
+#[test]
 fn viewer_save_persists_utf8_text_and_reports_success_and_failure_in_the_header() {
     let mut app = App::new().unwrap();
     app.sync_catalog(r#"[{"id":"jp","name":"日本語の剣"}]"#.as_bytes())

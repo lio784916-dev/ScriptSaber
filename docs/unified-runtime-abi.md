@@ -36,7 +36,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 `scriptsaber_save_source_v1` に外部 ID と UTF-8 本文（最大 65536 バイト）を渡すと `SaveSource` が積まれ、要求 ID を返します。ホストは結果を返した後、必要に応じて `sync_catalog` と `select_source` で新規・更新ファイルを画面へ反映します。保存先はホストが管理するフォルダーから解決します。本体は ID をファイルパスへ変換しません。部分的な編集中の本文も保存できます。
 
-`scriptsaber_load_state_v1` は `SaveState` の UTF-8 JSON を受け取ります。形式の例を次に示します。省略フィールドには初期値が入ります。設定 JSON にソース本文は含めません。
+`scriptsaber_load_state_v1` は `SaveState` の UTF-8 JSON を受け取ります。設定と個々の調整値では、省略フィールドに初期値が入り、未知のフィールドがあると `InvalidArgument` を返します。PC Mod は読み込みに失敗すると初期状態で始まります。設定 JSON にソース本文は含めません。形式の例を次に示します。
 
 ```json
 {
