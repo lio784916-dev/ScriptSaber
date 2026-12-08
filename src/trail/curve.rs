@@ -62,7 +62,6 @@ impl Div<f32> for Vec3 {
     }
 }
 
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Pose {
     pub time: f32,

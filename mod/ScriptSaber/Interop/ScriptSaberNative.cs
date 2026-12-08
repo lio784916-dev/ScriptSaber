@@ -257,7 +257,6 @@ namespace ScriptSaber.Interop
                 RegisterCatalogSource = Bind<RegisterCatalogSourceFn>("scriptsaber_register_catalog_source_v1");
                 CatalogList = Bind<CatalogListFn>("scriptsaber_catalog_list_v1");
                 ViewerState = Bind<ViewerStateFn>("scriptsaber_viewer_state_v1");
-                SelectPart = Bind<SelectPartFn>("scriptsaber_select_part_v1");
                 PollAction = Bind<PollActionFn>("scriptsaber_poll_action_v1");
                 CompleteIo = Bind<CompleteIoFn>("scriptsaber_complete_io_v1");
                 PushInput = Bind<PushInputFn>("scriptsaber_push_input_v1");
@@ -276,7 +275,6 @@ namespace ScriptSaber.Interop
                 ActiveName = Bind<ActiveNameFn>("scriptsaber_active_name_v1");
                 NotifyGame = Bind<NotifyGameFn>("scriptsaber_notify_game_v1");
                 ResetSong = Bind<ResetSongFn>("scriptsaber_reset_song_v1");
-                SongTime = Bind<SongTimeFn>("scriptsaber_song_time_v1");
                 SongContext = Bind<SongContextFn>("scriptsaber_song_context_v1");
                 EvaluateFrame = Bind<EvaluateFrameFn>("scriptsaber_evaluate_frame_v1");
                 ResetTrails = Bind<ResetTrailsFn>("scriptsaber_reset_trails_v1");
@@ -354,10 +352,6 @@ namespace ScriptSaber.Interop
         internal readonly ViewerStateFn ViewerState;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status SelectPartFn(uint handle, uint target, byte* id, uint length);
-        internal readonly SelectPartFn SelectPart;
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status PollActionFn(uint handle, byte* bytes, uint capacity, out ActionInfo info);
         internal readonly PollActionFn PollAction;
 
@@ -430,10 +424,6 @@ namespace ScriptSaber.Interop
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status ResetSongFn(uint handle);
         internal readonly ResetSongFn ResetSong;
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status SongTimeFn(uint handle, out double time);
-        internal readonly SongTimeFn SongTime;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status SongContextFn(uint handle, in FrameSample frame, out FrameContext context);

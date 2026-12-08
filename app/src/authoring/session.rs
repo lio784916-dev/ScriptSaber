@@ -19,7 +19,7 @@ mod sharing;
 mod snapshot;
 mod view_commands;
 
-pub use command::{CommandAccess, CommandOutput, command_access};
+pub use command::CommandOutput;
 pub use examples::{Example, builtin_examples};
 use preview::{Changes, Preview};
 pub use scene::{

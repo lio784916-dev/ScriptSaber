@@ -9,7 +9,6 @@ const MAX_DEPTH: u32 = 3;
 pub const MAX_TRAIL_SECTIONS: usize = 1 + (MAX_TRAIL_SAMPLES - 1) * (1 << MAX_DEPTH);
 
 /// Zero-initialize at creation. Set `break_before_next` to 1 after hiding the trail.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TrailState {
     pub sample_count: usize,
@@ -18,7 +17,6 @@ pub struct TrailState {
 }
 
 /// Preserve the first `sample_count` entries across calls.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TrailHistorySample {
     pose: Pose,
@@ -33,7 +31,6 @@ pub struct TrailFrame {
     pub tip: [f32; 3],
 }
 
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TrailSettings {
     /// 1 = plane; 2 = line.

@@ -7,8 +7,8 @@ mod view;
 
 pub use geometry::Steps;
 pub use session::{
-    CommandAccess, CommandOutput, Example, RenderHand, RenderMesh, RenderScene, RenderTrail,
-    SceneHalt, SceneOperation, SceneSource, Session, TrailVertex, builtin_examples, command_access,
+    CommandOutput, Example, RenderHand, RenderMesh, RenderScene, RenderTrail, SceneHalt,
+    SceneOperation, SceneSource, Session, TrailVertex, builtin_examples,
 };
 pub use view::{Rotation, SaberSide, SaberView, Swing, ViewSettings};
 

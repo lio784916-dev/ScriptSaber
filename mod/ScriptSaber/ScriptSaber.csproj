@@ -23,9 +23,7 @@
     <Reference Include="HMLib" HintPath="$(ManagedDir)/HMLib.dll" Private="false" />
     <Reference Include="BeatSaber.ViewSystem" HintPath="$(ManagedDir)/BeatSaber.ViewSystem.dll" Private="false" />
     <Reference Include="HMUI" HintPath="$(ManagedDir)/HMUI.dll" Private="false" />
-    <Reference Include="SegmentedControl" HintPath="$(ManagedDir)/SegmentedControl.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(ManagedDir)/Newtonsoft.Json.dll" Private="false" />
-    <Reference Include="Unity.TextMeshPro" HintPath="$(ManagedDir)/Unity.TextMeshPro.dll" Private="false" />
     <Reference Include="UnityEngine.UI" HintPath="$(ManagedDir)/UnityEngine.UI.dll" Private="false" />
     <Reference Include="UnityEngine.UIModule" HintPath="$(ManagedDir)/UnityEngine.UIModule.dll" Private="false" />
     <Reference Include="UnityEngine.IMGUIModule" HintPath="$(ManagedDir)/UnityEngine.IMGUIModule.dll" Private="false" />

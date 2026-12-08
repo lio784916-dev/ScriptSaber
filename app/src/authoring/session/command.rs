@@ -10,19 +10,6 @@ pub enum CommandOutput<'a> {
     Steps(Steps<'a>),
 }
 
-/// The access an Engine command needs to a Studio session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CommandAccess {
-    Read,
-    Update,
-}
-
-/// Returns the access of a logical command. Unknown names belong to the host or are invalid.
-/// Mixed commands take their access from the form of their arguments.
-pub fn command_access(name: &str, args: &str) -> Option<CommandAccess> {
-    Some(Command::parse(name, args)?.access())
-}
-
 #[derive(Clone, Copy)]
 enum CommandKind {
     ReplaceText,
@@ -99,28 +86,6 @@ impl<'a> Command<'a> {
             _ => return None,
         };
         Some(Self { kind, name, args })
-    }
-
-    fn access(self) -> CommandAccess {
-        use CommandAccess::{Read, Update};
-        use CommandKind::*;
-        match self.kind {
-            Show | Status | Check | Diagnostics | Complete | Steps | Controls | SamplePreview
-            | Scene | Examples | AiContext | AiPromptSnapshot | Dump => Read,
-
-            ReplaceText | Cursor | Step | BeginDrag | PreviewDrag | CommitEdit | CancelEdit
-            | Undo | Redo | Example | PasteSource | PasteCommands => Update,
-
-            Tempo | Events => view_access(self.args.split_whitespace()),
-            Pose | Speed => view_access(self.args.split_whitespace().skip(1)),
-        }
-    }
-}
-
-fn view_access<'a>(mut fields: impl Iterator<Item = &'a str>) -> CommandAccess {
-    match (fields.next(), fields.next()) {
-        (None | Some("get"), None) => CommandAccess::Read,
-        _ => CommandAccess::Update,
     }
 }
 
