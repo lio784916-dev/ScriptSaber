@@ -103,7 +103,8 @@ enum {
 enum {
     SCRIPTSABER_UI_SOLID = 0,
     SCRIPTSABER_UI_SDF = 1,
-    SCRIPTSABER_UI_TEXTURE = 2
+    SCRIPTSABER_UI_TEXTURE = 2,
+    SCRIPTSABER_UI_PANEL = 3
 };
 
 #define SCRIPTSABER_NO_ATLAS_PAGE UINT32_MAX
@@ -145,6 +146,10 @@ typedef struct ScriptSaberUiVertex {
     uint32_t color;
     uint32_t kind;
     float sdf_params[2];
+    uint32_t border_color;
+    float corner_radius;
+    float border_width;
+    uint32_t reserved;
 } ScriptSaberUiVertex;
 
 typedef struct ScriptSaberUiDrawBatch {

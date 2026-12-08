@@ -36,7 +36,9 @@ Shader "ScriptSaber/Ui"
                 float4 color : COLOR;
                 float2 uv : TEXCOORD0;
                 float2 logical : TEXCOORD1;
-                float2 sdf : TEXCOORD2;
+                float4 sdf : TEXCOORD2;
+                float4 borderColor : TEXCOORD3;
+                float2 meta : TEXCOORD4;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -46,7 +48,9 @@ Shader "ScriptSaber/Ui"
                 float4 color : COLOR;
                 float2 uv : TEXCOORD0;
                 float2 logical : TEXCOORD1;
-                float2 sdf : TEXCOORD2;
+                float4 sdf : TEXCOORD2;
+                float4 borderColor : TEXCOORD3;
+                float2 meta : TEXCOORD4;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -61,6 +65,8 @@ Shader "ScriptSaber/Ui"
                 output.uv = input.uv;
                 output.logical = input.logical;
                 output.sdf = input.sdf;
+                output.borderColor = input.borderColor;
+                output.meta = input.meta;
                 return output;
             }
 
@@ -71,19 +77,41 @@ Shader "ScriptSaber/Ui"
                 float2 clipAlpha = saturate(0.5 + inset / max(fwidth(input.logical), 1e-4));
                 float coverage = clipAlpha.x * clipAlpha.y;
                 float4 color = input.color;
-                if (input.sdf.x > 0)
+                float kind = round(input.meta.x);
+                if (kind == 1)
                 {
                     // v=0 addresses the row that the runtime placed first in the raw texture.
                     float distance = tex2D(_Atlas, input.uv).r;
                     float width = max(0.5 * fwidth(distance), 1.0 / 255.0);
                     color.a *= smoothstep(input.sdf.y - width, input.sdf.y + width, distance);
                 }
-                else
+                else if (kind == 3)
+                {
+                    float2 halfSize = input.sdf.xy;
+                    float r = min(input.sdf.z, min(halfSize.x, halfSize.y));
+                    float2 q = abs(input.uv) - (halfSize - r);
+                    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+                    float aa = max(0.5 * fwidth(dist), 1e-4);
+                    float outerAlpha = 1.0 - smoothstep(-aa, aa, dist);
+                    float borderWidth = input.sdf.w;
+                    float4 borderColor = input.borderColor;
+                    if (borderWidth > 0.0 && borderColor.a > 0.0)
+                    {
+                        float innerAlpha = 1.0 - smoothstep(-aa, aa, dist + borderWidth);
+                        float fillAlpha = color.a * innerAlpha;
+                        float borderAlpha = borderColor.a * (1.0 - innerAlpha);
+                        color.a = fillAlpha + borderAlpha;
+                        if (color.a > 0.0)
+                            color.rgb = (color.rgb * fillAlpha + borderColor.rgb * borderAlpha) / color.a;
+                    }
+                    color.a *= outerAlpha;
+                }
+                else if (kind == 0)
                 {
                     // Integrate both edges so a subpixel line can never cover a whole pixel.
                     float2 pixel = max(fwidth(input.uv), 1e-4);
-                    float2 box = saturate(0.5 + (-input.sdf - input.uv) / pixel)
-                               - saturate(0.5 + ( input.sdf - input.uv) / pixel);
+                    float2 box = saturate(0.5 + (-input.sdf.xy - input.uv) / pixel)
+                               - saturate(0.5 + ( input.sdf.xy - input.uv) / pixel);
                     coverage = min(coverage, box.x * box.y);
                 }
                 color.a *= coverage;

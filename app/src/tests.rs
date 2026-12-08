@@ -84,10 +84,17 @@ pub(crate) fn tip_bounds(app: &App) -> Option<ui::Rect> {
         .0
         .iter()
         .find_map(|quad| {
-            if quad[0].color == ui::rgba(0x172838) && quad[0].kind == UI_SOLID {
-                let [left, top] = quad[0].pos;
-                let [right, bottom] = quad[2].pos;
-                Some(ui::Rect::new(left, top, right, bottom))
+            if quad[0].color == ui::rgba(0x172838) && quad[0].kind == UI_PANEL {
+                let [x, y] = quad[0].pos;
+                let [u, v] = quad[0].uv;
+                let [half_w, half_h] = quad[0].sdf_params;
+                let panel = ui::Rect::new(
+                    x - u - half_w,
+                    y - v - half_h,
+                    x - u + half_w,
+                    y - v + half_h,
+                );
+                Some(panel.inset(quad[0].border_width))
             } else {
                 None
             }

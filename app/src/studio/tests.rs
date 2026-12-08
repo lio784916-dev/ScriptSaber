@@ -661,13 +661,15 @@ fn source_and_diagnostics_share_painted_positions_with_pointer_input() {
             assert_eq!(session(&app).cursor_byte(), first.len());
             input(&mut app, [Input::Preedit("あい".into())]);
             let ime_width = app.atlas.measure("あい", FONT_SIZE);
-            let baseline = Rect::new(
-                text_x,
-                layout.code.top(),
-                layout.code.right(),
-                layout.code.top() + TEXT_ROW,
-            )
-            .baseline(FONT_SIZE);
+            let baseline = app.atlas.baseline(
+                Rect::new(
+                    text_x,
+                    layout.code.top(),
+                    layout.code.right(),
+                    layout.code.top() + TEXT_ROW,
+                ),
+                FONT_SIZE,
+            );
             assert!(
                 app.ui_mesh(Pane::Main)
                     .unwrap()

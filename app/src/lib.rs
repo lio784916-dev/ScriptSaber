@@ -43,7 +43,7 @@ pub use scene::{
 pub use scriptsaber_core::{
     FrameContext, FrameEvent, FrameHand, FrameNotification, MAX_SOURCE_BYTES,
 };
-pub use ui::{NO_ATLAS_PAGE, UI_SDF, UI_SOLID, UiDrawBatch, UiMesh, UiVertex};
+pub use ui::{NO_ATLAS_PAGE, UI_PANEL, UI_SDF, UI_SOLID, UiDrawBatch, UiMesh, UiVertex};
 
 const IO_LIMIT: usize = 2 * 1024 * 1024;
 

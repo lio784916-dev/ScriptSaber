@@ -48,6 +48,9 @@ internal static unsafe class Native
         internal float X, Y, U, V;
         internal uint Color, Kind;
         internal float SdfRange, SdfEdge;
+        internal uint BorderColor;
+        internal float CornerRadius, BorderWidth;
+        internal uint Reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]

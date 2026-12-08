@@ -199,7 +199,7 @@ impl Studio {
                 }
                 painter.text(
                     hint,
-                    [x, shortcuts.baseline(SHORTCUT_SIZE)],
+                    [x, painter.atlas.baseline(shortcuts, SHORTCUT_SIZE)],
                     SHORTCUT_SIZE,
                     MUTED,
                     shortcuts,
@@ -394,7 +394,7 @@ impl Studio {
             let y = rect.top() + index as f32 * TEXT_ROW - self.source.scroll;
             let (start, end) = (row.start, row.end);
             let row_rect = Rect::new(x, y, rect.right(), y + TEXT_ROW);
-            let baseline = row_rect.baseline(FONT_SIZE);
+            let baseline = painter.atlas.baseline(row_rect, FONT_SIZE);
             let caret_on_row = self.focus == Some(Control::Source) && index == caret_row;
             if caret_on_row {
                 painter.fill(row_rect, rgba(0x192a36));
@@ -573,12 +573,13 @@ impl Studio {
         let bounds = Rect::new(left, top, left + width, top + height);
         let previous = painter.clip;
         painter.clip = code;
-        painter.fill(bounds, ACCENT);
-        painter.fill(bounds.inset(1.0), rgba(0x172838));
+        painter.panel(bounds, rgba(0x172838), ACCENT, 0.0, 1.0, 0.0);
         let clip = bounds.inset(4.0);
         for (index, row) in rows.iter().enumerate() {
             let y = bounds.top() + 4.0 + index as f32 * TEXT_ROW;
-            let baseline = Rect::new(0.0, y, 0.0, y + TEXT_ROW).baseline(FONT_SIZE);
+            let baseline = painter
+                .atlas
+                .baseline(Rect::new(0.0, y, 0.0, y + TEXT_ROW), FONT_SIZE);
             let mut x = bounds.left() + 8.0;
             for (segment, color) in row {
                 painter.text(segment, [x, baseline], FONT_SIZE, *color, clip);
@@ -587,7 +588,9 @@ impl Studio {
         }
         if let Some(detail) = detail {
             let y = bounds.top() + 4.0 + rows.len() as f32 * TEXT_ROW;
-            let baseline = Rect::new(0.0, y, 0.0, y + TEXT_ROW).baseline(FONT_SIZE);
+            let baseline = painter
+                .atlas
+                .baseline(Rect::new(0.0, y, 0.0, y + TEXT_ROW), FONT_SIZE);
             painter.text(
                 &detail,
                 [bounds.left() + 8.0, baseline],

@@ -11,7 +11,9 @@ namespace ScriptSaber
         private readonly List<Color32> colors = new List<Color32>();
         private readonly List<Vector2> uv = new List<Vector2>();
         private readonly List<Vector2> logical = new List<Vector2>();
-        private readonly List<Vector2> sdf = new List<Vector2>();
+        private readonly List<Vector4> sdf = new List<Vector4>();
+        private readonly List<Vector4> borderColors = new List<Vector4>();
+        private readonly List<Vector2> meta = new List<Vector2>();
         private readonly List<int> indices = new List<int>();
         private readonly List<int> offsets = new List<int>();
 
@@ -59,6 +61,8 @@ namespace ScriptSaber
             uv.Clear();
             logical.Clear();
             sdf.Clear();
+            borderColors.Clear();
+            meta.Clear();
             indices.Clear();
             offsets.Clear();
             foreach (UiBatch batch in data.Batches)
@@ -70,18 +74,22 @@ namespace ScriptSaber
                     UiVertex b = data.Vertices[data.Indices[i + 1]];
                     UiVertex c = data.Vertices[data.Indices[i + 2]];
                     UiVertex d = data.Vertices[data.Indices[i + 5]];
-                    // A section line may run along the second edge instead of the first.
-                    if (Mathf.Abs(d.X - a.X) > Mathf.Abs(b.X - a.X)) (a, b, c, d) = (b, c, d, a);
-                    if (a.Kind == 0) ExpandSolid(ref a, ref b, ref c, ref d);
+                    if (a.Kind == 0)
+                    {
+                        // A section line may run along the second edge instead of the first.
+                        if (Mathf.Abs(d.X - a.X) > Mathf.Abs(b.X - a.X)) (a, b, c, d) = (b, c, d, a);
+                        ExpandSolid(ref a, ref b, ref c, ref d);
+                    }
                     float width = Mathf.Abs(b.X - a.X) * rect.width / size.x;
                     int segments = Radius > 0f ? Mathf.Max(1, Mathf.CeilToInt(width / 4f)) : 1;
                     Color32 color = SaberShaders.ColorFromSrgb(a.Color);
+                    Vector4 borderColor = SaberShaders.ColorFromSrgb(a.BorderColor);
                     for (int j = 0; j <= segments; j++)
                     {
                         float t = (float)j / segments;
                         int n = positions.Count;
-                        AddVertex(a, b, t, rect, size, color);
-                        AddVertex(d, c, t, rect, size, color);
+                        AddVertex(a, b, t, rect, size, color, borderColor);
+                        AddVertex(d, c, t, rect, size, color, borderColor);
                         if (j == 0) continue;
                         indices.Add(n - 2); indices.Add(n); indices.Add(n + 1);
                         indices.Add(n - 2); indices.Add(n + 1); indices.Add(n - 1);
@@ -95,6 +103,8 @@ namespace ScriptSaber
             mesh.SetUVs(0, uv);
             mesh.SetUVs(1, logical);
             mesh.SetUVs(2, sdf);
+            mesh.SetUVs(3, borderColors);
+            mesh.SetUVs(4, meta);
             mesh.subMeshCount = data.Batches.Length;
             for (int i = 0; i < data.Batches.Length; i++)
                 mesh.SetIndices(indices, offsets[i], offsets[i + 1] - offsets[i], MeshTopology.Triangles, i, false);
@@ -127,7 +137,7 @@ namespace ScriptSaber
             }
         }
 
-        private void AddVertex(UiVertex a, UiVertex b, float t, Rect rect, Vector2 size, Color32 color)
+        private void AddVertex(UiVertex a, UiVertex b, float t, Rect rect, Vector2 size, Color32 color, Vector4 borderColor)
         {
             float x = Mathf.Lerp(a.X, b.X, t);
             float y = Mathf.Lerp(a.Y, b.Y, t);
@@ -135,7 +145,9 @@ namespace ScriptSaber
             logical.Add(new Vector2(x, y));
             colors.Add(color);
             uv.Add(new Vector2(Mathf.Lerp(a.U, b.U, t), Mathf.Lerp(a.V, b.V, t)));
-            sdf.Add(new Vector2(a.SdfRange, a.SdfEdge));
+            sdf.Add(new Vector4(a.SdfRange, a.SdfEdge, a.CornerRadius, a.BorderWidth));
+            borderColors.Add(borderColor);
+            meta.Add(new Vector2(a.Kind, 0f));
         }
     }
 }

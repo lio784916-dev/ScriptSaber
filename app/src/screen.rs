@@ -537,7 +537,7 @@ fn slider(
     label(painter, title, text, TEXT);
     painter.text(
         value,
-        [value_x, captions.baseline(VALUE_SIZE)],
+        [value_x, painter.atlas.baseline(captions, VALUE_SIZE)],
         VALUE_SIZE,
         MUTED,
         captions,

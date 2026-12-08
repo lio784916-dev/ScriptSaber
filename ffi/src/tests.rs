@@ -9,13 +9,17 @@ use std::mem::{align_of, offset_of, size_of};
 
 #[test]
 fn c_layout_uses_documented_widths() {
-    assert_eq!((size_of::<UiVertex>(), align_of::<UiVertex>()), (32, 4));
+    assert_eq!((size_of::<UiVertex>(), align_of::<UiVertex>()), (48, 4));
     assert_eq!(
         (
             offset_of!(UiVertex, color),
-            offset_of!(UiVertex, sdf_params)
+            offset_of!(UiVertex, sdf_params),
+            offset_of!(UiVertex, border_color),
+            offset_of!(UiVertex, corner_radius),
+            offset_of!(UiVertex, border_width),
+            offset_of!(UiVertex, reserved),
         ),
-        (16, 24)
+        (16, 24, 32, 36, 40, 44)
     );
     assert_eq!(
         (size_of::<UiDrawBatch>(), offset_of!(UiDrawBatch, clip_rect)),

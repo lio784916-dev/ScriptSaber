@@ -33,11 +33,16 @@ impl Rect {
         self.bottom() - self.top()
     }
 
-    pub fn baseline(self, size: f32) -> f32 {
-        self.top() + self.height() * 0.5 + size * 0.33
+    pub fn center_y(self) -> f32 {
+        (self.top() + self.bottom()) * 0.5
     }
 
-    pub fn contains(self, [x, y]: [f32; 2]) -> bool {
+    pub fn contains(self, point: [f32; 2]) -> bool {
+        self.contains_slanted(point, 0.0)
+    }
+
+    pub fn contains_slanted(self, [x, y]: [f32; 2], slant: f32) -> bool {
+        let x = x + (y - self.center_y()) * slant;
         x >= self.left() && x < self.right() && y >= self.top() && y < self.bottom()
     }
 
@@ -66,6 +71,7 @@ impl Rect {
 
 pub const UI_SOLID: u32 = 0;
 pub const UI_SDF: u32 = 1;
+pub const UI_PANEL: u32 = 3;
 pub const NO_ATLAS_PAGE: u32 = u32::MAX;
 
 #[repr(C)]
@@ -76,6 +82,10 @@ pub struct UiVertex {
     pub color: u32,
     pub kind: u32,
     pub sdf_params: [f32; 2],
+    pub border_color: u32,
+    pub corner_radius: f32,
+    pub border_width: f32,
+    pub reserved: u32,
 }
 
 #[repr(C)]
@@ -112,7 +122,44 @@ impl Painter<'_> {
             color,
             ..UiVertex::default()
         };
-        self.quad(rect, [0.0; 4], NO_ATLAS_PAGE, vertex, self.clip);
+        self.quad(rect, [0.0; 4], NO_ATLAS_PAGE, vertex, self.clip, [0.0; 2]);
+    }
+
+    pub fn panel(
+        &mut self,
+        rect: Rect,
+        fill: u32,
+        border_color: u32,
+        corner_radius: f32,
+        border_width: f32,
+        slant: f32,
+    ) {
+        if !rect.has_area() {
+            return;
+        }
+        const PAD: f32 = 1.5;
+        let half_w = rect.width() * 0.5;
+        let half_h = rect.height() * 0.5;
+        let x_ext = half_w + PAD;
+        let y_ext = half_h + PAD;
+        let vertex = UiVertex {
+            color: fill,
+            kind: UI_PANEL,
+            sdf_params: [half_w, half_h],
+            border_color,
+            corner_radius: corner_radius.clamp(0.0, half_w.min(half_h)),
+            border_width: border_width.max(0.0),
+            reserved: 0,
+            ..UiVertex::default()
+        };
+        self.quad(
+            rect.inset(-PAD),
+            [-x_ext, -y_ext, x_ext, y_ext],
+            NO_ATLAS_PAGE,
+            vertex,
+            self.clip,
+            [y_ext * slant, -y_ext * slant],
+        );
     }
 
     pub fn line(&mut self, a: [f32; 2], b: [f32; 2], thickness: f32, color: u32) {
@@ -149,24 +196,29 @@ impl Painter<'_> {
         );
     }
 
-    pub fn text(
+    pub fn text(&mut self, text: &str, origin: [f32; 2], size: f32, color: u32, clip: Rect) {
+        self.text_slanted(text, origin, size, color, clip, 0.0);
+    }
+
+    pub fn text_slanted(
         &mut self,
         text: &str,
         [mut x, baseline]: [f32; 2],
         size: f32,
         color: u32,
         clip: Rect,
+        slant: f32,
     ) {
         let clip = clip.intersect(self.clip);
-        if !clip.has_area() {
+        if size <= 0.0 || !clip.has_area() {
             return;
         }
+        let [min_x, max_x] = self.atlas.horizontal_bounds(size, slant);
         for character in text.chars() {
-            let advance = self.atlas.advance(character) * size;
-            if x - size >= clip.right() {
+            if x + min_x >= clip.right() {
                 break;
             }
-            if x + size * 2.0 > clip.left()
+            if x + max_x > clip.left()
                 && let Some(image) = self.atlas.image(character)
             {
                 let [left, top, right, bottom] = image.bounds;
@@ -182,9 +234,10 @@ impl Painter<'_> {
                     sdf_params: [SDF_RANGE, 0.5],
                     ..UiVertex::default()
                 };
-                self.quad(rect, image.uv, image.page, vertex, clip);
+                let offsets = [rect.top(), rect.bottom()].map(|y| -(y - baseline) * slant);
+                self.quad(rect, image.uv, image.page, vertex, clip, offsets);
             }
-            x += advance;
+            x += self.atlas.advance(character) * size;
         }
     }
 
@@ -197,7 +250,7 @@ impl Painter<'_> {
         );
         self.text(
             &fitted,
-            [rect.left() + padding, rect.baseline(size)],
+            [rect.left() + padding, self.atlas.baseline(rect, size)],
             size,
             color,
             rect,
@@ -225,7 +278,7 @@ impl Painter<'_> {
         let clip = rect.inset(4.0);
         let (caret, offset) = editor.field_position(rect, self.atlas);
         let x = rect.left() + FIELD_PADDING - offset;
-        let baseline = rect.baseline(FONT_SIZE);
+        let baseline = self.atlas.baseline(rect, FONT_SIZE);
         let composition_x = x + caret;
         let caret_x = composition_x + Editor::measure(&editor.preedit, self.atlas);
         self.text(
@@ -259,18 +312,32 @@ impl Painter<'_> {
         );
     }
 
-    fn quad(&mut self, rect: Rect, uv: [f32; 4], page: u32, vertex: UiVertex, clip: Rect) {
-        if !rect.intersect(clip).has_area() {
+    fn quad(
+        &mut self,
+        rect: Rect,
+        uv: [f32; 4],
+        page: u32,
+        vertex: UiVertex,
+        clip: Rect,
+        [dx_top, dx_bottom]: [f32; 2],
+    ) {
+        let [left, top, right, bottom] = rect.0;
+        let bounds = Rect::new(
+            left + dx_top.min(dx_bottom),
+            top,
+            right + dx_top.max(dx_bottom),
+            bottom,
+        );
+        if !rect.has_area() || !bounds.intersect(clip).has_area() {
             return;
         }
-        let [left, top, right, bottom] = rect.0;
         let [u0, v0, u1, v1] = uv;
         self.emit(
             [
-                ([left, top], [u0, v0]),
-                ([right, top], [u1, v0]),
-                ([right, bottom], [u1, v1]),
-                ([left, bottom], [u0, v1]),
+                ([left + dx_top, top], [u0, v0]),
+                ([right + dx_top, top], [u1, v0]),
+                ([right + dx_bottom, bottom], [u1, v1]),
+                ([left + dx_bottom, bottom], [u0, v1]),
             ],
             page,
             vertex,
@@ -385,15 +452,14 @@ impl TextTip {
         };
         self.max_scroll = list.max_scroll(rows.len());
         self.scroll = list.clamp(self.scroll, rows.len());
-        painter.fill(self.bounds, rgba(0x8dd2fa));
-        painter.fill(self.bounds.inset(1.0), rgba(0x172838));
+        painter.panel(self.bounds, rgba(0x172838), rgba(0x8dd2fa), 0.0, 1.0, 0.0);
         let previous = painter.clip;
         painter.clip = list.rect;
         for index in list.visible(self.scroll, rows.len()) {
             let row = list.row(index, self.scroll);
             painter.text(
                 rows[index],
-                [row.left() + 4.0, row.baseline(FONT_SIZE)],
+                [row.left() + 4.0, painter.atlas.baseline(row, FONT_SIZE)],
                 FONT_SIZE,
                 rgba(0xf1f6fb),
                 row,
@@ -435,4 +501,90 @@ fn wrap<'a>(atlas: &Atlas, text: &'a str, width: f32) -> Vec<&'a str> {
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_keeps_local_uvs_and_emits_visible_slant_overhang() {
+        let mut atlas = Atlas::new().unwrap();
+        let clip = Rect::new(16.0, 18.0, 22.0, 41.0);
+        let mut painter = Painter {
+            mesh: UiMesh::default(),
+            atlas: &mut atlas,
+            clip,
+        };
+        let rect = Rect::new(10.0, 20.0, 14.0, 40.0);
+        let fill = rgba(0x112233);
+        let border = rgba(0xaabbcc);
+        painter.panel(rect.inset(2.0), fill, border, 8.0, 1.0, 0.5);
+        painter.panel(rect, fill, border, 8.0, 1.0, 0.0);
+        assert!(painter.mesh.vertices.is_empty());
+        painter.panel(rect, fill, border, 8.0, 1.0, 0.5);
+
+        let vertices = &painter.mesh.vertices;
+        assert_eq!(vertices.len(), 4);
+        assert_eq!(painter.mesh.indices, [0, 1, 2, 0, 2, 3]);
+        assert_eq!(painter.mesh.batches[0].atlas_page, NO_ATLAS_PAGE);
+        assert_eq!(painter.mesh.batches[0].clip_rect, clip.0);
+        for (vertex, (pos, uv)) in vertices.iter().zip([
+            ([14.25, 18.5], [-3.5, -11.5]),
+            ([21.25, 18.5], [3.5, -11.5]),
+            ([9.75, 41.5], [3.5, 11.5]),
+            ([2.75, 41.5], [-3.5, 11.5]),
+        ]) {
+            assert_eq!(
+                *vertex,
+                UiVertex {
+                    pos,
+                    uv,
+                    color: fill,
+                    kind: UI_PANEL,
+                    sdf_params: [2.0, 10.0],
+                    border_color: border,
+                    corner_radius: 2.0,
+                    border_width: 1.0,
+                    reserved: 0,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn slanted_text_shears_around_baseline_and_survives_overhang_clipping() {
+        let mut atlas = Atlas::new().unwrap();
+        let clip = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let mut painter = Painter {
+            mesh: UiMesh::default(),
+            atlas: &mut atlas,
+            clip,
+        };
+        let origin = [20.0, 50.0];
+        let color = rgba(0xffffff);
+        painter.text("W", origin, 20.0, color, clip);
+        let straight = std::mem::take(&mut painter.mesh).vertices;
+        let right = straight[1].pos[0];
+        let overhang = Rect::new(right + 1.0, 0.0, 100.0, 100.0);
+        painter.text("W", origin, 20.0, color, overhang);
+        assert!(painter.mesh.vertices.is_empty());
+        painter.text_slanted("W", origin, 20.0, color, overhang, 0.5);
+        assert_eq!(painter.mesh.batches[0].clip_rect, overhang.0);
+        assert_eq!(painter.mesh.vertices.len(), 4);
+        for (slanted, mut expected) in painter.mesh.vertices.iter().zip(straight) {
+            expected.pos[0] -= (expected.pos[1] - origin[1]) * 0.5;
+            assert_eq!(*slanted, expected);
+        }
+    }
+
+    #[test]
+    fn slanted_hit_test_inverts_shear_and_preserves_exclusive_edges() {
+        let rect = Rect::new(10.0, 20.0, 30.0, 40.0);
+        assert!(rect.contains_slanted([34.0, 20.0], 0.5));
+        assert!(!rect.contains_slanted([14.0, 20.0], 0.5));
+        assert!(!rect.contains_slanted([35.0, 20.0], 0.5));
+        assert!(!rect.contains_slanted([15.0, 40.0], 0.5));
+        assert!(rect.contains_slanted([5.0, 20.0], -0.5));
+    }
 }

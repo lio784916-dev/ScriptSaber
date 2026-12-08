@@ -32,7 +32,11 @@ internal static unsafe class Program
     {
         Require(Marshal.SizeOf<InputEvent>() == 24 && Marshal.OffsetOf<InputEvent>("Pane").ToInt32() == 20
             && Marshal.SizeOf<StepInfo>() == 40 && Marshal.OffsetOf<StepInfo>("AtlasGeneration").ToInt32() == 16
-            && Marshal.SizeOf<SaberInfo>() == 24 && Marshal.SizeOf<UiVertex>() == 32
+            && Marshal.SizeOf<SaberInfo>() == 24 && Marshal.SizeOf<UiVertex>() == 48
+            && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.BorderColor)).ToInt32() == 32
+            && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.CornerRadius)).ToInt32() == 36
+            && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.BorderWidth)).ToInt32() == 40
+            && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.Reserved)).ToInt32() == 44
             && Marshal.SizeOf<UiBatch>() == 32 && Marshal.SizeOf<MaterialInfo>() == 84
             && Marshal.SizeOf<SongContext>() == 96 && Marshal.SizeOf<TrailSection>() == 52, "ABI layout");
 

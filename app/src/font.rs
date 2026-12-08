@@ -1,12 +1,10 @@
-mod opentype;
-mod outline;
-
 use std::{collections::HashMap, sync::OnceLock};
 
-use opentype::Face;
-use outline::Outline;
+use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
-const FONT: &[u8] = include_bytes!("../assets/NotoSansMonoCJKjp-Regular.otf");
+use crate::ui::Rect;
+
+const FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansMonoCJKjp-Regular.otf");
 pub const ATLAS_SIZE: usize = 1024;
 pub const SDF_RANGE: f32 = 5.0;
 pub(crate) const GLYPH_EM: f32 = 40.0;
@@ -60,7 +58,8 @@ impl AtlasPage {
 
 pub(crate) struct Atlas {
     face: &'static Face<'static>,
-    images: HashMap<usize, Option<GlyphImage>>,
+    baseline_offset: f32,
+    images: HashMap<GlyphId, Option<GlyphImage>>,
     pub pages: Vec<AtlasPage>,
     pub generation: u32,
 }
@@ -68,24 +67,47 @@ pub(crate) struct Atlas {
 impl Atlas {
     pub fn new() -> Option<Self> {
         static FACE: OnceLock<Option<Face<'static>>> = OnceLock::new();
+        let face = FACE
+            .get_or_init(|| Face::parse(FONT_BYTES, 0).ok())
+            .as_ref()?;
         Some(Self {
-            face: FACE.get_or_init(|| Face::parse(FONT)).as_ref()?,
+            face,
+            baseline_offset: 0.5 * (f32::from(face.ascender()) + f32::from(face.descender()))
+                / f32::from(face.units_per_em()),
             images: HashMap::new(),
             pages: Vec::new(),
             generation: 0,
         })
     }
 
-    fn glyph(&self, character: char) -> Option<usize> {
+    fn glyph(&self, character: char) -> Option<GlyphId> {
         self.face
-            .glyph(character)
-            .or_else(|| self.face.glyph('\u{fffd}'))
+            .glyph_index(character)
+            .or_else(|| self.face.glyph_index('\u{fffd}'))
     }
 
     pub fn advance(&self, character: char) -> f32 {
         self.glyph(character)
-            .and_then(|glyph| self.face.advance(glyph))
-            .unwrap_or(0.0)
+            .and_then(|glyph| self.face.glyph_hor_advance(glyph))
+            .map_or(0.0, |advance| {
+                f32::from(advance) / f32::from(self.face.units_per_em())
+            })
+    }
+
+    pub fn baseline(&self, rect: Rect, size: f32) -> f32 {
+        rect.center_y() + self.baseline_offset * size
+    }
+
+    pub fn horizontal_bounds(&self, size: f32, slant: f32) -> [f32; 2] {
+        let bounds = self.face.global_bounding_box();
+        let scale = size / f32::from(self.face.units_per_em());
+        let pad = (BORDER + 1) as f32 * size / GLYPH_EM;
+        let top_offset = (f32::from(bounds.y_max) * scale + pad) * slant;
+        let bottom_offset = (f32::from(bounds.y_min) * scale - pad) * slant;
+        [
+            f32::from(bounds.x_min) * scale - pad + top_offset.min(bottom_offset),
+            f32::from(bounds.x_max) * scale + pad + top_offset.max(bottom_offset),
+        ]
     }
 
     pub fn measure(&self, text: &str, size: f32) -> f32 {
@@ -104,9 +126,10 @@ impl Atlas {
         image
     }
 
-    fn rasterize(&mut self, glyph: usize) -> Option<GlyphImage> {
-        let outline = self.face.outline(glyph, GLYPH_EM)?;
-        let (bounds, size, pixels) = rasterize(&outline)?;
+    fn rasterize(&mut self, glyph: GlyphId) -> Option<GlyphImage> {
+        let mut builder = GlyphOutline::new(GLYPH_EM / f32::from(self.face.units_per_em()));
+        self.face.outline_glyph(glyph, &mut builder)?;
+        let (bounds, size, pixels) = rasterize(&builder.edges)?;
         let index = self.pages.len().saturating_sub(1);
         let (page, [left, top]) = match self
             .pages
@@ -130,6 +153,106 @@ impl Atlas {
             page: page as u32,
         })
     }
+}
+
+type Point = [f32; 2];
+type Outline = Vec<[Point; 2]>;
+
+struct GlyphOutline {
+    scale: f32,
+    edges: Outline,
+    point: Point,
+    start: Point,
+}
+
+impl GlyphOutline {
+    fn new(scale: f32) -> Self {
+        Self {
+            scale,
+            edges: Vec::new(),
+            point: [0.0; 2],
+            start: [0.0; 2],
+        }
+    }
+
+    fn position(&self, x: f32, y: f32) -> Point {
+        [x * self.scale, -y * self.scale]
+    }
+
+    fn line(&mut self, end: Point) {
+        if self.point != end {
+            self.edges.push([self.point, end]);
+        }
+        self.point = end;
+    }
+
+    fn cubic(&mut self, a: Point, b: Point, end: Point) {
+        flatten(&mut self.edges, [self.point, a, b, end], 0);
+        self.point = end;
+    }
+}
+
+impl OutlineBuilder for GlyphOutline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.point = self.position(x, y);
+        self.start = self.point;
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.line(self.position(x, y));
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let control = self.position(x1, y1);
+        let end = self.position(x, y);
+        self.cubic(
+            mix(self.point, control, 2.0 / 3.0),
+            mix(end, control, 2.0 / 3.0),
+            end,
+        );
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.cubic(
+            self.position(x1, y1),
+            self.position(x2, y2),
+            self.position(x, y),
+        );
+    }
+
+    fn close(&mut self) {
+        self.line(self.start);
+    }
+}
+
+fn mix(a: Point, b: Point, t: f32) -> Point {
+    std::array::from_fn(|i| (b[i] - a[i]).mul_add(t, a[i]))
+}
+
+fn distance_squared(a: Point, b: Point) -> f32 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+}
+
+// Subdivide the cubic until its deviation from a straight segment is below a fraction of a texel.
+fn flatten(edges: &mut Outline, [start, a, b, end]: [Point; 4], depth: u8) {
+    const TOLERANCE_SQUARED: f32 = 0.15 * 0.15;
+    if depth >= 10
+        || (distance_squared(a, mix(start, end, 1.0 / 3.0)) <= TOLERANCE_SQUARED
+            && distance_squared(b, mix(start, end, 2.0 / 3.0)) <= TOLERANCE_SQUARED)
+    {
+        if start != end {
+            edges.push([start, end]);
+        }
+        return;
+    }
+    let sa = mix(start, a, 0.5);
+    let ab = mix(a, b, 0.5);
+    let be = mix(b, end, 0.5);
+    let left = mix(sa, ab, 0.5);
+    let right = mix(ab, be, 0.5);
+    let middle = mix(left, right, 0.5);
+    flatten(edges, [start, sa, left, middle], depth + 1);
+    flatten(edges, [middle, right, be, end], depth + 1);
 }
 
 fn rasterize(outline: &Outline) -> Option<([i32; 4], [usize; 2], Vec<u8>)> {
@@ -260,20 +383,44 @@ mod tests {
     }
 
     #[test]
-    fn embedded_charstrings_decode_for_all_mapped_glyphs() {
+    fn bundled_font_outlines_all_mapped_glyphs() {
         let atlas = Atlas::new().unwrap();
         let mut decoded = std::collections::HashSet::new();
-        for range in atlas.face.cmap_ranges() {
-            for codepoint in range {
-                let character = char::from_u32(codepoint).unwrap();
-                let glyph = atlas.face.glyph(character).unwrap();
-                if decoded.insert(glyph) {
+        let scale = GLYPH_EM / f32::from(atlas.face.units_per_em());
+        for subtable in atlas.face.tables().cmap.unwrap().subtables {
+            if !subtable.is_unicode() {
+                continue;
+            }
+            subtable.codepoints(|codepoint| {
+                if let Some(glyph) = subtable.glyph_index(codepoint)
+                    && decoded.insert(glyph)
+                {
+                    let mut builder = GlyphOutline::new(scale);
+                    let bounds = atlas.face.outline_glyph(glyph, &mut builder);
+                    // Blank glyphs may have no edges or bounds.
                     assert!(
-                        atlas.face.outline(glyph, GLYPH_EM).is_some(),
+                        builder.edges.is_empty() || bounds.is_some(),
                         "U+{codepoint:04X}"
                     );
                 }
-            }
+            });
         }
+        assert!(decoded.len() > 10_000);
+    }
+
+    #[test]
+    fn quadratic_outline_rasterizes_a_closed_shape() {
+        let mut builder = GlyphOutline::new(0.5);
+        builder.move_to(0.0, 0.0);
+        builder.quad_to(20.0, 40.0, 40.0, 0.0);
+        builder.close();
+
+        assert!(builder.edges.len() > 2);
+        assert_eq!(builder.edges.last(), Some(&[[20.0, 0.0], [0.0, 0.0]]));
+        let ([left, top, _, _], [width, _], pixels) = rasterize(&builder.edges).unwrap();
+        let sample = |x: i32, y: i32| pixels[(y - top) as usize * width + (x - left) as usize];
+        assert!(sample(10, -5) > 127);
+        assert!(sample(10, 2) < 127);
+        assert!(sample(10, -12) < 127);
     }
 }

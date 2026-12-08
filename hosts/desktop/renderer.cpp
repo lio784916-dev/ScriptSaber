@@ -23,13 +23,17 @@ struct Vertex {
     float4 color : COLOR;
     uint kind : TEXCOORD1;
     float2 sdf : TEXCOORD2;
+    float4 borderColor : COLOR1;
+    float2 panelParams : TEXCOORD3;
 };
 struct Pixel {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
     float4 color : COLOR;
     nointerpolation uint kind : TEXCOORD1;
-    float threshold : TEXCOORD2;
+    float2 sdf : TEXCOORD2;
+    float4 borderColor : COLOR1;
+    float2 panelParams : TEXCOORD3;
 };
 Pixel vs(Vertex input) {
     Pixel output;
@@ -37,16 +41,37 @@ Pixel vs(Vertex input) {
     output.uv = input.uv;
     output.color = input.color;
     output.kind = input.kind;
-    output.threshold = input.sdf.y;
+    output.sdf = input.sdf;
+    output.borderColor = input.borderColor;
+    output.panelParams = input.panelParams;
     return output;
 }
 float4 ps(Pixel input) : SV_Target {
+    float4 color = input.color;
     if (input.kind == 1) {
         float distance = atlas.Sample(linearClamp, input.uv);
         float width = max(0.5 * fwidth(distance), 1.0 / 255.0);
-        input.color.a *= smoothstep(input.threshold - width, input.threshold + width, distance);
+        color.a *= smoothstep(input.sdf.y - width, input.sdf.y + width, distance);
+    } else if (input.kind == 3) {
+        float2 halfSize = input.sdf;
+        float r = min(input.panelParams.x, min(halfSize.x, halfSize.y));
+        float2 q = abs(input.uv) - (halfSize - r);
+        float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+        float aa = max(0.5 * fwidth(dist), 1e-4);
+        float outerAlpha = 1.0 - smoothstep(-aa, aa, dist);
+        float borderWidth = input.panelParams.y;
+        float4 borderColor = input.borderColor;
+        if (borderWidth > 0.0 && borderColor.a > 0.0) {
+            float innerAlpha = 1.0 - smoothstep(-aa, aa, dist + borderWidth);
+            float fillAlpha = color.a * innerAlpha;
+            float borderAlpha = borderColor.a * (1.0 - innerAlpha);
+            color.a = fillAlpha + borderAlpha;
+            if (color.a > 0.0)
+                color.rgb = (color.rgb * fillAlpha + borderColor.rgb * borderAlpha) / color.a;
+        }
+        color.a *= outerAlpha;
     }
-    return input.color;
+    return color;
 }
 )";
 
@@ -419,6 +444,8 @@ Renderer::Renderer(HWND window) {
         {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(ScriptSaberUiVertex, color)},
         {"TEXCOORD", 1, DXGI_FORMAT_R32_UINT, 0, offsetof(ScriptSaberUiVertex, kind)},
         {"TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(ScriptSaberUiVertex, sdf_params)},
+        {"COLOR", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(ScriptSaberUiVertex, border_color)},
+        {"TEXCOORD", 3, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(ScriptSaberUiVertex, corner_radius)},
     };
     const D3D11_INPUT_ELEMENT_DESC preview_elements[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(ScriptSaberMeshVertex, position)},

@@ -260,18 +260,24 @@ layout(location = 0) in vec2 aPosition;
 layout(location = 1) in vec2 aUv;
 layout(location = 2) in vec4 aColor;
 layout(location = 3) in uint aKind;
-layout(location = 4) in float aThreshold;
+layout(location = 4) in vec2 aSdfParams;
+layout(location = 5) in vec4 aBorderColor;
+layout(location = 6) in vec2 aPanelParams;
 uniform vec2 uSize;
 out vec2 vUv;
 out vec4 vColor;
-out float vThreshold;
+out vec2 vSdfParams;
+out vec4 vBorderColor;
+out vec2 vPanelParams;
 flat out uint vKind;
 void main() {
   gl_Position = vec4(aPosition / uSize * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
   vUv = aUv;
   vColor = aColor;
   vKind = aKind;
-  vThreshold = aThreshold;
+  vSdfParams = aSdfParams;
+  vBorderColor = aBorderColor;
+  vPanelParams = aPanelParams;
 }
 `;
 
@@ -280,18 +286,38 @@ precision highp float;
 precision highp int;
 in vec2 vUv;
 in vec4 vColor;
-in float vThreshold;
+in vec2 vSdfParams;
+in vec4 vBorderColor;
+in vec2 vPanelParams;
 flat in uint vKind;
 uniform sampler2D uAtlas;
 out vec4 fragment;
 void main() {
-  float coverage = 1.0;
+  vec4 color = vColor;
   if (vKind == 1u) {
     float distance = texture(uAtlas, vUv).r;
     float width = max(0.5 * fwidth(distance), 1.0 / 255.0);
-    coverage = smoothstep(vThreshold - width, vThreshold + width, distance);
+    color.a *= smoothstep(vSdfParams.y - width, vSdfParams.y + width, distance);
+  } else if (vKind == 3u) {
+    vec2 halfSize = vSdfParams;
+    float r = min(vPanelParams.x, min(halfSize.x, halfSize.y));
+    vec2 q = abs(vUv) - (halfSize - r);
+    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float aa = max(0.5 * fwidth(dist), 1e-4);
+    float outerAlpha = 1.0 - smoothstep(-aa, aa, dist);
+    float borderWidth = vPanelParams.y;
+    vec4 borderColor = vBorderColor;
+    if (borderWidth > 0.0 && borderColor.a > 0.0) {
+      float innerAlpha = 1.0 - smoothstep(-aa, aa, dist + borderWidth);
+      float fillAlpha = color.a * innerAlpha;
+      float borderAlpha = borderColor.a * (1.0 - innerAlpha);
+      color.a = fillAlpha + borderAlpha;
+      if (color.a > 0.0)
+        color.rgb = (color.rgb * fillAlpha + borderColor.rgb * borderAlpha) / color.a;
+    }
+    color.a *= outerAlpha;
   }
-  fragment = vec4(vColor.rgb, vColor.a * coverage);
+  fragment = color;
 }
 `;
 

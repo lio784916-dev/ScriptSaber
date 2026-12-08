@@ -1,3 +1,4 @@
+import { UI_VERTEX } from "./abi.js";
 import * as shader from "./shaders.js";
 
 const NO_ATLAS_PAGE = 0xffffffff;
@@ -215,8 +216,9 @@ export class Renderer {
     this.trail = program(gl, shader.trailVertex, shader.trailFragment);
     this.blur = program(gl, shader.fullscreenVertex, shader.blurFragment);
     this.composite = program(gl, shader.fullscreenVertex, shader.compositeFragment);
-    this.uiGeometry = createGeometry(gl, 32, [[2, gl.FLOAT, 0], [2, gl.FLOAT, 8],
-      [4, gl.UNSIGNED_BYTE, 16], [1, gl.UNSIGNED_INT, 20], [1, gl.FLOAT, 28]]);
+    this.uiGeometry = createGeometry(gl, UI_VERTEX, [[2, gl.FLOAT, 0], [2, gl.FLOAT, 8],
+      [4, gl.UNSIGNED_BYTE, 16], [1, gl.UNSIGNED_INT, 20], [2, gl.FLOAT, 24],
+      [4, gl.UNSIGNED_BYTE, 32], [2, gl.FLOAT, 36]]);
     this.surfaceAttributes = [[3, gl.FLOAT, 0], [3, gl.FLOAT, 12], [2, gl.FLOAT, 24]];
     this.trailAttributes = [[3, gl.FLOAT, 0], [4, gl.UNSIGNED_BYTE, 12], [1, gl.FLOAT, 16]];
     this.atlas = [];
