@@ -1,9 +1,13 @@
 use scriptsaber_app::{
-    EvaluatedPaint, FrameContext, FrameEvent, FrameHand, FrameNotification, MaterialInfo,
-    SaberInfo, TrailColorSample, TrailFrame, TrailInfo, TrailProjection, TrailSection,
+    EvaluatedPaint, FrameContext, FrameEvent, FrameHand, FrameNotification, MAX_SOURCE_BYTES,
+    MaterialInfo, SaberInfo, TrailColorSample, TrailFrame, TrailInfo, TrailProjection,
+    TrailSection,
 };
 
 use crate::{MeshInfo, MeshVertex, Output, Result, Status, buffer, session};
+
+/// Upper bound on the trail sample ages one color query may request.
+const MAX_TRAIL_AGES: u32 = 65_536;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -57,7 +61,7 @@ unsafe extern "C" fn scriptsaber_register_catalog_source_v1(
 ) -> Status {
     session(handle, |app| {
         app.register_catalog_source(unsafe { id(source_id, id_length)? }, unsafe {
-            buffer::bytes(bytes, length, 65_536)?
+            buffer::bytes(bytes, length, MAX_SOURCE_BYTES as u32)?
         })?;
         Ok(())
     })
@@ -351,7 +355,7 @@ unsafe extern "C" fn scriptsaber_trail_colors_v1(
             let frame = unsafe { buffer::read(frame)? };
             Some((hand(frame.hand)?, frame.time_s, frame.speed_mps))
         };
-        let ages = unsafe { buffer::read_slice(ages, age_count, 65_536)? };
+        let ages = unsafe { buffer::read_slice(ages, age_count, MAX_TRAIL_AGES)? };
         let [r, g, b, _] = player_color.to_le_bytes();
         let colors_data = app.trail_colors(index, frame, [r, g, b], ages)?;
         copy_count(colors, capacity, count, &colors_data)

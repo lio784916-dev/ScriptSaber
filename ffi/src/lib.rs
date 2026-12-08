@@ -13,12 +13,11 @@ use std::{
 
 use buffer::Output;
 use scriptsaber_app::{
-    ATLAS_SIZE, App, AppError, Direction, HostKind, Input, IoResult, Key, MaterialInfo, MeshInfo,
-    MeshVertex, PreviewScene, PreviewTrailInfo, PreviewTrailVertex, UiDrawBatch, UiVertex,
-    Viewport,
+    ATLAS_SIZE, App, AppError, Direction, HostKind, Input, IoResult, Key, MAX_SOURCE_BYTES,
+    MaterialInfo, MeshInfo, MeshVertex, PreviewScene, PreviewTrailInfo, PreviewTrailVertex,
+    UiDrawBatch, UiVertex, Viewport,
 };
 
-const MAX_SOURCE_BYTES: u32 = 65_536;
 const MAX_IO_BYTES: u32 = 2 * 1024 * 1024;
 const ALLOC_ALIGN: usize = 16;
 
@@ -369,7 +368,7 @@ unsafe extern "C" fn scriptsaber_push_input_v1(
                 Input::Key(key)
             }
             5 | 6 => {
-                let text = unsafe { buffer::bytes(text, text_length, MAX_SOURCE_BYTES)? };
+                let text = unsafe { buffer::bytes(text, text_length, MAX_SOURCE_BYTES as u32)? };
                 let text = std::str::from_utf8(text)
                     .map_err(|_| Status::InvalidArgument)?
                     .to_owned();

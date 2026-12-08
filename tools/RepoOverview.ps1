@@ -36,7 +36,7 @@ function Write-Utf8([string]$path, [string]$content) {
 }
 
 function Read-LinesUtf8([string]$path) {
-    [IO.File]::ReadAllLines($path, $utf8NoBom)
+    return ,([IO.File]::ReadAllLines($path, $utf8NoBom))
 }
 
 function Get-RepoFiles {
@@ -57,7 +57,7 @@ function Get-RepoFiles {
 
 function Get-LineCount([string]$fullPath) {
     $ext = [IO.Path]::GetExtension($fullPath).ToLowerInvariant()
-    $binaryExts = @('.png', '.jpg', '.jpeg', '.gif', '.ico', '.webp', '.dll', '.exe', '.pdb', '.wasm', '.unity3d', '.bundle', '.zip', '.7z', '.ttf', '.otf', '.woff', '.woff2', '.pdf')
+    $binaryExts = @('.png', '.jpg', '.jpeg', '.gif', '.ico', '.webp', '.dll', '.exe', '.pdb', '.wasm', '.unity3d', '.bundle', '.zip', '.7z', '.ttf', '.otf', '.woff', '.woff2', '.pdf', '.ogg')
     if ($binaryExts -contains $ext) { return -1 }
     try {
         return (Read-LinesUtf8 $fullPath).Length
