@@ -1,4 +1,5 @@
 mod actions;
+mod adjusted;
 pub mod authoring;
 mod catalog;
 mod editor;
@@ -19,14 +20,14 @@ use std::{
 
 use actions::Actions;
 use authoring::Swing;
-use catalog::{Catalog, STOCK, Work};
-use editor::{Editor, LABEL_LIMIT, single_line};
+use catalog::{Catalog, Work};
+use editor::{LABEL_LIMIT, single_line};
 use font::Atlas;
 use layout::{Control, Layout, Page};
-use runtime::{Assembly, VIEWER_PLAYER_COLOR, ViewerPreview};
+use runtime::{Assembly, VIEWER_PLAYER_COLORS, ViewerPreview};
 use scene::{AxialDrag, PreviewFit};
 use screen::{Adjustment, Widget};
-use settings::{Adjustments, Language, Settings};
+use settings::{Language, Settings};
 
 pub use actions::{Action, ActionKind, IoResult};
 pub use font::{ATLAS_SIZE, AtlasPage};
@@ -102,9 +103,8 @@ pub enum Input {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Step {
-    pub ui_changed: bool,
-    pub scene_changed: bool,
-    pub mesh_generation: u32,
+    pub flags: u32,
+    pub mesh_generations: [u32; 3],
     pub atlas_generation: u32,
     pub scene_generation: u32,
     pub atlas_pages: u32,
@@ -112,44 +112,71 @@ pub struct Step {
     pub text_focused: bool,
 }
 
-#[derive(Clone, Copy)]
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HostKind {
-    Vr,
-    Desktop,
-    Web,
+    Vr = 0,
+    Desktop = 1,
+    Web = 2,
+    VrSolo = 3,
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    Main = 0,
+    Left = 1,
+    Right = 2,
+}
+
+impl Pane {
+    const ALL: [Self; 3] = [Self::Main, Self::Left, Self::Right];
+
+    const fn flag(self) -> u32 {
+        match self {
+            Self::Main => 1,
+            Self::Left => 4,
+            Self::Right => 8,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Pointer {
+    hover: Option<Control>,
+    captured: Option<Control>,
 }
 
 pub struct App {
-    view: Viewport,
+    views: [Viewport; 3],
     host: HostKind,
-    inputs: VecDeque<Input>,
+    inputs: VecDeque<(Pane, Input)>,
     actions: Actions,
     catalog: Catalog,
     settings: Settings,
-    works: [Option<Arc<Work>>; 3],
+    parent: Option<Arc<Work>>,
+    adjusted: HashMap<String, Arc<Work>>,
+    drafts: HashMap<String, studio::Draft>,
     pending_sources: HashMap<u32, String>,
-    pending_paste: Option<u32>,
-    target: u8,
     page: Page,
     swing: Swing,
     axial_drag: AxialDrag,
     preview_fit: PreviewFit,
-    preview_player_color: [u8; 3],
+    preview_player_colors: [[u8; 3]; 2],
     preview: ViewerPreview,
     scroll: [f32; 3],
-    hover: Option<Control>,
-    captured: Option<Control>,
+    pointers: [Pointer; 3],
     catalog_focus: Option<usize>,
     catalog_tip: ui::TextTip,
     text_focused: bool,
-    editor: Editor,
     status: String,
     ui_dirty: bool,
     scene_dirty: bool,
-    mesh_generation: u32,
+    mesh_generations: [u32; 3],
+    viewport_dirty: u32,
     scene_generation: u32,
     atlas: Atlas,
-    ui: UiMesh,
+    meshes: [UiMesh; 3],
     assembly: Assembly,
     studio: Option<studio::Studio>,
 }
@@ -158,42 +185,43 @@ impl App {
     pub fn new() -> Result<Self, AppError> {
         let catalog = Catalog::new()?;
         let settings = Settings::default();
-        let works = std::array::from_fn(|_| catalog.work(1));
+        let parent = catalog
+            .index(&settings.selected)
+            .and_then(|index| catalog.work(index));
         let mut assembly = Assembly::default();
         assembly
-            .rebuild(&works, &settings)
+            .rebuild(parent.clone(), settings.enabled, settings.mask(), false)
             .map_err(|(error, _)| error)?;
         let mut app = Self {
-            view: Viewport::default(),
+            views: [Viewport::default(); 3],
             host: HostKind::Desktop,
             inputs: VecDeque::new(),
             actions: Actions::default(),
             catalog,
             settings,
-            works,
+            parent,
+            adjusted: HashMap::new(),
+            drafts: HashMap::new(),
             pending_sources: HashMap::new(),
-            pending_paste: None,
-            target: 0,
             page: Page::default(),
             swing: Swing::default(),
             axial_drag: AxialDrag::default(),
             preview_fit: PreviewFit::default(),
-            preview_player_color: VIEWER_PLAYER_COLOR,
+            preview_player_colors: VIEWER_PLAYER_COLORS,
             preview: ViewerPreview::default(),
             scroll: [0.0; 3],
-            hover: None,
-            captured: None,
+            pointers: [Pointer::default(); 3],
             catalog_focus: None,
             catalog_tip: ui::TextTip::default(),
             text_focused: false,
-            editor: Editor::default(),
             status: String::new(),
             ui_dirty: true,
             scene_dirty: true,
-            mesh_generation: 0,
+            mesh_generations: [0; 3],
+            viewport_dirty: 0,
             scene_generation: 0,
             atlas: Atlas::new().ok_or(AppError::Internal)?,
-            ui: UiMesh::default(),
+            meshes: std::array::from_fn(|_| UiMesh::default()),
             assembly,
             studio: None,
         };
@@ -202,52 +230,77 @@ impl App {
     }
 
     pub fn set_host(&mut self, host: HostKind) {
-        self.host = host;
-        self.ui_dirty = true;
+        if self.host != host {
+            self.host = host;
+            self.inputs.clear();
+            self.clear_pointer();
+            self.ui_dirty = true;
+            self.scene_dirty = true;
+        }
     }
 
-    pub fn set_viewport(&mut self, view: Viewport) -> Result<(), AppError> {
-        if ![view.width, view.height]
-            .into_iter()
-            .all(|v| (1.0..=16_384.0).contains(&v))
+    fn has_pane(&self, pane: Pane) -> bool {
+        pane == Pane::Main || self.host == HostKind::Vr
+    }
+
+    pub fn set_viewport(&mut self, pane: Pane, view: Viewport) -> Result<(), AppError> {
+        if !self.has_pane(pane)
+            || ![view.width, view.height]
+                .into_iter()
+                .all(|v| (1.0..=16_384.0).contains(&v))
             || !(0.25..=8.0).contains(&view.dpi_scale)
         {
             return Err(AppError::InvalidArgument);
         }
-        if self.view != view {
-            self.view = view;
-            self.axial_drag.cancel();
-            self.hover = None;
-            self.captured = None;
-            self.catalog_focus = None;
-            self.catalog_tip.reset();
-            if let Some(studio) = &mut self.studio {
-                studio.fit_viewport(view, &self.atlas);
+        let previous = &mut self.views[pane as usize];
+        if *previous != view {
+            *previous = view;
+            self.clear_pane_pointer(pane);
+            if pane == Pane::Main {
+                if let Some(studio) = &mut self.studio {
+                    studio.fit_viewport(view, &self.atlas);
+                }
+                self.scene_dirty = true;
             }
-            self.ui_dirty = true;
-            self.scene_dirty = true;
+            self.viewport_dirty |= pane.flag();
         }
         Ok(())
+    }
+
+    fn clear_pointer(&mut self) {
+        self.axial_drag.cancel();
+        self.pointers = [Pointer::default(); 3];
+        self.catalog_focus = None;
+        self.catalog_tip.reset();
+    }
+
+    fn clear_pane_pointer(&mut self, pane: Pane) {
+        self.pointers[pane as usize] = Pointer::default();
+        if pane == Pane::Main {
+            self.axial_drag.cancel();
+        }
+        if pane == self.catalog_pane() {
+            self.catalog_focus = None;
+            self.catalog_tip.reset();
+        }
+    }
+
+    fn catalog_pane(&self) -> Pane {
+        if self.host == HostKind::Vr {
+            Pane::Right
+        } else {
+            Pane::Main
+        }
     }
 
     pub fn sync_catalog(&mut self, bytes: &[u8]) -> Result<(), AppError> {
         self.catalog.sync(bytes)?;
         self.pending_sources
             .retain(|_, id| self.catalog.index(id).is_some());
-        let works = self.known_works(&self.settings.parts);
-        if self
-            .works
-            .iter()
-            .zip(&works)
-            .any(|(old, new)| old.is_some() != new.is_some())
-        {
-            self.commit_settings(self.settings.clone(), works)?;
-        }
+        let parent = self.known_work(&self.settings.selected);
+        self.commit_settings(self.settings.clone(), parent, false)?;
         self.request_missing()?;
-        self.hover = None;
-        self.captured = None;
-        self.catalog_focus = None;
-        self.catalog_tip.reset();
+        self.clear_pointer();
         self.ui_dirty = true;
         Ok(())
     }
@@ -258,29 +311,42 @@ impl App {
             .index(id)
             .filter(|&index| !self.catalog.entries[index].builtin)
             .ok_or(AppError::NotFound)?;
-        if self.catalog.drafts.contains_key(id) {
-            return Ok(());
-        }
-        let work = Work::read(bytes).map_err(|_| {
+        let work = Work::read(bytes).map_err(|error| {
             self.remember_invalid(index, bytes);
+            self.set_status(&error.to_string());
             AppError::InvalidSource
         })?;
-        self.catalog.entries[index].describe(&work);
-        self.ui_dirty = true;
-        if self
-            .settings
-            .parts
-            .iter()
-            .enumerate()
-            .any(|(slot, source)| {
-                source == id
-                    && self.works[slot]
-                        .as_ref()
-                        .is_none_or(|old| old.content_id != work.content_id)
-            })
-        {
-            self.install_work(id, work)?;
+        if self.settings.selected == id {
+            self.commit_settings(self.settings.clone(), Some(work.clone()), false)?;
         }
+        self.pending_sources.retain(|_, pending| pending != id);
+        self.catalog.entries[index].describe(&work);
+        self.catalog.sources.insert(id.to_owned(), work);
+        self.ui_dirty = true;
+        Ok(())
+    }
+
+    pub fn register_adjusted_source(
+        &mut self,
+        parent_content_id: &str,
+        bytes: &[u8],
+    ) -> Result<(), AppError> {
+        if !adjusted::valid_parent_id(parent_content_id) {
+            return Err(AppError::InvalidArgument);
+        }
+        let work = Work::read(bytes).map_err(|_| AppError::InvalidSource)?;
+        if adjusted::parent_id(&work.definition).as_deref() != Some(parent_content_id) {
+            return Err(AppError::InvalidSource);
+        }
+        if self
+            .parent
+            .as_ref()
+            .is_some_and(|parent| parent.content_id == parent_content_id)
+        {
+            self.rebuild(Some(work.clone()), &self.settings.clone(), true)?;
+            self.refresh_viewer_preview();
+        }
+        self.adjusted.insert(parent_content_id.to_owned(), work);
         Ok(())
     }
 
@@ -289,111 +355,83 @@ impl App {
     }
 
     pub fn viewer_json(&self) -> Result<Vec<u8>, AppError> {
-        let mut settings = self.settings.clone();
-        settings.label.clone_from(&self.editor.text);
+        let source = self.studio.as_ref();
         serde_json::to_vec(&serde_json::json!({
-            "settings": settings, "status": self.status,
-            "partContentIds": std::array::from_fn::<_, 3, _>(|slot| self.works[slot].as_ref().map(|work| &work.content_id)),
-            "target": self.target,
-            "page": match self.page {
-                Page::Sabers => "sabers",
-                Page::Adjustments => "adjustments",
-                Page::Events => "events",
+            "settings": self.settings,
+            "contentId": self.assembly.work.as_ref().map(|work| &work.content_id),
+            "adjusted": self.parent.as_ref().is_some_and(|work| self.adjusted.contains_key(&work.content_id)),
+            "page": if source.is_some() { "source" } else {
+                match self.page {
+                    Page::Sabers => "sabers",
+                    Page::Adjustments => "adjustments",
+                    Page::Events => "events",
+                }
             },
+            "sourceSubPage": source.map_or("edit", studio::Studio::sub_page),
             "scroll": self.scroll[self.page as usize],
+            "status": self.status,
             "swingPlayback": self.swing.json(),
-            "studio": self.studio.as_ref().map(studio::Studio::status),
+            "source": source.map(studio::Studio::status),
         })).map_err(|_| AppError::Internal)
     }
 
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), AppError> {
-        let mut settings: Settings = read_json(bytes)?;
+        if self.source_is_saving() {
+            return Err(AppError::InvalidState);
+        }
+        let settings: Settings = read_json(bytes)?;
         if !settings.valid() {
             return Err(AppError::InvalidArgument);
         }
-        if (settings.parts[0] == STOCK) != (settings.parts[1] == STOCK) {
-            return Err(AppError::InvalidArgument);
-        }
-        settings
-            .adjustments
-            .retain(|_, adjustment| *adjustment != Adjustments::default());
-        let mut works = self.known_works(&settings.parts);
-        for (slot, id) in settings.parts.iter().enumerate() {
-            if self.catalog.drafts.contains_key(id) {
-                works[slot] = None;
-            }
-        }
-        self.commit_settings(settings, works)?;
+        let parent = self.known_work(&settings.selected);
+        self.commit_settings(settings, parent, false)?;
         self.axial_drag = AxialDrag::default();
         self.close_studio();
-        for (id, draft) in std::mem::take(&mut self.catalog.drafts) {
-            if let Some(index) = self.catalog.index(&id)
-                && self.catalog.entries[index].content_id == draft.content_id
-            {
-                self.catalog.entries[index].content_id.clear();
-            }
-        }
-        self.editor.replace(self.settings.label.clone());
         self.request_missing()
     }
 
     pub fn select_source(&mut self, id: &str) -> Result<(), AppError> {
-        self.select_part(0, id)
-    }
-
-    pub fn select_part(&mut self, target: u8, id: &str) -> Result<(), AppError> {
-        if target > 3 {
-            return Err(AppError::InvalidArgument);
-        }
         let row = self.catalog.index(id).ok_or(AppError::NotFound)?;
-        let mut settings = self.settings.clone();
-        let body = target == 1 || target == 2;
-        if target == 0 {
-            settings.parts = std::array::from_fn(|_| id.to_owned());
-        } else if body && (settings.parts[0] == STOCK || id == STOCK) {
-            settings.parts[..2].fill(id.to_owned());
-        } else {
-            settings.parts[usize::from(target - 1)] = id.to_owned();
+        let changed = self.settings.selected != id;
+        if changed && self.source_is_saving() {
+            return Err(AppError::InvalidState);
         }
-        let works = self.known_works(&settings.parts);
-        self.commit_settings(settings, works)?;
-        self.target = target;
+        let should_read = !self.catalog.entries[row].builtin
+            && !self.pending_sources.values().any(|pending| pending == id);
+        self.actions
+            .reserve(u32::from(changed) + u32::from(should_read))?;
+        let mut settings = self.settings.clone();
+        settings.selected = id.to_owned();
+        self.commit_settings(settings, self.catalog.work(row), true)?;
+        if changed {
+            self.close_studio();
+        }
         self.scroll[Page::Adjustments as usize] = 0.0;
-        if !self.catalog.entries[row].builtin
-            && !self.catalog.drafts.contains_key(id)
-            && !self.pending_sources.values().any(|pending| pending == id)
-        {
+        if should_read {
             self.request_source(id)?;
         } else {
             self.set_status("");
         }
-        self.request_missing()
+        Ok(())
     }
 
-    fn known_works(&self, parts: &[String; 3]) -> [Option<Arc<Work>>; 3] {
-        std::array::from_fn(|slot| {
-            let id = &parts[slot];
-            let index = self.catalog.index(id)?;
-            self.catalog.work(index).or_else(|| {
-                self.settings
-                    .parts
-                    .iter()
-                    .zip(&self.works)
-                    .find_map(|(old, work)| (old == id).then(|| work.clone()).flatten())
-            })
-        })
+    pub fn set_enabled(&mut self, enabled: bool) -> Result<(), AppError> {
+        let mut settings = self.settings.clone();
+        settings.enabled = enabled;
+        self.commit_settings(settings, self.parent.clone(), true)
+    }
+
+    fn known_work(&self, id: &str) -> Option<Arc<Work>> {
+        self.catalog.work(self.catalog.index(id)?)
     }
 
     fn request_missing(&mut self) -> Result<(), AppError> {
-        for slot in 0..self.settings.parts.len() {
-            let id = self.settings.parts[slot].clone();
-            if self.works[slot].is_none()
-                && id != STOCK
-                && self.catalog.index(&id).is_some()
-                && !self.pending_sources.values().any(|pending| pending == &id)
-            {
-                self.request_source(&id)?;
-            }
+        let id = self.settings.selected.clone();
+        if self.parent.is_none()
+            && self.catalog.index(&id).is_some()
+            && !self.pending_sources.values().any(|pending| pending == &id)
+        {
+            self.request_source(&id)?;
         }
         Ok(())
     }
@@ -407,34 +445,101 @@ impl App {
         Ok(())
     }
 
-    fn install_work(&mut self, id: &str, work: Arc<Work>) -> Result<(), AppError> {
-        let works = std::array::from_fn(|slot| {
-            if self.settings.parts[slot] == id {
-                Some(work.clone())
-            } else {
-                self.works[slot].clone()
-            }
-        });
-        self.commit_settings(self.settings.clone(), works)
-    }
-
     fn commit_settings(
         &mut self,
         settings: Settings,
-        works: [Option<Arc<Work>>; 3],
+        parent: Option<Arc<Work>>,
+        persist: bool,
     ) -> Result<(), AppError> {
-        if let Err((error, message)) = self.assembly.rebuild(&works, &settings) {
+        let work = parent
+            .as_ref()
+            .map(|work| self.adjusted.get(&work.content_id).unwrap_or(work).clone());
+        self.commit(settings, parent, work, persist, None)
+    }
+
+    fn commit(
+        &mut self,
+        settings: Settings,
+        parent: Option<Arc<Work>>,
+        work: Option<Arc<Work>>,
+        persist: bool,
+        adjusted_payload: Option<Vec<u8>>,
+    ) -> Result<(), AppError> {
+        let saved_settings = (persist && self.settings != settings)
+            .then(|| serde_json::to_vec(&settings).map_err(|_| AppError::Internal))
+            .transpose()?;
+        self.actions
+            .reserve(u32::from(saved_settings.is_some()) + u32::from(adjusted_payload.is_some()))?;
+        let same_parent = self.parent.as_ref().map(|work| &work.content_id)
+            == parent.as_ref().map(|work| &work.content_id);
+        self.rebuild(work, &settings, same_parent)?;
+        if self.settings.selected != settings.selected {
+            self.axial_drag = AxialDrag::default();
+        }
+        self.parent = parent;
+        self.settings = settings;
+        self.refresh_viewer_preview();
+        if let Some(payload) = saved_settings {
+            self.actions.request(ActionKind::SaveState, payload)?;
+        }
+        if let Some(payload) = adjusted_payload {
+            self.actions.request(ActionKind::SaveAdjusted, payload)?;
+        }
+        Ok(())
+    }
+
+    fn rebuild(
+        &mut self,
+        work: Option<Arc<Work>>,
+        settings: &Settings,
+        same_parent: bool,
+    ) -> Result<(), AppError> {
+        if let Err((error, message)) =
+            self.assembly
+                .rebuild(work, settings.enabled, settings.mask(), same_parent)
+        {
             self.set_status(&message);
             return Err(error);
         }
-        if self.settings.parts != settings.parts {
-            self.axial_drag = AxialDrag::default();
-        }
-        self.works = works;
-        self.settings = settings;
-        self.refresh_viewer_preview();
         self.ui_dirty = true;
         self.scene_dirty = true;
+        Ok(())
+    }
+
+    fn commit_adjustment(
+        &mut self,
+        settings: Settings,
+        source: Option<String>,
+    ) -> Result<(), AppError> {
+        let Some(parent) = self.parent.clone() else {
+            return self.commit_settings(settings, None, true);
+        };
+        let work = source
+            .as_deref()
+            .map(|source| {
+                Work::read(source.as_bytes()).map_err(|error| {
+                    self.set_status(&error.to_string());
+                    AppError::InvalidSource
+                })
+            })
+            .transpose()?;
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "parentContentId": parent.content_id,
+            "source": source.as_deref().unwrap_or_default(),
+        }))
+        .map_err(|_| AppError::Internal)?;
+        self.commit(
+            settings,
+            Some(parent.clone()),
+            work.clone().or_else(|| Some(parent.clone())),
+            true,
+            Some(payload),
+        )?;
+        if let Some(work) = work {
+            self.adjusted.insert(parent.content_id.clone(), work);
+        } else {
+            self.adjusted.remove(&parent.content_id);
+        }
         Ok(())
     }
 
@@ -451,7 +556,7 @@ impl App {
         self.actions.request(ActionKind::SaveSource, payload)
     }
 
-    pub fn push_input(&mut self, input: Input) -> Result<(), AppError> {
+    pub fn push_input(&mut self, pane: Pane, input: Input) -> Result<(), AppError> {
         let valid = match &input {
             Input::Move(point) | Input::Press(point) | Input::Release(point) => valid_point(point),
             Input::Scroll { position, delta_y } => valid_point(position) && delta_y.is_finite(),
@@ -461,18 +566,18 @@ impl App {
             }
             Input::Key(_) | Input::Select(_) | Input::FocusLost => true,
         };
-        if !valid {
+        if !valid || !self.has_pane(pane) {
             return Err(AppError::InvalidArgument);
         }
         if self.inputs.len() >= 1024 {
             return Err(AppError::InvalidState);
         }
-        self.inputs.push_back(input);
+        self.inputs.push_back((pane, input));
         Ok(())
     }
 
-    fn layout(&self) -> Layout {
-        Layout::new(self.view, self.page)
+    fn layout(&self, pane: Pane) -> Layout {
+        Layout::new(self.views[pane as usize], self.page, self.host, pane)
     }
 
     pub fn step(&mut self, dt: f32) -> Result<Step, AppError> {
@@ -484,19 +589,21 @@ impl App {
             self.scene_dirty = true;
         }
         let mut rotation_axis = None;
-        while let Some(input) = self.inputs.pop_front() {
+        while let Some((pane, input)) = self.inputs.pop_front() {
             if let Input::RotationAxis { position, axis } = input {
-                rotation_axis = Some((position, axis));
+                if pane == Pane::Main {
+                    rotation_axis = Some((position, axis));
+                }
                 continue;
             }
-            if matches!(input, Input::FocusLost) {
+            if matches!(input, Input::FocusLost) && pane == Pane::Main {
                 rotation_axis = None;
             }
-            if self.studio.is_some() {
+            if self.studio.is_some() && pane == Pane::Main {
                 self.studio_input(input);
             } else {
-                let layout = self.layout();
-                self.handle_input(input, &layout);
+                let layout = self.layout(pane);
+                self.handle_input(input, &layout, pane);
             }
         }
         if let Some((position, axis)) = rotation_axis
@@ -512,27 +619,42 @@ impl App {
         if self.studio.is_none() && self.scene_dirty {
             self.refresh_viewer_preview();
         }
-        let ui_changed = std::mem::take(&mut self.ui_dirty);
+        let ui_dirty = std::mem::take(&mut self.ui_dirty);
+        let viewport_dirty = std::mem::take(&mut self.viewport_dirty);
         let scene_changed = std::mem::take(&mut self.scene_dirty);
-        if ui_changed && self.studio.is_some() {
-            self.render_studio();
-            self.mesh_generation = self.mesh_generation.wrapping_add(1).max(1);
-        } else if ui_changed {
-            let layout = self.layout();
-            let widgets = self.widgets();
-            let count = self.row_count(widgets.len());
-            let scroll = &mut self.scroll[self.page as usize];
-            *scroll = layout.rows.clamp(*scroll, count);
-            self.render(&layout, &widgets);
-            self.mesh_generation = self.mesh_generation.wrapping_add(1).max(1);
+        let mut flags = if scene_changed { 2 } else { 0 };
+        for pane in Pane::ALL {
+            if !self.has_pane(pane) || (!ui_dirty && viewport_dirty & pane.flag() == 0) {
+                continue;
+            }
+            if pane == Pane::Main && self.studio.is_some() {
+                self.render_studio();
+            } else {
+                let layout = self.layout(pane);
+                let widgets = self.widgets();
+                if layout.has_rows {
+                    let count = self.row_count(widgets.len());
+                    let scroll = &mut self.scroll[self.page as usize];
+                    *scroll = layout.rows.clamp(*scroll, count);
+                }
+                self.render(&layout, &widgets, pane);
+            }
+            let generation = &mut self.mesh_generations[pane as usize];
+            *generation = generation.wrapping_add(1).max(1);
+            flags |= pane.flag();
         }
         if scene_changed {
             self.scene_generation = self.scene_generation.wrapping_add(1).max(1);
         }
         Ok(Step {
-            ui_changed,
-            scene_changed,
-            mesh_generation: self.mesh_generation,
+            flags,
+            mesh_generations: Pane::ALL.map(|pane| {
+                if self.has_pane(pane) {
+                    self.mesh_generations[pane as usize]
+                } else {
+                    0
+                }
+            }),
             atlas_generation: self.atlas.generation,
             scene_generation: self.scene_generation,
             atlas_pages: self.atlas.pages.len() as u32,
@@ -541,9 +663,13 @@ impl App {
         })
     }
 
-    pub fn ui(&self) -> Result<&UiMesh, AppError> {
-        (self.mesh_generation != 0)
-            .then_some(&self.ui)
+    pub fn ui_mesh(&self, pane: Pane) -> Result<&UiMesh, AppError> {
+        if !self.has_pane(pane) {
+            return Err(AppError::NotFound);
+        }
+        let index = pane as usize;
+        (self.mesh_generations[index] != 0)
+            .then_some(&self.meshes[index])
             .ok_or(AppError::InvalidState)
     }
 
@@ -572,23 +698,25 @@ impl App {
         }
     }
 
-    pub fn set_preview_player_color(&mut self, color_srgb: [u8; 3]) {
-        if self.preview_player_color != color_srgb {
-            self.preview_player_color = color_srgb;
+    pub fn set_preview_player_colors(&mut self, left: [u8; 3], right: [u8; 3]) {
+        if self.preview_player_colors != [left, right] {
+            self.preview_player_colors = [left, right];
+            if let Some(studio) = &mut self.studio {
+                studio.invalidate_preview();
+            }
             self.scene_dirty = true;
         }
     }
 
     fn refresh_viewer_preview(&mut self) {
-        let clip = self.layout().preview;
+        let clip = self.layout(Pane::Main).preview;
         let bounds = self.assembly.bounds[usize::from(matches!(self.swing, Swing::Playing(_)))];
         let mut scene = self.preview_fit.view(bounds, clip);
-        scene.mesh_count = self.assembly.preview_meshes().len() as u32;
         scene.visible = u32::from(clip.width() > 0.0 && clip.height() > 0.0);
         self.assembly.build_preview(
             self.swing,
             &self.axial_drag,
-            self.preview_player_color,
+            self.preview_player_colors,
             scene,
             &mut self.preview,
         );
@@ -682,11 +810,6 @@ impl App {
         if bytes.len() > IO_LIMIT {
             return Err(AppError::InvalidArgument);
         }
-        let paste = if self.pending_paste == Some(id) && result == IoResult::Success {
-            Some(std::str::from_utf8(bytes).map_err(|_| AppError::InvalidArgument)?)
-        } else {
-            None
-        };
         let kind = self.actions.complete(id)?;
         if self.complete_studio_io(id, kind, result, bytes)? {
             return Ok(());
@@ -695,38 +818,18 @@ impl App {
             let Some(source) = self
                 .pending_sources
                 .remove(&id)
-                .filter(|source| self.settings.parts.contains(source))
+                .filter(|source| self.settings.selected == *source)
             else {
                 return Ok(());
             };
             if result == IoResult::Success {
-                if self.catalog.drafts.contains_key(&source) {
-                    return Ok(());
-                }
-                let work = Work::read(bytes).map_err(|error| {
-                    if let Some(index) = self.catalog.index(&source) {
-                        self.remember_invalid(index, bytes);
-                    }
-                    self.set_status(&error.to_string());
-                    AppError::InvalidSource
-                })?;
-                if let Some(row) = self.catalog.index(&source) {
-                    self.catalog.entries[row].describe(&work);
-                }
-                self.install_work(&source, work)?;
+                self.register_catalog_source(&source, bytes)?;
                 self.set_status("");
                 return Ok(());
             }
         }
         if kind == ActionKind::ReadClipboard {
-            if self.pending_paste != Some(id) {
-                return Ok(());
-            }
-            self.pending_paste = None;
-            if let Some(text) = paste.filter(|_| self.text_focused) {
-                self.editor.insert(text);
-                self.ui_dirty = true;
-            }
+            return Ok(());
         }
         match result {
             IoResult::Failed => {
@@ -771,21 +874,6 @@ impl App {
         self.set_status(self.settings.language.text(en, ja));
     }
 
-    fn adjustment_slot(&self) -> usize {
-        usize::from(self.target.saturating_sub(1))
-    }
-
-    fn adjustment_key(&self) -> Option<&str> {
-        let slot = self.adjustment_slot();
-        if self.settings.parts[slot] == STOCK {
-            Some(STOCK)
-        } else {
-            self.works[slot]
-                .as_ref()
-                .map(|work| work.content_id.as_str())
-        }
-    }
-
     fn row_count(&self, widgets: usize) -> usize {
         match self.page {
             Page::Sabers => self.catalog.entries.len(),
@@ -793,35 +881,42 @@ impl App {
         }
     }
 
-    fn handle_input(&mut self, input: Input, layout: &Layout) {
+    fn handle_input(&mut self, input: Input, layout: &Layout, pane: Pane) {
+        let index = pane as usize;
+        let view = self.views[index];
         let widgets = self.widgets();
         let count = self.row_count(widgets.len());
         let page = layout.page as usize;
-        self.scroll[page] = layout.rows.clamp(self.scroll[page], count);
+        if layout.has_rows {
+            self.scroll[page] = layout.rows.clamp(self.scroll[page], count);
+        }
         let scroll = self.scroll[page];
         match input {
             Input::Move(point) | Input::Press(point) | Input::Release(point) => {
                 let [u, v] = point;
-                let point = [u * self.view.width, v * self.view.height];
-                if self.axial_drag.pointer(&input, layout.preview, point) {
+                let point = [u * view.width, v * view.height];
+                if pane == Pane::Main && self.axial_drag.pointer(&input, layout.preview, point) {
                     self.scene_dirty = true;
                 }
                 if matches!(input, Input::Move(_))
-                    && self.captured.is_none()
+                    && self.pointers[index].captured.is_none()
+                    && layout.has_rows
                     && self.catalog_tip.keeps_hover(point)
                 {
                     return;
                 }
                 let control = layout.hit(point, scroll, count);
-                if self.hover != control {
-                    self.hover = control;
-                    self.catalog_tip.reset();
+                if self.pointers[index].hover != control {
+                    self.pointers[index].hover = control;
+                    if layout.has_rows {
+                        self.catalog_tip.reset();
+                    }
                     self.ui_dirty = true;
                 }
                 let dragging = if matches!(input, Input::Press(_)) {
                     control
                 } else {
-                    self.captured
+                    self.pointers[index].captured
                 };
                 if let Some(Control::Edit(index)) = dragging
                     && let Some(widget) = widgets.get(index)
@@ -832,31 +927,26 @@ impl App {
                 }
                 match input {
                     Input::Press(_) => {
-                        self.captured = control;
-                        if self.page == Page::Sabers && !matches!(control, Some(Control::Page(_))) {
+                        self.pointers[index].captured = control;
+                        if layout.has_rows
+                            && self.page == Page::Sabers
+                            && !matches!(control, Some(Control::Page(_)))
+                        {
                             self.catalog_focus = match control {
                                 Some(Control::Catalog(index)) => Some(index),
                                 _ => None,
                             };
                         }
-                        self.catalog_tip.reset();
-                        let was_focused = self.text_focused;
-                        self.set_focus(control == Some(Control::Label));
-                        if self.text_focused {
-                            self.editor.focus_pointer(
-                                layout.label,
-                                point[0],
-                                was_focused,
-                                &self.atlas,
-                            );
+                        if layout.has_rows {
+                            self.catalog_tip.reset();
                         }
                         self.ui_dirty = true;
                     }
                     Input::Release(_) => {
-                        if let Some(control) = self
+                        if let Some(control) = self.pointers[index]
                             .captured
                             .take()
-                            .filter(|control| Some(*control) == self.hover)
+                            .filter(|control| Some(*control) == self.pointers[index].hover)
                         {
                             self.activate(control, &widgets);
                         }
@@ -869,36 +959,24 @@ impl App {
                 position: [u, v],
                 delta_y,
             } => {
-                let point = [u * self.view.width, v * self.view.height];
-                if self.catalog_tip.scroll(point, delta_y) {
+                let point = [u * view.width, v * view.height];
+                if layout.has_rows && self.catalog_tip.scroll(point, delta_y) {
                     self.ui_dirty = true;
                     return;
                 }
                 if layout.rows.rect.contains(point) {
                     self.scroll[page] = layout.rows.clamp(scroll + delta_y, count);
                 }
-                self.hover = layout.hit(point, self.scroll[page], count);
-                self.catalog_tip.reset();
+                self.pointers[index].hover = layout.hit(point, self.scroll[page], count);
+                if layout.has_rows {
+                    self.catalog_tip.reset();
+                }
                 self.ui_dirty = true;
             }
             Input::FocusLost => {
-                self.axial_drag.cancel();
-                self.set_focus(false);
-                self.captured = None;
-                self.hover = None;
-                self.catalog_focus = None;
-                self.catalog_tip.reset();
+                self.clear_pane_pointer(pane);
                 self.ui_dirty = true;
             }
-            Input::Text(text) if self.text_focused => {
-                self.editor.insert(&text);
-                self.ui_dirty = true;
-            }
-            Input::Preedit(text) if self.text_focused => {
-                self.editor.preedit = single_line(&text, LABEL_LIMIT);
-                self.ui_dirty = true;
-            }
-            Input::Key(key) if self.text_focused => self.handle_key(key),
             Input::Key(key) if self.page == Page::Sabers && layout.rows.rect.height() > 0.0 => {
                 match (key, self.catalog_focus) {
                     (Key::Tab, None) | (Key::Up | Key::Down, _) if count > 0 => {
@@ -910,85 +988,54 @@ impl App {
                         };
                         self.catalog_focus = Some(index);
                         self.scroll[page] = layout.rows.reveal(index, scroll, count);
-                        self.hover = None;
+                        self.pointers[index].hover = None;
                     }
                     (Key::Enter, Some(index)) => self.activate(Control::Catalog(index), &widgets),
                     (Key::Escape, Some(_)) => {
                         self.catalog_focus = None;
-                        self.hover = None;
+                        self.pointers[index].hover = None;
                     }
                     _ => return,
                 }
-                self.catalog_tip.reset();
+                if layout.has_rows {
+                    self.catalog_tip.reset();
+                }
                 self.ui_dirty = true;
             }
             _ => {}
         }
     }
 
-    fn set_focus(&mut self, focused: bool) {
-        self.text_focused = focused;
-        if !focused {
-            self.pending_paste = None;
-            self.editor.preedit.clear();
-        }
-    }
-
-    fn handle_key(&mut self, key: Key) {
-        match key {
-            Key::Backspace => self.editor.backspace(),
-            Key::Delete => self.editor.delete(),
-            Key::Left => self.editor.caret = self.editor.previous(),
-            Key::Right => self.editor.caret = self.editor.next(),
-            Key::Home => self.editor.caret = 0,
-            Key::End => self.editor.caret = self.editor.text.len(),
-            Key::Enter | Key::Escape => self.set_focus(false),
-            Key::Copy => {
-                self.request(
-                    ActionKind::WriteClipboard,
-                    self.editor.text.as_bytes().to_vec(),
-                );
-            }
-            Key::Paste => {
-                if let Some(id) = self.request(ActionKind::ReadClipboard, Vec::new()) {
-                    self.pending_paste = Some(id);
-                }
-            }
-            _ => {}
-        }
-        self.ui_dirty = true;
-    }
-
     fn activate(&mut self, control: Control, widgets: &[screen::Row]) {
         match control {
             Control::Language => {
-                self.settings.language = match self.settings.language {
+                let mut settings = self.settings.clone();
+                settings.language = match settings.language {
                     Language::En => Language::Ja,
                     Language::Ja => Language::En,
                 };
-                self.set_status("");
+                match self.commit_settings(settings, self.parent.clone(), true) {
+                    Ok(()) => self.set_status(""),
+                    Err(error) => self.report_change_error(error),
+                }
+            }
+            Control::Enabled => {
+                if let Err(error) = self.set_enabled(!self.settings.enabled) {
+                    self.report_change_error(error);
+                }
             }
             Control::OpenFolder => {
                 self.request(ActionKind::ChooseFolder, Vec::new());
             }
-            Control::Save => {
-                self.settings.label.clone_from(&self.editor.text);
-                match serde_json::to_vec(&self.settings) {
-                    Ok(bytes) if bytes.len() <= IO_LIMIT => {
-                        self.request(ActionKind::SaveState, bytes);
-                    }
-                    _ => self.message("Could not save settings", "設定を保存できませんでした"),
-                }
-            }
             Control::Reset => {
                 let mut settings = self.settings.clone();
-                if let Some(key) = self.adjustment_key() {
-                    settings.adjustments.remove(key);
-                }
                 settings.events = [true; 5];
-                if self.commit_settings(settings, self.works.clone()).is_ok() {
-                    self.axial_drag = AxialDrag::default();
-                    self.message("Adjustments reset", "調整を初期値に戻しました");
+                match self.commit_adjustment(settings, None) {
+                    Ok(()) => {
+                        self.axial_drag = AxialDrag::default();
+                        self.message("Adjustments reset", "調整を初期値に戻しました");
+                    }
+                    Err(error) => self.report_change_error(error),
                 }
             }
             Control::Studio => self.open_studio(),
@@ -996,90 +1043,95 @@ impl App {
                 self.swing.change_tempo(change);
                 self.scene_dirty = true;
             }
-            Control::Page(page) => self.page = page,
-            Control::Target(target) => {
-                self.target = target;
-                self.scroll[Page::Adjustments as usize] = 0.0;
+            Control::Page(page) if !self.source_is_saving() => {
+                self.close_studio();
+                self.page = page;
             }
+            Control::Page(_) => {}
             Control::Catalog(row) => {
                 let id = self.catalog.entries[row].id.clone();
-                if self.select_part(self.target, &id) == Err(AppError::InvalidState) {
-                    self.message("Too many pending requests", "保留中の要求が多すぎます");
+                if let Err(error) = self.select_source(&id) {
+                    self.report_change_error(error);
                 }
             }
             Control::Edit(row) => self.adjust_widget(&widgets[row].widget, None),
-            Control::Label => {}
+        }
+    }
+
+    fn source_is_saving(&self) -> bool {
+        self.studio.as_ref().is_some_and(studio::Studio::is_saving)
+    }
+
+    fn report_change_error(&mut self, error: AppError) {
+        if error == AppError::InvalidState {
+            self.message("Too many pending requests", "保留中の要求が多すぎます");
         }
     }
 
     fn adjust_widget(&mut self, widget: &Widget, amount: Option<f32>) {
-        let mut settings = self.settings.clone();
-        match *widget {
-            Widget::Event(index) if amount.is_none() => {
-                settings.events[index] = !settings.events[index]
+        if let Widget::Event(index) = *widget {
+            if amount.is_none() {
+                let mut settings = self.settings.clone();
+                settings.events[index] = !settings.events[index];
+                match self.commit_settings(settings, self.parent.clone(), true) {
+                    Ok(()) => self.set_status(""),
+                    Err(error) => self.report_change_error(error),
+                }
             }
+            return;
+        }
+        let (Some(parent), Some(work)) = (&self.parent, &self.assembly.work) else {
+            return;
+        };
+        let mut values = work.definition.adjustments();
+        let mut parameters = work.definition.parameter_values().to_vec();
+        match *widget {
             Widget::Slider {
                 adjustment,
-                range,
+                range: [min, max],
                 step,
                 ..
             } => {
                 let Some(amount) = amount else { return };
-                let Some(key) = self.adjustment_key() else {
-                    return;
-                };
-                let [min, max] = range;
                 let value = if amount >= 1.0 {
                     max
                 } else {
                     (min + ((max - min) * f64::from(amount) / step).round() * step).clamp(min, max)
                 };
-                let values = settings.adjustments.entry(key.to_owned()).or_default();
+                let scale = (value / 100.0) as f32;
                 match adjustment {
-                    Adjustment::Thickness => values.thickness = value.round() as u16,
-                    Adjustment::Length => values.length = value.round() as u16,
-                    Adjustment::TrailLength => values.trail_length = value.round() as u16,
-                    Adjustment::TrailOpacity => values.trail_opacity = value.round() as u16,
+                    Adjustment::Thickness => values.thickness = scale,
+                    Adjustment::Length => values.length = scale,
+                    Adjustment::TrailLength => values.trail_length = scale,
+                    Adjustment::TrailOpacity => values.trail_opacity = scale,
                     Adjustment::Color(channel) => {
                         if let Some(color) = &mut values.trail_color {
                             color[channel] = value.round() as u8;
                         }
                     }
-                    Adjustment::Parameter(index) => {
-                        let parameter = &self.works[self.adjustment_slot()]
-                            .as_ref()
-                            .expect("parameter work")
-                            .default
-                            .parameters()[index];
-                        if value == parameter.default {
-                            values.parameters.remove(&parameter.name);
-                        } else {
-                            values.parameters.insert(parameter.name.clone(), value);
-                        }
-                    }
+                    Adjustment::Parameter(index) => parameters[index] = value,
                 }
             }
-            Widget::TrailVisible | Widget::TrailColor if amount.is_none() => {
-                let Some(key) = self.adjustment_key() else {
-                    return;
-                };
-                let values = settings.adjustments.entry(key.to_owned()).or_default();
-                if matches!(widget, Widget::TrailVisible) {
-                    values.trail_visible = !values.trail_visible;
-                } else {
-                    values.trail_color = values.trail_color.is_none().then_some([95, 190, 255]);
-                }
+            Widget::TrailVisible if amount.is_none() => values.show_trail = !values.show_trail,
+            Widget::TrailColor if amount.is_none() => {
+                values.trail_color = values
+                    .trail_color
+                    .is_none()
+                    .then_some(self.preview_player_colors[1]);
             }
             _ => return,
         }
-        settings
-            .adjustments
-            .retain(|_, adjustment| *adjustment != Adjustments::default());
-        if (settings.adjustments != self.settings.adjustments
-            || settings.events != self.settings.events)
-            && self.commit_settings(settings, self.works.clone()).is_ok()
+        if values == work.definition.adjustments()
+            && parameters == work.definition.parameter_values()
         {
-            self.set_status("");
+            return;
+        }
+        match adjusted::source(work, &parent.content_id, values, &parameters) {
+            Ok(source) => match self.commit_adjustment(self.settings.clone(), source) {
+                Ok(()) => self.set_status(""),
+                Err(error) => self.report_change_error(error),
+            },
+            Err(error) => self.set_status(&error.to_string()),
         }
     }
 }

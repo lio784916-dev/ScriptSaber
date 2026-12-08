@@ -1,6 +1,5 @@
 use serde_json::{Value, json};
 
-use crate::HostKind;
 use crate::authoring::diagnostic_value;
 
 use super::{App, DisplayMode, Result, Studio};
@@ -34,9 +33,6 @@ impl App {
         source: &str,
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
-        if !matches!(self.host, HostKind::Desktop) {
-            return Err("Studio commands require the Desktop host".into());
-        }
         if command == "open" {
             if self
                 .studio
@@ -46,7 +42,7 @@ impl App {
                 return Err("Wait for the Studio save to complete".into());
             }
             let name = self.studio_copy_name("saber.scriptsaber");
-            let studio = Studio::new(String::new(), self.target, name, source.into())?;
+            let studio = Studio::new(String::new(), name, source.into(), None)?;
             let (stop, count, _) = studio.session.selected_step();
             publish(json!({
                 "diagnostics": studio.source.diagnostics.len(),
@@ -84,9 +80,12 @@ impl App {
                         .parse()
                         .map_err(|_| "studio step requires a nonnegative step number or last")?
                 };
-                studio.select_step(next, self.view, &self.atlas, |view| {
-                    publish(json!({"stop": view["stop"]}))
-                })?;
+                studio.select_step(
+                    next,
+                    self.views[crate::Pane::Main as usize],
+                    &self.atlas,
+                    |view| publish(json!({"stop": view["stop"]})),
+                )?;
                 self.ui_dirty = true;
             }
             ["view", mode] => {

@@ -68,6 +68,24 @@ unsafe extern "C" fn scriptsaber_register_catalog_source_v1(
 }
 
 #[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn scriptsaber_register_adjusted_source_v1(
+    handle: u32,
+    parent_content_id: *const u8,
+    id_length: u32,
+    source: *const u8,
+    length: u32,
+) -> Status {
+    session(handle, |app| {
+        let parent =
+            std::str::from_utf8(unsafe { buffer::bytes(parent_content_id, id_length, 64)? })
+                .map_err(|_| Status::InvalidArgument)?;
+        let source = unsafe { buffer::bytes(source, length, MAX_SOURCE_BYTES as u32)? };
+        app.register_adjusted_source(parent, source)?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_catalog_list_v1(
     handle: u32,
     bytes: *mut u8,
@@ -118,21 +136,7 @@ pub(super) unsafe extern "C" fn scriptsaber_studio_command_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_select_part_v1(
-    handle: u32,
-    target: u32,
-    source_id: *const u8,
-    length: u32,
-) -> Status {
-    session(handle, |app| {
-        let target = u8::try_from(target).map_err(|_| Status::InvalidArgument)?;
-        app.select_part(target, unsafe { id(source_id, length)? })?;
-        Ok(())
-    })
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_active_saber_v1(
+pub(super) unsafe extern "C" fn scriptsaber_active_saber_v1(
     handle: u32,
     hand_code: u32,
     out: *mut SaberInfo,
@@ -400,7 +404,7 @@ mod tests {
         assert_eq!(size_of::<GameNotification>(), 24);
         assert_eq!(size_of::<FrameSample>(), 16);
         assert_eq!(size_of::<MaterialInfo>(), 84);
-        assert_eq!(size_of::<SaberInfo>(), 32);
+        assert_eq!(size_of::<SaberInfo>(), 24);
         assert_eq!(size_of::<EvaluatedPaint>(), 60);
         assert_eq!(size_of::<TrailInfo>(), 108);
         assert_eq!(size_of::<TrailFrame>(), 28);
@@ -412,12 +416,15 @@ mod tests {
         unsafe {
             assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
         }
-        session(handle, |app| {
-            app.sync_catalog(br#"[{"id":"p","name":"Plane"}]"#)?;
-            app.select_part(3, "p")?;
-            app.register_catalog_source("p", b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let ribbon = plane(bottom = 0mm, top = 500mm) }")?;
-            Ok(())
-        });
+        assert_eq!(
+            session(handle, |app| {
+                app.sync_catalog(br#"[{"id":"p","name":"Plane"}]"#)?;
+                app.select_source("p")?;
+                app.register_catalog_source("p", b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let ribbon = plane(bottom = 0mm, top = 500mm) }")?;
+                Ok(())
+            }),
+            Status::Ok
+        );
         let mut count = 0;
         let mut buffer = [TrailSection::default(); 32];
         let frame = |time, x| TrailFrame {

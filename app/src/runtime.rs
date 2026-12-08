@@ -1,10 +1,10 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub use scriptsaber_core::trail::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_core::{
     BladeColor, FrameHand, FrameHistory, FrameNotification, FramePaint, FramePart, FrameProgram,
-    FrameTarget, FrameUpdate, SaberDefinition, SongEventHistory, TrailBlend, TrailColor,
-    TrailDefinition, TrailKind, open,
+    FrameTarget, FrameUpdate, SaberAdjustments, SongEventHistory, TrailBlend, TrailColor,
+    TrailDefinition, TrailKind,
     trail::{
         MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample,
         TrailSettings, TrailState, update_trail_geometry,
@@ -14,23 +14,15 @@ use scriptsaber_core::{
 use crate::{
     AppError,
     authoring::{SaberView, Swing, TrailAppearance, build_trail},
-    catalog::{STOCK, Work},
+    catalog::Work,
     render_data::{EvaluatedPaint, PaintInfo, SaberInfo, TrailColorSample, TrailInfo, rgb},
-    scene::{AxialDrag, Bounds, PreviewMesh, PreviewScene, PreviewTrail, build, percent},
-    settings::{Adjustments, Settings},
+    scene::{AxialDrag, Bounds, PreviewMesh, PreviewScene, PreviewTrail, build},
 };
 
 pub(crate) const PARTS: [FramePart; 3] = [FramePart::Blade, FramePart::Grip, FramePart::Trail];
-pub(crate) const VIEWER_PLAYER_COLOR: [u8; 3] = [95, 190, 255];
-
-const STOCK_PREVIEW: &[u8] = br#"
-blade { let blade = cylinder(12mm, 680mm).move(z = 340mm) }
-grip { let grip = cylinder(23mm, 220mm).move(z = -110mm).color(#343E48) }
-trail {}
-"#;
+pub(crate) const VIEWER_PLAYER_COLORS: [[u8; 3]; 2] = [[234, 71, 85], [95, 190, 255]];
 
 struct SelectedProgram {
-    content_id: String,
     program: Arc<FrameProgram>,
     history: FrameHistory<'static>,
     preview_history: FrameHistory<'static>,
@@ -44,78 +36,46 @@ struct TrailBuffer {
 
 struct ActiveTrail {
     name: String,
-    origin: Option<usize>,
     info: TrailInfo,
     color: TrailColor,
     history: [TrailBuffer; 2],
 }
 
 impl ActiveTrail {
-    fn new(
-        origin: Option<usize>,
-        definition: Option<&TrailDefinition>,
-        adjust: &Adjustments,
-    ) -> Self {
-        let length = percent(adjust.length);
-        let life = percent(adjust.trail_length);
-        let opacity = percent(adjust.trail_opacity);
-        let authored_color = definition.map_or(TrailColor::Solid(BladeColor::PlayerColor), |d| {
-            d.color().clone()
-        });
-        let color = adjust.trail_color.map_or(authored_color, |color| {
-            TrailColor::Solid(BladeColor::FixedSrgb(color))
-        });
-        // Stock uses the host's original dimensions, lifetime and opacity as the base values.
-        let mut info = TrailInfo {
-            kind: TrailKind::Stock as u32,
-            visible: u32::from(adjust.trail_visible),
-            blend: 0,
-            bottom_m: 0.0,
-            top_m: 0.0,
-            z_m: 0.0,
-            width_m: 0.0,
-            duration_s: 0.0,
-            opacity: 0.0,
-            emission: 1.0,
-            length_scale: length,
-            duration_scale: life,
-            opacity_scale: opacity,
-            has_color_override: u32::from(adjust.trail_color.is_some()),
-            paint: PaintInfo::from_trail(&color),
-        };
-        if let Some(trail) = definition.filter(|d| d.kind() != TrailKind::Stock) {
-            info.kind = trail.kind() as u32;
-            info.blend = trail.blend() as u32;
-            info.bottom_m = trail.bottom_m() * length;
-            info.top_m = trail.top_m() * length;
-            info.z_m = trail.z_m() * length;
-            info.width_m = trail.width_m() * percent(adjust.thickness);
-            info.duration_s = trail.duration_s() * life;
-            info.opacity = (trail.opacity() * opacity).min(1.0);
-            info.emission = trail.emission();
-        }
+    fn new(trail: &TrailDefinition, adjust: SaberAdjustments) -> Self {
+        let color = trail.color().clone();
         Self {
-            name: definition.map_or("stock", TrailDefinition::name).to_owned(),
-            origin,
-            info,
+            name: trail.name().to_owned(),
+            info: TrailInfo {
+                kind: trail.kind() as u32,
+                visible: u32::from(trail.visible()),
+                blend: trail.blend() as u32,
+                bottom_m: trail.bottom_m(),
+                top_m: trail.top_m(),
+                z_m: trail.z_m(),
+                width_m: trail.width_m(),
+                duration_s: trail.duration_s(),
+                opacity: trail.opacity(),
+                emission: trail.emission(),
+                length_scale: adjust.length,
+                duration_scale: adjust.trail_length,
+                opacity_scale: adjust.trail_opacity,
+                has_color_override: u32::from(trail.has_color_override()),
+                paint: PaintInfo::from_trail(&color),
+            },
             color,
             history: Default::default(),
         }
     }
 
-    fn preview_settings(&self, blade_length: f64, follows_blade_length: bool) -> TrailSettings {
+    fn preview_settings(&self, blade_length: f64) -> TrailSettings {
         let info = self.info;
         if info.kind == TrailKind::Stock as u32 {
-            let length_scale = if follows_blade_length {
-                1.0
-            } else {
-                info.length_scale
-            };
             return TrailSettings {
                 kind: TrailKind::Plane as u32,
-                top: blade_length as f32 * length_scale,
-                duration: 0.15 * info.duration_scale,
-                opacity: info.opacity_scale.min(1.0),
+                top: blade_length as f32,
+                duration: info.duration_s * info.duration_scale,
+                opacity: (info.opacity * info.opacity_scale).min(1.0),
                 ..TrailSettings::default()
             };
         }
@@ -130,22 +90,22 @@ impl ActiveTrail {
     }
 }
 
-const VIEWER_POSE: SaberView = SaberView {
-    visible: true,
-    speed_mps: 0.0,
-    position_m: [0.0; 3],
-    rotation_deg: [0.0; 3],
-};
+fn viewer_pose(hand: FrameHand) -> SaberView {
+    SaberView {
+        visible: true,
+        speed_mps: 0.0,
+        position_m: [if hand == FrameHand::Left { -0.09 } else { 0.09 }, 0.0, 0.0],
+        rotation_deg: [0.0; 3],
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Assembly {
-    stock_body: Option<[f32; 2]>,
-    stock_preview: Vec<PreviewMesh>,
+    pub work: Option<Arc<Work>>,
+    enabled: bool,
     pub bounds: [Bounds; 2],
     blade_length: f64,
-    stock_trail_follows_blade_length: bool,
     meshes: [Vec<PreviewMesh>; 2],
-    mesh_origins: Vec<(FramePart, usize)>,
     trails: Vec<ActiveTrail>,
     programs: [Option<SelectedProgram>; 3],
     song: SongEventHistory,
@@ -156,73 +116,32 @@ pub(crate) struct Assembly {
 impl Assembly {
     pub fn rebuild(
         &mut self,
-        works: &[Option<Arc<Work>>; 3],
-        settings: &Settings,
+        work: Option<Arc<Work>>,
+        enabled: bool,
+        mask: u32,
+        same_parent: bool,
     ) -> Result<(), (AppError, String)> {
-        let stock_adjust = settings.adjustments.get(STOCK).cloned().unwrap_or_default();
-        let explicit_stock = settings.parts[0] == STOCK;
-        let stock_body = if explicit_stock {
-            Some([
-                percent(stock_adjust.length),
-                percent(stock_adjust.thickness),
-            ])
-        } else if works[0].is_none() {
-            Some([1.0, 1.0])
-        } else {
-            None
-        };
-        let mut stock_preview = Vec::new();
-        if explicit_stock {
-            static DISPLAY: OnceLock<SaberDefinition> = OnceLock::new();
-            let definition =
-                DISPLAY.get_or_init(|| open(STOCK_PREVIEW).expect("valid stock preview"));
-            stock_preview.extend(
-                definition
-                    .meshes()
-                    .iter()
-                    .map(|mesh| build(mesh, &stock_adjust, FrameHand::Right)),
-            );
+        let same_work = self.work.as_ref().map(|work| &work.content_id)
+            == work.as_ref().map(|work| &work.content_id);
+        if same_work && self.mask == mask {
+            self.work = work;
+            self.enabled = enabled;
+            return Ok(());
         }
-        let mut meshes = [Vec::new(), Vec::new()];
-        let mut mesh_origins = Vec::new();
-        let mut trails = Vec::new();
         let mut programs = [None, None, None];
-        let mut evaluated: [Option<SaberDefinition>; 3] = [None, None, None];
-        let mask = settings.mask();
-        for (slot, part) in PARTS.into_iter().enumerate() {
-            if part != FramePart::Trail && stock_body.is_some() {
-                continue;
-            }
-            if part == FramePart::Trail && settings.parts[slot] == STOCK {
-                trails.push(ActiveTrail::new(None, None, &stock_adjust));
-            }
-            let Some(work) = &works[slot] else {
-                continue;
-            };
-            let adjust = settings
-                .adjustments
-                .get(&work.content_id)
-                .cloned()
-                .unwrap_or_default();
-            let first = (0..slot)
-                .find(|&previous| {
-                    works[previous]
-                        .as_ref()
-                        .is_some_and(|other| other.content_id == work.content_id)
-                })
-                .unwrap_or(slot);
-            if first == slot {
-                evaluated[slot] = work
-                    .adjusted(&adjust)
-                    .map_err(|error| (AppError::InvalidSource, error.to_string()))?;
-            }
-            let definition = evaluated[first].as_ref().unwrap_or(&work.default);
-            if let Some(program) = definition.frame_program() {
-                let previous = self.programs[slot].as_ref().filter(|old| {
-                    old.content_id == work.content_id && old.program.as_ref() == program
-                });
-                let program =
-                    previous.map_or_else(|| Arc::new(program.clone()), |old| old.program.clone());
+        if let Some(work) = work.as_ref()
+            && let Some(program) = work.definition.frame_program()
+        {
+            let program = self
+                .programs
+                .iter()
+                .flatten()
+                .find(|old| old.program.as_ref() == program)
+                .map_or_else(|| Arc::new(program.clone()), |old| old.program.clone());
+            for (slot, part) in PARTS.into_iter().enumerate() {
+                let previous = self.programs[slot]
+                    .as_ref()
+                    .filter(|old| same_parent && old.program == program);
                 let mut history = match previous {
                     Some(old) => Ok(old.history.clone()),
                     None => program.clone().shared_history_for(part, self.song, mask),
@@ -236,101 +155,80 @@ impl Assembly {
                     .shared_history_for(part, SongEventHistory::default(), mask)
                     .map_err(frame_error)?;
                 programs[slot] = Some(SelectedProgram {
-                    content_id: work.content_id.clone(),
-                    program,
+                    program: program.clone(),
                     history,
                     preview_history,
                 });
             }
-            if part == FramePart::Trail {
-                trails.extend(
-                    definition
-                        .trails()
+        }
+        if !same_work {
+            let definition = work.as_ref().map(|work| &work.definition);
+            self.meshes = [FrameHand::Left, FrameHand::Right].map(|hand| {
+                definition
+                    .into_iter()
+                    .flat_map(|d| d.meshes())
+                    .map(|mesh| build(mesh, hand))
+                    .collect()
+            });
+            let mut trails: Vec<_> = definition
+                .into_iter()
+                .flat_map(|d| {
+                    d.trails()
                         .iter()
-                        .enumerate()
-                        .map(|(index, trail)| ActiveTrail::new(Some(index), Some(trail), &adjust)),
-                );
-            } else {
-                for (index, mesh) in definition
-                    .meshes()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, mesh)| FramePart::from(mesh.kind()) == part)
-                {
-                    mesh_origins.push((part, index));
-                    for hand in [FrameHand::Left, FrameHand::Right] {
-                        meshes[hand as usize].push(build(mesh, &adjust, hand));
+                        .map(|trail| ActiveTrail::new(trail, d.adjustments()))
+                })
+                .collect();
+            if same_parent {
+                for (new, old) in trails.iter_mut().zip(&mut self.trails) {
+                    if new.name == old.name && new.info == old.info {
+                        std::mem::swap(&mut new.history, &mut old.history);
                     }
                 }
             }
-        }
-        // Preserve motion history only while the selected trail definition and geometry settings remain the same.
-        if trails.len() == self.trails.len()
-            && trails
+            self.trails = trails;
+            self.blade_length = self
+                .meshes(FrameHand::Right)
                 .iter()
-                .zip(&self.trails)
-                .all(|(new, old)| new.info == old.info)
-        {
-            for (new, old) in trails.iter_mut().zip(&mut self.trails) {
-                std::mem::swap(&mut new.history, &mut old.history);
-            }
-        }
-        let exhibit = if stock_body.is_some() {
-            &stock_preview
-        } else {
-            &meshes[FrameHand::Right as usize]
-        };
-        let blade_length = exhibit
-            .iter()
-            .filter(|mesh| mesh.info.part == scriptsaber_core::MeshKind::Blade as u32)
-            .flat_map(|mesh| &mesh.vertices)
-            .map(|vertex| f64::from(vertex.position[2]))
-            .fold(0.0, f64::max);
-        self.blade_length = blade_length;
-        let follows_blade_length = (explicit_stock && settings.parts[2] == STOCK)
-            || works[0]
-                .as_ref()
-                .zip(works[2].as_ref())
-                .is_some_and(|(blade, trail)| blade.content_id == trail.content_id);
-        self.stock_trail_follows_blade_length = follows_blade_length;
-        let mut body = Bounds::default();
-        body.include_body(
-            VIEWER_POSE,
-            exhibit
-                .iter()
+                .filter(|mesh| mesh.info.part == scriptsaber_core::MeshKind::Blade as u32)
                 .flat_map(|mesh| &mesh.vertices)
-                .map(|vertex| vertex.position),
-        );
-        let mut with_trails = body;
-        for trail in trails.iter().filter(|trail| trail.info.visible != 0) {
-            with_trails.include_trail(
-                VIEWER_POSE,
-                trail.preview_settings(blade_length, follows_blade_length),
-                trail.info.width_m,
-            );
+                .map(|vertex| f64::from(vertex.position[2]))
+                .fold(0.0, f64::max);
+            let mut body = Bounds::default();
+            let mut with_trails = Bounds::default();
+            for hand in [FrameHand::Left, FrameHand::Right] {
+                let points = || {
+                    self.meshes(hand)
+                        .iter()
+                        .flat_map(|mesh| &mesh.vertices)
+                        .map(|vertex| vertex.position)
+                };
+                body.include_body(viewer_pose(hand), points());
+                with_trails.include_body(viewer_pose(hand), points());
+                for trail in self.trails.iter().filter(|trail| trail.info.visible != 0) {
+                    with_trails.include_trail(
+                        viewer_pose(hand),
+                        trail.preview_settings(self.blade_length),
+                        trail.info.width_m,
+                    );
+                }
+            }
+            self.bounds = [body, with_trails];
         }
-        self.bounds = [body, with_trails];
-        self.stock_body = stock_body;
-        self.stock_preview = stock_preview;
-        self.meshes = meshes;
-        self.mesh_origins = mesh_origins;
-        self.trails = trails;
+        self.work = work;
+        self.enabled = enabled;
         self.programs = programs;
         self.mask = mask;
         Ok(())
     }
 
     pub fn info(&self, hand: FrameHand) -> SaberInfo {
-        let [length, thickness] = self.stock_body.unwrap_or([1.0, 1.0]);
         SaberInfo {
-            mesh_count: self.meshes[hand as usize].len() as u32,
+            mesh_count: self.meshes(hand).len() as u32,
             trail_count: self.trails.len() as u32,
-            stock_body: u32::from(self.stock_body.is_some()),
+            enabled: u32::from(self.enabled),
             stock_trail: u32::from(self.trails.iter().any(|trail| {
                 trail.info.kind == TrailKind::Stock as u32 && trail.info.visible != 0
             })),
-            stock_body_length_scale: length,
-            stock_body_thickness_scale: thickness,
             event_mask: self.mask,
             reserved: 0,
         }
@@ -340,64 +238,58 @@ impl Assembly {
         &self.meshes[hand as usize]
     }
 
-    pub fn preview_meshes(&self) -> &[PreviewMesh] {
-        if self.stock_body.is_some() {
-            &self.stock_preview
-        } else {
-            self.meshes(FrameHand::Right)
-        }
-    }
-
     pub fn build_preview(
         &self,
         swing: Swing,
         axial_drag: &AxialDrag,
-        player_color: [u8; 3],
+        player_colors: [[u8; 3]; 2],
         mut scene: PreviewScene,
         preview: &mut ViewerPreview,
     ) {
-        let saber = VIEWER_POSE;
-        let pose = swing.pose(saber, self.blade_length);
-        scene.speed_mps = pose.speed_mps;
-        let paints = self
-            .paints(FrameHand::Right, 0.0, scene.speed_mps, true)
-            .unwrap_or_default();
-        let rotation = axial_drag.rotation(pose);
         preview.meshes.clear();
-        for source in self.preview_meshes() {
-            let mut mesh = source.clone();
-            for vertex in &mut mesh.vertices {
-                vertex.position = rotation
-                    .apply(vertex.position.map(f64::from))
-                    .map(|v| v as f32);
-                vertex.normal = rotation
-                    .apply(vertex.normal.map(f64::from))
-                    .map(|v| v as f32);
-            }
-            if mesh.material.color_source != 0 {
-                mesh.info.color = rgb(player_color);
-            }
-            preview.meshes.push(mesh);
-        }
-        for &(target, index, paint) in &paints {
-            if target == 0
-                && let FramePaint::Solid(color) = paint
-                && let Some(mesh) = preview.meshes.get_mut(index as usize)
-            {
-                mesh.info.color = rgb(color);
-                mesh.material.color = mesh.info.color;
-                mesh.material.color_source = 0;
-            }
-        }
         preview.trails.clear();
-        if let Swing::Playing(cycle) = swing
-            && scene.visible != 0
-        {
-            let mut ribbons: Vec<_> = self
-                .trails
-                .iter()
-                .enumerate()
-                .filter_map(|(index, trail)| {
+        let mut ribbons = Vec::new();
+        for hand in [FrameHand::Left, FrameHand::Right] {
+            let saber = viewer_pose(hand);
+            let pose = swing.pose(saber, self.blade_length);
+            scene.speed_mps = pose.speed_mps;
+            let paints = self
+                .paints(hand, 0.0, scene.speed_mps, true)
+                .unwrap_or_default();
+            let player_color = player_colors[hand as usize];
+            let rotation = axial_drag.rotation(pose);
+            let first = preview.meshes.len();
+            for source in self.meshes(hand) {
+                let mut mesh = source.clone();
+                for vertex in &mut mesh.vertices {
+                    let position = rotation.apply(vertex.position.map(f64::from));
+                    vertex.position =
+                        std::array::from_fn(|axis| (position[axis] + pose.position_m[axis]) as f32);
+                    vertex.normal = rotation
+                        .apply(vertex.normal.map(f64::from))
+                        .map(|v| v as f32);
+                }
+                if mesh.material.color_source != 0 {
+                    mesh.info.color = rgb(player_color);
+                    mesh.material.color = mesh.info.color;
+                    mesh.material.color_source = 0;
+                }
+                preview.meshes.push(mesh);
+            }
+            for &(target, index, paint) in &paints {
+                if target == 0
+                    && let FramePaint::Solid(color) = paint
+                    && let Some(mesh) = preview.meshes.get_mut(first + index as usize)
+                {
+                    mesh.info.color = rgb(color);
+                    mesh.material.color = mesh.info.color;
+                    mesh.material.color_source = 0;
+                }
+            }
+            if let Swing::Playing(cycle) = swing
+                && scene.visible != 0
+            {
+                ribbons.extend(self.trails.iter().enumerate().filter_map(|(index, trail)| {
                     let info = trail.info;
                     if info.visible == 0 {
                         return None;
@@ -414,10 +306,7 @@ impl Assembly {
                         TrailAppearance {
                             name: &trail.name,
                             kind,
-                            settings: trail.preview_settings(
-                                self.blade_length,
-                                self.stock_trail_follows_blade_length,
-                            ),
+                            settings: trail.preview_settings(self.blade_length),
                             width: info.width_m,
                             blend: if info.blend == 0 {
                                 TrailBlend::Additive
@@ -429,17 +318,18 @@ impl Assembly {
                             player_color,
                         },
                     )
-                })
-                .collect();
-            let eye = scene.eye.map(f64::from);
-            let up = scene.up.map(f64::from);
-            ribbons.sort_by(|a, b| b.depth().total_cmp(&a.depth()));
-            preview.trails.extend(
-                ribbons
-                    .iter()
-                    .map(|ribbon| PreviewTrail::from_ribbon(ribbon, eye, up)),
-            );
+                }));
+            }
         }
+        let eye = scene.eye.map(f64::from);
+        let up = scene.up.map(f64::from);
+        ribbons.sort_by(|a, b| b.depth().total_cmp(&a.depth()));
+        preview.trails.extend(
+            ribbons
+                .iter()
+                .map(|ribbon| PreviewTrail::from_ribbon(ribbon, eye, up)),
+        );
+        scene.mesh_count = preview.meshes.len() as u32;
         scene.trail_count = preview.trails.len() as u32;
         preview.scene = scene;
     }
@@ -537,8 +427,7 @@ impl Assembly {
             return Err(AppError::InvalidArgument);
         }
         let mut paints = Vec::new();
-        for (part, program) in PARTS.into_iter().zip(&self.programs) {
-            let Some(program) = program else { continue };
+        for program in self.programs.iter().flatten() {
             let mut updates = vec![FrameUpdate::default(); program.program.update_count()];
             let history = if preview {
                 &program.preview_history
@@ -549,22 +438,14 @@ impl Assembly {
                 .evaluate(time, hand, speed, &mut updates)
                 .map_err(|_| AppError::InvalidSource)?;
             for update in &updates[..count] {
-                let (target, index) = match update.target {
-                    FrameTarget::Mesh(local) => (
-                        0,
-                        self.mesh_origins
-                            .iter()
-                            .position(|&origin| origin == (part, local)),
-                    ),
-                    FrameTarget::Trail(local) => (
-                        1,
-                        self.trails.iter().position(|trail| {
-                            trail.origin == Some(local) && trail.info.has_color_override == 0
-                        }),
-                    ),
-                };
-                if let Some(index) = index {
-                    paints.push((target, index as u32, update.paint));
+                match update.target {
+                    FrameTarget::Mesh(index) => paints.push((0, index as u32, update.paint)),
+                    FrameTarget::Trail(index)
+                        if self.trails[index].info.has_color_override == 0 =>
+                    {
+                        paints.push((1, index as u32, update.paint));
+                    }
+                    FrameTarget::Trail(_) => {}
                 }
             }
         }

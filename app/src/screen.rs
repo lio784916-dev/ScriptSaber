@@ -1,13 +1,12 @@
 use crate::{
-    App, HostKind,
-    catalog::STOCK,
-    editor::{Editor, FONT_SIZE},
+    App, HostKind, Pane,
+    editor::FONT_SIZE,
     layout::{Control, Layout, Page},
     render_data::rgb,
-    settings::{Adjustments, Language},
+    settings::Language,
     ui::{Painter, Rect, UiMesh, rgba},
 };
-use scriptsaber_core::{Dimension, ParameterDefinition};
+use scriptsaber_core::{Dimension, ParameterDefinition, SaberAdjustments};
 
 const BACKGROUND: u32 = rgba(0x101720);
 const PANEL: u32 = rgba(0x1c2632);
@@ -70,16 +69,12 @@ impl Row {
             },
         )
     }
-    fn parameter(index: usize, parameter: &ParameterDefinition, settings: &Adjustments) -> Self {
+    fn parameter(index: usize, parameter: &ParameterDefinition, value: f64) -> Self {
         Self::new(
             &parameter.label,
             Widget::Slider {
                 adjustment: Adjustment::Parameter(index),
-                value: settings
-                    .parameters
-                    .get(&parameter.name)
-                    .copied()
-                    .unwrap_or(parameter.default),
+                value,
                 range: [parameter.min, parameter.max],
                 step: parameter.step,
                 dimension: Some(parameter.dimension),
@@ -109,118 +104,87 @@ impl App {
             }
             Page::Adjustments => {}
         }
-        let mut rows = Vec::new();
-        let key = self.adjustment_key();
-        let defaults = Adjustments::default();
-        let values = key
-            .and_then(|key| self.settings.adjustments.get(key))
-            .unwrap_or(&defaults);
-        if key.is_some() {
-            rows.push(Row::new(
-                tr("Common adjustments", "共通調整"),
-                Widget::Caption,
-            ));
-            rows.push(Row::slider(
+        let Some(work) = &self.assembly.work else {
+            return Vec::new();
+        };
+        let values = work.definition.adjustments();
+        let mut rows = vec![
+            Row::new(tr("Common adjustments", "共通調整"), Widget::Caption),
+            Row::slider(
                 tr("Thickness", "太さ"),
                 Adjustment::Thickness,
-                values.thickness,
+                percent(values.thickness),
                 50.0,
                 200.0,
-            ));
-            rows.push(Row::slider(
+            ),
+            Row::slider(
                 tr("Length", "長さ"),
                 Adjustment::Length,
-                values.length,
+                percent(values.length),
                 50.0,
                 200.0,
+            ),
+            Row::slider(
+                tr("Trail length", "残像時間"),
+                Adjustment::TrailLength,
+                percent(values.trail_length),
+                50.0,
+                200.0,
+            ),
+            Row::slider(
+                tr("Trail opacity", "軌跡の不透明度"),
+                Adjustment::TrailOpacity,
+                percent(values.trail_opacity),
+                0.0,
+                200.0,
+            ),
+            Row::new(tr("Show trail", "軌跡を表示"), Widget::TrailVisible),
+            Row::new(tr("Trail color", "軌跡の色"), Widget::TrailColor),
+        ];
+        if let Some(color) = values.trail_color {
+            rows.extend(
+                [tr("Red", "赤"), tr("Green", "緑"), tr("Blue", "青")]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(channel, label)| {
+                        Row::slider(
+                            label,
+                            Adjustment::Color(channel),
+                            u16::from(color[channel]),
+                            0.0,
+                            255.0,
+                        )
+                    }),
+            );
+        }
+        let definition = &work.definition;
+        if !definition.parameters().is_empty() {
+            rows.push(Row::new(
+                tr("Author parameters", "作者パラメーター"),
+                Widget::Caption,
             ));
-        }
-        for (slot, part) in [tr("Blade", "刃"), tr("Grip", "柄"), tr("Trail", "軌跡")]
-            .into_iter()
-            .enumerate()
-        {
-            let id = &self.settings.parts[slot];
-            let title = if id == STOCK {
-                tr("Stock", "標準")
-            } else {
-                self.catalog
-                    .index(id)
-                    .map_or(id.as_str(), |index| self.catalog.entries[index].title())
-            };
-            rows.push(Row {
-                label: format!("{part}  {title}"),
-                widget: Widget::Caption,
-            });
-        }
-        if let Some(key) = key {
-            let edits_trail = self.settings.parts[2] == STOCK && key == STOCK
-                || self.works[2]
-                    .as_ref()
-                    .is_some_and(|work| work.content_id == key);
-            if edits_trail {
-                rows.extend([
-                    Row::slider(
-                        tr("Trail length", "残像時間"),
-                        Adjustment::TrailLength,
-                        values.trail_length,
-                        50.0,
-                        200.0,
-                    ),
-                    Row::slider(
-                        tr("Trail opacity", "軌跡の不透明度"),
-                        Adjustment::TrailOpacity,
-                        values.trail_opacity,
-                        0.0,
-                        200.0,
-                    ),
-                    Row::new(tr("Show trail", "軌跡を表示"), Widget::TrailVisible),
-                    Row::new(tr("Trail color", "軌跡の色"), Widget::TrailColor),
-                ]);
-                if let Some(color) = values.trail_color {
-                    rows.extend(
-                        [tr("Red", "赤"), tr("Green", "緑"), tr("Blue", "青")]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(channel, label)| {
-                                Row::slider(
-                                    label,
-                                    Adjustment::Color(channel),
-                                    u16::from(color[channel]),
-                                    0.0,
-                                    255.0,
-                                )
-                            }),
-                    );
-                }
-            }
-            if let Some(work) = &self.works[self.adjustment_slot()]
-                && !work.default.parameters().is_empty()
-            {
-                rows.push(Row::new(
-                    tr("Author parameters", "作者パラメーター"),
-                    Widget::Caption,
-                ));
-                rows.extend(
-                    work.default
-                        .parameters()
-                        .iter()
-                        .enumerate()
-                        .map(|(index, p)| Row::parameter(index, p, values)),
-                );
-            }
+            rows.extend(
+                definition
+                    .parameters()
+                    .iter()
+                    .zip(definition.parameter_values())
+                    .enumerate()
+                    .map(|(index, (parameter, &value))| Row::parameter(index, parameter, value)),
+            );
         }
         rows
     }
 
-    pub(crate) fn render(&mut self, layout: &Layout, widgets: &[Row]) {
+    pub(crate) fn render(&mut self, layout: &Layout, widgets: &[Row], pane: Pane) {
         let lang = self.settings.language;
         let tr = |en, ja| lang.text(en, ja);
-        let defaults = Adjustments::default();
         let values = self
-            .adjustment_key()
-            .and_then(|key| self.settings.adjustments.get(key))
-            .unwrap_or(&defaults);
-        let adjustment_slot = self.adjustment_slot();
+            .assembly
+            .work
+            .as_ref()
+            .map_or_else(SaberAdjustments::default, |work| {
+                work.definition.adjustments()
+            });
         let count = self.row_count(widgets.len());
         let mut painter = Painter {
             mesh: UiMesh::default(),
@@ -233,23 +197,21 @@ impl App {
         painter.fill(layout.preview, FIELD);
         label(&mut painter, layout.title, "ScriptSaber", TEXT);
         painter.label(&self.status, layout.status, 4.0, SUBTITLE_SIZE, MUTED);
-        let color = |control| control_color(self.hover, self.captured, control);
+        let pointer = self.pointers[pane as usize];
+        let color = |control| control_color(pointer.hover, pointer.captured, control);
         for &(control, rect) in &layout.controls {
-            if control == Control::Label {
-                draw_editor(
+            if control == Control::Enabled {
+                checkbox(
                     &mut painter,
                     rect,
-                    &self.editor,
-                    self.text_focused,
-                    control_caption(control, lang, self.host),
+                    tr("Mod enabled", "Mod 有効"),
+                    self.settings.enabled,
+                    color(control),
                 );
                 continue;
             }
-            let active = match control {
-                Control::Page(page) => layout.page == page,
-                Control::Target(target) => self.target == target,
-                _ => false,
-            };
+            let active = matches!(control, Control::Page(page) if layout.page == page && self.studio.is_none())
+                || (control == Control::Studio && self.studio.is_some());
             button(
                 &mut painter,
                 rect,
@@ -270,19 +232,15 @@ impl App {
         let scroll = self.scroll[layout.page as usize];
         let mut tip = None;
         painter.clip = layout.rows.rect;
-        if layout.page == Page::Sabers {
-            let tip_index = match self.hover {
+        if layout.has_rows && layout.page == Page::Sabers {
+            let tip_index = match pointer.hover {
                 Some(Control::Catalog(index)) => Some(index),
                 _ => self.catalog_focus,
             };
             for index in layout.rows.visible(scroll, self.catalog.entries.len()) {
                 let row = layout.rows.row(index, scroll);
                 let entry = &self.catalog.entries[index];
-                let selected = if self.target == 0 {
-                    self.settings.parts.iter().all(|id| id == &entry.id)
-                } else {
-                    self.settings.parts[adjustment_slot] == entry.id
-                };
+                let selected = self.settings.selected == entry.id;
                 painter.fill(
                     row.inset(1.0),
                     if selected || self.catalog_focus == Some(index) {
@@ -291,14 +249,8 @@ impl App {
                         color(Control::Catalog(index))
                     },
                 );
-                let title = if entry.id == STOCK {
-                    tr("Stock saber", "標準セイバー")
-                } else {
-                    entry.title()
-                };
-                let subline = if entry.id == STOCK {
-                    tr("Game default", "ゲーム標準").to_owned()
-                } else if entry.title.is_empty() && entry.author.is_empty() {
+                let title = entry.title();
+                let subline = if entry.title.is_empty() && entry.author.is_empty() {
                     if entry.builtin {
                         tr("Built-in", "内蔵").to_owned()
                     } else {
@@ -327,7 +279,7 @@ impl App {
                     ));
                 }
             }
-        } else {
+        } else if layout.has_rows {
             for index in layout.rows.visible(scroll, widgets.len()) {
                 let row = layout.rows.row(index, scroll);
                 let widget = &widgets[index];
@@ -357,7 +309,7 @@ impl App {
                         &mut painter,
                         row,
                         &widget.label,
-                        values.trail_visible,
+                        values.show_trail,
                         color(Control::Edit(index)),
                     ),
                     Widget::TrailColor => {
@@ -399,13 +351,15 @@ impl App {
         if let Some(thumb) = layout.rows.thumb(scroll, count) {
             painter.fill(thumb, ACCENT);
         }
-        if let Some((anchor, text)) = tip {
-            self.catalog_tip
-                .draw(&mut painter, layout.tabs_panel, anchor, &text);
-        } else {
-            self.catalog_tip.reset();
+        if layout.has_rows {
+            if let Some((anchor, text)) = tip {
+                self.catalog_tip
+                    .draw(&mut painter, layout.tabs_panel, anchor, &text);
+            } else {
+                self.catalog_tip.reset();
+            }
         }
-        self.ui = painter.mesh;
+        self.meshes[pane as usize] = painter.mesh;
     }
 }
 
@@ -413,22 +367,17 @@ pub(crate) fn control_caption(control: Control, lang: Language, host: HostKind) 
     let tr = |en, ja| lang.text(en, ja);
     match control {
         Control::OpenFolder => match host {
-            HostKind::Vr => tr("Reload list", "作品一覧を更新"),
+            HostKind::Vr | HostKind::VrSolo => tr("Reload list", "作品一覧を更新"),
             HostKind::Desktop => tr("Open folder", "フォルダー"),
             HostKind::Web => tr("Import files", "ファイルを開く"),
         },
         Control::Language => tr("日本語", "English"),
-        Control::Label => tr("Preview label", "プレビューのラベル"),
-        Control::Save => tr("Save", "保存"),
+        Control::Enabled => tr("Mod enabled", "Mod 有効"),
         Control::Reset => tr("Reset", "初期値"),
-        Control::Studio => "Studio",
+        Control::Studio => tr("Source", "ソース"),
         Control::Page(Page::Sabers) => tr("Sabers", "作品一覧"),
         Control::Page(Page::Adjustments) => tr("Adjustments", "調整"),
         Control::Page(Page::Events) => tr("Events", "イベント"),
-        Control::Target(0) => tr("All", "一式"),
-        Control::Target(1) => tr("Blade", "刃"),
-        Control::Target(2) => tr("Grip", "柄"),
-        Control::Target(3) => tr("Trail", "軌跡"),
         Control::Tempo(change) => change.caption(lang),
         _ => unreachable!("row labels are drawn separately"),
     }
@@ -529,21 +478,6 @@ fn label(painter: &mut Painter<'_>, rect: Rect, text: &str, color: u32) {
     painter.label(text, rect, 5.0, FONT_SIZE, color);
 }
 
-fn draw_editor(
-    painter: &mut Painter<'_>,
-    rect: Rect,
-    editor: &Editor,
-    focused: bool,
-    placeholder: &str,
-) {
-    let color = if focused { ACCENT } else { BUTTON };
-    painter.fill(rect, color);
-    painter.fill(rect.inset(1.0), FIELD);
-    painter.edit_field(
-        rect,
-        editor,
-        (!focused).then_some(placeholder),
-        if focused { TEXT } else { MUTED },
-        ACCENT,
-    );
+fn percent(scale: f32) -> u16 {
+    (scale * 100.0).round() as u16
 }

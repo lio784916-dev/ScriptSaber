@@ -143,10 +143,8 @@ impl PaintInfo {
 pub struct SaberInfo {
     pub mesh_count: u32,
     pub trail_count: u32,
-    pub stock_body: u32,
+    pub enabled: u32,
     pub stock_trail: u32,
-    pub stock_body_length_scale: f32,
-    pub stock_body_thickness_scale: f32,
     pub event_mask: u32,
     pub reserved: u32,
 }

@@ -3,15 +3,12 @@ use std::{
     sync::Arc,
 };
 
-use scriptsaber_core::{Diagnostic, SaberDefinition, open, open_with_parameters};
+use scriptsaber_core::{Diagnostic, SaberDefinition, open};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{
-    AppError, LABEL_LIMIT, editor::single_line, read_json, settings::Adjustments, valid_catalog_id,
-};
+use crate::{AppError, LABEL_LIMIT, editor::single_line, read_json, valid_catalog_id};
 
-pub(crate) const STOCK: &str = "builtin/stock";
 pub(crate) const DEFAULT_SOURCE: &str = "builtin/compact-prism-core";
 pub(crate) const SAMPLE_SOURCE: &[u8] =
     include_bytes!("../../examples/compact-prism-core.scriptsaber");
@@ -96,7 +93,7 @@ impl Entry {
 
     pub fn describe(&mut self, work: &Work) {
         let meta: serde_json::Value = work
-            .default
+            .definition
             .metadata_json()
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
@@ -117,13 +114,13 @@ impl Entry {
 
 pub(crate) struct Work {
     pub source: Box<[u8]>,
-    pub default: SaberDefinition,
+    pub definition: SaberDefinition,
     pub content_id: String,
 }
 
 impl Work {
     pub fn read(bytes: &[u8]) -> Result<Arc<Self>, Diagnostic> {
-        let default = open(bytes)?;
+        let definition = open(bytes)?;
         let source = std::str::from_utf8(bytes).expect("validated UTF-8 source");
         let source = source
             .strip_prefix('\u{feff}')
@@ -135,48 +132,21 @@ impl Work {
         sha.update(b"\n");
         Ok(Arc::new(Self {
             source: Box::from(bytes),
-            default,
+            definition,
             content_id: format!("{:x}", sha.finalize()),
         }))
-    }
-
-    pub fn adjusted(&self, settings: &Adjustments) -> Result<Option<SaberDefinition>, Diagnostic> {
-        if settings.parameters.is_empty() || self.default.parameters().is_empty() {
-            return Ok(None);
-        }
-        let values: Vec<_> = self
-            .default
-            .parameters()
-            .iter()
-            .map(|parameter| {
-                settings
-                    .parameters
-                    .get(&parameter.name)
-                    .copied()
-                    .unwrap_or(parameter.default)
-            })
-            .collect();
-        open_with_parameters(&self.source, &values).map(Some)
     }
 }
 
 pub(crate) struct Catalog {
     pub entries: Vec<Entry>,
     pub builtins: Vec<Arc<Work>>,
-    pub drafts: HashMap<String, Arc<Work>>,
+    pub sources: HashMap<String, Arc<Work>>,
 }
 
 impl Catalog {
     pub fn new() -> Result<Self, AppError> {
-        let mut entries = vec![Entry {
-            id: STOCK.into(),
-            name: "Stock".into(),
-            title: String::new(),
-            author: String::new(),
-            content_id: String::new(),
-            builtin: true,
-            invalid: None,
-        }];
+        let mut entries = Vec::new();
         let mut builtins = Vec::new();
         for (id, name, bytes) in BUILTINS {
             let work = Work::read(bytes).map_err(|_| AppError::Internal)?;
@@ -196,7 +166,7 @@ impl Catalog {
         Ok(Self {
             entries,
             builtins,
-            drafts: HashMap::new(),
+            sources: HashMap::new(),
         })
     }
 
@@ -216,14 +186,13 @@ impl Catalog {
                 return Err(AppError::InvalidArgument);
             }
         }
-        for (id, work) in &self.drafts {
-            if let Some(entry) = external.iter_mut().find(|entry| &entry.id == id) {
+        self.sources.retain(|id, _| ids.contains(id));
+        for entry in &mut external {
+            if let Some(work) = self.sources.get(&entry.id) {
                 entry.describe(work);
-            } else {
-                external.push(Entry::external(id, work));
             }
         }
-        self.entries.truncate(self.builtins.len() + 1);
+        self.entries.truncate(self.builtins.len());
         self.entries.extend(external);
         Ok(())
     }
@@ -233,9 +202,9 @@ impl Catalog {
     }
 
     pub fn work(&self, index: usize) -> Option<Arc<Work>> {
-        self.drafts
+        self.sources
             .get(&self.entries.get(index)?.id)
             .cloned()
-            .or_else(|| self.builtins.get(index.checked_sub(1)?).cloned())
+            .or_else(|| self.builtins.get(index).cloned())
     }
 }

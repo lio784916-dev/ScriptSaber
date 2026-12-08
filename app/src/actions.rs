@@ -11,6 +11,7 @@ pub enum ActionKind {
     ReadClipboard = 4,
     WriteClipboard = 5,
     SaveSource = 6,
+    SaveAdjusted = 7,
 }
 
 pub struct Action {
@@ -34,11 +35,18 @@ pub(crate) struct Actions {
 }
 
 impl Actions {
-    pub fn request(&mut self, kind: ActionKind, payload: Vec<u8>) -> Result<u32, AppError> {
-        if self.pending.len() + self.in_flight.len() >= 128 {
+    pub fn reserve(&self, count: u32) -> Result<(), AppError> {
+        if self.pending.len() + self.in_flight.len() + count as usize > 128
+            || self.sequence.checked_add(count).is_none()
+        {
             return Err(AppError::InvalidState);
         }
-        let id = self.sequence.checked_add(1).ok_or(AppError::InvalidState)?;
+        Ok(())
+    }
+
+    pub fn request(&mut self, kind: ActionKind, payload: Vec<u8>) -> Result<u32, AppError> {
+        self.reserve(1)?;
+        let id = self.sequence + 1;
         self.sequence = id;
         self.pending.push_back(Action { id, kind, payload });
         Ok(id)

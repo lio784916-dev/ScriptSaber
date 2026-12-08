@@ -14,7 +14,7 @@ use std::{
 use buffer::Output;
 use scriptsaber_app::{
     ATLAS_SIZE, App, AppError, Direction, HostKind, Input, IoResult, Key, MAX_SOURCE_BYTES,
-    MaterialInfo, MeshInfo, MeshVertex, PreviewScene, PreviewTrailInfo, PreviewTrailVertex,
+    MaterialInfo, MeshInfo, MeshVertex, Pane, PreviewScene, PreviewTrailInfo, PreviewTrailVertex,
     UiDrawBatch, UiVertex, Viewport,
 };
 
@@ -55,14 +55,14 @@ struct InputEvent {
     x: f32,
     y: f32,
     value: f32,
-    reserved: u32,
+    pane: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct StepInfo {
     flags: u32,
-    mesh_generation: u32,
+    mesh_generations: [u32; 3],
     atlas_generation: u32,
     scene_generation: u32,
     atlas_pages: u32,
@@ -163,6 +163,7 @@ unsafe extern "C" fn scriptsaber_create_v1(host: u32, out_handle: *mut u32) -> S
             0 => HostKind::Vr,
             1 => HostKind::Desktop,
             2 => HostKind::Web,
+            3 => HostKind::VrSolo,
             _ => return Err(Status::InvalidArgument),
         };
         let out = unsafe { Output::new(out_handle, 1)? };
@@ -189,19 +190,32 @@ extern "C" fn scriptsaber_destroy_v1(handle: u32) -> Status {
     })
 }
 
+fn pane(code: u32) -> Result<Pane> {
+    match code {
+        0 => Ok(Pane::Main),
+        1 => Ok(Pane::Left),
+        2 => Ok(Pane::Right),
+        _ => Err(Status::InvalidArgument),
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn scriptsaber_set_viewport_v1(
     handle: u32,
+    pane_code: u32,
     width: f32,
     height: f32,
     dpi_scale: f32,
 ) -> Status {
     session(handle, |app| {
-        app.set_viewport(Viewport {
-            width,
-            height,
-            dpi_scale,
-        })?;
+        app.set_viewport(
+            pane(pane_code)?,
+            Viewport {
+                width,
+                height,
+                dpi_scale,
+            },
+        )?;
         Ok(())
     })
 }
@@ -318,7 +332,8 @@ unsafe extern "C" fn scriptsaber_push_input_v1(
 ) -> Status {
     session(handle, |app| {
         let event = unsafe { buffer::read(event)? };
-        if event.reserved != 0 || (!matches!(event.kind, 5 | 6) && text_length != 0) {
+        let pane = pane(event.pane)?;
+        if !matches!(event.kind, 5 | 6) && text_length != 0 {
             return Err(Status::InvalidArgument);
         }
         let point = [event.x, event.y];
@@ -360,7 +375,7 @@ unsafe extern "C" fn scriptsaber_push_input_v1(
                             Direction::End,
                         ];
                         return app
-                            .push_input(Input::Select(directions[(event.code - 19) as usize]))
+                            .push_input(pane, Input::Select(directions[(event.code - 19) as usize]))
                             .map_err(Into::into);
                     }
                     _ => return Err(Status::InvalidArgument),
@@ -385,7 +400,7 @@ unsafe extern "C" fn scriptsaber_push_input_v1(
             },
             _ => return Err(Status::InvalidArgument),
         };
-        app.push_input(input)?;
+        app.push_input(pane, input)?;
         Ok(())
     })
 }
@@ -396,8 +411,8 @@ unsafe extern "C" fn scriptsaber_step_v1(handle: u32, dt: f32, out: *mut StepInf
         let out = unsafe { Output::new(out, 1)? };
         let step = app.step(dt)?;
         out.write(StepInfo {
-            flags: u32::from(step.ui_changed) | (u32::from(step.scene_changed) << 1),
-            mesh_generation: step.mesh_generation,
+            flags: step.flags,
+            mesh_generations: step.mesh_generations,
             atlas_generation: step.atlas_generation,
             scene_generation: step.scene_generation,
             atlas_pages: step.atlas_pages,
@@ -412,6 +427,7 @@ unsafe extern "C" fn scriptsaber_step_v1(handle: u32, dt: f32, out: *mut StepInf
 #[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_ui_mesh_v1(
     handle: u32,
+    pane_code: u32,
     batches: *mut UiDrawBatch,
     batch_capacity: u32,
     vertices: *mut UiVertex,
@@ -425,7 +441,7 @@ unsafe extern "C" fn scriptsaber_ui_mesh_v1(
         let batches = unsafe { Output::new(batches, batch_capacity)? };
         let vertices = unsafe { Output::new(vertices, vertex_capacity)? };
         let indices = unsafe { Output::new(indices, index_capacity)? };
-        let mesh = app.ui()?;
+        let mesh = app.ui_mesh(pane(pane_code)?)?;
         out.write(UiMeshInfo {
             batch_count: mesh.batches.len() as u32,
             vertex_count: mesh.vertices.len() as u32,
@@ -471,10 +487,17 @@ unsafe extern "C" fn scriptsaber_ui_atlas_v1(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn scriptsaber_set_preview_player_color_v1(handle: u32, color: u32) -> Status {
+extern "C" fn scriptsaber_set_preview_player_colors_v1(
+    handle: u32,
+    left_color: u32,
+    right_color: u32,
+) -> Status {
     session(handle, |app| {
-        let [r, g, b, _] = color.to_le_bytes();
-        app.set_preview_player_color([r, g, b]);
+        let rgb = |color: u32| {
+            let [r, g, b, _] = color.to_le_bytes();
+            [r, g, b]
+        };
+        app.set_preview_player_colors(rgb(left_color), rgb(right_color));
         Ok(())
     })
 }

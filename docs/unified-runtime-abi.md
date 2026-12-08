@@ -1,14 +1,16 @@
 # 統合ランタイム C ABI v1
 
-`ffi/include/scriptsaber.h` が Windows DLL と WASM の共通 ABI です。ビューワーは作品一覧・調整・イベントのタブと 3D プレビューを左右に並べます。幅が高さより小さい場合は、上にプレビュー、下にタブを置きます。既定の表示言語は英語です。デスクトップのライブ操作とバッチ操作も、画面入力と同じセッションを使います。
+`ffi/include/scriptsaber.h` が Windows DLL と WASM の共通 ABI です。ビューワーは単一作品を選び、両手の 3D プレビューを表示します。既定の表示言語は英語です。デスクトップのライブ操作とバッチ操作も、画面入力と同じセッションを使います。
 
 ## 呼び出し順序とメモリ
 
-1. `scriptsaber_create_v1` に `Vr=0`、`Desktop=1`、`Web=2` のいずれかを渡して、セッションハンドルを受け取ります。
-2. `scriptsaber_set_viewport_v1` に論理幅・高さと、物理画素を論理画素で割った DPI 倍率を渡します。論理寸法は各 `1..=16384`、DPI 倍率は `0.25..=8` です。
+1. `scriptsaber_create_v1` に `Vr=0`、`Desktop=1`、`Web=2`、`VrSolo=3` のいずれかを渡して、セッションハンドルを受け取ります。
+2. `scriptsaber_set_viewport_v1` にペイン番号、論理幅・高さ、物理画素を論理画素で割った DPI 倍率を渡します。論理寸法は各 `1..=16384`、DPI 倍率は `0.25..=8` です。
 3. 必要に応じて作品一覧と状態を登録します。入力を `scriptsaber_push_input_v1` でキューに積み、`scriptsaber_step_v1` に前回からの経過秒を渡します。最初の `step` で UI 描画データを生成します。
-4. 世代番号を使って描画データを更新し、`scriptsaber_poll_action_v1` で I/O 要求を取り出して処理します。処理結果を `scriptsaber_complete_io_v1` で返した後に `step` を実行します。
+4. ペインごとの世代番号を使って描画データを更新し、`scriptsaber_poll_action_v1` で I/O 要求を取り出して処理します。処理結果を `scriptsaber_complete_io_v1` で返した後に `step` を実行します。
 5. 終了時は `scriptsaber_destroy_v1` を呼びます。ハンドルは `uint32_t` で `0` は無効です。破棄済みハンドルの呼び出しは `InvalidState` です。
+
+`Vr` は `Main=0`、`Left=1`、`Right=2` の 3 ペインを使います。`Desktop`、`Web`、`VrSolo` は `Main` を使います。存在しないペインの `scriptsaber_ui_mesh_v1` は `NotFound` を返します。
 
 Windows は C の呼び出し規約 `cdecl` を使います。値はヘッダーのフィールド順に並び、個別にパックする必要はありません。長さと容量は `uint32_t` です。配列の容量は要素数、UTF-8 と R8 の容量はバイト数です。UTF-8 に終端 NUL は含めません。
 
@@ -28,7 +30,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 ## I/O とコマンド操作
 
-Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` で Studio を操作できます。`command` は UTF-8 の `open`、`diagnostics`、`steps`、`step N`、`step last`、`view 3d`、`view section`、`view texture` のいずれかです。`open` にはホストが読んだ UTF-8 の本文を `source` で渡します。その他の操作では `source_length=0` です。
+`scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` で Source を操作できます。`command` は UTF-8 の `open`、`diagnostics`、`steps`、`step N`、`step last`、`view 3d`、`view section`、`view texture` のいずれかです。`open` にはホストが読んだ UTF-8 の本文を `source` で渡し、応答の受領時に Source を開きます。その他の操作では `source_length=0` です。
 
 応答は成功時に `{"ok":true,"result":…}`、Studio が閉じている場合などのコマンドエラー時に `{"ok":false,"error":"…"}` です。`count` は UTF-8 応答のバイト数です。`BufferTooSmall` では Studio の状態を変えず、`count` をもとに同じコマンドを再度呼び出せます。成功後は `scriptsaber_step_v1` で描画データを更新します。
 
@@ -40,28 +42,29 @@ Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, s
 | `step` | 選択後の `stop`。 |
 | `view` | `displayMode`（`preview`、`section`、`texture`、`material`）。 |
 
-`scriptsaber_sync_catalog_v1` に UTF-8 JSON 配列 `[{"id":"saber.scriptsaber","name":"日本語の剣"}]` を渡します。`id` はホストが割り当てる一意の識別子で、最大 4096 バイトです。`name` は一覧表示で使用し、最大 512 バイトの 1 行に整えます。登録順で表示し、先頭に標準セイバー `builtin/stock` と内蔵作例 5 本が入ります。`builtin/` で始まる ID は本体が管理します。外部作品は最大 4096 件、入力 JSON は最大 2 MiB です。
+`scriptsaber_sync_catalog_v1` に UTF-8 JSON 配列 `[{"id":"saber.scriptsaber","name":"日本語の剣"}]` を渡します。`id` はホストが割り当てる一意の識別子で、最大 4096 バイトです。`name` は一覧表示で使用し、最大 512 バイトの 1 行に整えます。登録順で表示し、先頭に内蔵作例 5 本が入ります。`builtin/` で始まる ID は本体が管理します。外部作品は最大 4096 件、入力 JSON は最大 2 MiB です。
 
-外部作品の本文を `scriptsaber_register_catalog_source_v1` に渡すと、`meta` の `title` と `author`、Content ID を一覧に反映します。本文が無効な場合は `InvalidSource` が返り、ファイル名で行を表示します。`scriptsaber_catalog_list_v1` は `id`、`name`、`title`、`author`、`contentId`、`builtin` の配列を UTF-8 JSON で返します。タイトルが空なら表示には `name` を使います。登録済みの作品 ID を `scriptsaber_select_source_v1` で指定すると全体に、`scriptsaber_select_part_v1` では `All=0`、`Blade=1`、`Grip=2`、`Trail=3` の選択範囲に適用します。標準本体の選択は刃と柄を同時に切り替え、トレイルは独立に選べます。
+外部作品の本文を `scriptsaber_register_catalog_source_v1` に渡すと、`meta` の `title` と `author`、Content ID を一覧に反映します。本文が無効な場合は `InvalidSource` が返り、ファイル名で行を表示します。`scriptsaber_catalog_list_v1` は `id`、`name`、`title`、`author`、`contentId`、`builtin` の配列を UTF-8 JSON で返します。タイトルが空なら表示には `name` を使います。作品 ID を `scriptsaber_select_source_v1` で指定すると、その 1 本を選択します。
 
-外部作品を選ぶと `ReadSource` がキューに積まれます。成功した読み込みには `.scriptsaber` の本文バイト列を返します。コアで読み込めない場合は `InvalidSource` が返り、作品一覧の選択と診断を保持します。他の部品にも使われていない作品の古い読み込み結果は受領後に破棄します。使用中の外部作品の本文登録でも、該当する部品の定義を最新にします。
+外部作品を選ぶと `ReadSource` がキューに積まれます。成功した読み込みには `.scriptsaber` の本文バイト列を返します。コアで読み込めない場合は `InvalidSource` が返り、作品一覧の選択と診断を保持します。選択が移った作品の読み込み結果は適用対象から外れます。選択中の作品に対する本文登録でも、定義を更新します。
 
 `scriptsaber_save_source_v1` に外部 ID と UTF-8 本文（最大 65536 バイト）を渡すと `SaveSource` が積まれ、要求 ID を返します。ホストは結果を返した後、必要に応じて `sync_catalog` と `select_source` で新規・更新ファイルを画面へ反映します。保存先はホストが管理するフォルダーから解決します。本体は ID をファイルパスへ変換しません。部分的な編集中の本文も保存できます。
 
-`scriptsaber_load_state_v1` は `SaveState` の UTF-8 JSON を受け取ります。設定と個々の調整値では、省略フィールドに初期値が入り、未知のフィールドがあると `InvalidArgument` を返します。PC Mod と Windows デスクトップは、保存済みの設定の読み込みに失敗すると初期状態で始まります。設定 JSON にソース本文は含めません。形式の例を次に示します。
+`scriptsaber_load_state_v1` は `SaveState` の UTF-8 JSON を受け取ります。省略フィールドには既定値を適用し、未知のフィールドがあると `InvalidArgument` を返します。`enabled`・`language`・`selected`・`events` を変更すると `SaveState` を自動で要求します。`events` は成功カット、方向違い、手違い、ボム切断、フルコンボ成立の順です。
 
 ```json
 {
   "version": 1,
-  "language": "ja",
-  "parts": ["builtin/stock", "builtin/stock", "sample.scriptsaber"],
-  "adjustments": {},
-  "events": [true, true, true, false, true],
-  "label": ""
+  "enabled": true,
+  "language": "en",
+  "selected": "builtin/compact-prism-core",
+  "events": [true, true, true, true, true]
 }
 ```
 
-`parts` の順は刃、柄、トレイルです。`adjustments` は Content ID をキーとし、`builtin/stock` は標準の調整用キーです。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を一つだけ残した UTF-8 の SHA-256 を小文字の 16 進数にした値です。調整の各値は `thickness`、`length`、`trailLength`（いずれも 50〜200%）、`trailOpacity`（0〜200%）、`trailColor`（RGB バイト配列または `null`）、`trailVisible`、`parameters`（パラメーター名から規定単位の数値への対応）です。`events` は成功カット、方向違い、手違い、ボム切断、フルコンボ成立の順です。`label` は最大 512 バイトの 1 行です。`scriptsaber_viewer_state_v1` は編集状態の `settings`、`partContentIds`、選択範囲の `target`、選択中のタブ `page`（`sabers`・`adjustments`・`events`）、そのタブの一覧のスクロール量 `scroll`（論理ピクセル）、ヘッダーに表示する `status` を JSON で返します。スイング状態の `swingPlayback` は停止時に `null`、再生中に `{"bpm":15.0,"phase":0.25}` のように BPM と周期内の位相（0 以上 1 未満）を返します。子画面を開いている間は `studio` に同じ形式の `swingPlayback` と、本文、診断件数、表示ステップ、スイングと独立した試射時刻 `previewTime` などが入ります。子画面を閉じると `studio` は `null` になります。ビューワーの **Save（保存）** で保存を要求し、入出力の結果をヘッダーに表示します。タブ、スイング、長軸回転は画面が持つ一時状態で、SaveState には含めません。
+調整操作は元作品を保ったまま、`meta.adjustedFrom` と `adjust` を持つ派生本文を `SaveAdjusted` でホストへ渡します。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を一つだけ残した UTF-8 の SHA-256 を小文字 16 進 64 桁で表した値です。起動やカタログ更新時に、ホストは保存済みの派生本文と親 Content ID を `scriptsaber_register_adjusted_source_v1` に渡します。登録時には `meta.adjustedFrom` と親 Content ID の一致が必要です。対応する派生版があれば選択時に適用します。Reset は派生版を外して元作品に戻し、イベントをすべて有効にして長軸回転を初期化します。
+
+`scriptsaber_viewer_state_v1` は `settings`、適用中の `contentId`、派生版を適用中かを示す `adjusted`、`page`（`sabers`・`adjustments`・`events`・`source`）、`sourceSubPage`（`edit`・`share`）、リストの `scroll`（論理画素）、`status` と `swingPlayback` を返します。`swingPlayback` は停止時に `null`、再生中は `{"bpm":15.0,"phase":0.25}` のように BPM と周期内の位相（0 以上 1 未満）を返します。Source を開いている間は `source` にファイル名、`dirty`、本文、診断件数、表示ステップ、試射時刻 `previewTime` などが入ります。
 
 | `ActionInfo.kind` | 要求のペイロード | 成功時に返すデータ |
 | --- | --- | --- |
@@ -71,22 +74,23 @@ Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, s
 | `4` `ReadClipboard` | 空 | UTF-8 テキスト |
 | `5` `WriteClipboard` | UTF-8 テキスト | 空 |
 | `6` `SaveSource` | `{"id":"…","source":"…"}` の UTF-8 JSON | 空 |
+| `7` `SaveAdjusted` | `{"parentContentId":"…","source":"…"}` の UTF-8 JSON。本文が空なら派生ファイルを削除する。 | 空 |
 
 `poll_action` は FIFO で `id`、`kind`、`byte_count` を返します。`Ok` の時点でキューから取り出し、同じ要求 ID を 1 回だけ完了できます。空のペイロードは容量 `0` の呼び出しで受領できます。キューが空なら `NotFound` です。完了コードは `Success=0`、`Canceled=1`、`Failed=2` です。失敗時は任意で UTF-8 の詳細を返せます。キューと取り出し済みの未完了要求を合わせた上限は 128 件です。
 
 ## 入力とフレーム更新
 
-入力イベントの `x,y` は画面全体の左上を `(0,0)`、右下を `(1,1)` とする正規化座標です。ドラッグ中に画面から出た場合も範囲外の位置を渡せます。スクロールの `value` は論理画素単位で、正方向が下です。ウィンドウがフォーカスを失った場合は `FocusLost` を送ります。`reserved` は `0` を指定します。
+入力イベントの `pane` は対象ペインを指定し、`x,y` はそのペインの左上を `(0,0)`、右下を `(1,1)` とする正規化座標です。ドラッグ中に画面から出た場合も範囲外の位置を渡せます。スクロールの `value` は論理画素単位で、正方向が下です。ウィンドウがフォーカスを失った場合は `FocusLost` を送ります。
 
-`SCRIPTSABER_INPUT_ROTATION_AXIS`（種別 `8`）は、パネルを指すコントローラーの横軸を各フレームの `step` の前に渡します。`x,y` はパネル上の照準、`value` は左を負、右を正とする有限の軸値（`-1..1` に制限）、`code` とテキスト長は `0` です。各 `step` は最後の軸入力をその呼び出しの経過秒で積分します。照準がパネル外、軸入力がない、または入力後に `FocusLost` を受けた場合、角度は進みません。絶対値 0.2 以下はデッドゾーンで、0.2 から 1.0 までの倒し量に比例して最大 180°/秒で、ドラッグと同じ局所 +Z 周りの角度を更新します。
+`SCRIPTSABER_INPUT_ROTATION_AXIS`（種別 `8`）は、`Main` を指すコントローラーの横軸を各フレームの `step` の前に渡します。`x,y` はパネル上の照準、`value` は左を負、右を正とする有限の軸値（`-1..1` に制限）、`code` とテキスト長は `0` です。各 `step` は最後の軸入力をその呼び出しの経過秒で積分します。照準がパネル外、軸入力がない、または入力後に `FocusLost` を受けた場合、角度は進みません。絶対値 0.2 以下はデッドゾーンで、0.2 から 1.0 までの倒し量に比例して最大 180°/秒で、ドラッグと同じ局所 +Z 周りの角度を更新します。
 
-キー操作はヘッダーに定義した操作コードで送ります。文字入力と IME 確定は `Text` で、IME 変換中の文字列は `Preedit` で渡します。IME 状態を消すときは空の `Preedit` を送ります。この 2 種類だけ UTF-8 のペイロードを取り、上限は 65,536 バイトです。Studio の本文では `SelectLeft` などで選択範囲を伸ばし、Copy と Cut はその範囲、Paste は選択範囲またはカーソル位置に作用します。ビューワーのラベルは 512 バイトの一行に整形し、Copy はその欄全体を扱います。
+キー操作はヘッダーに定義した操作コードで送ります。文字入力と IME 確定は `Text` で、IME 変換中の文字列は `Preedit` で渡します。IME 状態を消すときは空の `Preedit` を送ります。この 2 種類だけ UTF-8 のペイロードを取り、上限は 65,536 バイトです。Studio の本文では `SelectLeft` などで選択範囲を伸ばし、Copy と Cut はその範囲、Paste は選択範囲またはカーソル位置に作用します。
 
-`StepInfo.flags` のビット 0 は UI メッシュ、ビット 1 はプレビュー状態の更新を示します。`mesh_generation` は UI の再生成、`atlas_generation` はページへの字形追加、`scene_generation` はプレビューの変更で進みます。`pending_actions` は未受領の要求数、`text_focused` は IME の入力先の有無、`atlas_pages` は利用可能なページ数です。前回の呼び出しからの実時間を有限かつ非負の秒数で渡します。ランタイムは Studio の時計と再生中の姿勢に経過分を反映してから、その呼び出しの入力を取り込みます。
+`StepInfo.flags` のビット 0・2・3 はそれぞれ Main・Left・Right の UI メッシュの更新、ビット 1 はプレビューの更新を示します。40 バイトの構造体に含まれる `mesh_generations[3]` は Main・Left・Right の順で、未使用のペインは 0 です。`atlas_generation` はページへの字形追加、`scene_generation` はプレビューの変更で進みます。`pending_actions` は未受領の要求数、`text_focused` は IME の入力先の有無、`atlas_pages` は利用可能なページ数です。前回の呼び出しからの実時間を有限かつ非負の秒数で渡します。ランタイムは Studio の時計と再生中の姿勢に経過分を反映してから、その呼び出しの入力を取り込みます。
 
 ## 2D 描画
 
-`scriptsaber_ui_mesh_v1` のインデックスは `uint32_t` で頂点配列全体を参照します。バッチは順番に描画し、各バッチの `index_offset .. index_offset + index_count` を使います。各バッチは矩形または線分の四角形を 2 三角形ずつ（頂点順 `a,b,c,a,c,d`）格納します。四隅の色と種類は共通です。曲面ホストはこの単位で辺を分割し、位置と UV を補間します。座標は左上原点の論理画素で、三角形は画面上で時計回りです。各 `clip_rect` は `[left, top, right, bottom)` です。平面ホストは物理画素へ換算したシザー、曲面ホストは補間した論理座標によるクリップを使えます。色は下位バイトから R、G、B、A の RGBA8 で、sRGB・ストレートアルファです。
+`scriptsaber_ui_mesh_v1` の第 2 引数に対象ペインを指定します。インデックスは `uint32_t` で頂点配列全体を参照します。バッチは順番に描画し、各バッチの `index_offset .. index_offset + index_count` を使います。各バッチは矩形または線分の四角形を 2 三角形ずつ（頂点順 `a,b,c,a,c,d`）格納します。四隅の色と種類は共通です。曲面ホストはこの単位で辺を分割し、位置と UV を補間します。座標は左上原点の論理画素で、三角形は画面上で時計回りです。各 `clip_rect` は `[left, top, right, bottom)` です。平面ホストは物理画素へ換算したシザー、曲面ホストは補間した論理座標によるクリップを使えます。色は下位バイトから R、G、B、A の RGBA8 で、sRGB・ストレートアルファです。
 
 | `UiVertex.kind` | 描画 |
 | --- | --- |
@@ -102,19 +106,19 @@ Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, s
 
 ## アクティブセイバーとプレビュー
 
-`Left=0`、`Right=1` を指定して `scriptsaber_active_saber_v1` からメッシュ数、トレイル数、標準本体の指示、標準トレイルの表示指示、イベント有効マスクを取得します。ビューワーのキメラ選択と Content ID ごとの調整は両手で共有し、形状とフレーム更新は手ごとに取得します。標準本体が必要な場合、ホストが `stock_body_length_scale` と `stock_body_thickness_scale` を元の形状に掛けます。外部の刃が使用可能になるまで、標準本体を使います。標準トレイルと複数の自作トレイルは同時に選択できます。
+`Left=0`、`Right=1` を指定して `scriptsaber_active_saber_v1` からメッシュ数、トレイル数、Mod の有効値 `enabled`、標準トレイルの表示指定 `stock_trail`、イベント有効マスクを取得します。構造体は 24 バイトです。`stock_trail` は選択作品に表示が有効な `stock` トレイルがあるときに 1 です。両手は選択作品を共有し、形状とフレーム更新はそれぞれ取得します。
 
 | 関数 | 出力 |
 | --- | --- |
-| `scriptsaber_active_mesh_v1` | 指定した手のローカル形状。インデックスは刃のメッシュに続いて柄のメッシュを各作品の定義順に並べます。標準本体はホスト自身が描画するため配列外です。 |
-| `scriptsaber_active_name_v1` | メッシュ（`target=0`）またはトレイル（`target=1`）のソース内の名前を UTF-8 で返します。組み込み標準トレイルの名前は `stock` です。 |
+| `scriptsaber_active_mesh_v1` | 指定した手のローカル形状。メッシュは選択作品の定義順です。 |
+| `scriptsaber_active_name_v1` | メッシュ（`target=0`）またはトレイル（`target=1`）のソース内の名前を UTF-8 で返します。 |
 | `scriptsaber_active_material_v1` | 同じメッシュインデックスの材質。`color_source` は固定 sRGB `0` とプレイヤー色 `1`。全光学値、発光、Bloom、UV 縞の軸・繰り返し・2 色、色ノイズと法線ノイズの独立した距離・種を返します。 |
 | `scriptsaber_active_trail_v1` | 選択した作品のトレイルを定義順に返します。`kind` は標準 `0`、リボン `1`、線 `2`。`visible` は表示指定、`paint.stops` は単色なら 1 点、グラデーションなら 2〜4 点で、各点に年齢・色の取得元・固定色が入ります。 |
 | `scriptsaber_preview_scene_v1` | 画面のプレビュー矩形とカメラ、中心と倍率、メッシュ数、3D 領域の有無を示す `visible`、速度、`studio`、`trail_count` を返します。Studio の XY 断面とテクスチャでは `visible=0` です。構造体は 88 バイトです。 |
-| `scriptsaber_preview_mesh_v1` | `PreviewScene.mesh_count` の範囲でプレビュー形状を返します。ビューワーでは調整済みの右手の形状、標準本体を明示選択した場合は代表形状を返します。Studio では表示ステップの左右の形状を返します。両方とも姿勢を頂点と法線に適用済みです。 |
+| `scriptsaber_preview_mesh_v1` | `PreviewScene.mesh_count` の範囲でプレビュー形状を返します。ビューワーでは選択作品、Studio では表示ステップの左右の形状を返します。姿勢を頂点と法線に適用済みです。 |
 | `scriptsaber_preview_material_v1` | 同じプレビュー用インデックスの材質。フレームで変化した色を含みます。プレビューの sRGB 表示色はメッシュの `MeshInfo.color` にも入ります。 |
 | `scriptsaber_preview_trail_v1` | `trail_count` の範囲で、プレビューでサンプリングした、遠方から手前への描画順のトレイルを返します。各頂点はプレビュー座標、RGB の sRGB 色、A の強度、別フィールドの Bloom アルファを持ちます。情報には発光と合成モードが入ります。 |
-| `scriptsaber_set_preview_player_color_v1` | ビューワーの右手のプレイヤー色を sRGB RGBA8 で設定します。下位バイトから R、G、B を読み、A は使いません。変更は次のステップでメッシュとトレイルに反映します。 |
+| `scriptsaber_set_preview_player_colors_v1` | 左手・右手のプレビュープレイヤー色を sRGB RGBA8 で設定します。下位バイトから R、G、B を読み、A は使いません。変更は次のステップでメッシュとトレイルに反映します。 |
 
 位置は刃先方向を `+Z` とするメートル単位です。左手は X 鏡映と三角形の巻き順の反転を適用し、UV は共通です。共通調整の太さは XY、長さは Z に作用し、法線は逆倍率で補正して正規化します。法線は外向き、インデックスは Unity に合わせた表面の順、色は RGBA8 です。固定色の場合、下位バイトから R、G、B、A の順に sRGB の値が入ります。`MeshInfo.color` はプレビューの表示用の色です。アクティブメッシュの場合は静的な色を返します。ゲーム描画では `MaterialInfo.color_source` を使います。
 
@@ -122,15 +126,15 @@ Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, s
 
 自作トレイルの `bottom_m`、`top_m`、`z_m`、線幅 `width_m`、`duration_s`、`opacity` は共通調整適用済みです。標準トレイルの `length_scale`、`duration_scale`、`opacity_scale` は、ホストが元の寸法・寿命・透明度に掛けます。標準を含むトレイルの `has_color_override=1` はユーザー指定色を意味します。指定色を解除すると元の色、停止色、フレームによる色の変更が有効になります。
 
-Studio は `scriptsaber_push_input_v1` でビューワーの Studio ボタンを操作して開きます。ホストは通常の入力・描画・I/O を継続します。`studio=1` は編集セッションを、`studio=0` はビューワーの選択を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。ビューワーの色にはスイングの速度と空のイベント履歴を使います。Studio の XY 断面とテクスチャは UI メッシュに含まれ、材質の球は `preview_*` で渡します。`scriptsaber_viewer_state_v1` の `studio.displayMode` は `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）、`material`（材質）のいずれかです。
+Studio は `scriptsaber_push_input_v1` でビューワーの Source ボタンを操作して開きます。ホストは通常の入力・描画・I/O を継続します。`studio=1` は編集セッションを、`studio=0` はビューワーの選択を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。ビューワーの色にはスイングの速度と空のイベント履歴を使います。Studio の XY 断面とテクスチャは UI メッシュに含まれ、材質の球は `preview_*` で渡します。`scriptsaber_viewer_state_v1` の `source.displayMode` は `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）、`material`（材質）のいずれかです。
 
-Studio の「保存して適用」は `SaveSource` の成功後にビューワーへ戻り、同じ作品を選んだ状態の `SaveState` を要求します。失敗時は子画面で再試行できます。AI プロンプト、回答、TOML は既存のクリップボード要求を使います。Studio の時刻、試射、編集中の本文はゲーム側の通知履歴やアクティブ形状と独立しています。
+Studio の「保存して適用」は `SaveSource` の成功後にビューワーへ戻り、保存した作品を選びます。選択が変更された場合は `SaveState` を要求します。未保存の本文は作品 ID ごとのセッション内ドラフトとして保持し、Revert で保存済みの本文に戻します。保存に失敗した場合は Studio で再試行できます。AI プロンプト、回答、TOML は既存のクリップボード要求を使います。Studio の時刻、試射、編集中の本文はゲーム側の通知履歴やアクティブ形状と独立しています。
 
 ## 曲内通知とフレーム評価
 
 `scriptsaber_notify_game_v1` は非負の曲内秒 `time_s` と通知を受け取ります。同時刻も到着順に渡します。成功カット `1`、方向違い `2`、手違い `3`、ボム切断 `4` は切った手の指定が必要です。コンボ更新 `0` とフルコンボ成立 `5` は `Song=2` を指定します。コンボ更新の `value` は現在のコンボ数です。他の通知の `value` と `reserved` は `0` です。コンボ通知はすべての値を順番に渡します。`scriptsaber_song_time_v1` は最後に受理した通知の曲内秒を返します。
 
-通知は有効な組み込みイベントを記録し、選択された各パーツの条件をそれぞれ判定します。無効なイベント種別は回数 0、経過時間が正の無限大で、`latest()` の候補にも入りません。無効な期間に届いた種別の通知は加算しません。有効設定の切替は、発火回数を変えずに現時点での条件の真偽を更新します。同じ作品・同じフレームプログラムを維持した部品は発火履歴を引き継ぎます。新しい部品は現在の組み込みイベントとコンボを参照し、作者定義の発火回数を 0 から始めます。再スタートとシークでは `scriptsaber_reset_song_v1` を呼び、イベントとトレイル姿勢の履歴を初期化します。Studio は試射時計の現在時刻までの通知を同時刻の入力順も保って再現し、手ごとの速度と合わせて `.onFrame` を評価します。スイングの停止中も試射時計は進みます。[イベントの評価規約](part-events.md)
+通知は有効な組み込みイベントを記録し、選択作品の各パーツの条件をそれぞれ判定します。無効なイベント種別は回数 0、経過時間が正の無限大で、`latest()` の候補にも入りません。無効な期間に届いた種別の通知は加算しません。有効設定の切替は、発火回数を変えずに現時点での条件の真偽を更新します。同じ作品とフレームプログラムを維持すると発火履歴を引き継ぎます。作品を切り替えると、現在の組み込みイベントとコンボを参照し、作者定義の発火回数を 0 から始めます。再スタートとシークでは `scriptsaber_reset_song_v1` を呼び、イベントとトレイル姿勢の履歴を初期化します。Studio は試射時計の現在時刻までの通知を同時刻の入力順も保って再現し、手ごとの速度と合わせて `.onFrame` を評価します。スイングの停止中も試射時計は進みます。[イベントの評価規約](part-events.md)
 
 `scriptsaber_evaluate_frame_v1` は最後の通知以後の曲内秒、手の速度 m/s、手を `ScriptSaberFrameSample` で受け取ります。描画評価は履歴を進めません。返す配列は `target=0` がメッシュ、`target=1` がトレイルで、`index` はそれぞれアクティブ配列のインデックスです。順番に色を適用し、対象に更新がなければ静的な材質の色を使います。イベント条件またはハンドラの評価失敗は `InvalidSource` で、通知の部分適用や描画用更新の部分出力はありません。
 

@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::DEFAULT_SOURCE;
@@ -21,73 +19,31 @@ impl Language {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Adjustments {
-    pub thickness: u16,
-    pub length: u16,
-    pub trail_length: u16,
-    pub trail_opacity: u16,
-    pub trail_color: Option<[u8; 3]>,
-    pub trail_visible: bool,
-    pub parameters: BTreeMap<String, f64>,
-}
-
-impl Default for Adjustments {
-    fn default() -> Self {
-        Self {
-            thickness: 100,
-            length: 100,
-            trail_length: 100,
-            trail_opacity: 100,
-            trail_color: None,
-            trail_visible: true,
-            parameters: BTreeMap::new(),
-        }
-    }
-}
-
-impl Adjustments {
-    fn valid(&self) -> bool {
-        [self.thickness, self.length, self.trail_length]
-            .iter()
-            .all(|v| (50..=200).contains(v))
-            && self.trail_opacity <= 200
-            && self.parameters.values().all(|v| v.is_finite())
-    }
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     pub version: u32,
+    pub enabled: bool,
     pub language: Language,
-    // Each slot contains a catalog ID. Settings shared by duplicate content use its Content ID.
-    pub parts: [String; 3],
-    pub adjustments: BTreeMap<String, Adjustments>,
+    pub selected: String,
     pub events: [bool; 5],
-    pub label: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
+            enabled: true,
             language: Language::En,
-            parts: std::array::from_fn(|_| DEFAULT_SOURCE.to_owned()),
-            adjustments: BTreeMap::new(),
+            selected: DEFAULT_SOURCE.to_owned(),
             events: [true; 5],
-            label: String::new(),
         }
     }
 }
 
 impl Settings {
     pub fn valid(&self) -> bool {
-        self.version == 1
-            && self.label == crate::single_line(&self.label, crate::LABEL_LIMIT)
-            && self.parts.iter().all(|id| crate::valid_catalog_id(id))
-            && self.adjustments.values().all(Adjustments::valid)
+        self.version == 1 && crate::valid_catalog_id(&self.selected)
     }
 
     pub fn mask(&self) -> u32 {

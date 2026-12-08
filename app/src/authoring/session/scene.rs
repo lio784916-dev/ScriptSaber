@@ -7,8 +7,8 @@ use scriptsaber_core::trail::{
 use scriptsaber_core::{
     BladeColor, ColorTexture, FrameEvaluationError, FrameHand, FrameHistory, FramePaint,
     FrameTarget, FrameUpdate, GeometryHalt, GeometryScene, GeometryStep, MeshMaterial,
-    SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, TextureAxis, TrailBlend, TrailColor,
-    TrailKind,
+    SaberAdjustments, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, TextureAxis,
+    TrailBlend, TrailColor, TrailKind,
 };
 use serde_json::{Value, json};
 
@@ -117,6 +117,13 @@ impl RenderMesh<'_> {
 impl Session {
     /// Reads the exact geometry displayed by the preview, including stale and draft views.
     pub fn render_scene(&self) -> RenderScene<'_> {
+        self.render_scene_with_player_colors(PLAYER_COLORS_SRGB)
+    }
+
+    pub(crate) fn render_scene_with_player_colors(
+        &self,
+        player_colors: [[u8; 3]; 2],
+    ) -> RenderScene<'_> {
         let preview = self.active_preview();
         let displayed = &preview.displayed;
         let revision = displayed.revision;
@@ -161,8 +168,14 @@ impl Session {
             .collect();
         let frame = displayed.geometry.frame.as_ref();
         let settings = self.view_settings();
-        let [left, right] =
-            evaluate_hands(settings, frame, geometry, self.preview_time_s, &self.events);
+        let [left, right] = evaluate_hands(
+            settings,
+            frame,
+            geometry,
+            self.preview_time_s,
+            &self.events,
+            player_colors,
+        );
         let hands = [(0, left), (1, right)].map(|(index, hand)| {
             let meshes = (if index == 0 {
                 &displayed.left_meshes[..]
@@ -174,7 +187,7 @@ impl Session {
             .map(|(mesh, provenance)| RenderMesh {
                 mesh,
                 base_color_srgb: match mesh.material.color {
-                    BladeColor::PlayerColor => PLAYER_COLORS_SRGB[index],
+                    BladeColor::PlayerColor => player_colors[index],
                     BladeColor::FixedSrgb(color) => color,
                 },
                 frame_color_srgb: hand
@@ -272,7 +285,15 @@ impl Session {
         let frame = preview.displayed.geometry.frame.as_ref();
         let mut settings = *self.view_settings();
         settings.swing = settings.swing.at_time(time_s);
-        let hands = evaluate_hands(&settings, frame, geometry, time_s, &self.events).map(|hand| {
+        let hands = evaluate_hands(
+            &settings,
+            frame,
+            geometry,
+            time_s,
+            &self.events,
+            PLAYER_COLORS_SRGB,
+        )
+        .map(|hand| {
             let frame_colors: Vec<_> = geometry
                 .meshes
                 .iter()
@@ -316,6 +337,7 @@ fn evaluate_hands(
     geometry: &GeometryScene,
     time_s: f64,
     events: &EventTimeline,
+    player_colors: [[u8; 3]; 2],
 ) -> [HandEvaluation; 2] {
     let blade_length = blade_length(geometry);
     let history = frame
@@ -342,7 +364,7 @@ fn evaluate_hands(
                 geometry,
                 cycle,
                 blade_length,
-                index,
+                player_colors[index],
                 saber,
                 frame_trail_colors.as_ref(),
             )
@@ -413,12 +435,15 @@ impl RenderTrail {
 pub(crate) fn preview_trail_settings(
     definition: &scriptsaber_core::TrailDefinition,
     blade_length: f64,
+    adjust: SaberAdjustments,
 ) -> TrailSettings {
     let mut settings = TrailSettings::from(definition);
     if definition.kind() == TrailKind::Stock {
         settings.kind = TrailKind::Plane as u32;
         settings.bottom = 0.0;
         settings.top = blade_length as f32;
+        settings.duration *= adjust.trail_length;
+        settings.opacity = (settings.opacity * adjust.trail_opacity).min(1.0);
     }
     settings
 }
@@ -427,7 +452,7 @@ fn build_trails(
     geometry: &GeometryScene,
     cycle: SwingCycle,
     blade_length: f64,
-    hand_index: usize,
+    player_color: [u8; 3],
     saber: SaberView,
     frame_trail_colors: Option<&HashMap<usize, TrailColor>>,
 ) -> Vec<RenderTrail> {
@@ -435,8 +460,9 @@ fn build_trails(
         .trails
         .iter()
         .zip(&geometry.trail_creation_stops)
+        .filter(|(definition, _)| definition.visible())
         .filter_map(|(definition, creation_stop)| {
-            let settings = preview_trail_settings(definition, blade_length);
+            let settings = preview_trail_settings(definition, blade_length, geometry.adjustments());
             let kind = definition.kind();
             build_trail(
                 cycle,
@@ -449,9 +475,10 @@ fn build_trails(
                     blend: definition.blend(),
                     emission: definition.emission(),
                     paint: frame_trail_colors
+                        .filter(|_| !definition.has_color_override())
                         .and_then(|colors| colors.get(creation_stop))
                         .unwrap_or_else(|| definition.color()),
-                    player_color: PLAYER_COLORS_SRGB[hand_index],
+                    player_color,
                 },
             )
         })

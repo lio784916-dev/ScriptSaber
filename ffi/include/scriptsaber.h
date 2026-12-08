@@ -27,7 +27,14 @@ enum {
 enum {
     SCRIPTSABER_HOST_VR = 0,
     SCRIPTSABER_HOST_DESKTOP = 1,
-    SCRIPTSABER_HOST_WEB = 2
+    SCRIPTSABER_HOST_WEB = 2,
+    SCRIPTSABER_HOST_VR_SOLO = 3
+};
+
+enum {
+    SCRIPTSABER_PANE_MAIN = 0,
+    SCRIPTSABER_PANE_LEFT = 1,
+    SCRIPTSABER_PANE_RIGHT = 2
 };
 
 enum {
@@ -75,7 +82,9 @@ enum {
     SCRIPTSABER_ACTION_SAVE_STATE = 3,
     SCRIPTSABER_ACTION_READ_CLIPBOARD = 4,
     SCRIPTSABER_ACTION_WRITE_CLIPBOARD = 5,
-    SCRIPTSABER_ACTION_SAVE_SOURCE = 6
+    SCRIPTSABER_ACTION_SAVE_SOURCE = 6,
+    /* UTF-8 JSON: {"parentContentId":"...","source":"..."}; empty source deletes. */
+    SCRIPTSABER_ACTION_SAVE_ADJUSTED = 7
 };
 
 enum {
@@ -86,7 +95,9 @@ enum {
 
 enum {
     SCRIPTSABER_STEP_UI_CHANGED = 1,
-    SCRIPTSABER_STEP_SCENE_CHANGED = 2
+    SCRIPTSABER_STEP_SCENE_CHANGED = 2,
+    SCRIPTSABER_STEP_LEFT_UI_CHANGED = 4,
+    SCRIPTSABER_STEP_RIGHT_UI_CHANGED = 8
 };
 
 enum {
@@ -108,12 +119,12 @@ typedef struct ScriptSaberInputEvent {
     float x;
     float y;
     float value;
-    uint32_t reserved;
+    uint32_t pane; /* Rotation axis applies only on Main. */
 } ScriptSaberInputEvent;
 
 typedef struct ScriptSaberStepInfo {
     uint32_t flags;
-    uint32_t mesh_generation;
+    uint32_t mesh_generations[3]; /* Main, Left, Right */
     uint32_t atlas_generation;
     uint32_t scene_generation;
     uint32_t atlas_pages;
@@ -200,13 +211,6 @@ typedef struct ScriptSaberMeshInfo {
 } ScriptSaberMeshInfo;
 
 enum {
-    SCRIPTSABER_PART_ALL = 0,
-    SCRIPTSABER_PART_BLADE = 1,
-    SCRIPTSABER_PART_GRIP = 2,
-    SCRIPTSABER_PART_TRAIL = 3
-};
-
-enum {
     SCRIPTSABER_HAND_LEFT = 0,
     SCRIPTSABER_HAND_RIGHT = 1,
     SCRIPTSABER_HAND_SONG = 2
@@ -275,10 +279,8 @@ typedef struct ScriptSaberPaintInfo {
 typedef struct ScriptSaberSaberInfo {
     uint32_t mesh_count;
     uint32_t trail_count;
-    uint32_t stock_body;
-    uint32_t stock_trail;
-    float stock_body_length_scale;
-    float stock_body_thickness_scale;
+    uint32_t enabled;     /* 1 = Mod ON, 0 = Mod OFF */
+    uint32_t stock_trail; /* 1 = active script binds stock and showTrail=true */
     uint32_t event_mask;
     uint32_t reserved;
 } ScriptSaberSaberInfo;
@@ -368,7 +370,7 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_free_v1(uint8_t *buffer, uint32_t
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_create_v1(uint32_t host, uint32_t *out_handle);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_destroy_v1(uint32_t handle);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_set_viewport_v1(
-    uint32_t handle, float width, float height, float dpi_scale);
+    uint32_t handle, uint32_t pane, float width, float height, float dpi_scale);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_sync_catalog_v1(
     uint32_t handle, const uint8_t *json, uint32_t length);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_load_state_v1(
@@ -389,7 +391,7 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_push_input_v1(
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_step_v1(
     uint32_t handle, float dt, ScriptSaberStepInfo *out);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_ui_mesh_v1(
-    uint32_t handle, ScriptSaberUiDrawBatch *batches, uint32_t batch_capacity,
+    uint32_t handle, uint32_t pane, ScriptSaberUiDrawBatch *batches, uint32_t batch_capacity,
     ScriptSaberUiVertex *vertices, uint32_t vertex_capacity,
     uint32_t *indices, uint32_t index_capacity, ScriptSaberUiMeshInfo *out);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_ui_atlas_v1(
@@ -397,14 +399,17 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_ui_atlas_v1(
     ScriptSaberAtlasInfo *out);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_scene_v1(
     uint32_t handle, ScriptSaberPreviewScene *out);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_set_preview_player_color_v1(
-    uint32_t handle, uint32_t color);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_set_preview_player_colors_v1(
+    uint32_t handle, uint32_t left_color, uint32_t right_color);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_mesh_v1(
     uint32_t handle, uint32_t index, ScriptSaberMeshVertex *vertices,
     uint32_t vertex_capacity, uint32_t *indices, uint32_t index_capacity,
     ScriptSaberMeshInfo *out);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_register_catalog_source_v1(
     uint32_t handle, const uint8_t *id, uint32_t id_length, const uint8_t *source, uint32_t length);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_register_adjusted_source_v1(
+    uint32_t handle, const uint8_t *parent_content_id, uint32_t id_length,
+    const uint8_t *source, uint32_t length);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_catalog_list_v1(
     uint32_t handle, uint8_t *json, uint32_t capacity, uint32_t *count);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_viewer_state_v1(
@@ -412,8 +417,6 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_viewer_state_v1(
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_studio_command_v1(
     uint32_t handle, const uint8_t *command, uint32_t command_length,
     const uint8_t *source, uint32_t source_length, uint8_t *json, uint32_t capacity, uint32_t *count);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_select_part_v1(
-    uint32_t handle, uint32_t target, const uint8_t *id, uint32_t length);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_material_v1(
     uint32_t handle, uint32_t index, ScriptSaberMaterialInfo* out);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_trail_v1(

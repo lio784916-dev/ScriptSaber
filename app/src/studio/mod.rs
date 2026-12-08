@@ -12,10 +12,10 @@ use scriptsaber_core::{FrameEvent, MAX_SOURCE_BYTES};
 use serde_json::{Value, json};
 
 use crate::{
-    ActionKind, App, AppError, Direction, FrameHand, FrameNotification, Input, IoResult, Key,
+    ActionKind, App, AppError, Direction, FrameHand, FrameNotification, Input, IoResult, Key, Pane,
     PreviewMesh, PreviewScene, PreviewTrail, Viewport,
     authoring::{Result, Session},
-    catalog::{DEFAULT_SOURCE, Entry, STOCK, Work},
+    catalog::{Entry, Work},
     editor::{Editor, LABEL_LIMIT, TEXT_ROW, single_line},
     font::Atlas,
     scene::AxialDrag,
@@ -105,16 +105,21 @@ enum Paste {
 enum Intent {
     None,
     Back,
-    Apply,
+    Revert,
     Save,
     Copy(String),
     ReadClipboard(Paste),
 }
 
+pub(crate) struct Draft {
+    source: Arc<str>,
+    file: String,
+}
+
 pub(crate) struct Studio {
     session: Session,
     origin: String,
-    target: u8,
+    saved: Draft,
     file: Editor,
     request: Editor,
     source: SourceEditor,
@@ -139,18 +144,24 @@ pub(crate) struct Studio {
 }
 
 impl Studio {
-    fn new(origin: String, target: u8, file: String, input: Arc<str>) -> Result<Self> {
-        let mut session = Session::new(&file, input)?;
+    fn new(origin: String, file: String, input: Arc<str>, draft: Option<&Draft>) -> Result<Self> {
+        let mut session = Session::new(&file, input.clone())?;
+        if let Some(draft) = draft {
+            session.replace(draft.source.clone())?;
+        }
         let (_, total, _) = session.selected_step();
         session.step(Some(total), |_| Ok(()))?;
         let mut editor = Editor::default();
-        editor.replace(file);
+        editor.replace(draft.map_or_else(|| file.clone(), |draft| draft.file.clone()));
         let mut source = SourceEditor::default();
         source.update_analysis(&session, true, false);
         Ok(Self {
             session,
             origin,
-            target,
+            saved: Draft {
+                source: input,
+                file,
+            },
             file: editor,
             request: Editor::default(),
             source,
@@ -175,6 +186,26 @@ impl Studio {
         })
     }
 
+    fn dirty(&self) -> bool {
+        self.session.current() != self.saved.source.as_ref() || self.file.text != self.saved.file
+    }
+
+    pub(crate) fn is_saving(&self) -> bool {
+        self.pending_save.is_some()
+    }
+
+    pub(crate) fn invalidate_preview(&mut self) {
+        self.refresh_preview = true;
+    }
+
+    pub(crate) fn sub_page(&self) -> &'static str {
+        if self.page == Page::Share {
+            "share"
+        } else {
+            "edit"
+        }
+    }
+
     pub(crate) fn status(&self) -> Value {
         let (stop, count, stale) = self.session.selected_step();
         let view = self.session.view_settings();
@@ -183,7 +214,7 @@ impl Studio {
             "session": self.session.status(),
             "source": self.session.current(),
             "file": self.file.text,
-            "page": match self.page { Page::Source => "source", Page::Preview => "preview", Page::Share => "share" },
+            "dirty": self.dirty(),
             "status": self.status,
             "saving": self.pending_save.is_some(),
             "diagnostics": self.source.diagnostics.len(),
@@ -641,7 +672,7 @@ impl Studio {
                 self.refresh_preview = true;
             }
             Back => return Ok(Intent::Back),
-            Apply => return Ok(Intent::Apply),
+            Revert => return Ok(Intent::Revert),
             Save => return Ok(Intent::Save),
             Undo => self.history(true, revision, view, atlas)?,
             Redo => self.history(false, revision, view, atlas)?,
@@ -797,37 +828,18 @@ impl Studio {
 
 impl App {
     pub(crate) fn open_studio(&mut self) {
-        let id = self.settings.parts[self.adjustment_slot()].clone();
-        if self.pending_sources.values().any(|pending| pending == &id)
-            && self.works[self.adjustment_slot()].is_none()
-        {
+        if self.studio.is_some() {
+            return;
+        }
+        let id = self.settings.selected.clone();
+        if self.parent.is_none() && self.pending_sources.values().any(|pending| pending == &id) {
             self.message(
                 "Wait for the work to load",
                 "作品の読み込み完了を待ってください",
             );
             return;
         }
-        let entry = self
-            .catalog
-            .index(&id)
-            .map(|index| &self.catalog.entries[index]);
-        let work = self.works[self.adjustment_slot()].as_ref();
-        let source = entry
-            .and_then(|entry| entry.invalid.clone())
-            .or_else(|| {
-                work.and_then(|work| std::str::from_utf8(&work.source).ok())
-                    .map(Arc::from)
-            })
-            .or_else(|| {
-                (id == STOCK).then(|| {
-                    let index = self
-                        .catalog
-                        .index(DEFAULT_SOURCE)
-                        .expect("default Studio work");
-                    let work = self.catalog.work(index).expect("default Studio source");
-                    Arc::from(std::str::from_utf8(&work.source).expect("built-in UTF-8 source"))
-                })
-            });
+        let (entry, source) = self.studio_saved_source(&id);
         let Some(source) = source else {
             self.message("The work could not be opened", "作品を開けませんでした");
             return;
@@ -838,14 +850,28 @@ impl App {
         } else {
             self.studio_copy_name(name)
         };
-        match Studio::new(id, self.target, name, source) {
+        let draft = self.drafts.get(&id);
+        match Studio::new(id, name, source, draft) {
             Ok(studio) => self.install_studio(studio),
             Err(error) => self.set_status(&error.to_string()),
         }
     }
 
+    fn studio_saved_source(&self, id: &str) -> (Option<&Entry>, Option<Arc<str>>) {
+        let entry = self
+            .catalog
+            .index(id)
+            .map(|index| &self.catalog.entries[index]);
+        let source = entry.and_then(|entry| entry.invalid.clone()).or_else(|| {
+            self.assembly.work.as_ref().map(|work| {
+                Arc::from(std::str::from_utf8(&work.source).expect("validated UTF-8 source"))
+            })
+        });
+        (entry, source)
+    }
+
     fn install_studio(&mut self, studio: Studio) {
-        self.set_focus(false);
+        self.close_studio();
         self.studio = Some(studio);
         self.text_focused = true;
         self.scene_dirty = true;
@@ -877,14 +903,51 @@ impl App {
     }
 
     pub(crate) fn close_studio(&mut self) {
-        if self.studio.take().is_some() {
+        if let Some(studio) = self.studio.take() {
+            if !studio.origin.is_empty() {
+                if studio.dirty() {
+                    self.drafts.insert(
+                        studio.origin,
+                        Draft {
+                            source: studio.session.current_source(),
+                            file: studio.file.text,
+                        },
+                    );
+                } else {
+                    self.drafts.remove(&studio.origin);
+                }
+            }
             self.axial_drag = AxialDrag::default();
-            self.hover = None;
-            self.captured = None;
-            self.set_focus(false);
+            self.clear_pointer();
+            self.text_focused = false;
             self.ui_dirty = true;
             self.scene_dirty = true;
         }
+    }
+
+    fn revert_studio(&mut self) -> Result<()> {
+        let studio = self.studio.as_ref().expect("Studio revert has a Studio");
+        let source = if studio.origin == self.settings.selected {
+            self.studio_saved_source(&studio.origin).1
+        } else {
+            None
+        }
+        .unwrap_or_else(|| studio.saved.source.clone());
+        let mut clean = Studio::new(
+            studio.origin.clone(),
+            studio.saved.file.clone(),
+            source,
+            None,
+        )?;
+        clean.status = self
+            .settings
+            .language
+            .text("Changes reverted", "変更を破棄しました")
+            .to_owned();
+        let origin = clean.origin.clone();
+        self.install_studio(clean);
+        self.drafts.remove(&origin);
+        Ok(())
     }
 
     pub(crate) fn remember_invalid(&mut self, index: usize, bytes: &[u8]) {
@@ -900,15 +963,19 @@ impl App {
         self.ui_dirty = true;
         let typed = matches!(&input, Input::Text(text) if !text.is_empty());
         let caret = studio.session.editor_cursor();
-        let outcome = studio.input(input, self.view, &self.atlas);
+        let outcome = studio.input(input, self.views[Pane::Main as usize], &self.atlas);
         studio.refresh_preview |=
             studio.display_mode == DisplayMode::Material && caret != studio.session.editor_cursor();
         studio.update_analysis(typed && outcome.is_ok());
         match outcome {
             Ok(Intent::Back) => self.close_studio(),
-            Ok(Intent::Apply | Intent::Save) => {
-                let save = matches!(outcome, Ok(Intent::Save));
-                if let Err(error) = self.finish_studio(save) {
+            Ok(Intent::Revert | Intent::Save) => {
+                let result = if matches!(outcome, Ok(Intent::Revert)) {
+                    self.revert_studio()
+                } else {
+                    self.finish_studio()
+                };
+                if let Err(error) = result {
                     self.studio.as_mut().unwrap().status = error.to_string();
                 }
             }
@@ -956,19 +1023,20 @@ impl App {
             let previous_error = studio.preview.frame_error.take();
             let clip = studio
                 .display_mode
-                .scene_clip(Layout::new(self.view, studio.page).preview);
+                .scene_clip(Layout::new(self.views[Pane::Main as usize], studio.page).preview);
             studio.preview.rebuild(
                 &studio.session,
                 clip,
                 studio.display_mode,
                 &studio.axial_drag,
+                self.preview_player_colors,
             );
             self.ui_dirty |= previous_error != studio.preview.frame_error;
             self.scene_dirty = true;
         }
     }
 
-    fn finish_studio(&mut self, save: bool) -> Result<()> {
+    fn finish_studio(&mut self) -> Result<()> {
         let studio = self.studio.as_ref().expect("Studio finish has a Studio");
         let id = studio.file.text.trim();
         if !source_filename(id) {
@@ -985,37 +1053,26 @@ impl App {
             return Err("That file already exists. Choose another filename in Share.".into());
         }
         let work = Work::read(studio.session.current().as_bytes())?;
-        if save {
-            let action = self
-                .save_source(&id, &work.source)
-                .map_err(|_| "Could not queue the source save.")?;
-            let studio = self.studio.as_mut().unwrap();
-            studio.pending_clipboard = None;
-            studio.pending_save = Some((action, id, work));
-            studio.status = self.settings.language.text("Saving…", "保存中…").to_owned();
-        } else {
-            self.commit_studio(id, work, false)?;
-        }
+        let action = self
+            .save_source(&id, &work.source)
+            .map_err(|_| "Could not queue the source save.")?;
+        let studio = self.studio.as_mut().unwrap();
+        studio.pending_clipboard = None;
+        studio.pending_save = Some((action, id, work));
+        studio.status = self.settings.language.text("Saving…", "保存中…").to_owned();
         Ok(())
     }
 
-    fn commit_studio(&mut self, id: String, work: Arc<Work>, saved: bool) -> Result<()> {
-        let studio = self.studio.as_ref().expect("Studio commit has a Studio");
+    fn commit_studio(&mut self, id: String, work: Arc<Work>) -> Result<()> {
+        let origin = self
+            .studio
+            .as_ref()
+            .expect("Studio commit has a Studio")
+            .origin
+            .clone();
         let mut settings = self.settings.clone();
-        let mut works = self.works.clone();
-        let target = studio.target;
-        let replace_stock_body = matches!(target, 1 | 2) && settings.parts[0] == STOCK;
-        for (slot, selected_work) in works.iter_mut().enumerate() {
-            if target == 0
-                || usize::from(target - 1) == slot
-                || settings.parts[slot] == id
-                || (replace_stock_body && slot < 2)
-            {
-                settings.parts[slot] = id.clone();
-                *selected_work = Some(work.clone());
-            }
-        }
-        if let Err(error) = self.commit_settings(settings, works) {
+        settings.selected.clone_from(&id);
+        if let Err(error) = self.commit_settings(settings, Some(work.clone()), true) {
             return Err(format!("Could not apply Studio work ({error:?}): {}", self.status).into());
         }
         if let Some(index) = self.catalog.index(&id) {
@@ -1023,25 +1080,12 @@ impl App {
         } else {
             self.catalog.entries.push(Entry::external(&id, &work));
         }
-        if saved {
-            self.catalog.drafts.remove(&id);
-        } else {
-            self.catalog.drafts.insert(id.clone(), work);
-        }
+        self.catalog.sources.insert(id.clone(), work);
         self.pending_sources.retain(|_, pending| pending != &id);
         self.close_studio();
-        if saved {
-            self.settings.label.clone_from(&self.editor.text);
-            if let Ok(bytes) = serde_json::to_vec(&self.settings) {
-                self.request(ActionKind::SaveState, bytes);
-            }
-            self.message("Source saved and applied", "作品を保存して適用しました");
-        } else {
-            self.message(
-                "Source applied for this session",
-                "このセッションに作品を適用しました",
-            );
-        }
+        self.drafts.remove(&origin);
+        self.drafts.remove(&id);
+        self.message("Source saved and applied", "作品を保存して適用しました");
         Ok(())
     }
 
@@ -1069,7 +1113,7 @@ impl App {
         {
             let (_, filename, work) = studio.pending_save.take().unwrap();
             let outcome = if result == IoResult::Success {
-                self.commit_studio(filename, work, true)
+                self.commit_studio(filename, work)
             } else {
                 Err(error(bytes).into())
             };
@@ -1085,7 +1129,9 @@ impl App {
                 let outcome = if result == IoResult::Success {
                     std::str::from_utf8(bytes)
                         .map_err(Into::into)
-                        .and_then(|text| studio.paste(paste, text, self.view, &self.atlas))
+                        .and_then(|text| {
+                            studio.paste(paste, text, self.views[Pane::Main as usize], &self.atlas)
+                        })
                 } else {
                     Err(error(bytes).into())
                 };

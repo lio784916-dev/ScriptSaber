@@ -6,7 +6,6 @@ use crate::{
     Input,
     authoring::{RenderTrail, Rotation, SWING_HALF_ANGLE_DEG, SaberView},
     render_data::{MaterialInfo, rgb},
-    settings::Adjustments,
     ui::Rect,
 };
 
@@ -36,41 +35,29 @@ pub struct PreviewMesh {
     pub indices: Vec<u32>,
 }
 
-pub(crate) fn build(
-    definition: &MeshDefinition,
-    adjust: &Adjustments,
-    hand: FrameHand,
-) -> PreviewMesh {
+pub(crate) fn build(definition: &MeshDefinition, hand: FrameHand) -> PreviewMesh {
     let mut mesh = build_mesh(definition);
     if hand == FrameHand::Left {
         mirror_x(&mut mesh.positions, &mut mesh.normals, &mut mesh.indices);
     }
-    let thickness = percent(adjust.thickness);
-    let stretch = [thickness, thickness, percent(adjust.length)];
     let vertices: Vec<_> = mesh
         .positions
         .into_iter()
         .zip(mesh.normals)
         .zip(mesh.uvs)
-        .map(|((mut position, mut normal), uv)| {
-            for axis in 0..3 {
-                position[axis] *= stretch[axis];
-                normal[axis] /= stretch[axis];
-            }
-            let magnitude = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
-            normal = normal.map(|v| v / magnitude.max(f32::MIN_POSITIVE));
-            MeshVertex {
-                position,
-                normal,
-                uv,
-            }
+        .map(|((position, normal), uv)| MeshVertex {
+            position,
+            normal,
+            uv,
         })
         .collect();
     let material = definition.material();
     let color = rgb(match material.color {
         BladeColor::FixedSrgb(color) => color,
-        BladeColor::PlayerColor if hand == FrameHand::Left => [234, 71, 85],
-        BladeColor::PlayerColor => [95, 190, 255],
+        BladeColor::PlayerColor if hand == FrameHand::Left => {
+            crate::runtime::VIEWER_PLAYER_COLORS[0]
+        }
+        BladeColor::PlayerColor => crate::runtime::VIEWER_PLAYER_COLORS[1],
     });
     PreviewMesh {
         name: definition.name().to_owned(),
@@ -84,10 +71,6 @@ pub(crate) fn build(
         vertices,
         indices: mesh.indices,
     }
-}
-
-pub(crate) fn percent(value: u16) -> f32 {
-    f32::from(value) / 100.0
 }
 
 #[repr(C)]

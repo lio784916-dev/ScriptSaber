@@ -42,7 +42,7 @@ const SHORTCUT_GAP: f32 = 8.0;
 impl App {
     pub(crate) fn render_studio(&mut self) {
         let studio = self.studio.as_mut().expect("rendering Studio");
-        let layout = Layout::new(self.view, studio.page);
+        let layout = Layout::new(self.views[crate::Pane::Main as usize], studio.page);
         if layout.code.height() > 0.0 {
             studio
                 .source
@@ -54,7 +54,7 @@ impl App {
             clip: layout.viewport,
         };
         studio.draw(&mut painter, &layout, self.settings.language, self.host);
-        self.ui = painter.mesh;
+        self.meshes[crate::Pane::Main as usize] = painter.mesh;
     }
 }
 
@@ -77,7 +77,7 @@ impl Studio {
             Page(super::Page::Preview) => tr("Preview", "プレビュー"),
             Page(super::Page::Share) => tr("Share", "共有"),
             Back => tr("Back", "戻る"),
-            Apply => tr("Apply", "適用"),
+            Revert => tr("Revert", "破棄"),
             Save => tr("Save & apply", "保存して適用"),
             Undo => tr("Undo", "元に戻す"),
             Redo => tr("Redo", "やり直す"),

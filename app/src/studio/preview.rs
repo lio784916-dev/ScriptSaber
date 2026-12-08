@@ -5,9 +5,7 @@ use scriptsaber_core::{BladeColor, Mesh, MeshKind, PartialGeometry, SceneMateria
 use super::DisplayMode;
 use crate::{
     MeshInfo, MeshVertex, PreviewMesh, PreviewScene, PreviewTrail,
-    authoring::{
-        PLAYER_COLORS_SRGB, SaberView, Session, Swing, blade_length, preview_trail_settings,
-    },
+    authoring::{SaberView, Session, Swing, blade_length, preview_trail_settings},
     render_data::rgb,
     scene::{AxialDrag, Bounds, PreviewFit},
     ui::Rect,
@@ -33,14 +31,20 @@ impl Preview {
         clip: Rect,
         mode: DisplayMode,
         axial_drag: &AxialDrag,
+        player_colors: [[u8; 3]; 2],
     ) {
         if mode == DisplayMode::Material {
-            self.rebuild_material(session.inspected_material(), clip, axial_drag);
+            self.rebuild_material(
+                session.inspected_material(),
+                clip,
+                axial_drag,
+                player_colors[1],
+            );
             return;
         }
         self.update_bounds(session);
         let mut view = self.fit.view(self.bounds, clip);
-        let scene = session.render_scene();
+        let scene = session.render_scene_with_player_colors(player_colors);
         let eye = view.eye.map(f64::from);
         let up = view.up.map(f64::from);
         self.meshes.clear();
@@ -119,6 +123,7 @@ impl Preview {
         material: Option<&SceneMaterial>,
         clip: Rect,
         axial_drag: &AxialDrag,
+        player_color: [u8; 3],
     ) {
         const RADIUS_M: f32 = 0.05;
         static SPHERE: OnceLock<Mesh> = OnceLock::new();
@@ -149,8 +154,10 @@ impl Preview {
                 .collect();
             let color = match material.value.color {
                 BladeColor::FixedSrgb(color) => color,
-                BladeColor::PlayerColor => PLAYER_COLORS_SRGB[1],
+                BladeColor::PlayerColor => player_color,
             };
+            let mut mesh_material = material.value;
+            mesh_material.color = BladeColor::FixedSrgb(color);
             self.meshes.push(PreviewMesh {
                 name: material.name.to_string(),
                 info: MeshInfo {
@@ -159,7 +166,7 @@ impl Preview {
                     part: MeshKind::Blade as u32,
                     color: rgb(color),
                 },
-                material: material.value.into(),
+                material: mesh_material.into(),
                 vertices,
                 indices: sphere.indices.clone(),
             });
@@ -198,10 +205,10 @@ impl Preview {
                     .flat_map(|mesh| mesh.positions_m.iter().copied()),
             );
             if show_trails {
-                for definition in &scene.trails {
+                for definition in scene.trails.iter().filter(|trail| trail.visible()) {
                     bounds.include_trail(
                         pose,
-                        preview_trail_settings(definition, length),
+                        preview_trail_settings(definition, length, scene.adjustments()),
                         definition.width_m(),
                     );
                 }

@@ -1,4 +1,4 @@
-use crate::{authoring::TempoChange, ui::Rect};
+use crate::{HostKind, Pane, authoring::TempoChange, ui::Rect};
 
 const PADDING: f32 = 12.0;
 
@@ -31,13 +31,11 @@ pub(crate) enum Page {
 pub(crate) enum Control {
     Language,
     OpenFolder,
-    Save,
+    Enabled,
     Reset,
     Studio,
     Tempo(TempoChange),
-    Label,
     Page(Page),
-    Target(u8),
     Catalog(usize),
     Edit(usize),
 }
@@ -124,7 +122,7 @@ pub(crate) struct Layout {
     pub tabs_panel: Rect,
     pub preview_panel: Rect,
     pub preview: Rect,
-    pub label: Rect,
+    pub has_rows: bool,
     pub tempo_label: Rect,
     pub rows: ScrollList,
     pub controls: Vec<(Control, Rect)>,
@@ -132,8 +130,8 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    pub fn new(view: Viewport, page: Page) -> Self {
-        use Control::{Label, Language, OpenFolder, Reset, Save, Studio, Target, Tempo};
+    pub fn new(view: Viewport, page: Page, host: HostKind, pane: Pane) -> Self {
+        use Control::{Enabled, Language, OpenFolder, Reset, Studio, Tempo};
 
         let viewport = Rect::new(0.0, 0.0, view.width, view.height);
         let outer = viewport.inset(PADDING);
@@ -173,43 +171,99 @@ impl Layout {
             Rect::new(content.left(), y, content.right(), y + height).intersect(content)
         };
         let actions_y = (content.bottom() - 36.0).max(content.top());
-        let label_y = (actions_y - 40.0).max(content.top());
-        let label = row(label_y, 34.0);
-        let preview = row(content.top(), (label_y - content.top() - 6.0).max(0.0));
-
         let mut controls = vec![
             (OpenFolder, header(open_folder, language - 6.0)),
             (Language, header(language, right)),
-            (Label, label),
         ];
-        controls.extend(control_row(
-            row(actions_y, 36.0),
-            &[Studio, Reset, Save],
-            |_| 1.0,
-        ));
+        let mut preview = row(content.top(), (actions_y - content.top() - 6.0).max(0.0));
+        let mut title = title;
+        let mut status = status;
+        let (mut tabs_panel, mut preview_panel) = (tabs_panel, preview_panel);
+        if host == HostKind::Vr {
+            controls.clear();
+            title = Rect::default();
+            status = Rect::default();
+            tabs_panel = Rect::default();
+            preview_panel = Rect::default();
+            match pane {
+                Pane::Left => {
+                    preview = Rect::default();
+                    let buttons = [Enabled, Reset, OpenFolder, Language];
+                    for (index, control) in buttons.into_iter().enumerate() {
+                        let y = top + index as f32 * 42.0;
+                        controls.push((
+                            control,
+                            Rect::new(left, y, right, y + 36.0).intersect(outer),
+                        ));
+                    }
+                    status = Rect::new(left, top + 168.0, right, outer.bottom()).intersect(outer);
+                }
+                Pane::Main => {
+                    preview_panel = outer;
+                    let panel = outer.inset(7.0);
+                    preview = Rect::new(
+                        panel.left(),
+                        panel.top(),
+                        panel.right(),
+                        panel.bottom() - 44.0,
+                    )
+                    .intersect(panel);
+                    controls.extend(control_row(
+                        Rect::new(
+                            panel.left(),
+                            preview.bottom() + 6.0,
+                            panel.right(),
+                            panel.bottom(),
+                        )
+                        .intersect(panel),
+                        &[Tempo(TempoChange::Slower), Tempo(TempoChange::Faster)],
+                        |_| 1.0,
+                    ));
+                }
+                Pane::Right => {
+                    tabs_panel = outer;
+                    preview = Rect::default();
+                }
+            }
+        } else {
+            let buttons: &[Control] = if host == HostKind::VrSolo {
+                &[Enabled, Reset]
+            } else {
+                &[Studio, Reset]
+            };
+            controls.extend(control_row(row(actions_y, 36.0), buttons, |_| 1.0));
+        }
 
         let tab_content = tabs_panel.inset(7.0);
         let tab_row = |y, height| {
             Rect::new(tab_content.left(), y, tab_content.right(), y + height).intersect(tab_content)
         };
         let tab_top = tab_content.top();
-        controls.extend(control_row(
-            tab_row(tab_top, 36.0),
-            &[Page::Sabers, Page::Adjustments, Page::Events].map(Control::Page),
-            |index| [0.29, 0.42, 0.29][index],
-        ));
+        let has_rows = host != HostKind::Vr || pane == Pane::Right;
+        if has_rows {
+            let tabs: &[Control] = if host == HostKind::Vr {
+                &[
+                    Control::Page(Page::Sabers),
+                    Control::Page(Page::Adjustments),
+                    Control::Page(Page::Events),
+                    Studio,
+                ]
+            } else {
+                &[
+                    Control::Page(Page::Sabers),
+                    Control::Page(Page::Adjustments),
+                    Control::Page(Page::Events),
+                ]
+            };
+            controls.extend(control_row(tab_row(tab_top, 36.0), tabs, |i| {
+                if i == 1 { 1.45 } else { 1.0 }
+            }));
+        }
         let accessory_y = tab_top + 42.0;
         let mut tempo_label = Rect::default();
         let rows_top = match page {
-            Page::Sabers => {
-                controls.extend(control_row(
-                    tab_row(accessory_y, 36.0),
-                    &[Target(0), Target(1), Target(2), Target(3)],
-                    |_| 1.0,
-                ));
-                accessory_y + 42.0
-            }
-            Page::Adjustments => {
+            Page::Sabers => accessory_y,
+            Page::Adjustments if host != HostKind::Vr => {
                 let tempo = tab_row(accessory_y, 36.0);
                 let split = tempo.left() + tempo.width() * 0.59;
                 controls.extend(control_row(
@@ -220,7 +274,7 @@ impl Layout {
                 tempo_label = Rect::new(split + 4.0, tempo.top(), tempo.right(), tempo.bottom());
                 accessory_y + 42.0
             }
-            Page::Events => accessory_y,
+            Page::Adjustments | Page::Events => accessory_y,
         };
         Self {
             viewport,
@@ -229,10 +283,14 @@ impl Layout {
             tabs_panel,
             preview_panel,
             preview,
-            label,
+            has_rows,
             tempo_label,
             rows: ScrollList {
-                rect: tab_row(rows_top, (tab_content.bottom() - rows_top).max(0.0)),
+                rect: if has_rows {
+                    tab_row(rows_top, (tab_content.bottom() - rows_top).max(0.0))
+                } else {
+                    Rect::default()
+                },
                 height: if page == Page::Sabers { 59.0 } else { 42.0 },
             },
             controls,

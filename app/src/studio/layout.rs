@@ -20,7 +20,7 @@ const TRIAL_HEIGHT: f32 = HEADING_HEIGHT + 5.0 * PREVIEW_ROW;
 pub(super) enum Control {
     Page(Page),
     Back,
-    Apply,
+    Revert,
     Save,
     Source,
     Undo,
@@ -121,7 +121,7 @@ impl Layout {
         };
         let row = |x1, x2, y, height| Rect::new(x1, y, x2, y + height).intersect(viewport);
         let x = right - action_width;
-        for (control, first, last) in [(Back, 0.0, 0.25), (Apply, 0.25, 0.48), (Save, 0.48, 1.0)] {
+        for (control, first, last) in [(Back, 0.0, 0.21), (Revert, 0.21, 0.49), (Save, 0.49, 1.0)] {
             layout.controls.push((
                 control,
                 row(
