@@ -26,10 +26,10 @@ public:
     JsonObject execute(const JsonArray& commands, bool& quit);
 
 private:
-    void activate(std::unique_ptr<SourceDirectory> selected);
+    void activate(std::unique_ptr<SourceDirectory> selected, const Action* choose = nullptr);
     JsonArray scan(const SourceDirectory& directory) const;
-    void sync();
-    std::string process(const Action& action, uint32_t& result);
+    void sync(Runtime& runtime, const SourceDirectory& directory) const;
+    std::string process(const Action& action, uint32_t& result, bool& acknowledged);
     JsonObject command(const JsonArray& args, bool& quit);
     JsonObject snapshot();
     const fs::path& folder() const;

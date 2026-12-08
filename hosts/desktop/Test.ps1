@@ -1,0 +1,140 @@
+[CmdletBinding()]
+param([switch]$BatchOnly)
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$exe = Join-Path $repo 'target/desktop/ScriptSaber.exe'
+$runId = [guid]::NewGuid().ToString('N')
+$output = "target/desktop/runs/$runId"
+$fixture = "$output/library"
+$sample = 'sample.scriptsaber'
+$original = 'examples/compact-prism-core.scriptsaber'
+
+function Invoke-Desktop {
+    param([string]$Arguments, [string]$Name, [string]$Commands)
+    $path = "$output/$Name.json"
+    $process = Start-Process -FilePath $exe -ArgumentList "$Arguments --json $path $Commands" `
+        -WindowStyle Hidden -Wait -PassThru
+    $reply = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($process.ExitCode -ne 0 -or !$reply.ok) { throw "$Name failed. $($reply.error)" }
+    $reply.results
+}
+
+function Click {
+    param([double]$X, [double]$Y, [int]$Width, [int]$Height)
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    'click ' + ($X / $Width).ToString('R', $culture) + ' ' + ($Y / $Height).ToString('R', $culture)
+}
+
+function Capture-Layout {
+    param([string]$HostOptions, [int]$Width, [int]$Height, [string]$Language, [string]$Mode)
+    $label = "$Mode-${Width}x${Height}-$Language"
+    $left = 31 + ($Width - 36) * 0.48
+    $unit = ($Width - 19 - $left - 12) / 4.38
+    $centers = @(
+        ($left + $unit / 2),
+        ($left + 4 + $unit * 1.69),
+        ($left + 8 + $unit * 2.88),
+        ($left + 12 + $unit * 3.88)
+    )
+    $tabs = 'sabers', 'adjustments', 'events', 'source'
+    $sequence = for ($index = 0; $index -lt $tabs.Count; $index++) {
+        Click $centers[$index] 36 $Width $Height
+        "capture $output/$label-$($tabs[$index]).png"
+    }
+    $sequence += @(
+        (Click 62 30 $Width $Height),
+        "capture $output/$label-file.png",
+        (Click 240 28 $Width $Height)
+    )
+    $captures = @(Invoke-Desktop $HostOptions $label ($sequence -join ' --then ') | Where-Object command -eq 'capture')
+    if ($captures.Count -ne 5) { throw "Expected five captures for $label" }
+    for ($index = 0; $index -lt $captures.Count; $index++) {
+        $status = $captures[$index].status
+        $expectedTab = $tabs[[Math]::Min($index, 3)]
+        $png = [IO.File]::ReadAllBytes($captures[$index].path)
+        $pngWidth = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 16))
+        $pngHeight = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 20))
+        if ($status.viewer.page -ne $expectedTab -or $status.viewer.settings.language -ne $Language -or
+            $status.previewClip[2] -ge ($Width / 2) -or $status.previewClip[2] -le $status.previewClip[0] -or
+            $status.previewMeshes.Count -lt 2 -or $pngWidth -ne $Width -or $pngHeight -ne $Height) {
+            throw "Unexpected layout in $($captures[$index].path)"
+        }
+    }
+    if ($captures[4].status.previewClip[1] -le $captures[3].status.previewClip[1]) {
+        throw "The File menu did not make space above the preview in $label"
+    }
+    Write-Output "$label`: 5 PNG"
+}
+
+Push-Location $repo
+try {
+    New-Item -ItemType Directory -Path $fixture -Force | Out-Null
+    Copy-Item -LiteralPath $original -Destination "$fixture/$sample"
+    $batch = "batch --folder $fixture"
+    $initial = [ordered]@{ version = 1; enabled = $false; language = 'en'; selected = $sample; events = @($true) * 5 }
+    $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$fixture/runtime-state.json" -Encoding Ascii
+    $commands = 'status --then click 0.677 0.06 --then click 0.906 0.27 --then click 0.801 0.06 --then click 0.65 0.13 --then state'
+    $changed = @(Invoke-Desktop $batch 'adjusted-save' $commands)
+    $parent = $changed[0].status.viewer.contentId
+    $derived = "$fixture/adjusted/$parent.scriptsaber"
+    $saved = $changed[-1].saved
+    if (!(Test-Path -LiteralPath $derived) -or !$changed[-1].status.viewer.adjusted -or
+        $saved.enabled -ne $false -or $saved.events[0] -ne $false -or $saved.selected -ne $sample -or
+        (Get-FileHash -LiteralPath "$fixture/$sample").Hash -ne (Get-FileHash -LiteralPath $original).Hash) {
+        throw 'Adjusted write or automatic state round trip failed'
+    }
+    $other = "$output/separate-library"
+    New-Item -ItemType Directory -Path $other | Out-Null
+    Copy-Item -LiteralPath $original -Destination "$other/$sample"
+    $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$other/runtime-state.json" -Encoding Ascii
+    $switched = @(Invoke-Desktop $batch 'adjusted-folder-scope' "status --then folder $other --then folder $fixture")
+    if (!$switched[0].status.viewer.adjusted -or $switched[1].status.viewer.adjusted -or
+        $switched[1].status.viewer.contentId -ne $parent -or !$switched[2].status.viewer.adjusted) {
+        throw 'Adjusted sources leaked across folders'
+    }
+    $commands = 'list --then status --then click 0.064 0.05 --then click 0.1 0.245 --then state'
+    $restored = @(Invoke-Desktop $batch 'adjusted-reset' $commands)
+    if (!$restored[0].status.viewer.adjusted -or $restored[0].sources.Count -ne 6 -or
+        $restored[-1].status.viewer.adjusted -or $restored[-1].status.viewer.contentId -ne $parent -or
+        (Test-Path -LiteralPath $derived) -or $restored[-1].saved.events -contains $false) {
+        throw 'Adjusted reload or Reset failed'
+    }
+    $commands = 'studio open examples/etched-saber.scriptsaber --then studio diagnostics --then studio steps ' +
+        '--then studio step last --then studio view section --then studio view 3d --then studio share --then studio edit'
+    $source = @(Invoke-Desktop $batch 'source' $commands)
+    if ($source[0].status.viewer.page -ne 'source' -or $source[0].result.diagnostics -ne 0 -or
+        $source[4].status.previewVisible -or $source[6].status.viewer.sourceSubPage -ne 'share' -or
+        $source[7].status.viewer.sourceSubPage -ne 'edit') { throw 'Source commands failed' }
+    $colors = Invoke-Desktop $batch 'preview-colors' 'preview-colors 010203 040506'
+    if ($colors.status.previewMeshes[0].color -ne 4278387201 -or
+        $colors.status.previewMeshes[1].color -ne 4278584580) { throw 'Preview player colors failed' }
+
+    foreach ($language in @('en', 'ja')) {
+        $initial.language = $language
+        $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$fixture/runtime-state.json" -Encoding Ascii
+        foreach ($size in @('960 600', '1280 720')) {
+            $width, $height = $size -split ' '
+            Capture-Layout "$batch --size $size" $width $height $language 'batch'
+            if ($BatchOnly) { continue }
+            $pipe = "test-$runId-$width-$language"
+            $window = Start-Process -FilePath $exe -ArgumentList "gui --hidden --pipe $pipe --folder $fixture --size $size" `
+                -WindowStyle Hidden -PassThru
+            try {
+                Capture-Layout "live --pipe $pipe" $width $height $language 'live'
+            } finally {
+                if (!$window.HasExited) {
+                    $quit = Start-Process -FilePath $exe -ArgumentList "live --pipe $pipe quit" `
+                        -WindowStyle Hidden -Wait -PassThru
+                    if ($quit.ExitCode -ne 0 -and !$window.HasExited) {
+                        $window.Kill()
+                        $window.WaitForExit()
+                    }
+                }
+            }
+        }
+    }
+    Write-Output (Join-Path $repo $output)
+} finally {
+    Pop-Location
+}

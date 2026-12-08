@@ -44,6 +44,18 @@ export function installProbe() {
     return draw.apply(this, args);
   };
 
+  probe.previewColor = function (index) {
+    const e = probe.exports;
+    const info = e.scriptsaber_alloc_v1(16);
+    try {
+      const status = e.scriptsaber_preview_mesh_v1(probe.handle, index, 0, 0, 0, 0, info);
+      if (status !== 1) throw new Error(`Preview mesh probe returned ${status}`);
+      return new Uint32Array(e.memory.buffer, info, 4)[3];
+    } finally {
+      e.scriptsaber_free_v1(info, 16);
+    }
+  };
+
   probe.read = function () {
     const e = probe.exports;
     const alloc = e.scriptsaber_alloc_v1;

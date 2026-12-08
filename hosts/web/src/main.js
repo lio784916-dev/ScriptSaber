@@ -37,9 +37,9 @@ async function main() {
     const bounds = canvas.getBoundingClientRect();
     const w = Math.max(1, Math.min(16_384, bounds.width));
     const h = Math.max(1, Math.min(16_384, bounds.height));
-    const ratio = Math.min(8, Math.max(0.25, window.devicePixelRatio));
-    if (w === width && h === height && ratio === dpi) return;
     const cap = renderer.gl.getParameter(renderer.gl.MAX_RENDERBUFFER_SIZE);
+    const ratio = Math.max(0.25, Math.min(8, window.devicePixelRatio, cap / Math.max(w, h)));
+    if (w === width && h === height && ratio === dpi) return;
     width = w;
     height = h;
     dpi = ratio;
@@ -53,6 +53,7 @@ async function main() {
 
   function advance(clipboard) {
     if (stopped) return;
+    resize();
     const now = performance.now();
     const dt = Math.max(0, (now - lastStep) / 1000);
     lastStep = now;
@@ -64,7 +65,6 @@ async function main() {
   function draw() {
     if (stopped) return;
     try {
-      resize();
       advance();
       const changed = renderer.update(runtime, step);
       if (changed || invalidated) renderer.draw(width, height);

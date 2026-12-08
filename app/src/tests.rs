@@ -1074,7 +1074,9 @@ fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation()
         &[a, b, [-1.0; 2], a],
     );
     let [x, y, z] = vertex(&app);
-    assert!((x + 0.09 + rest[1]).abs() < 1e-6 && (y - rest[0] - 0.09).abs() < 1e-6 && z == rest[2]);
+    assert!(
+        (x + (rest[1] - 0.12)).abs() < 1e-6 && ((y - 0.12) - rest[0]).abs() < 1e-6 && z == rest[2]
+    );
     let rotated = vertex(&app);
     for event in [Input::Press(b), Input::FocusLost, Input::Move(a)] {
         app.push_input(Pane::Main, event).unwrap();

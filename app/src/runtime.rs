@@ -94,7 +94,7 @@ pub(crate) fn viewer_pose(hand: FrameHand) -> SaberView {
     SaberView {
         visible: true,
         speed_mps: 0.0,
-        position_m: [if hand == FrameHand::Left { -0.09 } else { 0.09 }, 0.0, 0.0],
+        position_m: [0.0, if hand == FrameHand::Left { 0.12 } else { -0.12 }, 0.0],
         rotation_deg: [0.0; 3],
     }
 }

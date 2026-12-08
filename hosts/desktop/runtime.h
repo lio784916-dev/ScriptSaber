@@ -38,16 +38,17 @@ public:
     ~Runtime();
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
+    void swap_session(Runtime& other) { std::swap(id_, other.id_); }
 
     void viewport(float width, float height, float dpi);
     void catalog(std::string_view json);
     void register_source(std::string_view id, std::string_view source);
+    void register_adjusted(std::string_view parent, std::string_view source);
     JsonArray sources();
     JsonObject viewer();
     JsonValue studio_command(std::string_view command, std::string_view source);
     void load_state(std::string_view json);
     void select(std::string_view id);
-    void select_part(uint32_t part, std::string_view id);
     void notify(const ScriptSaberGameNotification& event);
     void reset_song();
     double song_time();
@@ -61,6 +62,7 @@ public:
     UiData ui();
     AtlasPage atlas(uint32_t index, uint32_t uploaded_generation);
     ScriptSaberPreviewScene preview();
+    void set_preview_colors(uint32_t left, uint32_t right);
     MeshData mesh(uint32_t index);
     ScriptSaberMaterialInfo preview_material(uint32_t index);
     PreviewTrailData preview_trail(uint32_t index);
@@ -84,14 +86,15 @@ private:
     decltype(&scriptsaber_ui_mesh_v1) ui_mesh_;
     decltype(&scriptsaber_ui_atlas_v1) ui_atlas_;
     decltype(&scriptsaber_preview_scene_v1) preview_scene_;
+    decltype(&scriptsaber_set_preview_player_colors_v1) set_preview_player_colors_;
     decltype(&scriptsaber_preview_mesh_v1) preview_mesh_;
     decltype(&scriptsaber_preview_material_v1) preview_material_;
     decltype(&scriptsaber_preview_trail_v1) preview_trail_;
     decltype(&scriptsaber_register_catalog_source_v1) register_catalog_source_;
+    decltype(&scriptsaber_register_adjusted_source_v1) register_adjusted_source_;
     decltype(&scriptsaber_catalog_list_v1) catalog_list_;
     decltype(&scriptsaber_viewer_state_v1) viewer_state_;
     decltype(&scriptsaber_studio_command_v1) studio_command_;
-    decltype(&scriptsaber_select_part_v1) select_part_;
     decltype(&scriptsaber_notify_game_v1) notify_game_;
     decltype(&scriptsaber_reset_song_v1) reset_song_;
     decltype(&scriptsaber_song_time_v1) song_time_;

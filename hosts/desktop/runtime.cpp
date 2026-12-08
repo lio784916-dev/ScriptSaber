@@ -43,10 +43,12 @@ Runtime::Runtime()
       IMPORT(select_source, select_source), IMPORT(save_source, save_source), IMPORT(poll_action, poll_action),
       IMPORT(complete_io, complete_io), IMPORT(push_input, push_input), IMPORT(step, step),
       IMPORT(ui_mesh, ui_mesh), IMPORT(ui_atlas, ui_atlas), IMPORT(preview_scene, preview_scene),
+      IMPORT(set_preview_player_colors, set_preview_player_colors),
       IMPORT(preview_mesh, preview_mesh), IMPORT(preview_material, preview_material), IMPORT(preview_trail, preview_trail),
       IMPORT(register_catalog_source, register_catalog_source),
+      IMPORT(register_adjusted_source, register_adjusted_source),
       IMPORT(catalog_list, catalog_list), IMPORT(viewer_state, viewer_state),
-      IMPORT(studio_command, studio_command), IMPORT(select_part, select_part),
+      IMPORT(studio_command, studio_command),
       IMPORT(notify_game, notify_game), IMPORT(reset_song, reset_song), IMPORT(song_time, song_time),
       IMPORT(evaluate_frame, evaluate_frame), IMPORT(active_saber, active_saber) {
     check(create_(SCRIPTSABER_HOST_DESKTOP, &id_), "Create runtime session");
@@ -56,7 +58,7 @@ Runtime::Runtime()
 Runtime::~Runtime() { destroy_(id_); }
 
 void Runtime::viewport(float width, float height, float dpi) {
-    check(set_viewport_(id_, width, height, dpi), "Set viewport");
+    check(set_viewport_(id_, SCRIPTSABER_PANE_MAIN, width, height, dpi), "Set viewport");
 }
 
 void Runtime::catalog(std::string_view json) {
@@ -66,6 +68,11 @@ void Runtime::catalog(std::string_view json) {
 void Runtime::register_source(std::string_view id, std::string_view source) {
     const auto status = register_catalog_source_(id_, bytes(id), size(id), bytes(source), size(source));
     if (status != SCRIPTSABER_INVALID_SOURCE) check(status, "Read work metadata");
+}
+
+void Runtime::register_adjusted(std::string_view parent, std::string_view source) {
+    const auto status = register_adjusted_source_(id_, bytes(parent), size(parent), bytes(source), size(source));
+    if (status != SCRIPTSABER_INVALID_SOURCE) check(status, "Register adjusted source");
 }
 
 template<typename Read, typename... Args>
@@ -85,10 +92,6 @@ JsonValue Runtime::studio_command(std::string_view command, std::string_view sou
                                                    bytes(source), size(source)));
     if (!reply.GetNamedBoolean(L"ok")) throw std::runtime_error(utf8(reply.GetNamedString(L"error")));
     return reply.GetNamedValue(L"result");
-}
-
-void Runtime::select_part(uint32_t part, std::string_view id) {
-    check(select_part_(id_, part, bytes(id), size(id)), "Select part source");
 }
 
 void Runtime::notify(const ScriptSaberGameNotification& event) {
@@ -161,11 +164,11 @@ ScriptSaberStepInfo Runtime::step(float dt) {
 UiData Runtime::ui() {
     UiData result;
     ScriptSaberUiMeshInfo info{};
-    check_size(ui_mesh_(id_, nullptr, 0, nullptr, 0, nullptr, 0, &info), "Size UI mesh");
+    check_size(ui_mesh_(id_, SCRIPTSABER_PANE_MAIN, nullptr, 0, nullptr, 0, nullptr, 0, &info), "Size UI mesh");
     result.batches.resize(info.batch_count);
     result.vertices.resize(info.vertex_count);
     result.indices.resize(info.index_count);
-    check(ui_mesh_(id_, result.batches.data(), info.batch_count, result.vertices.data(), info.vertex_count,
+    check(ui_mesh_(id_, SCRIPTSABER_PANE_MAIN, result.batches.data(), info.batch_count, result.vertices.data(), info.vertex_count,
                    result.indices.data(), info.index_count, &info), "Read UI mesh");
     return result;
 }
@@ -185,6 +188,10 @@ ScriptSaberPreviewScene Runtime::preview() {
     ScriptSaberPreviewScene result{};
     check(preview_scene_(id_, &result), "Read preview scene");
     return result;
+}
+
+void Runtime::set_preview_colors(uint32_t left, uint32_t right) {
+    check(set_preview_player_colors_(id_, left, right), "Set preview player colors");
 }
 
 MeshData Runtime::mesh(uint32_t index) {

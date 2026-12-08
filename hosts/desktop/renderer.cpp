@@ -483,13 +483,18 @@ Renderer::Geometry Renderer::upload(const void* vertices, size_t byte_count, con
     return geometry;
 }
 
+void Renderer::invalidate_session() {
+    ui_generation_ = atlas_generation_ = scene_generation_ = 0;
+    atlas_.clear();
+}
+
 void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptSaberFrameSample sample) {
-    if (ui_generation_ != step.mesh_generation) {
+    if (ui_generation_ != step.mesh_generations[SCRIPTSABER_PANE_MAIN]) {
         auto data = runtime.ui();
         ui_ = upload(data.vertices.data(), data.vertices.size() * sizeof(ScriptSaberUiVertex), data.indices);
         ui_vertices_ = static_cast<uint32_t>(data.vertices.size());
         batches_ = std::move(data.batches);
-        ui_generation_ = step.mesh_generation;
+        ui_generation_ = step.mesh_generations[SCRIPTSABER_PANE_MAIN];
     }
     if (atlas_generation_ != step.atlas_generation) {
         atlas_.resize(step.atlas_pages);
@@ -522,12 +527,13 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
         auto data = runtime.mesh(index);
         meshes_.push_back({upload(data.vertices.data(), data.vertices.size() * sizeof(ScriptSaberMeshVertex),
                                   data.indices), data.info, runtime.preview_material(index)});
-        if (saber_.stock_body && !scene_.studio) meshes_.back().material.emission = 1;
     }
     if (!scene_.studio && sample.speed_mps >= 0) {
         for (const auto& update : runtime.evaluate(sample)) {
-            if (update.target == SCRIPTSABER_PAINT_MESH && update.index < meshes_.size()) {
-                meshes_[update.index].info.color = update.paint.stops[0].color;
+            if (update.target == SCRIPTSABER_PAINT_MESH && update.index < saber_.mesh_count
+                && saber_.mesh_count <= meshes_.size()) {
+                // Viewer meshes are grouped by hand, left first. The diagnostic sample uses the right hand.
+                meshes_[meshes_.size() - saber_.mesh_count + update.index].info.color = update.paint.stops[0].color;
             }
         }
     }
@@ -717,7 +723,7 @@ JsonObject Renderer::snapshot() const {
         meshes.Append(info);
     }
     result.SetNamedValue(L"previewMeshes", meshes);
-    flag(result, L"stockBody", saber_.stock_body != 0);
+    flag(result, L"enabled", saber_.enabled != 0);
     flag(result, L"stockTrail", saber_.stock_trail != 0);
     field(result, L"eventMask", saber_.event_mask);
     field(result, L"previewTime", sample_.time_s);

@@ -4,12 +4,14 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <optional>
 
 namespace desktop {
 namespace {
 constexpr wchar_t state_file[] = L"runtime-state.json";
+constexpr wchar_t adjusted_dir[] = L"adjusted";
 constexpr std::string_view default_state = R"({"version":1})";
 
 bool same_name(std::wstring_view a, std::wstring_view b) {
@@ -18,6 +20,12 @@ bool same_name(std::wstring_view a, std::wstring_view b) {
 }
 
 bool source_name(const fs::path& path) { return same_name(path.extension().native(), L".scriptsaber"); }
+
+bool valid_parent(std::wstring_view id) {
+    return id.size() == 64 && std::ranges::all_of(id, [](wchar_t c) {
+        return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f');
+    });
+}
 
 fs::path checked_source(std::wstring_view id) {
     if (id.empty() || id.size() > 255 || id.back() == L'.' || id.back() == L' ' ||
@@ -56,6 +64,17 @@ void ensure_subdirectory(const fs::path& path) {
     if (!CreateDirectoryW(path.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
         win_error("Create " + utf8(path.native()));
     }
+}
+
+std::optional<SourceDirectory> adjusted_directory(const fs::path& folder, bool create = false) {
+    const auto path = folder / adjusted_dir;
+    if (create) ensure_subdirectory(path);
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const auto error = GetLastError();
+        if (!create && error == ERROR_FILE_NOT_FOUND) return std::nullopt;
+        win_error("Inspect adjusted source folder", error);
+    }
+    return std::optional<SourceDirectory>(std::in_place, path, false);
 }
 
 void save_in_folder(const fs::path& path, std::string_view bytes) {
@@ -144,6 +163,17 @@ double number(const JsonArray& args, uint32_t index) {
     return value;
 }
 
+uint32_t preview_color(std::wstring_view text) {
+    auto digits = utf8(text.starts_with(L"#") ? text.substr(1) : text);
+    uint32_t rgb = 0;
+    const auto end = digits.data() + digits.size();
+    const auto parsed = std::from_chars(digits.data(), end, rgb, 16);
+    if (digits.size() != 6 || parsed.ec != std::errc{} || parsed.ptr != end) {
+        throw std::runtime_error("Expected a preview color in RRGGBB format");
+    }
+    return 0xff000000 | ((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16);
+}
+
 void count(const JsonArray& args, uint32_t expected) {
     if (args.Size() != expected) throw std::runtime_error("Invalid argument count for " + utf8(arg(args, 0)));
 }
@@ -223,18 +253,33 @@ void Desktop::set_folder(const fs::path& path) {
     activate(std::make_unique<SourceDirectory>(path));
 }
 
-void Desktop::activate(std::unique_ptr<SourceDirectory> selected) {
+void Desktop::activate(std::unique_ptr<SourceDirectory> selected, const Action* choose) {
     const auto state = saved_state(selected->path);
-    if (!directory_ || directory_->path != selected->path) runtime_.catalog("[]");
-    directory_ = std::move(selected);
-    // Settings from an older or unknown format are rejected; start from the defaults like the PC Mod.
-    try {
-        runtime_.load_state(state ? std::string_view(*state) : default_state);
-    } catch (const std::runtime_error&) {
-        if (!state) throw;
-        runtime_.load_state(default_state);
+    auto prepare = [&](Runtime& runtime) {
+        sync(runtime, *selected);
+        try {
+            runtime.load_state(state ? std::string_view(*state) : default_state);
+        } catch (const std::runtime_error&) {
+            if (!state) throw;
+            runtime.load_state(default_state);
+        }
+    };
+    if (directory_ && directory_->path != selected->path) {
+        // The ABI owns registered derivatives for the lifetime of the session.
+        Runtime next;
+        next.viewport(width_ / dpi_, height_ / dpi_, dpi_);
+        prepare(next);
+        if (choose) runtime_.complete(*choose, SCRIPTSABER_IO_SUCCESS, {});
+        runtime_.swap_session(next);
+        renderer_.invalidate_session();
+        preview_time_ = 0;
+        preview_speed_ = -1;
+        dirty_ = true;
+    } else {
+        prepare(runtime_);
+        if (choose) runtime_.complete(*choose, SCRIPTSABER_IO_SUCCESS, {});
     }
-    sync();
+    directory_ = std::move(selected);
 }
 
 const fs::path& Desktop::folder() const {
@@ -268,28 +313,44 @@ JsonArray Desktop::scan(const SourceDirectory& directory) const {
     return result;
 }
 
-void Desktop::sync() {
-    auto catalog = scan(*directory_);
-    runtime_.catalog(utf8(catalog.Stringify()));
+void Desktop::sync(Runtime& runtime, const SourceDirectory& directory) const {
+    auto catalog = scan(directory);
+    runtime.catalog(utf8(catalog.Stringify()));
     for (const auto& item : catalog) {
         const auto id = item.GetObject().GetNamedString(L"id");
         std::string source;
         try {
-            source = read_bytes(directory_->path / checked_source(id), source_limit);
+            source = read_bytes(directory.path / checked_source(id), source_limit);
         } catch (const std::exception&) {
             continue;
         }
-        runtime_.register_source(utf8(id), source);
+        runtime.register_source(utf8(id), source);
+    }
+    if (const auto adjusted = adjusted_directory(directory.path)) {
+        for (const auto& entry : fs::directory_iterator(adjusted->path)) {
+            const auto& path = entry.path();
+            const auto parent = path.stem().native();
+            if (!source_name(path) || !valid_parent(parent)) continue;
+            std::string source;
+            try {
+                source = read_bytes(path, source_limit);
+            } catch (const std::exception&) {
+                continue;
+            }
+            runtime.register_adjusted(utf8(parent), source);
+        }
     }
 }
 
-std::string Desktop::process(const Action& action, uint32_t& result) {
+std::string Desktop::process(const Action& action, uint32_t& result, bool& acknowledged) {
     switch (action.info.kind) {
     case SCRIPTSABER_ACTION_CHOOSE_FOLDER: {
         if (!visible_) throw std::runtime_error("Use the folder command in noninteractive mode");
         auto selected = pick_folder(window_);
-        if (selected) set_folder(*selected);
-        else result = SCRIPTSABER_IO_CANCELED;
+        if (selected) {
+            activate(std::make_unique<SourceDirectory>(*selected), &action);
+            acknowledged = true;
+        } else result = SCRIPTSABER_IO_CANCELED;
         return {};
     }
     case SCRIPTSABER_ACTION_READ_SOURCE:
@@ -303,6 +364,23 @@ std::string Desktop::process(const Action& action, uint32_t& result) {
     case SCRIPTSABER_ACTION_SAVE_STATE:
         save_in_folder(folder() / state_file, action.payload);
         return {};
+    case SCRIPTSABER_ACTION_SAVE_ADJUSTED: {
+        const auto data = JsonObject::Parse(utf16(action.payload));
+        const std::wstring parent(data.GetNamedString(L"parentContentId"));
+        if (!valid_parent(parent)) throw std::runtime_error("Invalid adjusted source parent Content ID");
+        const auto source = utf8(data.GetNamedString(L"source"));
+        const auto adjusted = adjusted_directory(folder(), !source.empty());
+        if (!adjusted) return {};
+        const auto path = adjusted->path / (parent + L".scriptsaber");
+        if (!source.empty()) {
+            save_in_folder(path, source);
+        } else {
+            if (!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) {
+                win_error("Delete adjusted source");
+            }
+        }
+        return {};
+    }
     case SCRIPTSABER_ACTION_READ_CLIPBOARD:
         if (!visible_) throw std::runtime_error("Clipboard requires an interactive window");
         return read_clipboard(window_);
@@ -326,7 +404,7 @@ void Desktop::resize(uint32_t width, uint32_t height, float dpi) {
 }
 
 void Desktop::input(uint32_t kind, uint32_t code, float x, float y, float value, std::string_view text) {
-    runtime_.input({kind, code, x, y, value, 0}, text);
+    runtime_.input({kind, code, x, y, value, SCRIPTSABER_PANE_MAIN}, text);
 }
 
 void Desktop::pointer(uint32_t kind, int x, int y, float value) {
@@ -341,9 +419,10 @@ void Desktop::frame(float dt, bool repaint, bool command) {
     bool completed = false;
     while (runtime_.poll(action)) {
         auto result = static_cast<uint32_t>(SCRIPTSABER_IO_SUCCESS);
+        bool acknowledged = false;
         std::string data;
         try {
-            data = process(action, result);
+            data = process(action, result, acknowledged);
         } catch (...) {
             result = SCRIPTSABER_IO_FAILED;
             data = failure_message();
@@ -354,8 +433,10 @@ void Desktop::frame(float dt, bool repaint, bool command) {
         field(report, L"kind", action.info.kind);
         field(report, L"result", result);
         try {
-            runtime_.complete(action, result, data);
-            if (result == SCRIPTSABER_IO_SUCCESS && action.info.kind == SCRIPTSABER_ACTION_SAVE_SOURCE) sync();
+            if (!acknowledged) runtime_.complete(action, result, data);
+            if (result == SCRIPTSABER_IO_SUCCESS && action.info.kind == SCRIPTSABER_ACTION_SAVE_SOURCE) {
+                sync(runtime_, *directory_);
+            }
         } catch (...) {
             error = failure_message();
             field(report, L"result", SCRIPTSABER_IO_FAILED);
@@ -400,17 +481,14 @@ JsonObject Desktop::command(const JsonArray& args, bool& quit) {
         else set_game(arg(args, 1));
     } else if (op == L"list") {
         count(args, 1);
-        if (directory_) sync();
+        if (directory_) sync(runtime_, *directory_);
         result.SetNamedValue(L"sources", runtime_.sources());
     } else if (op == L"select") {
         count(args, 2);
         runtime_.select(utf8(arg(args, 1)));
-    } else if (op == L"part") {
+    } else if (op == L"preview-colors") {
         count(args, 3);
-        const std::wstring_view parts[]{L"all", L"blade", L"grip", L"trail"};
-        const auto found = std::ranges::find(parts, arg(args, 1));
-        if (found == std::end(parts)) throw std::runtime_error("Unknown part; use all, blade, grip, or trail");
-        runtime_.select_part(static_cast<uint32_t>(found - std::begin(parts)), utf8(arg(args, 2)));
+        runtime_.set_preview_colors(preview_color(arg(args, 1)), preview_color(arg(args, 2)));
     } else if (op == L"notify") {
         count(args, 4);
         const std::wstring_view events[]{L"combo", L"note-cut", L"wrong-direction", L"wrong-hand", L"bomb-cut", L"full-combo"};
@@ -456,7 +534,8 @@ JsonObject Desktop::command(const JsonArray& args, bool& quit) {
         if (operation == L"open") {
             count(args, 3);
             source = read_bytes(arg(args, 2), source_limit);
-        } else if (operation == L"diagnostics" || operation == L"steps") {
+        } else if (operation == L"diagnostics" || operation == L"steps" || operation == L"edit" ||
+                   operation == L"share" || operation == L"save" || operation == L"revert") {
             count(args, 2);
         } else if (operation == L"step" || operation == L"view") {
             count(args, 3);

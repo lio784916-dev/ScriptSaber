@@ -500,8 +500,8 @@ fn rotation_axis_uses_normalized_panel_positions_and_step_seconds() {
             let [x, y, z] = old.position;
             let [turned_x, turned_y, turned_z] = new.position;
             assert!(
-                (turned_x + 0.09 + y).abs() < 1e-6
-                    && (turned_y - x - 0.09).abs() < 1e-6
+                (turned_x + (y - 0.12)).abs() < 1e-6
+                    && ((turned_y - 0.12) - x).abs() < 1e-6
                     && turned_z == z
             );
         }

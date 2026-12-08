@@ -4,6 +4,8 @@ const MAX_CATALOG_ENTRIES = 4096;
 const EMPTY = new Uint8Array();
 const SETTINGS = "";
 const SOURCE_NAME = /^[^/\\\p{Cc}]+\.scriptsaber$/iu;
+const PARENT_ID = /^[0-9a-f]{64}$/u;
+const ADJUSTED_NAME = /^adjusted\/([0-9a-f]{64})\.scriptsaber$/u;
 
 function transaction(db, mode, operation) {
   return new Promise((resolve, reject) => {
@@ -30,18 +32,22 @@ function openDatabase() {
   });
 }
 
-function readAll(db, files) {
+function readAll(db) {
+  const files = new Map();
+  const adjusted = new Map();
   let settings;
   return transaction(db, "readonly", store => {
     const cursor = store.openCursor();
     cursor.onsuccess = () => {
       const row = cursor.result;
       if (!row) return;
-      if (row.key === SETTINGS) settings = row.value;
-      else files.set(row.key, row.value);
+      const parent = ADJUSTED_NAME.exec(row.key)?.[1];
+      if (parent) adjusted.set(parent, row.value);
+      else if (row.key === SETTINGS) settings = row.value;
+      else if (SOURCE_NAME.test(row.key)) files.set(row.key, row.value);
       row.continue();
     };
-  }).then(() => settings);
+  }).then(() => ({ files, adjusted, settings }));
 }
 
 function download(name, bytes) {
@@ -66,23 +72,29 @@ export class BrowserIo {
 
   async restore() {
     this.db = await openDatabase();
-    const settings = await readAll(this.db, this.files);
-    this.sync();
+    const settings = await this.sync();
     if (settings) this.runtime.restore(settings);
   }
 
-  sync() {
-    this.runtime.catalog([...this.files.keys()].map(id => ({ id, name: id })));
-    for (const [id, bytes] of this.files) this.runtime.register(id, bytes);
+  async sync() {
+    const { files, adjusted, settings } = await readAll(this.db);
+    this.runtime.catalog([...files.keys()].map(id => ({ id, name: id })));
+    for (const [id, bytes] of files) this.runtime.register(id, bytes);
+    for (const [parent, bytes] of adjusted) this.runtime.register(parent, bytes, true);
+    this.files = files;
+    return settings;
   }
 
   async store(rows) {
     if (!this.db) throw new Error("Browser storage is unavailable");
     await transaction(this.db, "readwrite", store => {
-      for (const [id, bytes] of rows) store.put(bytes, id);
+      for (const [id, bytes] of rows) {
+        if (bytes === null) store.delete(id);
+        else store.put(bytes, id);
+      }
     });
     for (const [id, bytes] of rows) {
-      if (id !== SETTINGS) this.files.set(id, bytes);
+      if (SOURCE_NAME.test(id)) this.files.set(id, bytes);
     }
   }
 
@@ -107,7 +119,7 @@ export class BrowserIo {
     }
     if (added.size) {
       await this.store(added);
-      this.sync();
+      await this.sync();
       this.runtime.select(added.keys().next().value);
     }
     if (!added.size && warnings.length) throw new Error(warnings[0]);
@@ -178,6 +190,14 @@ export class BrowserIo {
         const data = encode.encode(source);
         await this.store([[id, data]]);
         download(id, data);
+        return EMPTY;
+      }
+      case 7: {
+        const { parentContentId, source } = JSON.parse(utf8.decode(bytes));
+        if (typeof parentContentId !== "string" || !PARENT_ID.test(parentContentId) || typeof source !== "string") {
+          throw new Error("Invalid adjusted source");
+        }
+        await this.store([[`adjusted/${parentContentId}.scriptsaber`, source ? encode.encode(source) : null]]);
         return EMPTY;
       }
       default:

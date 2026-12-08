@@ -4,7 +4,7 @@ export const MAX_SOURCE_BYTES = 65_536;
 
 // These layouts are defined by ffi/include/scriptsaber.h. Offsets below are words.
 const INPUT = 24;
-const STEP = 32;
+const STEP = 40;
 const ACTION = 12;
 const UI_BATCH = 32;
 const UI_VERTEX = 32;
@@ -17,6 +17,8 @@ const OK = 0;
 const SMALL = 1;
 const INVALID_SOURCE = 2;
 const NOT_FOUND = 6;
+const HOST_WEB = 2;
+const PANE_MAIN = 0;
 
 function check(status, name, allowed = OK) {
   if (status !== OK && status !== allowed) throw new Error(`ScriptSaber ${name} (${status})`);
@@ -38,7 +40,7 @@ export class Runtime {
     this.memory = exports.memory;
     this.regions = new Map();
     const out = this.region("result", 96);
-    check(exports.scriptsaber_create_v1(2, out), "create");
+    check(exports.scriptsaber_create_v1(HOST_WEB, out), "create");
     this.handle = this.words(out, 1)[0];
   }
 
@@ -83,18 +85,19 @@ export class Runtime {
   }
 
   viewport(width, height, dpi) {
-    check(this.call("set_viewport", width, height, dpi), "viewport");
+    check(this.call("set_viewport", PANE_MAIN, width, height, dpi), "viewport");
   }
 
   catalog(entries) {
     check(this.send("sync_catalog", encode.encode(JSON.stringify(entries))), "sync catalog");
   }
 
-  register(id, bytes) {
+  register(id, bytes, adjusted = false) {
     const key = encode.encode(id);
     const ptr = this.region("sourceId", key.length);
     this.bytes(ptr, key.length).set(key);
-    return check(this.send("register_catalog_source", bytes, ptr, key.length), "register source", INVALID_SOURCE);
+    const operation = adjusted ? "register_adjusted_source" : "register_catalog_source";
+    return check(this.send(operation, bytes, ptr, key.length), operation, INVALID_SOURCE);
   }
 
   select(id) {
@@ -107,7 +110,7 @@ export class Runtime {
 
   input(kind, code = 0, x = 0, y = 0, value = 0, text = "") {
     const ptr = this.region("inputEvent", INPUT);
-    this.words(ptr, 6).set([kind, code, 0, 0, 0, 0]);
+    this.words(ptr, 6).set([kind, code, 0, 0, 0, PANE_MAIN]);
     this.floats(ptr, 6).set([x, y, value], 2);
     check(this.send("push_input", encode.encode(text), ptr), "input");
   }
@@ -115,7 +118,7 @@ export class Runtime {
   step(seconds) {
     const out = this.region("result", STEP);
     check(this.call("step", seconds, out), "step");
-    const [, ui, atlas, scene, pages, pending, focused] = this.words(out, STEP / 4);
+    const [, ui, , , atlas, scene, pages, pending, focused] = this.words(out, STEP / 4);
     return { ui, atlas, scene, pages, pending, focused: Boolean(focused) };
   }
 
@@ -136,12 +139,12 @@ export class Runtime {
 
   uiMesh() {
     const out = this.region("result", 12);
-    check(this.call("ui_mesh", 0, 0, 0, 0, 0, 0, out), "query UI mesh", SMALL);
+    check(this.call("ui_mesh", PANE_MAIN, 0, 0, 0, 0, 0, 0, out), "query UI mesh", SMALL);
     const [batchCount, vertexCount, indexCount] = this.words(out, 3);
     const batches = this.region("uiBatches", batchCount * UI_BATCH);
     const vertices = this.region("uiVertices", vertexCount * UI_VERTEX);
     const indices = this.region("uiIndices", indexCount * 4);
-    check(this.call("ui_mesh", batches, batchCount, vertices, vertexCount, indices, indexCount, out), "read UI mesh");
+    check(this.call("ui_mesh", PANE_MAIN, batches, batchCount, vertices, vertexCount, indices, indexCount, out), "read UI mesh");
     const batchWords = this.words(batches, batchCount * UI_BATCH / 4);
     const batchFloats = this.floats(batches, batchWords.length);
     return {

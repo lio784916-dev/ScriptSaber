@@ -39,6 +39,7 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
 
   function point(event, kind, value = 0) {
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     queue(kind, 0, (event.clientX - rect.left) / rect.width,
       (event.clientY - rect.top) / rect.height, value);
   }

@@ -11,6 +11,7 @@ public:
     explicit Renderer(HWND window);
     void resize(uint32_t width, uint32_t height);
     void update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptSaberFrameSample sample);
+    void invalidate_session();
     void draw(float dpi);
     void present();
     void capture(const fs::path& path);

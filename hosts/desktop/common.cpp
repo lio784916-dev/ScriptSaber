@@ -104,8 +104,15 @@ void write_bytes(const fs::path& path, std::string_view bytes) {
         if (written != bytes.size()) throw std::runtime_error("Incomplete file write");
         if (!FlushFileBuffers(output.get())) win_error("Flush output file");
         output.reset();
-        if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            win_error("Publish " + utf8(path.native()));
+        constexpr unsigned attempts = 4;
+        for (unsigned attempt = 1; ; ++attempt) {
+            if (MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
+            const auto error = GetLastError();
+            if (attempt == attempts || (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED)) {
+                win_error("Publish " + utf8(path.native()), error);
+            }
+            // An external reader can briefly prevent replacing an existing file.
+            Sleep(25);
         }
     } catch (...) {
         output.reset();
