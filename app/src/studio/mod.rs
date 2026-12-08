@@ -115,6 +115,12 @@ pub(crate) struct Draft {
     file: String,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Pointer {
+    hover: Option<Control>,
+    pressed: Option<Control>,
+}
+
 pub(crate) struct Studio {
     session: Session,
     origin: String,
@@ -130,8 +136,7 @@ pub(crate) struct Studio {
     refresh_preview: bool,
     status: String,
     focus: Option<Control>,
-    hover: Option<Control>,
-    pressed: Option<Control>,
+    pointers: [Pointer; 3],
     last_source_point: [f32; 2],
     diagnostic_focus: Option<Control>,
     diagnostic_tip: TextTip,
@@ -175,8 +180,7 @@ impl Studio {
             refresh_preview: true,
             status: String::new(),
             focus: Some(Control::Source),
-            hover: None,
-            pressed: None,
+            pointers: [Pointer::default(); 3],
             last_source_point: [0.0; 2],
             diagnostic_focus: None,
             diagnostic_tip: TextTip::default(),
@@ -200,6 +204,10 @@ impl Studio {
 
     pub(crate) fn standalone_name(&self) -> Option<&str> {
         self.origin.is_empty().then_some(&self.file.text)
+    }
+
+    pub(crate) fn status_text(&self) -> &str {
+        &self.status
     }
 
     pub(crate) fn sub_page(&self) -> &'static str {
@@ -257,20 +265,37 @@ impl Studio {
     }
 
     pub(crate) fn cancel_pointer(&mut self) {
+        self.cancel_preview_pointer();
+        self.cancel_detail_pointer();
+        self.pointers = Default::default();
+    }
+
+    fn cancel_preview_pointer(&mut self) {
         if let Some(drag) = self.drag.take() {
             let _ = self.session.cancel_edit(drag.id);
             self.refresh_preview = true;
         }
-        self.pressed = None;
-        self.hover = None;
         self.texture.pointer = None;
+    }
+
+    fn cancel_detail_pointer(&mut self) {
         self.diagnostic_focus = None;
         self.diagnostic_tip.reset();
     }
 
-    fn fit_viewport(&mut self, layout: &Layout, atlas: &Atlas) {
-        self.cancel_pointer();
-        self.refresh_preview = true;
+    fn cancel_pane_pointer(&mut self, pane: Pane, editor_pane: Pane) {
+        self.pointers[pane as usize] = Pointer::default();
+        if pane == Pane::Main {
+            self.cancel_preview_pointer();
+        }
+        if pane == editor_pane {
+            self.cancel_detail_pointer();
+        }
+    }
+
+    fn fit_viewport(&mut self, layout: &Layout, atlas: &Atlas, editor_pane: Pane) {
+        self.cancel_pane_pointer(layout.pane, editor_pane);
+        self.refresh_preview |= layout.pane == Pane::Main;
         if layout.code.height() > 0.0 {
             self.source.scroll(&self.session, layout.code, 0.0, atlas);
             self.reveal_step(layout.code, atlas);
@@ -296,33 +321,50 @@ impl Studio {
             .update_analysis(&self.session, source_focused, select_completion);
     }
 
-    fn input(&mut self, input: Input, layout: &Layout, atlas: &Atlas) -> Result<Intent> {
+    fn input(
+        &mut self,
+        input: Input,
+        layout: &Layout,
+        atlas: &Atlas,
+        editor_pane: Pane,
+    ) -> Result<Intent> {
         if self.pending_save.is_some() {
             return Ok(Intent::None);
         }
+        let pane = layout.pane as usize;
+        let editor = layout.pane == editor_pane;
+        let preview = layout.pane == Pane::Main;
         match input {
             Input::Move(position) | Input::Press(position) | Input::Release(position) => {
                 let point = [
                     position[0] * layout.viewport.width(),
                     position[1] * layout.viewport.height(),
                 ];
-                self.texture.pointer = layout.preview.contains(point).then_some(point);
-                if matches!(input, Input::Move(_))
-                    && self.pressed.is_none()
-                    && self.drag.is_none()
+                if preview {
+                    self.texture.pointer = layout.preview.contains(point).then_some(point);
+                }
+                if editor
+                    && matches!(input, Input::Move(_))
+                    && self.pointers[pane].pressed.is_none()
+                    && (!preview || self.drag.is_none())
                     && self.diagnostic_tip.keeps_hover(point)
                 {
                     return Ok(Intent::None);
                 }
                 let control = self.hit(layout, point);
-                if self.hover != control {
-                    self.hover = control;
-                    self.diagnostic_tip.reset();
+                if self.pointers[pane].hover != control {
+                    self.pointers[pane].hover = control;
+                    if editor {
+                        self.diagnostic_tip.reset();
+                    }
                 }
                 if matches!(input, Input::Press(_)) {
-                    self.pressed = control;
-                    self.diagnostic_focus = control.filter(|c| matches!(c, Control::Diagnostic(_)));
-                    self.diagnostic_tip.reset();
+                    self.pointers[pane].pressed = control;
+                    if editor {
+                        self.diagnostic_focus =
+                            control.filter(|c| matches!(c, Control::Diagnostic(_)));
+                        self.diagnostic_tip.reset();
+                    }
                     if self.display_mode == DisplayMode::Section && layout.preview.contains(point) {
                         self.change_focus(None);
                         self.start_drag(layout.preview, point)?;
@@ -359,7 +401,7 @@ impl Studio {
                             _ => {}
                         }
                     }
-                } else if self.pressed == Some(Control::Source)
+                } else if self.pointers[pane].pressed == Some(Control::Source)
                     && point != self.last_source_point
                     && !layout.shortcuts.contains(point)
                 {
@@ -367,7 +409,7 @@ impl Studio {
                     self.source
                         .focus_pointer(&mut self.session, layout.code, point, true, atlas);
                 }
-                if let Some(drag) = &mut self.drag {
+                if preview && let Some(drag) = &mut self.drag {
                     let outcome = drag.preview(&mut self.session, point);
                     self.refresh_preview = true;
                     if matches!(input, Input::Release(_)) {
@@ -389,7 +431,7 @@ impl Studio {
                     return Ok(Intent::None);
                 }
                 if matches!(input, Input::Release(_))
-                    && let Some(control) = self
+                    && let Some(control) = self.pointers[pane]
                         .pressed
                         .take()
                         .filter(|pressed| Some(*pressed) == control)
@@ -413,12 +455,14 @@ impl Studio {
                         .detail_list
                         .clamp(self.source.detail_scroll + delta_y, self.detail_count());
                 }
-                self.hover = self.hit(layout, point);
+                self.pointers[pane].hover = self.hit(layout, point);
                 self.diagnostic_tip.reset();
             }
             Input::FocusLost => {
-                self.change_focus(None);
-                self.cancel_pointer();
+                if editor {
+                    self.change_focus(None);
+                }
+                self.cancel_pane_pointer(layout.pane, editor_pane);
             }
             Input::Text(text) => match self.focus {
                 Some(Control::Source) => {
@@ -512,7 +556,7 @@ impl Studio {
             } else if self.source.completion.is_some() || self.source.signature.is_some() {
                 self.source.dismiss_completion(&self.session);
             } else if had_diagnostic_focus {
-                self.hover = None;
+                self.pointers[layout.pane as usize].hover = None;
             } else {
                 self.change_focus(None);
             }
@@ -832,6 +876,7 @@ impl Studio {
 
 impl App {
     pub(crate) fn set_page(&mut self, page: Page) {
+        let page = page.for_host(self.host);
         if self.page == page {
             return;
         }
@@ -898,8 +943,9 @@ impl App {
 
     pub(crate) fn refit_source(&mut self, pane: Pane) {
         let layout = self.layout(pane);
+        let editor_pane = self.catalog_pane();
         if let Some(studio) = &mut self.studio {
-            studio.fit_viewport(&Layout::new(&layout, studio.page), &self.atlas);
+            studio.fit_viewport(&Layout::new(&layout, studio.page), &self.atlas, editor_pane);
         }
     }
 
@@ -1029,15 +1075,29 @@ impl App {
     }
 
     pub(crate) fn studio_input(&mut self, input: Input, workspace: &crate::layout::Layout) {
+        let editor_pane = self.catalog_pane();
         let studio = self.studio.as_mut().expect("source input has a workspace");
-        self.ui_dirty = true;
+        let pane = workspace.pane;
+        self.pane_ui_dirty |= pane.flag();
+        // Press/release and text commands can change focus, steps, or status on another pane.
+        self.ui_dirty |= !matches!(
+            input,
+            Input::Move(_) | Input::Scroll { .. } | Input::FocusLost
+        );
         let typed = matches!(&input, Input::Text(text) if !text.is_empty());
         let caret = studio.session.editor_cursor();
+        let dragging_preview = pane == Pane::Main && studio.drag.is_some();
         let layout = Layout::new(workspace, studio.page);
-        let outcome = studio.input(input, &layout, &self.atlas);
+        let outcome = studio.input(input, &layout, &self.atlas, editor_pane);
         studio.refresh_preview |=
             studio.display_mode == DisplayMode::Material && caret != studio.session.editor_cursor();
         studio.update_analysis(typed && outcome.is_ok());
+        if studio.refresh_preview {
+            self.pane_ui_dirty |= Pane::Main.flag();
+        }
+        if dragging_preview {
+            self.pane_ui_dirty |= editor_pane.flag();
+        }
         match outcome {
             Ok(Intent::Revert | Intent::Save) => {
                 let result = if matches!(outcome, Ok(Intent::Revert)) {
@@ -1068,7 +1128,10 @@ impl App {
                     studio.pending_clipboard = Some((id, paste, studio.session.revision()));
                 }
             }
-            Err(error) => studio.status = error.to_string(),
+            Err(error) => {
+                studio.status = error.to_string();
+                self.ui_dirty = true;
+            }
             Ok(Intent::None) => {}
         }
         self.update_source_focus();

@@ -4,7 +4,7 @@ use scriptsaber_core::analysis::{
 };
 
 use crate::{
-    HostKind,
+    HostKind, Pane,
     editor::{Editor, FONT_SIZE, LABEL_LIMIT, TEXT_ROW, single_line},
     layout::{Layout as WorkspaceLayout, row},
     screen::{ACCENT, ACTIVE, BUTTON, FIELD, HOVER, PANEL, TEXT},
@@ -72,6 +72,25 @@ impl Studio {
         caption
     }
 
+    pub(crate) fn draw_unloaded_preview(
+        painter: &mut Painter<'_>,
+        workspace: &WorkspaceLayout,
+        language: Language,
+    ) {
+        let layout = Layout::new(workspace, SourcePage::Edit);
+        for (control, rect) in layout.controls {
+            let caption = if control == Control::StepSource {
+                language.text("Step —", "ステップ —")
+            } else if let Some(caption) = Self::control_caption(control, language) {
+                caption
+            } else {
+                continue;
+            };
+            painter.fill(rect, FIELD);
+            painter.label(caption, rect, BUTTON_PADDING, CONTROL_SIZE, MUTED);
+        }
+    }
+
     pub(crate) fn draw_in_workspace(
         &mut self,
         painter: &mut Painter<'_>,
@@ -132,7 +151,14 @@ impl Studio {
                 continue;
             }
             if control == StepSource {
-                self.button(painter, rect, control, &self.step_caption(language), false);
+                self.button(
+                    painter,
+                    rect,
+                    layout.pane,
+                    control,
+                    &self.step_caption(language),
+                    false,
+                );
                 continue;
             }
             let Some(caption) = Self::control_caption(control, language) else {
@@ -143,7 +169,7 @@ impl Studio {
                 Display(mode) => mode == self.display_mode,
                 _ => false,
             };
-            self.button(painter, rect, control, caption, selected);
+            self.button(painter, rect, layout.pane, control, caption, selected);
         }
 
         if self.page == SourcePage::Share {
@@ -224,7 +250,7 @@ impl Studio {
         if let Some((anchor, text)) = tip {
             self.diagnostic_tip
                 .draw(painter, layout.source, anchor, &text);
-        } else {
+        } else if host != HostKind::Vr || layout.pane == Pane::Right {
             self.diagnostic_tip.reset();
         }
     }
@@ -279,15 +305,17 @@ impl Studio {
         &self,
         painter: &mut Painter<'_>,
         rect: Rect,
+        pane: Pane,
         control: Control,
         label: &str,
         selected: bool,
     ) -> bool {
+        let pointer = self.pointers[pane as usize];
         let color = if self.pending_save.is_some() {
             FIELD
-        } else if self.pressed == Some(control) || selected || matches!(control, Control::Save) {
+        } else if pointer.pressed == Some(control) || selected || matches!(control, Control::Save) {
             ACTIVE
-        } else if self.hover == Some(control) {
+        } else if pointer.hover == Some(control) {
             HOVER
         } else if matches!(control, Control::Page(_) | Control::Display(_)) {
             TOGGLE
@@ -593,7 +621,7 @@ impl Studio {
             &heading,
             if count == 0 { ACCENT } else { ERROR },
         );
-        let tip_control = match self.hover {
+        let tip_control = match self.pointers[layout.pane as usize].hover {
             Some(control @ Control::Diagnostic(_)) => Some(control),
             _ => self.diagnostic_focus,
         };
@@ -621,7 +649,8 @@ impl Studio {
                 }
                 _ => unreachable!(),
             };
-            if self.button(painter, rect, control, &label, selected) && tip_control == Some(control)
+            if self.button(painter, rect, layout.pane, control, &label, selected)
+                && tip_control == Some(control)
             {
                 tip = Some((rect.intersect(layout.detail_list.rect), label));
             }

@@ -6,22 +6,55 @@ fn point(view: Viewport, x: f32, y: f32) -> [f32; 2] {
 }
 
 fn click(app: &mut App, rect: ui::Rect) {
+    click_on_pane(app, Pane::Main, rect);
+}
+
+pub(crate) fn click_on_pane(app: &mut App, pane: Pane, rect: ui::Rect) -> Step {
     let point = point(
-        app.views[Pane::Main as usize],
+        app.views[pane as usize],
         rect.left() + rect.width() * 0.5,
         rect.top() + rect.height() * 0.5,
     );
-    app.push_input(Pane::Main, Input::Press(point)).unwrap();
-    app.push_input(Pane::Main, Input::Release(point)).unwrap();
-    app.step(0.016).unwrap();
+    app.push_input(pane, Input::Press(point)).unwrap();
+    app.push_input(pane, Input::Release(point)).unwrap();
+    app.step(0.016).unwrap()
 }
 
 pub(crate) fn viewer_control(app: &App, control: Control) -> ui::Rect {
-    app.layout(Pane::Main)
+    pane_control(app, Pane::Main, control)
+}
+
+pub(crate) fn pane_control(app: &App, pane: Pane, control: Control) -> ui::Rect {
+    app.layout(pane)
         .controls
         .into_iter()
         .find_map(|(candidate, rect)| (candidate == control).then_some(rect))
         .expect("control on the active workspace tab")
+}
+
+pub(crate) fn vr_app() -> App {
+    let mut app = App::new().unwrap();
+    app.set_host(HostKind::Vr);
+    for (pane, width, height) in [
+        (Pane::Left, 320.0, 420.0),
+        (Pane::Main, 720.0, 560.0),
+        (Pane::Right, 560.0, 520.0),
+    ] {
+        app.set_viewport(
+            pane,
+            Viewport {
+                width,
+                height,
+                dpi_scale: 1.0,
+            },
+        )
+        .unwrap();
+    }
+    app
+}
+
+fn click_pane_control(app: &mut App, pane: Pane, control: Control) -> Step {
+    click_on_pane(app, pane, pane_control(app, pane, control))
 }
 
 fn click_control(app: &mut App, control: Control) {
@@ -62,9 +95,13 @@ pub(crate) fn tip_bounds(app: &App) -> Option<ui::Rect> {
 }
 
 fn has_glyph(app: &mut App, rect: ui::Rect, character: char, size: f32) -> bool {
+    pane_has_glyph(app, Pane::Main, rect, character, size)
+}
+
+fn pane_has_glyph(app: &mut App, pane: Pane, rect: ui::Rect, character: char, size: f32) -> bool {
     let glyph = app.atlas.image(character).unwrap();
     let width = (glyph.bounds[2] - glyph.bounds[0]) * size;
-    app.ui_mesh(Pane::Main)
+    app.ui_mesh(pane)
         .unwrap()
         .vertices
         .as_chunks::<4>()
@@ -128,7 +165,7 @@ fn retained_ui_has_valid_indices_catalog_clips_and_stable_atlas_pages() {
 fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
     use crate::{
         editor::FONT_SIZE,
-        screen::{SUBTITLE_SIZE, VALUE_SIZE, control_caption, display_value},
+        screen::{SUBTITLE_SIZE, VALUE_SIZE, control_caption},
     };
 
     let mut app = App::new().unwrap();
@@ -244,60 +281,7 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
                 let preview = app.preview_scene();
                 assert_eq!(preview.clip_rect, layout.preview.0);
 
-                let widgets = app.widgets();
-                let mut event_count = 0;
-                for (index, row) in widgets.iter().enumerate() {
-                    let scroll = layout.rows.reveal(index, 0.0, widgets.len());
-                    let rect = layout.rows.row(index, scroll);
-                    assert_eq!(rect.intersect(layout.rows.rect), rect);
-                    assert!(rect.height() >= 30.0);
-                    assert_eq!(
-                        layout.hit([rect.left() + 1.0, rect.top() + 1.0], scroll, widgets.len()),
-                        Some(Control::Edit(index)),
-                    );
-                    let mut label_rect = rect;
-                    let padding = match row.widget {
-                        Widget::Caption => 10.0,
-                        Widget::Slider {
-                            adjustment,
-                            value,
-                            dimension,
-                            ..
-                        } => {
-                            let value = if matches!(adjustment, Adjustment::Color(_)) {
-                                format!("{value:.0}")
-                            } else {
-                                display_value(value, dimension)
-                            };
-                            measure(&value, VALUE_SIZE) + 20.0
-                        }
-                        Widget::TrailColor => 61.0,
-                        Widget::TrailVisible => 29.0,
-                        Widget::Event(event) => {
-                            assert_eq!(event, event_count);
-                            event_count += 1;
-                            let (toggle, trial) = Layout::event_controls(rect);
-                            label_rect = toggle;
-                            fits(
-                                control_caption(Control::Trial(event), language, host),
-                                trial.inset(2.0),
-                                FONT_SIZE,
-                                6.0,
-                            );
-                            assert_eq!(
-                                layout.hit(
-                                    [trial.left() + 1.0, trial.top() + 1.0],
-                                    scroll,
-                                    widgets.len()
-                                ),
-                                Some(Control::Trial(event))
-                            );
-                            29.0
-                        }
-                    };
-                    fits(&row.label, label_rect, FONT_SIZE, padding);
-                }
-                assert_eq!(event_count, if page == Page::Events { 5 } else { 0 });
+                assert_widget_labels_fit(&app, &layout, fits);
                 for (control, rect) in layout.menu_controls {
                     fits(
                         control_caption(control, language, host),
@@ -308,6 +292,446 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
                 }
             }
         }
+    }
+}
+
+fn assert_vr_layout_labels(app: &App, pane: Pane) {
+    use crate::{
+        editor::FONT_SIZE,
+        screen::{SUBTITLE_SIZE, VALUE_SIZE, control_caption},
+    };
+
+    let layout = app.layout(pane);
+    let lang = app.settings.language;
+    let fits = |label: &str, rect: ui::Rect, size, padding| {
+        assert!(
+            app.atlas.measure(label, size) + padding <= rect.width(),
+            "{label:?} does not fit {rect:?} on {pane:?}"
+        );
+    };
+    assert!(layout.menu_controls.is_empty());
+    let mut regions = vec![
+        layout.title,
+        layout.status,
+        layout.preview,
+        layout.tempo_label,
+        layout.rows.rect,
+        layout.source_preview_controls,
+    ];
+    for &(control, rect) in &layout.controls {
+        assert_ne!(control, Control::FileMenu);
+        fits(
+            control_caption(control, lang, app.host),
+            rect,
+            FONT_SIZE,
+            if control == Control::Enabled {
+                29.0
+            } else {
+                6.0
+            },
+        );
+        assert!(rect.height() >= 30.0);
+        assert_eq!(
+            layout.hit([rect.left() + rect.width() / 2.0, rect.top() + 1.0], 0.0, 0),
+            Some(control)
+        );
+        regions.push(rect);
+    }
+    assert_disjoint_regions(layout.viewport, &regions);
+    if layout.title.width() > 0.0 {
+        fits("Parameter Lab", layout.title, SUBTITLE_SIZE, 6.0);
+        let status = format!(
+            "{} · {}",
+            lang.text("Adjusted", "調整済み"),
+            lang.text("Could not save settings", "設定を保存できませんでした")
+        );
+        fits(&status, layout.status, VALUE_SIZE, 6.0);
+    }
+    if layout.preview.width() > 0.0 {
+        let mut swing = Swing::Stopped;
+        fits(&swing.tempo_label(), layout.tempo_label, VALUE_SIZE, 8.0);
+        swing.set_tempo(f64::MAX).unwrap();
+        fits(&swing.tempo_label(), layout.tempo_label, VALUE_SIZE, 8.0);
+        fits(
+            lang.text("Stop", "停止"),
+            pane_control(app, pane, Control::SwingPlayback),
+            FONT_SIZE,
+            6.0,
+        );
+    }
+    if layout.has_rows {
+        assert_widget_labels_fit(app, &layout, fits);
+    }
+}
+
+fn assert_widget_labels_fit(app: &App, layout: &Layout, fits: impl Fn(&str, ui::Rect, f32, f32)) {
+    use crate::{
+        editor::FONT_SIZE,
+        screen::{VALUE_SIZE, control_caption, display_value},
+    };
+
+    let language = app.settings.language;
+    let host = app.host;
+    let measure = |text: &str, size| app.atlas.measure(text, size);
+    let widgets = app.widgets();
+    let mut event_count = 0;
+    for (index, row) in widgets.iter().enumerate() {
+        let scroll = layout.rows.reveal(index, 0.0, widgets.len());
+        let rect = layout.rows.row(index, scroll);
+        assert_eq!(rect.intersect(layout.rows.rect), rect);
+        assert!(rect.height() >= 30.0);
+        assert_eq!(
+            layout.hit([rect.left() + 1.0, rect.top() + 1.0], scroll, widgets.len()),
+            Some(Control::Edit(index)),
+        );
+        let mut label_rect = rect;
+        let padding = match row.widget {
+            Widget::Caption => 10.0,
+            Widget::Slider {
+                adjustment,
+                value,
+                dimension,
+                ..
+            } => {
+                let value = if matches!(adjustment, Adjustment::Color(_)) {
+                    format!("{value:.0}")
+                } else {
+                    display_value(value, dimension)
+                };
+                measure(&value, VALUE_SIZE) + 20.0
+            }
+            Widget::TrailColor => 61.0,
+            Widget::TrailVisible => 29.0,
+            Widget::Event(event) => {
+                assert_eq!(event, event_count);
+                event_count += 1;
+                let (toggle, trial) = layout.event_controls(rect);
+                assert_disjoint_regions(rect, &[toggle, trial]);
+                label_rect = toggle;
+                fits(
+                    control_caption(Control::Trial(event), language, host),
+                    trial.inset(2.0),
+                    FONT_SIZE,
+                    6.0,
+                );
+                assert_eq!(
+                    layout.hit(
+                        [trial.left() + 1.0, trial.top() + 1.0],
+                        scroll,
+                        widgets.len()
+                    ),
+                    Some(Control::Trial(event))
+                );
+                29.0
+            }
+        };
+        fits(&row.label, label_rect, FONT_SIZE, padding);
+    }
+    assert_eq!(event_count, if layout.page == Page::Events { 5 } else { 0 });
+}
+
+pub(crate) fn assert_disjoint_regions(viewport: ui::Rect, regions: &[ui::Rect]) {
+    let regions: Vec<_> = regions
+        .iter()
+        .filter(|rect| rect.width() > 0.0 && rect.height() > 0.0)
+        .collect();
+    for (index, &&rect) in regions.iter().enumerate() {
+        assert_eq!(rect.intersect(viewport), rect);
+        for &&other in &regions[..index] {
+            let overlap = rect.intersect(other);
+            assert_eq!(
+                overlap.width() * overlap.height(),
+                0.0,
+                "{rect:?} overlaps {other:?}"
+            );
+        }
+    }
+}
+
+fn select_parameter_lab(app: &mut App) {
+    app.sync_catalog(br#"[{"id":"parameter-lab.scriptsaber","name":"Parameter Lab"}]"#)
+        .unwrap();
+    app.register_catalog_source(
+        "parameter-lab.scriptsaber",
+        include_bytes!("../../examples/parameter-lab.scriptsaber"),
+    )
+    .unwrap();
+    app.select_source("parameter-lab.scriptsaber").unwrap();
+    complete_action(app, ActionKind::SaveState);
+    let (read, _) = action(app, ActionKind::ReadSource);
+    app.complete_io(
+        read,
+        IoResult::Success,
+        include_bytes!("../../examples/parameter-lab.scriptsaber"),
+    )
+    .unwrap();
+    app.adjust_widget(&Widget::TrailColor, None);
+    complete_action(app, ActionKind::SaveAdjusted);
+}
+
+#[test]
+fn vr_layout_fits_both_languages_and_publishes_each_pane_separately() {
+    for language in [Language::En, Language::Ja] {
+        let mut app = vr_app();
+        app.settings.language = language;
+        select_parameter_lab(&mut app);
+        let first = app.step(0.0).unwrap();
+        assert_eq!(first.flags, 15);
+        assert_eq!(first.mesh_generations, [1; 3]);
+        assert_vr_status_glyphs(&mut app, Pane::Left);
+        let mut generations = first.mesh_generations;
+        for pane in Pane::ALL {
+            let layout = app.layout(pane);
+            let mesh = app.ui_mesh(pane).unwrap();
+            assert!(mesh.vertices.iter().any(|vertex| vertex.kind == UI_SDF));
+            assert!(
+                mesh.indices
+                    .iter()
+                    .all(|&index| (index as usize) < mesh.vertices.len())
+            );
+            assert!(mesh.batches.iter().all(|batch| {
+                let clip = ui::Rect(batch.clip_rect);
+                clip.intersect(layout.viewport) == clip
+            }));
+            let mut view = app.views[pane as usize];
+            view.width += 8.0;
+            app.set_viewport(pane, view).unwrap();
+            generations[pane as usize] += 1;
+            let step = app.step(0.0).unwrap();
+            assert_eq!(
+                step.flags,
+                pane.flag() | if pane == Pane::Main { 2 } else { 0 }
+            );
+            assert_eq!(step.mesh_generations, generations);
+            view.width -= 8.0;
+            app.set_viewport(pane, view).unwrap();
+            app.step(0.0).unwrap();
+            generations[pane as usize] += 1;
+        }
+        assert_eq!(app.step(0.0).unwrap().flags, 0);
+
+        for page in Page::ALL {
+            click_pane_control(&mut app, Pane::Right, Control::Page(page));
+            assert_eq!(app.page, page);
+            for pane in Pane::ALL {
+                assert_vr_layout_labels(&app, pane);
+            }
+            let main = app.layout(Pane::Main);
+            assert_eq!(
+                main.source_preview_controls.height() > 0.0,
+                page == Page::Source
+            );
+            assert_eq!(app.preview_scene().clip_rect, main.preview.0);
+            assert_eq!(
+                app.preview_scene().mesh_count,
+                2 * app.active_saber(FrameHand::Right).mesh_count
+            );
+            assert_eq!(app.preview_scene().visible, 1);
+        }
+    }
+}
+
+fn assert_vr_status_glyphs(app: &mut App, pane: Pane) {
+    let layout = app.layout(pane);
+    let entry = &app.catalog.entries[app.catalog.index(&app.settings.selected).unwrap()];
+    let first = entry.title().chars().next().unwrap();
+    let adjusted = app
+        .settings
+        .language
+        .text("A", "調")
+        .chars()
+        .next()
+        .unwrap();
+    assert!(pane_has_glyph(
+        app,
+        pane,
+        layout.title,
+        first,
+        screen::SUBTITLE_SIZE
+    ));
+    assert!(pane_has_glyph(
+        app,
+        pane,
+        layout.status,
+        adjusted,
+        screen::VALUE_SIZE
+    ));
+}
+
+#[test]
+fn vr_left_controls_save_settings_reload_and_reset() {
+    let mut app = vr_app();
+    select_parameter_lab(&mut app);
+    app.step(0.0).unwrap();
+    let enabled = pane_control(&app, Pane::Left, Control::Enabled);
+    let center = point(
+        app.views[Pane::Left as usize],
+        (enabled.left() + enabled.right()) / 2.0,
+        (enabled.top() + enabled.bottom()) / 2.0,
+    );
+    app.push_input(Pane::Left, Input::Move(center)).unwrap();
+    assert_eq!(app.step(0.0).unwrap().flags, Pane::Left.flag());
+    click_on_pane(&mut app, Pane::Left, enabled);
+    assert!(!app.settings.enabled);
+    assert_eq!(app.active_saber(FrameHand::Right).enabled, 0);
+    assert_eq!(
+        complete_action(&mut app, ActionKind::SaveState)["enabled"],
+        false
+    );
+
+    click_pane_control(&mut app, Pane::Left, Control::Language);
+    assert!(app.settings.language == Language::Ja);
+    assert_eq!(
+        complete_action(&mut app, ActionKind::SaveState)["language"],
+        "ja"
+    );
+    click_pane_control(&mut app, Pane::Left, Control::OpenFolder);
+    let (reload, payload) = action(&mut app, ActionKind::ChooseFolder);
+    assert!(payload.is_empty());
+    app.complete_io(
+        reload,
+        IoResult::Failed,
+        "一覧を読み込めませんでした".as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(app.step(0.0).unwrap().flags, Pane::Left.flag());
+    assert_eq!(viewer(&app)["status"], "一覧を読み込めませんでした");
+
+    click_pane_control(&mut app, Pane::Right, Control::Page(Page::Events));
+    let layout = app.layout(Pane::Right);
+    let (toggle, _) = layout.event_controls(layout.rows.row(0, 0.0));
+    click_on_pane(&mut app, Pane::Right, toggle);
+    assert_eq!(
+        complete_action(&mut app, ActionKind::SaveState)["events"][0],
+        false
+    );
+    click_pane_control(&mut app, Pane::Left, Control::Reset);
+    assert_eq!(app.settings.events, [true; 5]);
+    assert!(app.adjusted.is_empty());
+    assert_eq!(
+        complete_action(&mut app, ActionKind::SaveState)["events"],
+        serde_json::json!([true, true, true, true, true])
+    );
+    assert_eq!(
+        complete_action(&mut app, ActionKind::SaveAdjusted)["source"],
+        ""
+    );
+}
+
+#[test]
+fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
+    const TRIAL_SOURCE: &str = r#"blade {
+        let body = box(10mm, 10mm, 800mm).onFrame {
+            self.color(if events.noteCut.elapsed < 200ms { #FF0000 } else { #112233 })
+        }
+    }
+    grip {}
+    trail {}"#;
+    for language in [Language::En, Language::Ja] {
+        let mut app = App::new().unwrap();
+        app.set_host(HostKind::VrSolo);
+        let pane = Pane::Main;
+        let view = app.views[pane as usize];
+        assert_eq!((view.width, view.height), (840.0, 480.0));
+        app.settings.language = language;
+        select_parameter_lab(&mut app);
+        app.page = Page::Source; // A carried-over page must fall back to the saber list.
+        let step = app.step(0.0).unwrap();
+        assert_eq!(step.mesh_generations, [1, 0, 0]);
+        assert_vr_status_glyphs(&mut app, pane);
+        assert!(matches!(app.ui_mesh(Pane::Left), Err(AppError::NotFound)));
+        assert!(matches!(app.ui_mesh(Pane::Right), Err(AppError::NotFound)));
+        assert_eq!(viewer(&app)["page"], "sabers");
+        for page in [Page::Sabers, Page::Adjustments, Page::Events] {
+            click_pane_control(&mut app, pane, Control::Page(page));
+            let layout = app.layout(pane);
+            assert_vr_layout_labels(&app, pane);
+            assert_eq!(layout.page, page);
+            assert_eq!(
+                layout
+                    .controls
+                    .iter()
+                    .filter(|(control, _)| matches!(control, Control::Page(_)))
+                    .count(),
+                3
+            );
+            assert!(layout.controls.iter().all(|(control, _)| !matches!(
+                control,
+                Control::Page(Page::Source) | Control::NewSource
+            )));
+            assert_eq!(layout.source_preview_controls, ui::Rect::default());
+            assert!(layout.title.right() <= layout.status.left());
+            assert!(layout.status.bottom() < layout.tabs_panel.top());
+            assert!(layout.preview.right() < layout.tabs_panel.left());
+            assert_eq!(app.preview_scene().clip_rect, layout.preview.0);
+            assert_eq!(
+                app.preview_scene().mesh_count,
+                2 * app.active_saber(FrameHand::Right).mesh_count
+            );
+            assert_eq!(app.preview_scene().studio, 0);
+            assert_eq!(app.preview_scene().visible, 1);
+        }
+
+        click_pane_control(&mut app, pane, Control::Enabled);
+        assert_eq!(
+            complete_action(&mut app, ActionKind::SaveState)["enabled"],
+            false
+        );
+        click_pane_control(&mut app, pane, Control::Enabled);
+        assert_eq!(
+            complete_action(&mut app, ActionKind::SaveState)["enabled"],
+            true
+        );
+        click_pane_control(&mut app, pane, Control::SwingPlayback);
+        assert!(matches!(app.swing, Swing::Playing(_)));
+        click_pane_control(&mut app, pane, Control::SwingPlayback);
+        assert_eq!(app.swing, Swing::Stopped);
+        click_pane_control(&mut app, pane, Control::Page(Page::Adjustments));
+        let thickness = app.layout(pane).rows.row(1, 0.0);
+        click(&mut app, thickness);
+        assert_ne!(
+            app.assembly
+                .work
+                .as_ref()
+                .unwrap()
+                .definition
+                .adjustments()
+                .thickness,
+            1.0
+        );
+        assert!(
+            complete_action(&mut app, ActionKind::SaveAdjusted)["source"]
+                .as_str()
+                .unwrap()
+                .contains("thickness")
+        );
+        click_pane_control(&mut app, pane, Control::Reset);
+        assert_eq!(
+            complete_action(&mut app, ActionKind::SaveAdjusted)["source"],
+            ""
+        );
+
+        app.sync_catalog(br#"[{"id":"trial.scriptsaber","name":"Trial"}]"#)
+            .unwrap();
+        app.select_source("trial.scriptsaber").unwrap();
+        complete_action(&mut app, ActionKind::SaveState);
+        let (read, _) = action(&mut app, ActionKind::ReadSource);
+        app.complete_io(read, IoResult::Success, TRIAL_SOURCE.as_bytes())
+            .unwrap();
+        click_pane_control(&mut app, pane, Control::Page(Page::Events));
+        let layout = app.layout(pane);
+        let (toggle, trial) = layout.event_controls(layout.rows.row(0, 0.0));
+        click(&mut app, toggle);
+        assert_eq!(
+            complete_action(&mut app, ActionKind::SaveState)["events"][0],
+            false
+        );
+        click(&mut app, trial);
+        assert_eq!(app.preview_mesh(1).unwrap().info.color, 0xff0000ff);
+        assert_eq!(app.song_time(), 0.0);
+        assert!(app.next_action().is_none());
+        app.step(0.25).unwrap();
+        assert_eq!(app.preview_mesh(1).unwrap().info.color, 0xff332211);
     }
 }
 
@@ -454,7 +878,7 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
         let color = |app: &App| app.preview_mesh(1).unwrap().info.color;
         assert_eq!(color(&app), 0xff332211);
         let row = app.layout(Pane::Main).rows.row(index, 0.0);
-        let (toggle, trial) = Layout::event_controls(row);
+        let (toggle, trial) = app.layout(Pane::Main).event_controls(row);
         click(&mut app, toggle);
         let saved = complete_action(&mut app, ActionKind::SaveState);
         assert_eq!(saved["events"][index], false);
@@ -1146,8 +1570,10 @@ fn rotation_axis_is_analog_and_only_applies_for_the_current_panel_sample() {
             app.set_page(Page::Source);
             app.step(0.0).unwrap();
         }
-        app.push_input(Pane::Right, inside(1.0)).unwrap();
-        assert_eq!(app.step(1.0).unwrap().flags & 2, 0);
+        for pane in [Pane::Left, Pane::Right] {
+            app.push_input(pane, inside(1.0)).unwrap();
+            assert_eq!(app.step(1.0).unwrap().flags, 0);
+        }
         assert_eq!(app.preview_scene().studio != 0, studio);
         let index = app
             .preview_mesh(0)

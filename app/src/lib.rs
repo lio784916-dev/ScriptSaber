@@ -149,6 +149,7 @@ struct Pointer {
 
 pub struct App {
     views: [Viewport; 3],
+    main_view_set: bool,
     host: HostKind,
     inputs: VecDeque<(Pane, Input)>,
     actions: Actions,
@@ -175,7 +176,7 @@ pub struct App {
     ui_dirty: bool,
     scene_dirty: bool,
     mesh_generations: [u32; 3],
-    viewport_dirty: u32,
+    pane_ui_dirty: u32,
     scene_generation: u32,
     atlas: Atlas,
     meshes: [UiMesh; 3],
@@ -196,6 +197,7 @@ impl App {
             .map_err(|(error, _)| error)?;
         let mut app = Self {
             views: [Viewport::default(); 3],
+            main_view_set: false,
             host: HostKind::Desktop,
             inputs: VecDeque::new(),
             actions: Actions::default(),
@@ -222,7 +224,7 @@ impl App {
             ui_dirty: true,
             scene_dirty: true,
             mesh_generations: [0; 3],
-            viewport_dirty: 0,
+            pane_ui_dirty: 0,
             scene_generation: 0,
             atlas: Atlas::new().ok_or(AppError::Internal)?,
             meshes: std::array::from_fn(|_| UiMesh::default()),
@@ -236,8 +238,13 @@ impl App {
     pub fn set_host(&mut self, host: HostKind) {
         if self.host != host {
             self.host = host;
+            if !self.main_view_set {
+                self.views[Pane::Main as usize] = Viewport::for_host(host);
+            }
             self.inputs.clear();
             self.clear_pointer();
+            self.set_page(self.page);
+            self.refit_source(self.catalog_pane());
             self.ui_dirty = true;
             self.scene_dirty = true;
         }
@@ -256,6 +263,7 @@ impl App {
         {
             return Err(AppError::InvalidArgument);
         }
+        self.main_view_set |= pane == Pane::Main;
         let previous = &mut self.views[pane as usize];
         if *previous != view {
             *previous = view;
@@ -264,7 +272,7 @@ impl App {
                 self.refit_source(pane);
             }
             self.scene_dirty |= pane == Pane::Main;
-            self.viewport_dirty |= pane.flag();
+            self.pane_ui_dirty |= pane.flag();
         }
         Ok(())
     }
@@ -275,6 +283,9 @@ impl App {
         self.pointers = [Pointer::default(); 3];
         self.catalog_focus = None;
         self.catalog_tip.reset();
+        if let Some(studio) = &mut self.studio {
+            studio.cancel_pointer();
+        }
     }
 
     fn clear_pane_pointer(&mut self, pane: Pane) {
@@ -605,6 +616,7 @@ impl App {
         if !dt.is_finite() || dt < 0.0 {
             return Err(AppError::InvalidArgument);
         }
+        self.set_page(self.page);
         self.ensure_source_workspace();
         if dt > 0.0 {
             self.scene_dirty |= self.swing.advance(f64::from(dt));
@@ -631,7 +643,12 @@ impl App {
                 && self.page == Page::Source
                 && !self.file_menu_open
                 && self.studio.is_some()
-                && (pane == Pane::Main || pane == self.catalog_pane())
+                && (pane == self.catalog_pane()
+                    || (pane == Pane::Main
+                        && matches!(
+                            input,
+                            Input::Move(_) | Input::Press(_) | Input::Release(_) | Input::FocusLost
+                        )))
             {
                 self.studio_input(input, &layout);
             }
@@ -656,15 +673,19 @@ impl App {
             self.refresh_viewer_preview();
         }
         let ui_dirty = std::mem::take(&mut self.ui_dirty);
-        let viewport_dirty = std::mem::take(&mut self.viewport_dirty);
+        let pane_ui_dirty = std::mem::take(&mut self.pane_ui_dirty);
         let scene_changed = std::mem::take(&mut self.scene_dirty);
         let mut flags = if scene_changed { 2 } else { 0 };
         for pane in Pane::ALL {
-            if !self.has_pane(pane) || (!ui_dirty && viewport_dirty & pane.flag() == 0) {
+            if !self.has_pane(pane) || (!ui_dirty && pane_ui_dirty & pane.flag() == 0) {
                 continue;
             }
             let layout = self.layout(pane);
-            let widgets = self.widgets();
+            let widgets = if layout.has_rows {
+                self.widgets()
+            } else {
+                Vec::new()
+            };
             if layout.has_rows {
                 let count = self.row_count(widgets.len());
                 let scroll = &mut self.scroll[self.page as usize];
@@ -710,7 +731,9 @@ impl App {
     }
 
     fn active_source(&self) -> Option<&studio::Studio> {
-        self.studio.as_ref().filter(|_| self.page == Page::Source)
+        self.studio
+            .as_ref()
+            .filter(|_| self.page.for_host(self.host) == Page::Source)
     }
 
     pub fn preview_scene(&self) -> PreviewScene {
@@ -903,7 +926,11 @@ impl App {
 
     fn set_status(&mut self, message: &str) {
         self.status = single_line(message.trim(), LABEL_LIMIT);
-        self.ui_dirty = true;
+        self.pane_ui_dirty |= if self.host == HostKind::Vr {
+            Pane::Left.flag()
+        } else {
+            Pane::Main.flag()
+        };
     }
 
     fn message(&mut self, en: &'static str, ja: &'static str) {
@@ -921,7 +948,11 @@ impl App {
     fn handle_input(&mut self, input: &Input, layout: &Layout, pane: Pane) {
         let index = pane as usize;
         let view = self.views[index];
-        let widgets = self.widgets();
+        let widgets = if layout.has_rows {
+            self.widgets()
+        } else {
+            Vec::new()
+        };
         let count = self.row_count(widgets.len());
         let page = layout.page as usize;
         if layout.has_rows {
@@ -951,7 +982,7 @@ impl App {
                     if layout.has_rows {
                         self.catalog_tip.reset();
                     }
-                    self.ui_dirty = true;
+                    self.pane_ui_dirty |= pane.flag();
                 }
                 let dragging = if matches!(input, Input::Press(_)) {
                     control
@@ -980,7 +1011,7 @@ impl App {
                         if layout.has_rows {
                             self.catalog_tip.reset();
                         }
-                        self.ui_dirty = true;
+                        self.pane_ui_dirty |= pane.flag();
                     }
                     Input::Release(_) => {
                         if let Some(control) = self.pointers[index]
@@ -990,7 +1021,7 @@ impl App {
                         {
                             self.activate(control, &widgets);
                         }
-                        self.ui_dirty = true;
+                        self.pane_ui_dirty |= pane.flag();
                     }
                     _ => {}
                 }
@@ -1001,7 +1032,7 @@ impl App {
             } => {
                 let point = [u * view.width, v * view.height];
                 if layout.has_rows && self.catalog_tip.scroll(point, delta_y) {
-                    self.ui_dirty = true;
+                    self.pane_ui_dirty |= pane.flag();
                     return;
                 }
                 if layout.rows.rect.contains(point) {
@@ -1011,11 +1042,11 @@ impl App {
                 if layout.has_rows {
                     self.catalog_tip.reset();
                 }
-                self.ui_dirty = true;
+                self.pane_ui_dirty |= pane.flag();
             }
             Input::FocusLost => {
                 self.clear_pane_pointer(pane);
-                self.ui_dirty = true;
+                self.pane_ui_dirty |= pane.flag();
             }
             Input::Key(key) if self.page == Page::Sabers && layout.rows.rect.height() > 0.0 => {
                 match (key, self.catalog_focus) {
@@ -1040,7 +1071,7 @@ impl App {
                 if layout.has_rows {
                     self.catalog_tip.reset();
                 }
-                self.ui_dirty = true;
+                self.pane_ui_dirty |= pane.flag();
             }
             _ => {}
         }

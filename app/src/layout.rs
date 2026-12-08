@@ -19,6 +19,20 @@ impl Default for Viewport {
     }
 }
 
+impl Viewport {
+    pub(crate) fn for_host(host: HostKind) -> Self {
+        if host == HostKind::VrSolo {
+            Self {
+                width: 840.0,
+                height: 480.0,
+                ..Self::default()
+            }
+        } else {
+            Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Page {
     #[default]
@@ -30,6 +44,14 @@ pub(crate) enum Page {
 
 impl Page {
     pub const ALL: [Self; 4] = [Self::Sabers, Self::Adjustments, Self::Events, Self::Source];
+
+    pub fn for_host(self, host: HostKind) -> Self {
+        if host == HostKind::VrSolo && self == Self::Source {
+            Self::Sabers
+        } else {
+            self
+        }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
@@ -133,6 +155,7 @@ pub(crate) fn hit_control<C: Copy>(controls: &[(C, Rect)], point: [f32; 2]) -> O
 }
 
 pub(crate) struct Layout {
+    pub pane: Pane,
     pub viewport: Rect,
     pub title: Rect,
     pub status: Rect,
@@ -148,6 +171,7 @@ pub(crate) struct Layout {
     pub file_menu: Rect,
     pub menu_controls: Vec<(Control, Rect)>,
     pub page: Page,
+    event_toggle_fraction: f32,
 }
 
 const ROW_HEIGHT: f32 = 36.0;
@@ -162,9 +186,11 @@ impl Layout {
             Enabled, FileMenu, Language, NewSource, OpenFolder, Reset, SwingPlayback, Tempo,
         };
 
+        let page = page.for_host(host);
         let viewport = Rect::new(0.0, 0.0, view.width, view.height);
         let outer = viewport.inset(PADDING).intersect(viewport);
         let mut layout = Self {
+            pane,
             viewport,
             title: Rect::default(),
             status: Rect::default(),
@@ -183,6 +209,7 @@ impl Layout {
             file_menu: Rect::default(),
             menu_controls: Vec::new(),
             page,
+            event_toggle_fraction: if host == HostKind::VrSolo { 0.66 } else { 0.71 },
         };
         let top = outer.top();
         if host == HostKind::Vr {
@@ -195,7 +222,8 @@ impl Layout {
                         let y = top + index as f32 * 42.0;
                         layout.controls.push((control, row(outer, y, ROW_HEIGHT)));
                     }
-                    layout.status = row(outer, top + 168.0, ROW_HEIGHT);
+                    layout.title = row(outer, top + 168.0, 26.0);
+                    layout.status = row(outer, layout.title.bottom(), 26.0);
                 }
                 Pane::Main => layout.preview_panel = outer,
                 Pane::Right => layout.tabs_panel = outer,
@@ -204,20 +232,30 @@ impl Layout {
             let divider = outer.left() + (outer.width() - 12.0).max(0.0) * 0.48;
             let left = Rect::new(outer.left(), top, divider, outer.bottom()).intersect(outer);
             layout.preview_panel = row(left, top + 44.0, (left.height() - 44.0).max(0.0));
-            layout.tabs_panel =
-                Rect::new(divider + 12.0, top, outer.right(), outer.bottom()).intersect(outer);
-            let header = row(left, top, ROW_HEIGHT);
-            if host == HostKind::VrSolo {
-                layout.controls.extend(control_row(
-                    Rect::new(header.left(), top, header.left() + 214.0, header.bottom())
-                        .intersect(header),
-                    &[Enabled, Reset],
-                    |index| if index == 0 { 1.65 } else { 1.0 },
-                ));
-                layout.status =
-                    Rect::new(header.left() + 218.0, top, header.right(), header.bottom())
-                        .intersect(header);
+            let tabs_top = if host == HostKind::VrSolo {
+                top + 44.0
             } else {
+                top
+            };
+            layout.tabs_panel =
+                Rect::new(divider + 12.0, tabs_top, outer.right(), outer.bottom()).intersect(outer);
+            if host == HostKind::VrSolo {
+                let header = row(outer, top, ROW_HEIGHT);
+                let buttons = Rect::new(header.left(), top, header.left() + 284.0, header.bottom())
+                    .intersect(header);
+                layout
+                    .controls
+                    .extend(control_row(buttons, &[Enabled, Reset], |index| {
+                        if index == 0 { 1.65 } else { 1.0 }
+                    }));
+                let title_left = buttons.right() + 8.0;
+                let title_right = title_left + (header.right() - title_left).max(0.0) * 0.42;
+                layout.title =
+                    Rect::new(title_left, top, title_right, header.bottom()).intersect(header);
+                layout.status = Rect::new(title_right + 4.0, top, header.right(), header.bottom())
+                    .intersect(header);
+            } else {
+                let header = row(left, top, ROW_HEIGHT);
                 let file = Rect::new(header.left(), top, header.left() + 102.0, header.bottom())
                     .intersect(header);
                 layout.controls.push((FileMenu, file));
@@ -288,14 +326,19 @@ impl Layout {
             let tabs = layout.tabs_panel.inset(7.0).intersect(layout.tabs_panel);
             let top = tabs.top();
             let headings = Page::ALL.map(Control::Page);
+            let headings = if host == HostKind::VrSolo {
+                &headings[..Page::Source as usize]
+            } else {
+                &headings
+            };
             layout
                 .controls
-                .extend(control_row(row(tabs, top, ROW_HEIGHT), &headings, |i| {
+                .extend(control_row(row(tabs, top, ROW_HEIGHT), headings, |i| {
                     if i == 1 { 1.38 } else { 1.0 }
                 }));
             layout.tab_body = row(tabs, top + 42.0, (tabs.bottom() - top - 42.0).max(0.0));
             let mut rows_top = layout.tab_body.top();
-            if page == Page::Adjustments {
+            if page == Page::Adjustments && host != HostKind::VrSolo {
                 layout
                     .controls
                     .push((Reset, row(layout.tab_body, rows_top, 32.0)));
@@ -324,8 +367,8 @@ impl Layout {
         layout
     }
 
-    pub fn event_controls(row: Rect) -> (Rect, Rect) {
-        let divider = row.left() + row.width() * 0.71;
+    pub fn event_controls(&self, row: Rect) -> (Rect, Rect) {
+        let divider = row.left() + row.width() * self.event_toggle_fraction;
         (
             Rect::new(row.left(), row.top(), divider, row.bottom()),
             Rect::new(divider + 4.0, row.top(), row.right(), row.bottom()).intersect(row),
@@ -356,7 +399,7 @@ impl Layout {
                 Page::Sabers => Some(Control::Catalog(index)),
                 Page::Adjustments => Some(Control::Edit(index)),
                 Page::Events => {
-                    let (toggle, trial) = Self::event_controls(self.rows.row(index, scroll));
+                    let (toggle, trial) = self.event_controls(self.rows.row(index, scroll));
                     if trial.contains(point) {
                         Some(Control::Trial(index))
                     } else {

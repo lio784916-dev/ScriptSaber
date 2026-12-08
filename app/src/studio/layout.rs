@@ -1,4 +1,5 @@
 use crate::{
+    Pane,
     editor::TEXT_ROW,
     layout::{Layout as WorkspaceLayout, ScrollList, control_row, row},
     ui::Rect,
@@ -35,6 +36,7 @@ pub(super) enum Control {
 }
 
 pub(super) struct Layout {
+    pub pane: Pane,
     pub viewport: Rect,
     pub status: Rect,
     pub source: Rect,
@@ -54,6 +56,7 @@ impl Layout {
         use Control::*;
 
         let mut layout = Self {
+            pane: workspace.pane,
             viewport: workspace.viewport,
             status: Rect::default(),
             source: Rect::default(),

@@ -4,7 +4,7 @@ use crate::{
     editor::{FONT_SIZE, TEXT_ROW},
     layout::{Control as WorkspaceControl, Page as WorkspacePage},
     settings::Language,
-    tests::tip_bounds,
+    tests::{assert_disjoint_regions, click_on_pane, pane_control, tip_bounds, vr_app},
     ui::{Rect, UI_SOLID, rgba},
 };
 
@@ -152,6 +152,266 @@ fn source_controls_fit_both_subpages_at_supported_sizes() {
             }
         }
     }
+}
+
+#[test]
+fn vr_source_controls_fit_both_subpages_and_use_pane_local_input() {
+    let mut app = vr_app();
+    let tab = |app: &mut App, page| {
+        let rect = pane_control(app, Pane::Right, WorkspaceControl::Page(page));
+        click_on_pane(app, Pane::Right, rect)
+    };
+    let studio_layout =
+        |app: &App, pane| Layout::new(&app.layout(pane), app.studio.as_ref().unwrap().page);
+    let studio_click = |app: &mut App, pane, control| {
+        let layout = studio_layout(app, pane);
+        let rect = layout
+            .controls
+            .iter()
+            .find(|&&(item, _)| item == control)
+            .unwrap()
+            .1;
+        click_on_pane(app, pane, rect)
+    };
+    let right_input = |app: &mut App, events: Vec<Input>| {
+        for event in events {
+            app.push_input(Pane::Right, event).unwrap();
+        }
+        app.step(0.0).unwrap()
+    };
+
+    let full_preview = app.layout(Pane::Main).preview;
+    tab(&mut app, WorkspacePage::Source);
+    assert!(app.layout(Pane::Main).preview.height() < full_preview.height());
+    let mut right = app.views[Pane::Right as usize];
+    right.width += 8.0;
+    app.set_viewport(Pane::Right, right).unwrap();
+    assert_eq!(app.step(0.0).unwrap().flags, Pane::Right.flag());
+    right.width -= 8.0;
+    app.set_viewport(Pane::Right, right).unwrap();
+    for language in [Language::En, Language::Ja] {
+        app.settings.language = language;
+        for subpage in [SourcePage::Edit, SourcePage::Share] {
+            studio_click(&mut app, Pane::Right, Control::Page(subpage));
+            for pane in [Pane::Main, Pane::Right] {
+                let workspace = app.layout(pane);
+                let layout = studio_layout(&app, pane);
+                let mut regions: Vec<_> =
+                    workspace.controls.iter().map(|&(_, rect)| rect).collect();
+                regions.extend([
+                    layout.preview,
+                    layout.status,
+                    layout.shortcuts,
+                    layout.details,
+                    workspace.tempo_label,
+                ]);
+                for &(control, rect) in &layout.controls {
+                    assert!(rect.width() > 0.0 && rect.height() > 0.0, "{control:?}");
+                    assert_eq!(
+                        app.studio
+                            .as_ref()
+                            .unwrap()
+                            .hit(&layout, [rect.left() + 1.0, rect.top() + 1.0]),
+                        Some(control)
+                    );
+                    if control == Control::StepSource {
+                        let caption = app.studio.as_ref().unwrap().step_caption(language);
+                        assert!(
+                            app.atlas.measure(&caption, screen::CONTROL_SIZE)
+                                + 2.0 * screen::BUTTON_PADDING
+                                <= rect.width()
+                        );
+                    } else if let Some(caption) = Studio::control_caption(control, language) {
+                        assert!(
+                            app.atlas.measure(caption, screen::CONTROL_SIZE)
+                                + 2.0 * screen::BUTTON_PADDING
+                                <= rect.width(),
+                            "{caption:?} does not fit {rect:?} on {pane:?}"
+                        );
+                    }
+                    regions.push(rect);
+                    assert_eq!(
+                        matches!(
+                            control,
+                            Control::Display(_)
+                                | Control::StepStart
+                                | Control::StepBack
+                                | Control::StepNext
+                                | Control::StepEnd
+                                | Control::StepSource
+                        ),
+                        pane == Pane::Main
+                    );
+                }
+                assert_disjoint_regions(layout.viewport, &regions);
+                if pane == Pane::Main {
+                    assert_eq!(layout.controls.len(), 9);
+                    assert_eq!(app.preview_scene().clip_rect, layout.preview.0);
+                } else if subpage == SourcePage::Edit {
+                    assert!(layout.code.height() >= 6.0 * TEXT_ROW);
+                }
+            }
+        }
+    }
+
+    studio_click(&mut app, Pane::Right, Control::Page(SourcePage::Edit));
+    let (_, steps, _) = session(&app).selected_step();
+    for (control, expected) in [
+        (Control::StepStart, 0),
+        (Control::StepNext, 1),
+        (Control::StepBack, 0),
+        (Control::StepEnd, steps),
+    ] {
+        studio_click(&mut app, Pane::Main, control);
+        assert_eq!(session(&app).selected_step().0, expected);
+    }
+    for mode in [
+        DisplayMode::Section,
+        DisplayMode::Texture,
+        DisplayMode::Material,
+        DisplayMode::Preview,
+    ] {
+        studio_click(&mut app, Pane::Main, Control::Display(mode));
+        assert_eq!(app.studio.as_ref().unwrap().display_mode, mode);
+    }
+    let before = app.preview_mesh(0).unwrap().vertices[0].position;
+    for event in [
+        Input::Press([0.3, 0.5]),
+        Input::Move([0.5, 0.5]),
+        Input::Release([0.5, 0.5]),
+    ] {
+        app.push_input(Pane::Main, event).unwrap();
+    }
+    app.step(0.0).unwrap();
+    assert_ne!(app.preview_mesh(0).unwrap().vertices[0].position, before);
+
+    tab(&mut app, WorkspacePage::Adjustments);
+    assert!(studio_layout(&app, Pane::Main).controls.is_empty());
+    assert_eq!(app.layout(Pane::Main).preview, full_preview);
+    assert_eq!(app.preview_scene().studio, 0);
+    tab(&mut app, WorkspacePage::Source);
+
+    let original = session(&app).current().to_owned();
+    let broken = "blade {\n    let shape = path2(0mm, 0mm).czzz\n}\ngrip {}\ntrail {}\n";
+    right_input(
+        &mut app,
+        vec![
+            Input::Key(Key::SelectAll),
+            Input::Text(broken.into()),
+            Input::FocusLost,
+        ],
+    );
+    let layout = studio_layout(&app, Pane::Right);
+    let studio = app.studio.as_ref().unwrap();
+    assert!(!studio.source.diagnostics.is_empty());
+    let (diagnostic, rect) = studio.detail_rows(&layout).next().unwrap();
+    assert!(matches!(diagnostic, Control::Diagnostic(_)));
+    click_on_pane(
+        &mut app,
+        Pane::Right,
+        rect.intersect(layout.detail_list.rect),
+    );
+    let caret = broken.find("czzz").unwrap();
+    let studio = app.studio.as_ref().unwrap();
+    let (index, row) = studio
+        .source
+        .display
+        .rows
+        .iter()
+        .enumerate()
+        .rfind(|(_, row)| row.start <= caret)
+        .unwrap();
+    let x =
+        source::text_left(layout.code) + app.atlas.measure(&broken[row.start..caret], FONT_SIZE);
+    let y = layout.code.top() + (index as f32 + 0.5) * TEXT_ROW - studio.source.scroll;
+    let view = app.views[Pane::Right as usize];
+    let pointer = [x / view.width, y / view.height];
+    right_input(
+        &mut app,
+        vec![Input::Press(pointer), Input::Release(pointer)],
+    );
+    assert_eq!(session(&app).cursor_byte(), caret);
+    let studio = app.studio.as_ref().unwrap();
+    assert!(studio.source.completion.is_some());
+    let (candidate, rect) = studio.detail_rows(&layout).next().unwrap();
+    assert!(matches!(candidate, Control::Candidate(_)));
+    click_on_pane(
+        &mut app,
+        Pane::Right,
+        rect.intersect(layout.detail_list.rect),
+    );
+    assert_ne!(session(&app).current(), broken);
+
+    right_input(&mut app, vec![Input::Preedit("編集中".into())]);
+    for event in [
+        Input::FocusLost,
+        Input::Key(Key::Escape),
+        Input::Text("wrong pane".into()),
+    ] {
+        app.push_input(Pane::Main, event).unwrap();
+    }
+    app.push_input(Pane::Left, Input::FocusLost).unwrap();
+    assert!(app.step(0.0).unwrap().text_focused);
+    assert_eq!(app.studio.as_ref().unwrap().source.composing, "編集中");
+    let edited = format!("{SECTION}// 右ペインで編集\n");
+    right_input(
+        &mut app,
+        vec![
+            Input::Preedit(String::new()),
+            Input::Key(Key::SelectAll),
+            Input::Text(edited.clone()),
+        ],
+    );
+    assert_eq!(session(&app).current(), edited);
+    studio_click(&mut app, Pane::Right, Control::Revert);
+    assert_eq!(session(&app).current(), original);
+    assert!(!app.studio.as_ref().unwrap().dirty());
+
+    studio_click(&mut app, Pane::Right, Control::Page(SourcePage::Share));
+    studio_click(&mut app, Pane::Right, Control::File);
+    let filename = format!("vr-{}", app.studio.as_ref().unwrap().file.text);
+    right_input(
+        &mut app,
+        vec![Input::Key(Key::Home), Input::Text("vr-".into())],
+    );
+    studio_click(&mut app, Pane::Right, Control::Page(SourcePage::Edit));
+    right_input(
+        &mut app,
+        vec![Input::Key(Key::SelectAll), Input::Text(edited.clone())],
+    );
+    // A pointer event on Main between press and release must keep Right's Save capture.
+    let layout = studio_layout(&app, Pane::Right);
+    let (_, save) = layout
+        .controls
+        .iter()
+        .find(|(control, _)| *control == Control::Save)
+        .unwrap();
+    let save = [
+        (save.left() + save.right()) / (2.0 * view.width),
+        (save.top() + save.bottom()) / (2.0 * view.height),
+    ];
+    app.push_input(Pane::Right, Input::Press(save)).unwrap();
+    app.push_input(Pane::Main, Input::Move([0.5, 0.5])).unwrap();
+    app.push_input(Pane::Right, Input::Release(save)).unwrap();
+    app.step(0.0).unwrap();
+    complete(
+        &mut app,
+        ActionKind::SaveSource,
+        IoResult::Failed,
+        b"Write failed",
+    );
+    assert_eq!(app.studio.as_ref().unwrap().status_text(), "Write failed");
+    studio_click(&mut app, Pane::Right, Control::Save);
+    let saved = complete(&mut app, ActionKind::SaveSource, IoResult::Success, &[]);
+    let saved: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(saved["source"], edited);
+    assert_eq!(saved["id"], filename);
+    assert!(!app.studio.as_ref().unwrap().dirty());
+    complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+
+    let new = pane_control(&app, Pane::Right, WorkspaceControl::NewSource);
+    click_on_pane(&mut app, Pane::Right, new);
+    assert!(app.studio.as_ref().unwrap().standalone_name().is_some());
 }
 
 #[test]

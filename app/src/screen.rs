@@ -206,25 +206,58 @@ impl App {
             .filter(|_| layout.page == Page::Source)
             .and_then(crate::studio::Studio::standalone_name)
             .or_else(|| entry.map(|entry| entry.title()));
-        let work_name = name.map_or_else(
-            || "ScriptSaber".to_owned(),
-            |name| format!("ScriptSaber · {name}"),
-        );
-        painter.label(&work_name, layout.title, 3.0, SUBTITLE_SIZE, TEXT);
+        let vr = matches!(self.host, HostKind::Vr | HostKind::VrSolo);
+        if vr {
+            painter.label(
+                name.unwrap_or("ScriptSaber"),
+                layout.title,
+                3.0,
+                SUBTITLE_SIZE,
+                TEXT,
+            );
+        } else {
+            let work_name = name.map_or_else(
+                || "ScriptSaber".to_owned(),
+                |name| format!("ScriptSaber · {name}"),
+            );
+            painter.label(&work_name, layout.title, 3.0, SUBTITLE_SIZE, TEXT);
+        }
         let adjusted = self
             .parent
             .as_ref()
             .is_some_and(|work| self.adjusted.contains_key(&work.content_id));
-        let status = if !self.status.is_empty() {
+        let studio_status = self
+            .studio
+            .as_ref()
+            .filter(|_| self.host == HostKind::Vr && layout.page == Page::Source)
+            .map_or("", crate::studio::Studio::status_text);
+        let status = if !studio_status.is_empty() {
+            studio_status
+        } else if !self.status.is_empty() {
             &self.status
         } else if entry.is_some_and(|entry| entry.invalid.is_some()) {
             tr("Source error", "ソースエラー")
-        } else if adjusted {
+        } else if adjusted && !vr {
             tr("Adjusted", "調整済み")
         } else {
             ""
         };
-        painter.label(status, layout.status, 3.0, VALUE_SIZE, MUTED);
+        if vr && adjusted {
+            let adjusted = tr("Adjusted", "調整済み");
+            if status.is_empty() {
+                painter.label(adjusted, layout.status, 3.0, VALUE_SIZE, MUTED);
+            } else {
+                painter.label(
+                    &format!("{adjusted} · {status}"),
+                    layout.status,
+                    3.0,
+                    VALUE_SIZE,
+                    MUTED,
+                );
+            }
+        } else {
+            painter.label(status, layout.status, 3.0, VALUE_SIZE, MUTED);
+        }
         let pointer = self.pointers[pane as usize];
         let color = |control| control_color(pointer.hover, pointer.captured, control);
         for &(control, rect) in &layout.controls {
@@ -232,7 +265,7 @@ impl App {
                 checkbox(
                     &mut painter,
                     rect,
-                    tr("Mod enabled", "Mod 有効"),
+                    control_caption(control, lang, self.host),
                     self.settings.enabled,
                     color(control),
                 );
@@ -377,7 +410,7 @@ impl App {
                         }
                     }
                     Widget::Event(event) => {
-                        let (toggle, trial) = Layout::event_controls(row);
+                        let (toggle, trial) = layout.event_controls(row);
                         checkbox(
                             &mut painter,
                             toggle,
@@ -407,9 +440,11 @@ impl App {
                 self.catalog_tip.reset();
             }
         }
-        if layout.page == Page::Source {
+        if layout.page == Page::Source && pane != Pane::Left {
             if let Some(studio) = &mut self.studio {
                 studio.draw_in_workspace(&mut painter, layout, lang, self.host);
+            } else if self.host == HostKind::Vr && pane == Pane::Main {
+                crate::studio::Studio::draw_unloaded_preview(&mut painter, layout, lang);
             } else {
                 painter.label(
                     tr("No source loaded", "ソースが読み込まれていません"),
