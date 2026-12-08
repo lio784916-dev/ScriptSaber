@@ -29,7 +29,7 @@ ScriptSaber.exe batch [--folder DIR | --beat-saber DIR] [--size WIDTH HEIGHT] [-
 
 Commands: list, folder DIR, beat-saber DIR, select ID, part all|blade|grip|trail ID,
           save NAME.scriptsaber INPUT_FILE, notify EVENT SECONDS HAND_OR_COMBO, frame SECONDS SPEED, reset-song,
-          studio open FILE, studio diagnostics, studio steps, studio step N|last, studio view 3d|section|texture,
+          studio open FILE, studio diagnostics, studio steps, studio step N|last, studio view 3d|section|texture|material,
           click X Y, move X Y, press X Y, release X Y, scroll X Y DELTA, key KEY, text TEXT,
           text-file FILE, preedit TEXT, advance SECONDS, focus-lost, state, status, capture OUTPUT.png, quit (live only)
 Keys: backspace, delete, left, right, home, end, enter, escape, copy, paste

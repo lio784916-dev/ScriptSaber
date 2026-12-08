@@ -10,7 +10,7 @@ use crate::{
     App, HostKind,
     editor::{Editor, FONT_SIZE, LABEL_LIMIT, TEXT_ROW, single_line},
     settings::Language,
-    ui::{Painter, Rect, UiMesh, rgba},
+    ui::{Painter, Rect, UiMesh, ellipsize, rgba},
 };
 
 use super::{
@@ -60,7 +60,9 @@ impl App {
 
 impl Studio {
     pub(super) fn control_size(control: Control, rect: Rect) -> f32 {
-        if matches!(control, Control::Display(_)) && rect.width() < 120.0 {
+        if matches!(control, Control::Display(_)) && rect.width() < 98.0 {
+            15.0
+        } else if matches!(control, Control::Display(_)) && rect.width() < 120.0 {
             18.0
         } else {
             FONT_SIZE
@@ -86,6 +88,7 @@ impl Studio {
             Display(DisplayMode::Section) => tr("XY section", "XY 断面"),
             Display(DisplayMode::Preview) => tr("3D preview", "3D 表示"),
             Display(DisplayMode::Texture) => tr("Texture", "テクスチャ"),
+            Display(DisplayMode::Material) => tr("Material", "材質"),
             Tempo(change) => change.caption(language),
             Hand(FrameHand::Left) => tr("Left", "左手"),
             Hand(FrameHand::Right) => tr("Right", "右手"),
@@ -304,6 +307,8 @@ impl Studio {
                     self.session.inspected_texture(),
                     language,
                 );
+            } else if self.display_mode == DisplayMode::Material {
+                self.draw_material_caption(painter, layout.preview, language);
             }
         }
         if let Some((anchor, text)) = tip {
@@ -312,6 +317,52 @@ impl Studio {
         } else {
             self.diagnostic_tip.reset();
         }
+    }
+
+    fn draw_material_caption(&self, painter: &mut Painter<'_>, pane: Rect, language: Language) {
+        let caption = Rect::new(
+            pane.left(),
+            pane.top(),
+            pane.right(),
+            DisplayMode::Material.scene_clip(pane).top(),
+        );
+        let Some(material) = self.session.inspected_material() else {
+            text(
+                painter,
+                caption,
+                language.text("No materials", "材質はありません"),
+                MUTED,
+            );
+            return;
+        };
+        let value = material.value;
+        let lighting = if value.lighting_enabled {
+            ""
+        } else {
+            language.text("  Unlit", "  無照明")
+        };
+        let values = format!(
+            " · metallic {} roughness {} fresnel {} emission {}{lighting}",
+            value.metallic, value.roughness, value.fresnel, value.emission,
+        );
+        let available = (caption.width() - 2.0 * BUTTON_PADDING).max(0.0);
+        let values_width = painter.atlas.measure(&values, 1.0);
+        let name_width = painter.atlas.measure(&material.name, 1.0);
+        let size = ((available - 1.0) / (values_width + name_width.min(values_width * 0.45)))
+            .clamp(8.0, 16.0);
+        let name = ellipsize(
+            painter.atlas,
+            &material.name,
+            (available - painter.atlas.measure(&values, size)).max(0.0),
+            size,
+        );
+        painter.label(
+            &format!("{name}{values}"),
+            caption,
+            BUTTON_PADDING,
+            size,
+            MUTED,
+        );
     }
 
     fn button(

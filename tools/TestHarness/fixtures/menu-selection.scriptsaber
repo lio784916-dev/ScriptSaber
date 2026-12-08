@@ -1,4 +1,5 @@
 param width = 30mm range(20mm, 60mm) step(10mm) label("Blade width")
+let steel = material().color(#527FB0).metallic(0.6).roughness(0.35)
 blade {
     let body = box(width, 30mm, 700mm).move(z = 350mm)
 }

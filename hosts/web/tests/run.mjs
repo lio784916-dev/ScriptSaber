@@ -281,7 +281,7 @@ try {
   check("studio-clock-runs-through-a-long-stopped-frame", stoppedClock,
     stoppedClock.playback === null && stoppedClock.elapsed >= 0.35 && stoppedClock.trails === 0);
   // Switching to the XY section replaces the GPU preview with an ABI UI-mesh panel.
-  await page.mouse.click(1044, 105);
+  await page.mouse.click(985, 105);
   await wait(() => scriptSaberTest.read().viewer.studio.displayMode === "section");
   const section = await state();
   await screenshot("studio-section.png");

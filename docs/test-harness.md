@@ -58,6 +58,8 @@ $input = '.\tools\TestHarness\fixtures\menu-appearance.scriptsaber'
 
 `-MenuCheck Save` は専用画面と Solo タブの Viewer・Studio で、レーザーを操作している手に合成の横軸入力を渡す。パネル外での最大入力とパネル内でのデッドゾーン内入力では展示メッシュの頂点が動かず、パネル内での最大入力では動くことを確認してから撮影する。移動量は `observed.menuCheck` の Viewer の `full.stick` と `compact.stick`、Studio の `studio.full.screen.stick` と `studio.compact.screen.stick` に記録する。実機のスティックの左右方向、デッドゾーンと速度は VR で手動確認する。
 
+Studio の材質タブもレーザーで開き、球の数を `observed.menuCheck.studio` に記録する。材質がある入力では球 1 個の展示を照合し、`studio-material-full.png` と `studio-material-compact.png` を保存する。
+
 ## 判定の原則
 
 ハーネスは「製品 Mod が、コアの定義どおりにゲーム内で描くか」を検証する。寸法・押し出し・`mix` の計算などコア自体の正しさは Rust のテストが担う。通常の外観検証では入力から期待値を求める。曲中イベントの専用試行では、各通知の期待値と対応する色を専用の試行で照合する。

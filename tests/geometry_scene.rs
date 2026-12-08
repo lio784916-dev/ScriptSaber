@@ -69,7 +69,7 @@ fn captures_only_the_selected_etched_scene() {
     assert!(empty.section.is_none());
     assert!(empty.meshes.is_empty());
 
-    let cubic = geometry_scene(source, 8).unwrap();
+    let cubic = geometry_scene(source, 18).unwrap();
     assert_eq!(cubic.meshes.len(), 1);
     assert_eq!(cubic.meshes[0].name, "blade.guide");
     assert_eq!(
@@ -93,25 +93,25 @@ fn captures_only_the_selected_etched_scene() {
             .map(|handle| (handle.step, handle.role.as_str(), handle.position_m))
             .collect::<Vec<_>>(),
         [
-            (7, "start", [-0.020, 0.0]),
-            (8, "control1", [-0.015, 0.008]),
-            (8, "control2", [0.015, 0.008]),
-            (8, "end", [0.020, 0.0]),
+            (17, "start", [-0.020, 0.0]),
+            (18, "control1", [-0.015, 0.008]),
+            (18, "control2", [0.015, 0.008]),
+            (18, "end", [0.020, 0.0]),
         ]
     );
 
-    let closed = geometry_scene(source, 10).unwrap().section.unwrap();
+    let closed = geometry_scene(source, 20).unwrap().section.unwrap();
     assert!(closed.closed);
     assert_eq!(closed.points_m.len(), 26);
     assert_eq!(closed.handles.len(), 5);
     assert_eq!(closed.handles[4].role, "end");
-    assert_eq!(closed.handles[4].step, 9);
-    let extruded = geometry_scene(source, 11).unwrap();
+    assert_eq!(closed.handles[4].step, 19);
+    let extruded = geometry_scene(source, 21).unwrap();
     assert!(extruded.section.is_none());
     assert_eq!(extruded.meshes[1].name, "blade.body");
 
-    let before_delete = geometry_scene(source, 17).unwrap();
-    let after_delete = geometry_scene(source, 18).unwrap();
+    let before_delete = geometry_scene(source, 27).unwrap();
+    let after_delete = geometry_scene(source, 28).unwrap();
     assert_eq!(before_delete.meshes[0].name, "blade.guide");
     assert_eq!(before_delete.meshes[1..], after_delete.meshes);
 }
@@ -126,7 +126,7 @@ fn sources_each_coordinate_from_the_original_signed_literal() {
             1
         )
     );
-    let original = geometry_scene(source.as_bytes(), 8)
+    let original = geometry_scene(source.as_bytes(), 18)
         .unwrap()
         .section
         .unwrap();
@@ -141,7 +141,7 @@ fn sources_each_coordinate_from_the_original_signed_literal() {
 
     let mut updated = source.clone();
     updated.replace_range(x, "-1.20");
-    let changed = geometry_scene(updated.as_bytes(), 8)
+    let changed = geometry_scene(updated.as_bytes(), 18)
         .unwrap()
         .section
         .unwrap();

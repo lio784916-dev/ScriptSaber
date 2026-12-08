@@ -172,10 +172,12 @@ impl<'a> Parser<'a> {
                             );
                             self.record_scene_meshes(meshes, Some(&mesh));
                             let first_reference = self.texture_reference_count();
+                            let first_material = self.material_reference_count();
                             let end = self.mesh_operations(
                                 &mut mesh, name, globals, &locals, bounds, meshes,
                             )?;
                             self.record_binding_texture(first_reference, start..end);
+                            self.record_binding_material(first_material, start..end);
                             if let Some(trace) = &mut self.geometry_trace
                                 && let Some((_, path)) = trace.mesh_path
                             {
@@ -570,6 +572,9 @@ impl<'a> Parser<'a> {
             }
             if let Some(change) = &change {
                 self.record_geometry(start, method, (mesh.kind, name), change.clone());
+                if matches!(method, "material" | "color" | "emission") {
+                    self.record_mesh_material(material_name, mesh.material);
+                }
             }
             self.record_scene_meshes(meshes, Some(mesh));
             self.skip_trivia();

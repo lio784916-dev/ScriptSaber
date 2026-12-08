@@ -91,7 +91,7 @@ pub(super) struct Origin {
     pub(super) call_span: Range<usize>,
     pub(super) operation: String,
     pub(super) target: Arc<str>,
-    texture: bool,
+    surface_only: bool,
 }
 
 impl Anchor {
@@ -108,7 +108,7 @@ impl Anchor {
                 call_span: call_span.clone(),
                 operation: step.operation.clone(),
                 target: step.target.clone(),
-                texture: matches!(step.change, GeometryChange::Texture(_)),
+                surface_only: surface_only(step),
             },
             name_span,
             call_span,
@@ -168,13 +168,13 @@ impl Anchor {
 
     pub(super) fn reached_while_pending(&self, evaluation: &Evaluation) -> usize {
         let steps = &evaluation.geometry.steps;
-        if self.origin.texture {
+        if self.origin.surface_only {
             steps.len()
         } else {
-            // A texture-only prefix cannot replace the shape the user was inspecting.
+            // A surface-only prefix cannot replace the shape the user was inspecting.
             steps
                 .iter()
-                .rposition(|step| !matches!(step.change, GeometryChange::Texture(_)))
+                .rposition(|step| !surface_only(step))
                 .map_or(0, |index| index + 1)
         }
     }
@@ -190,6 +190,13 @@ impl Anchor {
         // Exact boundaries identify the same call after its binding is renamed.
         step.name_span == self.name_span && step.call_span == self.call_span
     }
+}
+
+fn surface_only(step: &GeometryStep) -> bool {
+    matches!(
+        step.change,
+        GeometryChange::Texture(_) | GeometryChange::Material
+    )
 }
 
 pub(super) enum Resolution {

@@ -412,7 +412,9 @@ fn add_round_strip(mesh: &mut Mesh, start: u32) {
     }
 }
 
-fn build_sphere(radius: f32) -> Mesh {
+/// Builds an origin-centered sphere with 32 longitudes and 16 latitudes.
+/// The radius is a positive, finite length in meters.
+pub fn build_sphere(radius: f32) -> Mesh {
     let stride = (CYLINDER_SIDES + 1) as u32;
     let mut mesh = Mesh {
         positions: Vec::with_capacity(SPHERE_VERTICES),

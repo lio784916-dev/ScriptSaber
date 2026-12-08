@@ -227,7 +227,13 @@ void Desktop::activate(std::unique_ptr<SourceDirectory> selected) {
     const auto state = saved_state(selected->path);
     if (!directory_ || directory_->path != selected->path) runtime_.catalog("[]");
     directory_ = std::move(selected);
-    runtime_.load_state(state ? std::string_view(*state) : default_state);
+    // Settings from an older or unknown format are rejected; start from the defaults like the PC Mod.
+    try {
+        runtime_.load_state(state ? std::string_view(*state) : default_state);
+    } catch (const std::runtime_error&) {
+        if (!state) throw;
+        runtime_.load_state(default_state);
+    }
     sync();
 }
 

@@ -124,6 +124,13 @@ impl Default for Bounds {
 }
 
 impl Bounds {
+    pub fn centered(radius: f32) -> Self {
+        Self {
+            low: [-f64::from(radius); 3],
+            high: [f64::from(radius); 3],
+        }
+    }
+
     pub fn include_body(&mut self, saber: SaberView, points: impl Iterator<Item = [f32; 3]>) {
         let mut radius: f64 = 0.0;
         let mut low = f64::INFINITY;

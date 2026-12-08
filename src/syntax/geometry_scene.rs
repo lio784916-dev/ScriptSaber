@@ -115,10 +115,12 @@ pub struct EditableCoordinate {
 /// Evaluated geometry before the first failure in the source, if one occurred.
 #[derive(Debug, PartialEq)]
 pub struct PartialGeometry {
-    /// Completed operations in source order, including any beyond the requested stop.
+    /// Completed operations in evaluation order, including any beyond the requested stop.
     pub steps: Vec<GeometryStep>,
     /// References in the successfully read prefix, independent of the requested stop.
     pub texture_references: Vec<super::TextureReference>,
+    /// Material declarations and references in the successfully read prefix.
+    pub material_references: Vec<super::MaterialReference>,
     /// The operation and diagnostic that halted evaluation, if any.
     pub halt: Option<GeometryHalt>,
     /// The requested stop, capped at the number of completed operations.
@@ -240,6 +242,7 @@ pub fn evaluate_geometry(
     Ok(PartialGeometry {
         steps: trace.steps,
         texture_references: trace.texture_references,
+        material_references: trace.material_references,
         halt,
         displayed_stop,
         scene,

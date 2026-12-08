@@ -31,15 +31,16 @@ pub use frame_events::{
     FrameContext, FrameEvent, FrameEventState, FrameHand, FrameHistory, FrameNotification,
     FramePart, SongEventHistory,
 };
-pub use mesh::{Mesh, build, build_handle, build_mesh, mirror_x};
+pub use mesh::{Mesh, build, build_handle, build_mesh, build_sphere, mirror_x};
 pub use surface::{
     ColorTexture, MeshMaterial, Noise, NormalMap, Stripes, TextureAxis, TextureValue,
 };
 pub use syntax::{
     CoordinateProvenance, CoordinateReference, Diagnostic, EditableCoordinate, GeometryChange,
-    GeometryHalt, GeometryOperation, GeometryScene, GeometryStep, PartialGeometry,
-    SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, TextureReference, evaluate_geometry,
-    geometry_scene, geometry_steps, open, open_with_parameters,
+    GeometryHalt, GeometryOperation, GeometryScene, GeometryStep, MaterialReference,
+    PartialGeometry, SceneFrameProgram, SceneHandle, SceneMaterial, SceneMesh, SceneSection,
+    TextureReference, evaluate_geometry, geometry_scene, geometry_steps, open,
+    open_with_parameters,
 };
 /// Maximum UTF-8 source size in bytes, including a leading BOM.
 pub const MAX_SOURCE_BYTES: usize = 65_536;

@@ -243,17 +243,20 @@ impl Layout {
             |y, height| Rect::new(pane.left(), y, plot_right, y + height).intersect(pane);
         let top = pane.top();
         let display = plot_row(top, PREVIEW_ROW);
-        let width = display.width();
-        let heading_fraction = if width < 500.0 {
-            0.23_f32.min(68.0 / width)
+        let (heading, toggles) = if display.width() < 400.0 {
+            (display, plot_row(top + PREVIEW_ROW, PREVIEW_ROW))
         } else {
-            0.23
+            let fraction = if display.width() < 500.0 {
+                68.0 / display.width()
+            } else {
+                0.23
+            };
+            split_row(display, fraction)
         };
-        let (heading, toggles) = split_row(display, heading_fraction);
         self.display_heading = heading;
         self.row(toggles, &DisplayMode::ALL.map(Display));
 
-        let step_y = top + PREVIEW_ROW + GROUP_GAP;
+        let step_y = toggles.bottom() + GROUP_GAP;
         self.step_heading = plot_row(step_y, PREVIEW_ROW);
         self.controls.push((StepSource, self.step_heading));
         let mut y = step_y + PREVIEW_ROW;

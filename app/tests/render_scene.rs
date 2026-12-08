@@ -29,7 +29,7 @@ fn etched_scene_exposes_mirrored_geometry_and_independent_frame_colors() {
     let source = ETCHED.replace("saber.speed / (8m / 1s)", "events.noteCut.count");
     let mut session = Session::new("etched.scriptsaber", source).unwrap();
     let end = session.steps().entries().count();
-    step(&mut session, 11);
+    step(&mut session, 21);
     let scene = session.render_scene();
     let body = mesh(&scene.hands[0], "blade.body");
     assert_eq!(
@@ -258,8 +258,8 @@ fn an_arithmetic_failure_falls_back_for_only_the_affected_hand() {
 fn control_ranges_and_highlight_follow_the_displayed_revision() {
     let source = ETCHED.replace("saber.speed / (8m / 1s)", "events.noteCut.count");
     let mut session = Session::new("etched.scriptsaber", source).unwrap();
-    step(&mut session, 8);
-    session.begin_drag(1, 1, 8, 8, "control1").unwrap();
+    step(&mut session, 18);
+    session.begin_drag(1, 1, 18, 18, "control1").unwrap();
     session.preview_drag(1, 1, [Some(-12.5), None]).unwrap();
     let draft = session.render_scene();
     assert_eq!(draft.source.current_revision, 1);
@@ -290,8 +290,8 @@ fn control_ranges_and_highlight_follow_the_displayed_revision() {
 #[test]
 fn restores_three_distinct_sources_and_resumes_the_current_source_after_repair() {
     let mut original = Session::new("etched.scriptsaber", ETCHED).unwrap();
-    step(&mut original, 8);
-    original.begin_drag(1, 1, 8, 8, "control1").unwrap();
+    step(&mut original, 18);
+    original.begin_drag(1, 1, 18, 18, "control1").unwrap();
     original.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
     original.commit_edit(1, 1).unwrap();
     let displayed = ETCHED.replacen("-15mm", "-12mm", 1);
@@ -340,7 +340,7 @@ fn restores_three_distinct_sources_and_resumes_the_current_source_after_repair()
     let stop = restored.displayed_stop();
     let old = stop["revision"].as_u64().unwrap();
     assert_ne!(old, 1);
-    assert_eq!(stop["stop"], 8);
+    assert_eq!(stop["stop"], 18);
     assert_eq!(stop["stale"], true);
     assert_eq!(stop["requestedRevision"], old);
     let restored_scene = restored.render_scene().to_json();
@@ -360,12 +360,12 @@ fn restores_three_distinct_sources_and_resumes_the_current_source_after_repair()
     assert_eq!(control["role"], "control1");
     assert_eq!(control["positionMm"], json!([-12.0, 8.0]));
     assert_eq!(control["readOnly"], true);
-    assert!(restored.begin_drag(1, old, 8, 8, "control1").is_err());
+    assert!(restored.begin_drag(1, old, 18, 18, "control1").is_err());
 
     for session in [&mut original, &mut restored] {
         session
             .step(None, |reply| {
-                assert_eq!(reply["stop"], 9);
+                assert_eq!(reply["stop"], 19);
                 assert_eq!(reply["stale"], true);
                 assert_eq!(reply["call"]["operation"], "lineTo");
                 Ok(())
@@ -380,7 +380,7 @@ fn restores_three_distinct_sources_and_resumes_the_current_source_after_repair()
     let repaired = restored.displayed_stop();
     assert_ne!(repaired["revision"], old);
     assert_ne!(repaired["revision"], 1);
-    assert_eq!(repaired["stop"], 8);
+    assert_eq!(repaired["stop"], 18);
     assert!(repaired["stale"].as_bool().is_none_or(|stale| !stale));
     assert!(repaired["evaluationStopped"].is_null());
     assert_eq!(restored.current(), displayed);

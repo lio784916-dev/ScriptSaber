@@ -42,22 +42,27 @@ enum DisplayMode {
     Preview,
     Section,
     Texture,
+    Material,
 }
 
 impl DisplayMode {
-    const ALL: [Self; 3] = [Self::Preview, Self::Section, Self::Texture];
+    const ALL: [Self; 4] = [Self::Preview, Self::Section, Self::Texture, Self::Material];
+    const MATERIAL_CAPTION_HEIGHT: f32 = 24.0;
 
     fn key(self) -> &'static str {
         match self {
             Self::Preview => "preview",
             Self::Section => "section",
             Self::Texture => "texture",
+            Self::Material => "material",
         }
     }
 
     fn for_step(session: &Session) -> Self {
         if session.step_texture().is_some() {
             Self::Texture
+        } else if session.step_material().is_some() {
+            Self::Material
         } else if session
             .scene()
             .section
@@ -67,6 +72,23 @@ impl DisplayMode {
             Self::Section
         } else {
             Self::Preview
+        }
+    }
+
+    fn is_3d(self) -> bool {
+        matches!(self, Self::Preview | Self::Material)
+    }
+
+    fn scene_clip(self, pane: Rect) -> Rect {
+        if self == Self::Material {
+            Rect::new(
+                pane.left(),
+                (pane.top() + Self::MATERIAL_CAPTION_HEIGHT).min(pane.bottom()),
+                pane.right(),
+                pane.bottom(),
+            )
+        } else {
+            pane
         }
     }
 }
@@ -188,7 +210,7 @@ impl Studio {
     }
 
     pub(crate) fn rotate_preview(&mut self, axis: f32, dt: f32) {
-        if self.display_mode == DisplayMode::Preview {
+        if self.display_mode.is_3d() {
             self.refresh_preview |= self.axial_drag.axis(axis, dt);
         }
     }
@@ -248,8 +270,9 @@ impl Studio {
             Input::Move(position) | Input::Press(position) | Input::Release(position) => {
                 let point = [position[0] * view.width, position[1] * view.height];
                 self.texture.pointer = layout.preview.contains(point).then_some(point);
-                if self.display_mode == DisplayMode::Preview {
-                    self.refresh_preview |= self.axial_drag.pointer(&input, layout.preview, point);
+                if self.display_mode.is_3d() {
+                    let clip = self.display_mode.scene_clip(layout.preview);
+                    self.refresh_preview |= self.axial_drag.pointer(&input, clip, point);
                 }
                 if matches!(input, Input::Move(_))
                     && self.pressed.is_none()
@@ -876,7 +899,10 @@ impl App {
         let studio = self.studio.as_mut().expect("Studio input has a Studio");
         self.ui_dirty = true;
         let typed = matches!(&input, Input::Text(text) if !text.is_empty());
+        let caret = studio.session.editor_cursor();
         let outcome = studio.input(input, self.view, &self.atlas);
+        studio.refresh_preview |=
+            studio.display_mode == DisplayMode::Material && caret != studio.session.editor_cursor();
         studio.update_analysis(typed && outcome.is_ok());
         match outcome {
             Ok(Intent::Back) => self.close_studio(),
@@ -917,7 +943,8 @@ impl App {
         if dt > 0.0
             && let Some(studio) = &mut self.studio
         {
-            studio.refresh_preview |= studio.session.advance_preview(f64::from(dt));
+            let changed = studio.session.advance_preview(f64::from(dt));
+            studio.refresh_preview |= changed && studio.display_mode != DisplayMode::Material;
         }
     }
 
@@ -927,7 +954,9 @@ impl App {
         {
             // Clock ticks only change the 3D scene unless the error banner changes.
             let previous_error = studio.preview.frame_error.take();
-            let clip = Layout::new(self.view, studio.page).preview;
+            let clip = studio
+                .display_mode
+                .scene_clip(Layout::new(self.view, studio.page).preview);
             studio.preview.rebuild(
                 &studio.session,
                 clip,

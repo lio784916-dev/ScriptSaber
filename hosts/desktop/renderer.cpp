@@ -383,6 +383,8 @@ Renderer::Renderer(HWND window) {
     rasterizer.ScissorEnable = TRUE;
     check_hresult(device_->CreateRasterizerState(&rasterizer, rasterizer_.put()), "Create scissor state");
     rasterizer.CullMode = D3D11_CULL_BACK;
+    // The right-handed preview view projects outward mesh faces counterclockwise.
+    rasterizer.FrontCounterClockwise = TRUE;
     check_hresult(device_->CreateRasterizerState(&rasterizer, mesh_rasterizer_.put()), "Create mesh scissor and culling state");
 
     D3D11_BLEND_DESC blend{};

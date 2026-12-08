@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use crate::{
     BladeColor, Dimension, MeshDefinition, TextureValue,
@@ -8,7 +11,7 @@ use crate::{
     },
 };
 
-use super::{Diagnostic, GlobalValue, Parser, TextureReference};
+use super::{Diagnostic, GlobalValue, Parser, SceneMaterial, TextureReference};
 
 #[derive(Clone, Copy)]
 pub(super) struct SurfaceBinding<'a, 'm> {
@@ -33,16 +36,32 @@ impl<'a> Parser<'a> {
         globals: &HashMap<&str, GlobalValue>,
         binding: SurfaceBinding<'a, '_>,
     ) -> Result<MeshMaterial, Diagnostic> {
+        let start = self.offset;
+        let location = self.material_location(start);
+        let name = location.map(|_| Arc::<str>::from(binding.name));
         self.word("material")?;
         self.punctuation('(')?;
         self.punctuation(')')?;
         let mut material = MeshMaterial::default();
+        if let Some(name) = &name {
+            self.record_material_step(
+                location,
+                start,
+                "material",
+                SceneMaterial {
+                    name: Arc::clone(name),
+                    value: material,
+                },
+            );
+        }
+        self.record_scene_meshes(binding.meshes, None);
         let mut seen = HashSet::new();
         let references = self.texture_reference_count();
         let mut end = self.offset;
         self.skip_trivia();
         while self.consume('.') {
             let (method, start) = self.operation_method(None)?;
+            let location = self.material_location(start);
             if method == "matcap" {
                 return Err(self.error(start, REMOVED_MATCAP));
             }
@@ -101,6 +120,18 @@ impl<'a> Parser<'a> {
             }
             self.punctuation(')')?;
             end = self.offset;
+            if let Some(name) = &name {
+                self.record_material_step(
+                    location,
+                    start,
+                    method,
+                    SceneMaterial {
+                        name: Arc::clone(name),
+                        value: material,
+                    },
+                );
+            }
+            self.record_scene_meshes(binding.meshes, None);
             if let Some(trace) = &mut self.geometry_trace
                 && let Some(texture) = trace.texture_references.get_mut(reference)
             {
@@ -116,6 +147,15 @@ impl<'a> Parser<'a> {
                 span: binding.start..end,
                 ..reference.clone()
             });
+        }
+        if let Some(name) = name {
+            self.record_material_reference(
+                binding.start..end,
+                SceneMaterial {
+                    name,
+                    value: material,
+                },
+            );
         }
         Ok(material)
     }

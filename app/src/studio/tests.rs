@@ -150,7 +150,10 @@ fn minimum_studio_viewports_fit_full_control_captions_and_preview() {
                     .collect::<Vec<_>>(),
                 DisplayMode::ALL
             );
-            assert!(preview_layout.display_heading.right() <= display_tabs[0].1.left());
+            assert!(
+                preview_layout.display_heading.right() <= display_tabs[0].1.left()
+                    || preview_layout.display_heading.bottom() <= display_tabs[0].1.top()
+            );
 
             for page in [Page::Source, Page::Preview, Page::Share] {
                 let layout = Layout::new(app.view, page);
@@ -182,6 +185,117 @@ fn minimum_studio_viewports_fit_full_control_captions_and_preview() {
             app.close_studio();
         }
     }
+}
+
+#[test]
+fn material_mode_inspects_static_step_and_caret_values_on_one_sphere() {
+    use scriptsaber_core::{BladeColor, build_sphere};
+
+    fn command(app: &mut App, command: &str, source: &str) -> Value {
+        let mut reply = Value::Null;
+        app.studio_command(command, source, |value| {
+            reply = value;
+            true
+        });
+        assert_eq!(reply["ok"], true, "{reply}");
+        app.step(0.0).unwrap();
+        reply["result"].take()
+    }
+
+    let mut app = App::new().unwrap();
+    let source = include_str!("../../../examples/etched-saber.scriptsaber");
+    command(&mut app, "open", source);
+    let mode = command(&mut app, "view material", "");
+    assert_eq!(mode["displayMode"], "material");
+    assert_eq!(
+        app.studio.as_ref().unwrap().status()["displayMode"],
+        "material"
+    );
+
+    let first = session(&app).inspected_material().unwrap().clone();
+    assert_eq!(&*first.name, "etchedSteel");
+    assert_eq!(first.value.metallic, 0.2);
+    assert_eq!(first.value.roughness, 0.4);
+    assert_eq!(first.value.fresnel, 0.08);
+    assert_eq!(first.value.emission, 1.0);
+    assert!(first.value.lighting_enabled);
+    assert!(first.value.texture.is_some() && first.value.normal_map.is_some());
+    let scene = app.preview_scene();
+    assert_eq!(scene.mesh_count, 1);
+    assert_eq!(scene.visible, 1);
+    assert_eq!(scene.center_m, [0.0; 3]);
+    assert_eq!(scene.trail_count, 0);
+    let mesh = app.preview_mesh(0).unwrap();
+    let sphere = build_sphere(0.05);
+    assert_eq!(mesh.indices, sphere.indices);
+    for (index, vertex) in mesh.vertices.iter().enumerate() {
+        assert_eq!(vertex.position, sphere.positions[index]);
+        assert_eq!(vertex.normal, sphere.normals[index]);
+        assert_eq!(vertex.uv, sphere.uvs[index]);
+    }
+    assert_eq!(mesh.material, first.value.into());
+    assert!(app.preview_mesh(1).is_none());
+
+    let seek = |app: &mut App, token: &str| {
+        let byte = source.find(token).unwrap();
+        app.studio
+            .as_mut()
+            .unwrap()
+            .session
+            .move_cursor_byte(byte - 1);
+        input(app, [Input::Key(Key::Right)]);
+    };
+    seek(&mut app, "let handle");
+    assert_eq!(app.preview_mesh(0).unwrap().name, "wrappedGrip");
+    seek(&mut app, "let rib =");
+    let material = session(&app).inspected_material().unwrap();
+    assert_eq!(&*material.name, "blade.rib");
+    assert_eq!(material.value.emission, 1.5);
+    assert_eq!(
+        material.value.color,
+        BladeColor::FixedSrgb([0x27, 0x5d, 0x88])
+    );
+    assert_eq!(app.preview_mesh(0).unwrap().material, material.value.into());
+
+    let step = session(&app)
+        .steps()
+        .entries()
+        .find(|step| step["operation"] == "normalMap")
+        .unwrap()["stop"]
+        .as_u64()
+        .unwrap();
+    command(&mut app, &format!("step {step}"), "");
+    let studio = app.studio.as_ref().unwrap();
+    assert_eq!(studio.display_mode, DisplayMode::Material);
+    assert_eq!(studio.session.inspected_material(), Some(&first));
+    assert_eq!(app.preview_mesh(0).unwrap().material, first.value.into());
+
+    let clip = Rect(app.preview_scene().clip_rect);
+    let view = app.view;
+    let point = |fraction| {
+        [
+            (clip.left() + clip.width() * fraction) / view.width,
+            (clip.top() + clip.height() * 0.5) / view.height,
+        ]
+    };
+    let before = app.preview_mesh(0).unwrap().vertices[0];
+    input(
+        &mut app,
+        [
+            Input::Press(point(0.25)),
+            Input::Move(point(0.5)),
+            Input::Release(point(0.5)),
+        ],
+    );
+    let after = app.preview_mesh(0).unwrap().vertices[0];
+    assert_ne!(after.position, before.position);
+    assert_eq!(after.uv, before.uv);
+
+    command(&mut app, "open", SECTION);
+    command(&mut app, "view material", "");
+    assert!(session(&app).inspected_material().is_none());
+    assert_eq!(app.preview_scene().mesh_count, 0);
+    assert_eq!(app.preview_scene().visible, 0);
 }
 
 #[test]
@@ -238,12 +352,16 @@ fn texture_steps_and_caret_choose_the_inspected_texture() {
 
     hit(&mut app, Control::StepStart);
     assert_eq!(mode(&app), DisplayMode::Preview);
-    for (operation, target) in [
-        ("noise", "grain"),
-        ("range", "etchedSteel"),
-        ("toNormal", "etchedSteel"),
-        ("stripes", "wrapStripes"),
+    for (preceding_material_steps, operation, target) in [
+        (0, "noise", "grain"),
+        (5, "range", "etchedSteel"),
+        (1, "toNormal", "etchedSteel"),
+        (1, "stripes", "wrapStripes"),
     ] {
+        for _ in 0..preceding_material_steps {
+            hit(&mut app, Control::StepNext);
+            assert_eq!(mode(&app), DisplayMode::Material);
+        }
         hit(&mut app, Control::StepNext);
         assert_eq!(mode(&app), DisplayMode::Texture);
         assert_eq!(
@@ -255,6 +373,10 @@ fn texture_steps_and_caret_choose_the_inspected_texture() {
         assert_eq!(Some((&*name, value)), session(&app).step_texture());
         hit(&mut app, Control::Display(DisplayMode::Preview));
         assert_eq!(mode(&app), DisplayMode::Preview);
+    }
+    for _ in 0..3 {
+        hit(&mut app, Control::StepNext);
+        assert_eq!(mode(&app), DisplayMode::Material);
     }
     hit(&mut app, Control::StepNext);
     assert_eq!(mode(&app), DisplayMode::Preview);

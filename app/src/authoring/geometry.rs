@@ -88,7 +88,7 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
         let step = chain.last().expect("geometry chain is nonempty");
         let name = &step.target[..];
         match &step.change {
-            GeometryChange::Texture(_) => {}
+            GeometryChange::Texture(_) | GeometryChange::Material => {}
             GeometryChange::Delete | GeometryChange::TrailDeleted => {
                 live.remove(name);
             }
@@ -132,8 +132,8 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
             }
             GeometryChange::Delete => unreachable!("deleted geometry is removed from the view"),
             GeometryChange::Trail { .. } | GeometryChange::TrailDeleted => {}
-            GeometryChange::Texture(_) => {
-                unreachable!("textures are excluded from the geometry view")
+            GeometryChange::Texture(_) | GeometryChange::Material => {
+                unreachable!("surface bindings are excluded from the geometry view")
             }
         }
     }

@@ -38,7 +38,7 @@ Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, s
 | `diagnostics` | `line`、`column`、`severity`、`message`、UTF-8 バイト範囲の `start`・`end` を含む配列。行と列は 1 始まり。 |
 | `steps` | 選択位置 `stop` と、番号 `stop`、操作名 `operation`、対象 `target` などを持つ `steps` 配列。 |
 | `step` | 選択後の `stop`。 |
-| `view` | `displayMode`（`preview`、`section`、`texture`）。 |
+| `view` | `displayMode`（`preview`、`section`、`texture`、`material`）。 |
 
 `scriptsaber_sync_catalog_v1` に UTF-8 JSON 配列 `[{"id":"saber.scriptsaber","name":"日本語の剣"}]` を渡します。`id` はホストが割り当てる一意の識別子で、最大 4096 バイトです。`name` は一覧表示で使用し、最大 512 バイトの 1 行に整えます。登録順で表示し、先頭に標準セイバー `builtin/stock` と内蔵作例 5 本が入ります。`builtin/` で始まる ID は本体が管理します。外部作品は最大 4096 件、入力 JSON は最大 2 MiB です。
 
@@ -48,7 +48,7 @@ Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, s
 
 `scriptsaber_save_source_v1` に外部 ID と UTF-8 本文（最大 65536 バイト）を渡すと `SaveSource` が積まれ、要求 ID を返します。ホストは結果を返した後、必要に応じて `sync_catalog` と `select_source` で新規・更新ファイルを画面へ反映します。保存先はホストが管理するフォルダーから解決します。本体は ID をファイルパスへ変換しません。部分的な編集中の本文も保存できます。
 
-`scriptsaber_load_state_v1` は `SaveState` の UTF-8 JSON を受け取ります。設定と個々の調整値では、省略フィールドに初期値が入り、未知のフィールドがあると `InvalidArgument` を返します。PC Mod は読み込みに失敗すると初期状態で始まります。設定 JSON にソース本文は含めません。形式の例を次に示します。
+`scriptsaber_load_state_v1` は `SaveState` の UTF-8 JSON を受け取ります。設定と個々の調整値では、省略フィールドに初期値が入り、未知のフィールドがあると `InvalidArgument` を返します。PC Mod と Windows デスクトップは、保存済みの設定の読み込みに失敗すると初期状態で始まります。設定 JSON にソース本文は含めません。形式の例を次に示します。
 
 ```json
 {
@@ -122,7 +122,7 @@ Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, s
 
 自作トレイルの `bottom_m`、`top_m`、`z_m`、線幅 `width_m`、`duration_s`、`opacity` は共通調整適用済みです。標準トレイルの `length_scale`、`duration_scale`、`opacity_scale` は、ホストが元の寸法・寿命・透明度に掛けます。標準を含むトレイルの `has_color_override=1` はユーザー指定色を意味します。指定色を解除すると元の色、停止色、フレームによる色の変更が有効になります。
 
-Studio は `scriptsaber_push_input_v1` でビューワーの Studio ボタンを操作して開きます。ホストは通常の入力・描画・I/O を継続します。`studio=1` は編集セッションを、`studio=0` はビューワーの選択を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。ビューワーの色にはスイングの速度と空のイベント履歴を使います。Studio の XY 断面とテクスチャは UI メッシュに含まれます。`scriptsaber_viewer_state_v1` の `studio.displayMode` は `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）のいずれかです。
+Studio は `scriptsaber_push_input_v1` でビューワーの Studio ボタンを操作して開きます。ホストは通常の入力・描画・I/O を継続します。`studio=1` は編集セッションを、`studio=0` はビューワーの選択を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。ビューワーの色にはスイングの速度と空のイベント履歴を使います。Studio の XY 断面とテクスチャは UI メッシュに含まれ、材質の球は `preview_*` で渡します。`scriptsaber_viewer_state_v1` の `studio.displayMode` は `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）、`material`（材質）のいずれかです。
 
 Studio の「保存して適用」は `SaveSource` の成功後にビューワーへ戻り、同じ作品を選んだ状態の `SaveState` を要求します。失敗時は子画面で再試行できます。AI プロンプト、回答、TOML は既存のクリップボード要求を使います。Studio の時刻、試射、編集中の本文はゲーム側の通知履歴やアクティブ形状と独立しています。
 

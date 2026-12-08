@@ -28,9 +28,11 @@ Start-Process -FilePath $exe
 
 本文の下に、補完候補の選択状態に応じたショートカットを表示します。IME 変換中は Esc で変換を取り消す案内に切り替わります。画面幅が狭いときは、収まる項目を先頭から 1 行に表示します。
 
-右ペインの **Display（表示）** で **3D preview（3D 表示）**・**XY section（XY 断面）**・**Texture（テクスチャ）** を切り替えます。**Step（ステップ）** の **First**・**Previous**・**Next**・**Last** を押すと、テクスチャを作る操作ではテクスチャ、`path2` の操作では XY 断面、ほかの位置では 3D が表示されます。基本図形のステップでは **XY section** に切り替えると、部品原点を通る断面を確認できます。ステップの見出しには操作のソース行番号が出ます。押すと対応する操作の行へスクロールします。`path2` の白い制御点は両軸、黄の制御点は数値リテラルで書かれた軸をドラッグで編集できます。
+右ペインの **Display（表示）** で **3D preview（3D 表示）**・**XY section（XY 断面）**・**Texture（テクスチャ）**・**Material（材質）** を切り替えます。**Step（ステップ）** の **First**・**Previous**・**Next**・**Last** を押すと、テクスチャを作る操作ではテクスチャ、材質を生成・適用・更新する操作では材質、`path2` の操作では XY 断面、ほかの位置では 3D が表示されます。基本図形のステップでは **XY section** に切り替えると、部品原点を通る断面を確認できます。ステップの見出しには操作のソース行番号が出ます。押すと対応する操作の行へスクロールします。`path2` の白い制御点は両軸、黄の制御点は数値リテラルで書かれた軸をドラッグで編集できます。
 
 テクスチャ画面では、現在のテクスチャ操作の結果、本文のキャレット位置から参照されるテクスチャ、本文の最初のテクスチャの順で表示します。縞は UV、色・法線ノイズはローカルの XZ 断面を表示し、法線ノイズは球の陰影も確認できます。画像にポインターを重ねると、見出しの下にセルの座標と RGB が表示されます。[表示の規則](../../docs/studio-architecture.md#書きかけの解析と停止位置)
+
+材質画面では、選択中のステップ、キャレット位置、本文の先頭の順で材質を選び、半径 50 mm の球と主な材質値を表示します。球を左右にドラッグして回転できます。
 
 **Swing playback（スイング再生）** の **Slower（遅く）** と **Faster（速く）** はビューワーと同じ動作です。見出しの横に BPM または **Stopped（停止）** が表示されます。
 
@@ -91,7 +93,7 @@ try {
 | `studio open FILE` | UTF-8 の本文で Studio を開き直し、末尾ステップを表示する。結果は診断件数 `diagnostics`、ステップ数 `steps`、選択位置 `stop`。 |
 | `studio diagnostics` | 現在の診断を配列で返す。行と列は 1 始まり、範囲は UTF-8 の半開バイト範囲。 |
 | `studio steps` / `studio step N\|last` | ステップ一覧 `steps` と選択位置 `stop` を取得するか、ステップを選択する。番号は先頭の操作前が 0、最初の操作が 1。選択時は操作に応じて表示モードを切り替える。 |
-| `studio view 3d\|section\|texture` | 3D・XY 断面・テクスチャの表示モードを切り替える。結果の `displayMode` はそれぞれ `preview`・`section`・`texture`。 |
+| `studio view 3d\|section\|texture\|material` | 3D・XY 断面・テクスチャ・材質の表示モードを切り替える。結果の `displayMode` はそれぞれ `preview`・`section`・`texture`・`material`。 |
 | `click X Y` / `move X Y` / `press X Y` / `release X Y` | 左上 `(0,0)`、右下 `(1,1)` のウィンドウ座標でポインター入力を送る。 |
 | `scroll X Y DELTA` | 指定位置で論理画素単位のスクロールを送る。正の値が下方向。 |
 | `key KEY` / `text TEXT` / `text-file FILE` / `preedit TEXT` / `focus-lost` | キー操作、確定文字列、UTF-8 ファイルの本文、IME の未確定文字列、フォーカス喪失を送る。Studio では `select-all`、`select-left` などの選択、`undo`、`redo`、`complete` も使える。 |

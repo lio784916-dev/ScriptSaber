@@ -12,11 +12,12 @@ use scriptsaber_core::{
 };
 use serde_json::{Value, json};
 
-use crate::authoring::{Rotation, SaberView, Swing, SwingCycle, ViewSettings, editing};
+use crate::authoring::{
+    PLAYER_COLORS_SRGB, Rotation, SaberView, Swing, SwingCycle, ViewSettings, editing,
+};
 
 use super::{Session, cursor_position, events::EventTimeline, preview::StopRequest};
 
-const PLAYER_COLORS_SRGB: [[u8; 3]; 2] = [[255, 50, 65], [45, 127, 255]];
 const SWING_SAMPLE_INTERVAL_S: f64 = 1.0 / 120.0;
 const SWING_MAX_SAMPLES: usize = 240;
 

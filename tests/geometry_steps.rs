@@ -3,7 +3,7 @@ use std::sync::Arc;
 use scriptsaber_core::{GeometryChange, MeshKind, build_mesh, geometry_steps, open};
 
 #[test]
-fn records_each_etched_operation_in_source_order() {
+fn records_each_etched_operation_in_evaluation_order() {
     let source = include_str!("../examples/etched-saber.scriptsaber");
     let steps = geometry_steps(source.as_bytes()).unwrap();
     let operations: Vec<_> = steps
@@ -14,9 +14,19 @@ fn records_each_etched_operation_in_source_order() {
         operations,
         [
             ("noise", "grain"),
+            ("material", "etchedSteel"),
+            ("color", "etchedSteel"),
+            ("metallic", "etchedSteel"),
+            ("roughness", "etchedSteel"),
+            ("fresnel", "etchedSteel"),
             ("range", "etchedSteel"),
+            ("texture", "etchedSteel"),
             ("toNormal", "etchedSteel"),
+            ("normalMap", "etchedSteel"),
             ("stripes", "wrapStripes"),
+            ("material", "wrappedGrip"),
+            ("color", "wrappedGrip"),
+            ("texture", "wrappedGrip"),
             ("box", "blade.guide"),
             ("move", "blade.guide"),
             ("path2", "blade.section"),
@@ -46,10 +56,10 @@ fn records_each_etched_operation_in_source_order() {
         assert!(lines[step.line - 1][step.column - 1..].starts_with(&step.operation));
     }
     for pair in steps.windows(2) {
-        assert!((pair[0].line, pair[0].column) < (pair[1].line, pair[1].column));
+        assert!(pair[0].call_span.end < pair[1].call_span.end);
     }
     assert_eq!(
-        steps[7].change,
+        steps[17].change,
         GeometryChange::Section {
             points: 25,
             closed: false,
@@ -57,7 +67,7 @@ fn records_each_etched_operation_in_source_order() {
         }
     );
     assert_eq!(
-        steps[9].change,
+        steps[19].change,
         GeometryChange::Section {
             points: 26,
             closed: true,
@@ -65,17 +75,17 @@ fn records_each_etched_operation_in_source_order() {
         }
     );
     assert_eq!(
-        steps[10].change,
+        steps[20].change,
         GeometryChange::Mesh {
             bounds_m: [[-0.020, -0.005, 0.0], [0.020, 0.006, 0.700]],
             end_scale: Some(0.15),
         }
     );
-    assert_eq!(steps[10].change, steps[11].change);
-    assert_eq!(steps[13].change, steps[14].change);
-    assert_eq!(steps[13].change, steps[15].change);
-    assert_eq!(steps[13].change, steps[16].change);
-    assert_eq!(steps[17].change, GeometryChange::Delete);
+    assert_eq!(steps[20].change, steps[21].change);
+    assert_eq!(steps[23].change, steps[24].change);
+    assert_eq!(steps[23].change, steps[25].change);
+    assert_eq!(steps[23].change, steps[26].change);
+    assert_eq!(steps[27].change, GeometryChange::Delete);
 
     for mesh in open(source.as_bytes()).unwrap().meshes() {
         let block = match mesh.kind() {

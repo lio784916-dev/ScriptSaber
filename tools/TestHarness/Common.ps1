@@ -1,5 +1,6 @@
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $menuImages = @('viewer-full.png', 'viewer-compact.png', 'studio-full.png', 'studio-compact.png', 'menu-left.png', 'menu-mods.png')
+$menuMaterialImages = @('studio-material-full.png', 'studio-material-compact.png')
 $motionImages = @('front-01.png', 'frame.png', 'front-03.png', 'oblique-01.png', 'oblique-02.png', 'oblique-03.png')
 
 function Get-EventImages([string] $Check) {
@@ -678,7 +679,7 @@ function Wait-Signal(
                     throw 'error.json and done.json have inconsistent outcomes.'
                 }
                 $failureArtifacts = @('error.json', 'harness.log')
-                foreach ($artifact in (@('result.json') + $motionImages + $eventImages + $menuImages)) {
+                foreach ($artifact in (@('result.json') + $motionImages + $eventImages + $menuImages + $menuMaterialImages)) {
                     if ([IO.File]::Exists((Join-Path $Run.directory $artifact))) {
                         $failureArtifacts += $artifact
                     }
@@ -774,6 +775,11 @@ function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $
                 $child.screen.glyphPixels -lt 5 -or $child.screen.exhibitParts -lt 1) {
                 throw 'The FPFC laser must open Studio with the selected source, render its preview, and return to the viewer.'
             }
+            if (-not (Test-Integer $child.materialMeshes) -or $child.materialMeshes -lt 0 -or
+                $child.materialMeshes -gt 1 -or
+                ($child.materialMeshes -eq 1 -and $child.materialScreen.exhibitParts -ne 1)) {
+                throw 'Studio Material mode must show at most one sphere with no other exhibit parts.'
+            }
         }
         if (-not (Test-Integer $menu.preview.partCount) -or $menu.preview.partCount -lt 1 -or
             $menu.preview.restored -cne $true -or $menu.preview.laserPreserved -cne $true) {
@@ -781,7 +787,14 @@ function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $
         }
     }
     $expectedArtifacts = @('result.json', 'harness.log')
-    if ($MenuCheck) { $expectedArtifacts += $menuImages }
+    if ($MenuCheck) {
+        $expectedArtifacts += $menuImages
+        foreach ($panel in @('full', 'compact')) {
+            if ($menu.studio.$panel.materialMeshes -eq 1) {
+                $expectedArtifacts += "studio-material-$panel.png"
+            }
+        }
+    }
     foreach ($frame in $result.frames) {
         $expectedArtifacts += $frame.image
     }
@@ -954,7 +967,7 @@ function Get-HarnessArtifacts([string] $Directory) {
         'input.scriptsaber', 'cargo.log', 'dotnet.log', 'unity.log', 'bsipa.log', 'harness.log',
         'game.stdout.log', 'game.stderr.log', 'ready.json', 'request.json', 'result.json',
         'done.json', 'error.json', 'session.json', 'stop.json', 'shutdown.json'
-    ) + $motionImages + $menuImages)) {
+    ) + $motionImages + $menuImages + $menuMaterialImages)) {
         $artifactPath = Join-Path $Directory $artifact
         if ([IO.File]::Exists($artifactPath)) {
             $artifacts[$artifact] = $artifactPath

@@ -19,3 +19,5 @@ pub(crate) use session::{
     preview_trail_settings,
 };
 pub(crate) use view::{SWING_HALF_ANGLE_DEG, SwingCycle};
+
+pub(crate) const PLAYER_COLORS_SRGB: [[u8; 3]; 2] = [[255, 50, 65], [45, 127, 255]];

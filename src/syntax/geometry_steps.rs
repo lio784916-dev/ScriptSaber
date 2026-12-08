@@ -1,12 +1,13 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use crate::{
-    Geometry, MeshDefinition, MeshKind, TextureValue, TrailKind, build_mesh, mesh::Rotation,
+    Geometry, MeshDefinition, MeshKind, MeshMaterial, TextureValue, TrailKind, build_mesh,
+    mesh::Rotation,
 };
 
 use super::{Diagnostic, Parser, SourceLocation, parser};
 
-/// A completed geometry operation in source order.
+/// A completed geometry operation. Nested calls precede the operation that uses their result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GeometryStep {
     /// One-based line of the operation name.
@@ -23,6 +24,8 @@ pub struct GeometryStep {
     pub target: Arc<str>,
     /// The resulting change to the target after this operation.
     pub change: GeometryChange,
+    /// The material produced or applied by this operation, when applicable.
+    pub material: Option<SceneMaterial>,
 }
 
 /// The state of the operation's target immediately after evaluation.
@@ -52,6 +55,22 @@ pub enum GeometryChange {
     TrailDeleted,
     /// A texture constructor or a transformation of a noise pattern.
     Texture(TextureValue),
+    /// A standalone material constructor or property update.
+    Material,
+}
+
+/// A resolved static material and its binding or part name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneMaterial {
+    pub name: Arc<str>,
+    pub value: MeshMaterial,
+}
+
+/// A resolved material declaration or reference in the source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialReference {
+    pub span: Range<usize>,
+    pub material: SceneMaterial,
 }
 
 /// A resolved reference to a texture in the source.
@@ -62,7 +81,7 @@ pub struct TextureReference {
     pub value: TextureValue,
 }
 
-/// Validates a complete source and returns its static geometry steps in source order.
+/// Validates a complete source and returns its static geometry steps in evaluation order.
 /// Invalid input returns the first diagnostic from [`super::open`] and no steps.
 pub fn geometry_steps(bytes: &[u8]) -> Result<Vec<GeometryStep>, Diagnostic> {
     let mut parser = parser(bytes)?;
@@ -85,6 +104,7 @@ pub struct GeometryOperation {
 pub(super) struct GeometryTrace<'a> {
     pub(super) steps: Vec<GeometryStep>,
     pub(super) texture_references: Vec<TextureReference>,
+    pub(super) material_references: Vec<MaterialReference>,
     pub(super) material_textures: HashMap<&'a str, usize>,
     offset: usize,
     location: SourceLocation,
@@ -107,6 +127,7 @@ impl<'a> GeometryTrace<'a> {
         Self {
             steps: Vec::new(),
             texture_references: Vec::new(),
+            material_references: Vec::new(),
             material_textures: HashMap::new(),
             offset,
             location: SourceLocation::new(),
@@ -180,17 +201,34 @@ impl<'a> GeometryTrace<'a> {
         target: Arc<str>,
         change: GeometryChange,
     ) {
-        // Step offsets advance in source order, so each character is visited once.
-        self.location.advance(&source[self.offset..call_span.start]);
-        self.offset = call_span.start;
+        let location = self.locate(source, call_span.start);
+        self.push_at(location, call_span, operation, target, change, None);
+    }
+
+    fn locate(&mut self, source: &str, start: usize) -> SourceLocation {
+        self.location.advance(&source[self.offset..start]);
+        self.offset = start;
+        self.location
+    }
+
+    fn push_at(
+        &mut self,
+        location: SourceLocation,
+        call_span: Range<usize>,
+        operation: &str,
+        target: Arc<str>,
+        change: GeometryChange,
+        material: Option<SceneMaterial>,
+    ) {
         self.steps.push(GeometryStep {
-            line: self.location.line,
-            column: self.location.column,
+            line: location.line,
+            column: location.column,
             operation: operation.into(),
             name_span: call_span.start..call_span.start + operation.len(),
             call_span,
             target,
             change,
+            material,
         });
         self.active = None;
     }
@@ -205,6 +243,79 @@ pub(super) fn qualified_name(kind: MeshKind, name: &str) -> String {
 }
 
 impl<'a> Parser<'a> {
+    pub(super) fn material_location(&mut self, start: usize) -> Option<SourceLocation> {
+        self.geometry_trace
+            .as_mut()
+            .map(|trace| trace.locate(self.source, start))
+    }
+
+    pub(super) fn record_material_step(
+        &mut self,
+        location: Option<SourceLocation>,
+        start: usize,
+        operation: &str,
+        material: SceneMaterial,
+    ) {
+        if let Some((trace, location)) = self.geometry_trace.as_mut().zip(location) {
+            // A nested texture call can finish before its enclosing material property.
+            trace.push_at(
+                location,
+                start..self.offset,
+                operation,
+                Arc::clone(&material.name),
+                GeometryChange::Material,
+                Some(material),
+            );
+        }
+    }
+
+    pub(super) fn material_reference_count(&self) -> usize {
+        self.geometry_trace
+            .as_ref()
+            .map_or(0, |trace| trace.material_references.len())
+    }
+
+    pub(super) fn record_material_reference(
+        &mut self,
+        span: Range<usize>,
+        material: SceneMaterial,
+    ) {
+        if let Some(trace) = &mut self.geometry_trace {
+            trace
+                .material_references
+                .push(MaterialReference { span, material });
+        }
+    }
+
+    pub(super) fn record_mesh_material(&mut self, name: Option<&str>, value: MeshMaterial) {
+        if let Some(trace) = &mut self.geometry_trace {
+            let step = trace.steps.last_mut().expect("mesh operation recorded");
+            let material = SceneMaterial {
+                name: name.map_or_else(|| Arc::clone(&step.target), Arc::from),
+                value,
+            };
+            step.material = Some(material.clone());
+            trace.material_references.push(MaterialReference {
+                span: step.call_span.clone(),
+                material,
+            });
+        }
+    }
+
+    pub(super) fn record_binding_material(&mut self, references: usize, span: Range<usize>) {
+        if let Some(trace) = &mut self.geometry_trace
+            && let Some(reference) = trace
+                .material_references
+                .get(references..)
+                .and_then(|items| items.last())
+        {
+            trace.material_references.push(MaterialReference {
+                span,
+                material: reference.material.clone(),
+            });
+        }
+    }
+
     pub(super) fn texture_reference_count(&self) -> usize {
         self.geometry_trace
             .as_ref()

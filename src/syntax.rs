@@ -24,7 +24,8 @@ pub use geometry_scene::{
 use geometry_scene::{SceneCapture, ScenePoint};
 use geometry_steps::{Bounds, GeometryTrace};
 pub use geometry_steps::{
-    GeometryChange, GeometryOperation, GeometryStep, TextureReference, geometry_steps,
+    GeometryChange, GeometryOperation, GeometryStep, MaterialReference, SceneMaterial,
+    TextureReference, geometry_steps,
 };
 use number::ResolveNumber;
 use static_scene::{GlobalValue, MeshBudget};
@@ -67,6 +68,7 @@ impl Diagnostic {
     }
 }
 
+#[derive(Clone, Copy)]
 struct SourceLocation {
     line: usize,
     column: usize,

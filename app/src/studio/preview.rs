@@ -1,11 +1,13 @@
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
-use scriptsaber_core::{BladeColor, MeshKind, PartialGeometry};
+use scriptsaber_core::{BladeColor, Mesh, MeshKind, PartialGeometry, SceneMaterial, build_sphere};
 
 use super::DisplayMode;
 use crate::{
     MeshInfo, MeshVertex, PreviewMesh, PreviewScene, PreviewTrail,
-    authoring::{SaberView, Session, Swing, blade_length, preview_trail_settings},
+    authoring::{
+        PLAYER_COLORS_SRGB, SaberView, Session, Swing, blade_length, preview_trail_settings,
+    },
     render_data::rgb,
     scene::{AxialDrag, Bounds, PreviewFit},
     ui::Rect,
@@ -32,6 +34,10 @@ impl Preview {
         mode: DisplayMode,
         axial_drag: &AxialDrag,
     ) {
+        if mode == DisplayMode::Material {
+            self.rebuild_material(session.inspected_material(), clip, axial_drag);
+            return;
+        }
         self.update_bounds(session);
         let mut view = self.fit.view(self.bounds, clip);
         let scene = session.render_scene();
@@ -105,6 +111,61 @@ impl Preview {
         view.speed_mps = scene.hands[1].pose.speed_mps;
         view.studio = 1;
         view.trail_count = self.trails.len() as u32;
+        self.scene = view;
+    }
+
+    fn rebuild_material(
+        &mut self,
+        material: Option<&SceneMaterial>,
+        clip: Rect,
+        axial_drag: &AxialDrag,
+    ) {
+        const RADIUS_M: f32 = 0.05;
+        static SPHERE: OnceLock<Mesh> = OnceLock::new();
+        self.meshes.clear();
+        self.trails.clear();
+        self.frame_error = None;
+        let mut view = self.fit.view(Bounds::centered(RADIUS_M), clip);
+        view.studio = 1;
+        if let Some(material) = material {
+            let sphere = SPHERE.get_or_init(|| build_sphere(RADIUS_M));
+            let rotation = axial_drag.rotation(SaberView {
+                visible: true,
+                position_m: [0.0; 3],
+                rotation_deg: [0.0; 3],
+                speed_mps: 0.0,
+            });
+            let rotate = |point: [f32; 3]| rotation.apply(point.map(f64::from)).map(|v| v as f32);
+            let vertices = sphere
+                .positions
+                .iter()
+                .zip(&sphere.normals)
+                .zip(&sphere.uvs)
+                .map(|((&position, &normal), &uv)| MeshVertex {
+                    position: rotate(position),
+                    normal: rotate(normal),
+                    uv,
+                })
+                .collect();
+            let color = match material.value.color {
+                BladeColor::FixedSrgb(color) => color,
+                BladeColor::PlayerColor => PLAYER_COLORS_SRGB[1],
+            };
+            self.meshes.push(PreviewMesh {
+                name: material.name.to_string(),
+                info: MeshInfo {
+                    vertex_count: sphere.positions.len() as u32,
+                    index_count: sphere.indices.len() as u32,
+                    part: MeshKind::Blade as u32,
+                    color: rgb(color),
+                },
+                material: material.value.into(),
+                vertices,
+                indices: sphere.indices.clone(),
+            });
+            view.mesh_count = 1;
+            view.visible = u32::from(clip.width() > 0.0 && clip.height() > 0.0);
+        }
         self.scene = view;
     }
 

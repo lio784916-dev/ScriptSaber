@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use scriptsaber_core::{GeometryChange, GeometryScene, SceneHandle, TextureValue};
+use scriptsaber_core::{GeometryChange, GeometryScene, SceneHandle, SceneMaterial, TextureValue};
 use serde_json::{Value as Json, json};
 
 use crate::authoring::{
@@ -303,6 +303,34 @@ impl Session {
             GeometryChange::Texture(value) => Some((&step.target, value)),
             _ => None,
         }
+    }
+
+    pub(crate) fn step_material(&self) -> Option<&SceneMaterial> {
+        self.selected_operation()?.material.as_ref()
+    }
+
+    pub(crate) fn inspected_material(&self) -> Option<&SceneMaterial> {
+        self.step_material().or_else(|| {
+            let geometry = &self.active_preview().current.geometry;
+            let caret = self.editor_cursor();
+            let references = &geometry.material_references;
+            references
+                .iter()
+                .filter(|reference| reference.span.start <= caret && caret <= reference.span.end)
+                .min_by_key(|reference| reference.span.len())
+                .or_else(|| {
+                    references
+                        .iter()
+                        .min_by_key(|reference| reference.span.start)
+                })
+                .map(|reference| &reference.material)
+                .or_else(|| {
+                    geometry
+                        .steps
+                        .iter()
+                        .find_map(|step| step.material.as_ref())
+                })
+        })
     }
 
     pub(crate) fn inspected_texture(&self) -> Option<(&str, TextureValue)> {
@@ -924,15 +952,15 @@ mod tests {
     fn stale_commands_and_failed_changes_preserve_the_active_drag() {
         let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
 
-        session.step(Some(8), |_| Ok(())).unwrap();
-        assert!(session.begin_drag(0, 1, 8, 8, "control1").is_err());
-        assert!(session.begin_drag(1, 1, 9, 8, "control1").is_err());
-        assert!(session.begin_drag(1, 2, 8, 8, "control1").is_err());
-        let begin = session.begin_drag(1, 1, 8, 8, "control1").unwrap();
+        session.step(Some(18), |_| Ok(())).unwrap();
+        assert!(session.begin_drag(0, 1, 18, 18, "control1").is_err());
+        assert!(session.begin_drag(1, 1, 19, 18, "control1").is_err());
+        assert!(session.begin_drag(1, 2, 18, 18, "control1").is_err());
+        let begin = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
         assert_eq!(begin["editId"], 1);
         let preview = session.preview_drag(1, 2, [Some(-12.0), None]).unwrap();
         let controls = session.controls().unwrap();
-        assert!(session.begin_drag(1, 1, 8, 8, "control2").is_err());
+        assert!(session.begin_drag(1, 1, 18, 18, "control2").is_err());
         assert!(session.preview_drag(1, 1, [Some(-14.0), None]).is_err());
         assert!(session.preview_drag(1, 3, [Some(f64::NAN), None]).is_err());
         assert!(session.commit_edit(1, 1).is_err());
@@ -946,21 +974,21 @@ mod tests {
             preview["revision"]
         );
 
-        session.step(Some(7), |_| Ok(())).unwrap();
+        session.step(Some(17), |_| Ok(())).unwrap();
         assert_eq!(
             session.status()["displayedStop"],
-            json!({"revision": 1, "stop": 7})
+            json!({"revision": 1, "stop": 17})
         );
         assert!(session.commit_edit(1, 2).is_err());
 
-        session.step(Some(8), |_| Ok(())).unwrap();
-        let begin = session.begin_drag(1, 1, 8, 8, "control1").unwrap();
+        session.step(Some(18), |_| Ok(())).unwrap();
+        let begin = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
         assert_eq!(begin["editId"], 2);
         session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
         session.replace("replacement body").unwrap();
         assert!(session.commit_edit(2, 1).is_err());
         assert_eq!(session.current(), "replacement body");
-        assert_eq!(session.undo(4).unwrap(), json!({"revision": 5, "stop": 8}));
+        assert_eq!(session.undo(4).unwrap(), json!({"revision": 5, "stop": 18}));
         assert_eq!(session.current(), ETCHED);
     }
 
@@ -971,23 +999,23 @@ mod tests {
         let cubic = ETCHED.lines().nth(line - 1).unwrap();
         let column = cubic.find("control2").unwrap() + 1;
         session.move_cursor(line as i64, column as i64).unwrap();
-        session.step(Some(8), |_| Ok(())).unwrap();
-        session.begin_drag(1, 1, 8, 8, "control1").unwrap();
+        session.step(Some(18), |_| Ok(())).unwrap();
+        session.begin_drag(1, 1, 18, 18, "control1").unwrap();
         session.preview_drag(1, 1, [Some(-12.5), None]).unwrap();
         session.commit_edit(1, 1).unwrap();
         assert_eq!((session.line, session.column), (line, column + 2));
-        session.step(Some(9), |_| Ok(())).unwrap();
-        assert_eq!(session.undo(3).unwrap(), json!({"revision": 4, "stop": 9}));
+        session.step(Some(19), |_| Ok(())).unwrap();
+        assert_eq!(session.undo(3).unwrap(), json!({"revision": 4, "stop": 19}));
         assert_eq!((session.line, session.column), (line, column));
         assert_eq!(session.current(), ETCHED);
 
-        session.begin_drag(4, 4, 9, 8, "control1").unwrap();
+        session.begin_drag(4, 4, 19, 18, "control1").unwrap();
         session.preview_drag(2, 1, [Some(-15.0), None]).unwrap();
         assert_eq!(
             session.commit_edit(2, 1).unwrap(),
-            json!({"revision": 4, "stop": 9})
+            json!({"revision": 4, "stop": 19})
         );
-        assert_eq!(session.redo(4).unwrap(), json!({"revision": 6, "stop": 9}));
+        assert_eq!(session.redo(4).unwrap(), json!({"revision": 6, "stop": 19}));
         assert!(session.current().contains("control1 = (-12.5mm, 8mm)"));
         assert_eq!((session.line, session.column), (line, column + 2));
     }
@@ -1034,31 +1062,31 @@ mod tests {
     fn drag_cancellation_and_interruption_keep_independent_step_navigation() {
         let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
 
-        session.step(Some(8), |_| Ok(())).unwrap();
-        session.begin_drag(1, 1, 8, 8, "control1").unwrap();
+        session.step(Some(18), |_| Ok(())).unwrap();
+        session.begin_drag(1, 1, 18, 18, "control1").unwrap();
         session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
-        session.step(Some(9), |_| Ok(())).unwrap();
+        session.step(Some(19), |_| Ok(())).unwrap();
         assert_eq!(
             session.cancel_edit(1).unwrap(),
-            json!({"revision": 1, "stop": 9})
+            json!({"revision": 1, "stop": 19})
         );
 
-        session.step(Some(8), |_| Ok(())).unwrap();
-        session.begin_drag(1, 1, 8, 8, "control1").unwrap();
+        session.step(Some(18), |_| Ok(())).unwrap();
+        session.begin_drag(1, 1, 18, 18, "control1").unwrap();
         session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
-        session.step(Some(9), |_| Ok(())).unwrap();
+        session.step(Some(19), |_| Ok(())).unwrap();
         let offset = ETCHED.find("40mm").unwrap();
         let broken = json!([{"start": offset,"end": offset + 4,"text": "0mm"}]);
         let edit = session.replace_text(1, &broken.to_string()).unwrap();
         assert_eq!(edit["currentRevision"], 4);
         assert_eq!(edit["revision"], 1);
-        assert_eq!(edit["stop"], 9);
+        assert_eq!(edit["stop"], 19);
         assert!(session.commit_edit(2, 1).is_err());
         assert_eq!(
             session.controls().unwrap()["controls"][1]["positionMm"],
             json!([-15.0, 8.0])
         );
-        assert_eq!(session.undo(4).unwrap(), json!({"revision": 5, "stop": 9}));
+        assert_eq!(session.undo(4).unwrap(), json!({"revision": 5, "stop": 19}));
     }
 
     #[test]
@@ -1068,8 +1096,8 @@ mod tests {
             ETCHED.replace("(-15mm, 8mm)", "(-15mm, shared)")
         );
         let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
-        session.step(Some(8), |_| Ok(())).unwrap();
-        session.begin_drag(1, 1, 8, 8, "control1").unwrap();
+        session.step(Some(18), |_| Ok(())).unwrap();
+        session.begin_drag(1, 1, 18, 18, "control1").unwrap();
         session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
         let controls = session.controls().unwrap();
 
@@ -1092,7 +1120,7 @@ mod tests {
         assert!(session.undo(1).is_err());
         assert_eq!(
             session.commit_edit(1, 1).unwrap(),
-            json!({"revision": 3, "stop": 8})
+            json!({"revision": 3, "stop": 18})
         );
         assert_eq!(session.current(), text.replacen("-15mm", "-12mm", 1));
         session.undo(3).unwrap();
@@ -1190,24 +1218,24 @@ mod tests {
     #[test]
     fn a_collapsed_call_anchor_survives_until_its_name_is_typed_again() {
         let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
-        session.step(Some(6), |_| Ok(())).unwrap();
+        session.step(Some(16), |_| Ok(())).unwrap();
         let name = "move(z = 350mm)";
         let start = ETCHED.find(name).unwrap();
         let removed = json!([{"start": start, "end": start + name.len(), "text": ""}]);
         let result = session.replace_text(1, &removed.to_string()).unwrap();
-        assert_eq!(result["stop"], 5);
-        assert_eq!(result["requestedStop"], 6);
+        assert_eq!(result["stop"], 15);
+        assert_eq!(result["requestedStop"], 16);
         assert!(result["stopResetReason"].is_null());
 
         let repaired = json!([{"start": start, "end": start, "text": "move(z = 351mm)"}]);
         let result = session.replace_text(2, &repaired.to_string()).unwrap();
-        assert_eq!(result, json!({"revision": 3, "stop": 6}));
+        assert_eq!(result, json!({"revision": 3, "stop": 16}));
     }
 
     #[test]
     fn renaming_a_binding_and_an_argument_keeps_the_call_selected() {
         let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
-        session.step(Some(8), |_| Ok(())).unwrap();
+        session.step(Some(18), |_| Ok(())).unwrap();
 
         let declaration = ETCHED.find("let section").unwrap() + "let ".len();
         let use_site = ETCHED.find("section.extrude").unwrap();
@@ -1218,8 +1246,8 @@ mod tests {
             {"start": control, "end": control + "-15".len(), "text": "-13.5"},
         ]);
         let result = session.replace_text(1, &changes.to_string()).unwrap();
-        assert_eq!(result, json!({"revision": 2, "stop": 8}));
-        let step = &session.preview.displayed.geometry.steps[7];
+        assert_eq!(result, json!({"revision": 2, "stop": 18}));
+        let step = &session.preview.displayed.geometry.steps[17];
         assert_eq!(
             (&*step.target, &*step.operation),
             ("blade.profile", "cubicTo")
@@ -1232,7 +1260,7 @@ mod tests {
         let text = ETCHED.replacen(call, "section.", 1);
         let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
         let steps = session.steps();
-        assert_eq!(steps.entries().count(), 10);
+        assert_eq!(steps.entries().count(), 20);
         let halt = steps.metadata()["evaluationStopped"].clone();
         assert_eq!(
             halt["range"]["start"],
@@ -1244,18 +1272,18 @@ mod tests {
         );
 
         let mut output = Vec::new();
-        session.step(Some(10), record(&mut output)).unwrap();
+        session.step(Some(20), record(&mut output)).unwrap();
         let status = session.status();
         assert_eq!(status["evaluationStopped"], halt);
         assert_eq!(output[0]["evaluationStopped"], halt);
 
         let old_output = output.clone();
-        for stop in [None, Some(11)] {
+        for stop in [None, Some(21)] {
             let error = session
                 .step(stop, record(&mut output))
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("after geometry stop 10 on line 32, column 24"));
+            assert!(error.contains("after geometry stop 20 on line 32, column 24"));
             assert!(error.contains(halt["message"].as_str().unwrap()));
         }
         assert_eq!(session.status(), status);

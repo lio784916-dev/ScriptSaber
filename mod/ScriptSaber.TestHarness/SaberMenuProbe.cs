@@ -24,7 +24,8 @@ namespace ScriptSaber.TestHarness
         private const string Source = "active.scriptsaber";
         private static readonly string StatePath = Path.Combine(UnityGame.UserDataPath, "ScriptSaber", "runtime-state.json");
         internal static readonly string[] ImageNames = {
-            "viewer-full.png", "viewer-compact.png", "studio-full.png", "studio-compact.png", "menu-left.png", "menu-mods.png"
+            "viewer-full.png", "viewer-compact.png", "studio-full.png", "studio-compact.png", "menu-left.png", "menu-mods.png",
+            "studio-material-full.png", "studio-material-compact.png"
         };
         private const string Peer = "Harness";
         private static SaberMenuProbe? active;
@@ -59,6 +60,8 @@ namespace ScriptSaber.TestHarness
         {
             public int Steps { get; set; }
             public uint Meshes { get; set; }
+            public uint MaterialMeshes { get; set; }
+            public ScreenMeasurement? MaterialScreen { get; set; }
             public bool SourceMatched { get; set; }
             public bool Returned { get; set; }
             public ScreenMeasurement? Screen { get; set; }
@@ -468,6 +471,22 @@ namespace ScriptSaber.TestHarness
             yield return new WaitForEndOfFrame();
             result.Screen = Capture(panel, camera, image, write);
             result.Screen.Stick = stick;
+            foreach (object? step in Click(panel, panel.IsSoloTab ? 392f : 904f, 109f))
+                yield return step;
+            PreviewScene material = panel.Runtime.Preview();
+            if ((string?)State(panel)["studio"]?["displayMode"] != "material"
+                || material.Studio == 0 || material.TrailCount != 0 || material.MeshCount > 1
+                || (material.Visible != 0) != (material.MeshCount == 1))
+                throw new InvalidDataException("The FPFC laser did not select the Studio Material mode.");
+            result.MaterialMeshes = material.MeshCount;
+            if (material.MeshCount == 1)
+            {
+                MeshInfo sphere = panel.Runtime.Mesh(RuntimeSession.Right, 0, preview: true).Info;
+                if (sphere.VertexCount != 559 || sphere.IndexCount != 2880)
+                    throw new InvalidDataException("Studio Material did not publish the sphere mesh.");
+                yield return new WaitForEndOfFrame();
+                result.MaterialScreen = Capture(panel, camera, image.Replace("studio-", "studio-material-"), write);
+            }
             float first = panel.IsSoloTab ? 68f : 570f;
             foreach (object? step in Click(panel, first, 170f)) yield return step;
             if ((int?)State(panel)["studio"]?["stop"] != 0)

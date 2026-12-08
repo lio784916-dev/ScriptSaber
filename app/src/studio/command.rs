@@ -94,7 +94,10 @@ impl App {
                     "3d" => DisplayMode::Preview,
                     "section" => DisplayMode::Section,
                     "texture" => DisplayMode::Texture,
-                    _ => return Err("studio view requires 3d, section, or texture".into()),
+                    "material" => DisplayMode::Material,
+                    _ => {
+                        return Err("studio view requires 3d, section, texture, or material".into());
+                    }
                 };
                 publish(json!({"displayMode": mode.key()}))?;
                 studio.set_display_mode(mode);
