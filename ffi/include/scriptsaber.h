@@ -213,6 +213,7 @@ enum {
 };
 
 enum {
+    /* Notification kind: 0 identifies a combo update. */
     SCRIPTSABER_EVENT_COMBO = 0,
     SCRIPTSABER_EVENT_NOTE_CUT = 1,
     SCRIPTSABER_EVENT_WRONG_DIRECTION = 2,
@@ -328,6 +329,7 @@ typedef struct ScriptSaberFrameEventState {
 
 typedef struct ScriptSaberSongContext {
     float speed_mps;
+    /* Latest event kind; 0 means no event (independent of notification kind values). */
     uint32_t latest;
     uint32_t combo;
     uint32_t reserved;

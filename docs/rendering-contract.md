@@ -119,10 +119,6 @@ h ^= h >> 16
 
 ローカル法線を正規化した `n`、ノイズの格子勾配を `g` とし、接平面への射影 `t = g - n * dot(n,g)` を作る。摂動の高さ `height` と格子間隔 `scale` は m。`d = max(scale, height)`、`q = n*(scale/d) - t*(height/d)` とし、`dot(q,q) > 1e-30` なら `normalize(q)`、それ以外は `n` を使う。[Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
 
-### Studio のテクスチャ表示
-
-Studio はセルの中心をサンプルする。UV 縞の積分幅は軸方向の 1 セル分で、色リテラルを線形 RGB に変換してから混ぜる。色ノイズは線形の乗数で白を変調する。法線の断面は摂動後のローカル法線 `n` と摂動前法線の差を全セル・全成分の最大絶対値で割り、`[-1, 1]` から RGB に写す。差が全セルでゼロなら中間色で表示する。断面のポインターの RGB は `n * 0.5 + 0.5` で求める。球の法線には同じ摂動式を使い、固定方向 `normalize(-0.35, -0.75, 0.65)` からの拡散光 `0.16 + 0.84 * max(dot(n, light), 0)` で陰影を付ける。縞、色ノイズ、球の線形 RGB は sRGB 化し、法線断面は RGB の表示値をそのまま UI 頂点色のバイトにする。[Studio のサンプリング](../app/src/studio/texture.rs)
-
 照明の視点空間は +X が右、+Y が上、+Z がカメラ方向。PC は `UnityObjectToWorldNormal` と `UNITY_MATRIX_V` の 3×3 部分を順に適用する。Windows と Web のカメラは同じ注視点・視点・上方向と透視投影を使う。Web では注視点から視点への単位方向を `B`、指定された上方向を `U₀` として、`R = normalize(cross(U₀, B))`、`U = cross(B, R)` を作る。ローカル法線を `R`、`U`、`B` に射影し、結果を正規化する。[Unity の法線変換](../mod/ScriptSaber/Shaders/Surface.shader) · [Windows の描画](../hosts/desktop/renderer.cpp) · [Web の視点行列](../hosts/web/src/renderer.js)
 
 照明は、二つの白色方向光 `normalize((-0.35, 0.65, 0.75))` と `normalize((0.65, -0.4, 0.15))` を各カメラ・眼の視点空間に置く。Linear 強度は順に 2.0 と 0.55。非金属成分の環境項は `0.12 * (1 - metallic) * B`。反射モデルは GGX、相関 Smith、Schlick を使う。視線方向 `V = (0, 0, 1)` を固定し、ステージ照明と光源までの距離は入力に含めない。
@@ -151,6 +147,10 @@ rgb = (lightingEnabled ? lit : B) * emission
 
 PC と Web の画面色は Bloom を無効にし、露出を固定した非飽和面の内側で比較する。平均 sRGB の許容差は各チャンネル 2/255 を目安とする。Unity と Web は Bloom の合成処理が異なるため、Bloom は発生の有無と強度の傾向を比較する。[Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
 
+### Studio のテクスチャ表示
+
+Studio はセルの中心をサンプルする。UV 縞の積分幅は軸方向の 1 セル分で、色リテラルを線形 RGB に変換してから混ぜる。色ノイズは線形の乗数で白を変調する。法線の断面は摂動後のローカル法線 `n` と摂動前法線の差を全セル・全成分の最大絶対値で割り、`[-1, 1]` から RGB に写す。差が全セルでゼロなら中間色で表示する。断面のポインターの RGB は `n * 0.5 + 0.5` で求める。球の法線には同じ摂動式を使い、固定方向 `normalize(-0.35, -0.75, 0.65)` からの拡散光 `0.16 + 0.84 * max(dot(n, light), 0)` で陰影を付ける。縞、色ノイズ、球の線形 RGB は sRGB 化し、法線断面は RGB の表示値をそのまま UI 頂点色のバイトにする。[Studio のサンプリング](../app/src/studio/texture.rs)
+
 ## レンダラーの対応範囲
 
 | 項目 | PC Mod | Windows（Direct3D 11） | Web（WebGL2） |
@@ -158,7 +158,7 @@ PC と Web の画面色は Bloom を無効にし、露出を固定した非飽�
 | 形状・材質 | Unity のメッシュと `ScriptSaber/Surface` を使う | 共通頂点・材質から UV 縞、3D ノイズ、法線摂動、照明と発光を描く | Windows と同じ材質規則を GLSL で評価する |
 | 配置・視点 | ゲームの刃元に置き、標準セイバーの軸へ +Z を合わせる | 共通のプレビューカメラで透視投影する | 同じプレビューカメラで透視投影する |
 | Bloom | Beat Saber のポストエフェクトへアルファを渡す | 表面の発光を RGB に反映する。Bloom のぼかしは省く | 半解像度でぼかし、Linear RGB へ加算する |
-| トレイル | `stock` はゲーム標準。自作トレイルは姿勢履歴から毎フレーム生成する | ビューワーはプレビュー軌跡をサンプリングし、Studio は評価済みの帯を描く | 同様にビューワーの軌跡と Studio の帯を描き、シーンと Bloom を別々に合成する |
+| トレイル | `stock` はゲーム標準。自作トレイルは姿勢履歴から毎フレーム生成する | Viewer と Studio の評価済みトレイル形状を共通の `scriptsaber_preview_trail_v1` ABI から取得して描く | Windows と同じ `scriptsaber_preview_trail_v1` ABI の評価済みトレイル形状を描き、シーンと Bloom を別々に合成する |
 
 Web ではトレイルを両面描画し、メッシュに対して深度テストする。深度への書き込みは行わない。`additive` は `rgb * intensity` をシーンへ、`rgb * intensity * bloomAlpha` を Bloom へ加算する。`alpha` は前者を `intensity` で source-over 合成し、後者を Bloom へ加算する。`RGBA8` 経路はシーン側で sRGB に変換した RGB を使う。[WebGL2 の材質とトレイル](../hosts/web/src/shaders.js) · [WebGL2 の描画パス](../hosts/web/src/renderer.js)
 
