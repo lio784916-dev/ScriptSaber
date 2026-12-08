@@ -164,15 +164,17 @@ namespace ScriptSaber.TestHarness
             {
                 if (File.Exists(derivative))
                     throw new InvalidDataException("Save requires a clean adjusted directory.");
-                foreach (object? step in Click(left, 0.5f * Width(left), 156f)) yield return step;
+                foreach (object? step in Click(left, 0.5f * Width(left), 30f + 3f * (36f + 6f))) yield return step;
                 JArray catalog = JArray.Parse(Encoding.UTF8.GetString(right.Runtime.Catalog()));
                 int index = catalog.ToList().FindIndex(item => (string?)item["id"] == Source);
                 if (index < 0) throw new InvalidDataException("The trial source is missing from the catalog.");
-                const float rowsTop = 61f, rowHeight = 59f;
-                float center = rowsTop + (index + 0.5f) * rowHeight;
-                if (center >= 581f)
-                    foreach (object? step in Scroll(right, 0.5f, 0.5f, center - 520f)) yield return step;
-                foreach (object? step in Click(right, Width(right) * 0.25f, center - ScrollOffset(right))) yield return step;
+                const float rowHeight = 59f;
+                float center = BodyTop(right) + index * rowHeight + (rowHeight - 4f) / 2f;
+                float listBottom = Height(right) - 24f;
+                float visibleCenter = center - ScrollOffset(right);
+                if (visibleCenter >= listBottom)
+                    foreach (object? step in Scroll(right, 0.5f, 0.5f, visibleCenter - (listBottom - rowHeight))) yield return step;
+                foreach (object? step in Click(right, (28f + Width(right) - 35f) / 2f, center - ScrollOffset(right))) yield return step;
                 foreach (object? step in SetAdjustments(right, input)) yield return step;
             }
 
@@ -236,7 +238,7 @@ namespace ScriptSaber.TestHarness
             if (mode == "reset")
             {
                 foreach (object? step in SelectPage(compact, "events")) yield return step;
-                foreach (object? step in Click(compact, 510f, 126f)) yield return step;
+                foreach (object? step in Click(compact, 510f, BodyTop(compact) + 19f)) yield return step;
                 if ((bool?)SavedSettings()["events"]?[0] != false)
                     throw new InvalidDataException("Reset needs an event disabled before the click.");
                 foreach (object? step in Click(compact, 240f, 29f)) yield return step;
@@ -359,7 +361,9 @@ namespace ScriptSaber.TestHarness
         private IEnumerable SetEnabled(ViewerPanel panel, bool enabled)
         {
             VerifySettings(panel, !enabled);
-            foreach (object? step in Click(panel, panel.IsSoloTab ? 100f : Width(panel) * 0.5f, 29f)) yield return step;
+            float x = panel.IsSoloTab ? 100f : Width(panel) * 0.5f;
+            float y = panel.IsSoloTab ? 29f : 30f;
+            foreach (object? step in Click(panel, x, y)) yield return step;
             VerifySettings(panel, enabled);
         }
 
@@ -377,17 +381,19 @@ namespace ScriptSaber.TestHarness
         private IEnumerable SelectPage(ViewerPanel panel, string page)
         {
             float width = Width(panel);
-            float tabsLeft = panel.IsSoloTab ? 31f + 0.48f * (width - 36f) : 19f;
-            float unit = (width - 19f - tabsLeft - (panel.IsSoloTab ? 8f : 12f)) / (panel.IsSoloTab ? 3.38f : 4.38f);
+            // Panel padding is 10 px and the folder strip has a further 4 px horizontal inset.
+            float tabsLeft = panel.IsSoloTab ? 38f + 0.48f * (width - 36f) : 26f;
+            float tabsRight = width - 26f;
+            float unit = (tabsRight - tabsLeft - (panel.IsSoloTab ? 8f : 12f)) / (panel.IsSoloTab ? 3.38f : 4.38f);
             float x = page switch
             {
                 "sabers" => tabsLeft + unit * 0.5f,
                 "adjustments" => tabsLeft + 4f + unit * 1.69f,
-                "events" => panel.IsSoloTab ? width - 22f : tabsLeft + 8f + unit * 2.88f,
-                "source" => width - 22f,
+                "events" => panel.IsSoloTab ? tabsRight - 4f : tabsLeft + 8f + unit * 2.88f,
+                "source" => tabsLeft + 12f + unit * 3.88f,
                 _ => throw new ArgumentOutOfRangeException(nameof(page)),
             };
-            foreach (object? step in Click(panel, x, panel.IsSoloTab ? 80f : 35f)) yield return step;
+            foreach (object? step in Click(panel, x, BodyTop(panel) - 6f - 18f)) yield return step;
             if ((string?)State(panel)["page"] != page || (panel.IsSoloTab && State(panel)["source"]?.Type != JTokenType.Null))
                 throw new InvalidDataException($"The laser did not select the expected {page} tab.");
         }
@@ -402,16 +408,20 @@ namespace ScriptSaber.TestHarness
             if ((string?)status["source"] != Encoding.UTF8.GetString(source).TrimStart('\uFEFF') || steps < 1
                 || (int?)status["diagnostics"] != 0)
                 throw new InvalidDataException("Source did not load the applied DSL and its geometry steps.");
-            foreach (object? step in Click(main, 135f, 70f)) yield return step;
+            // Main is 960×600. The step row starts after the modes, group padding and heading.
+            // Its horizontal inset is 12 + 10 + 6 px, with three 4 px gaps between equal buttons.
+            const float stepY = 12f + 6f + 32f + 4f + 4f + 18f + 4f + 14f;
+            foreach (object? step in Click(main, 139.5f, stepY)) yield return step;
             if ((int?)State(main)["source"]?["stop"] != 0)
-                throw new InvalidDataException("The Main step strip did not select First.");
-            foreach (object? step in Click(main, 820f, 70f)) yield return step;
+                throw new InvalidDataException("The Main step execution button << did not move to stop 0.");
+            foreach (object? step in Click(main, 820.5f, stepY)) yield return step;
             if ((int?)State(main)["source"]?["stop"] != steps)
-                throw new InvalidDataException("The Main step strip did not select Last.");
-            foreach (object? step in Click(main, 365f, 35f)) yield return step;
+                throw new InvalidDataException("The Main step execution button >> did not move to the final stop.");
+            // The 32 px segmented bar starts at (22, 18), with 3.92 px insets and 2 px gaps.
+            foreach (object? step in Click(main, 366.23f, 34f)) yield return step;
             if ((string?)State(main)["source"]?["displayMode"] != "section")
                 throw new InvalidDataException("The Main display switch did not select XY section.");
-            foreach (object? step in Click(main, 135f, 35f)) yield return step;
+            foreach (object? step in Click(main, 138.69f, 34f)) yield return step;
             PreviewScene after = main.Runtime.Preview();
             if ((string?)State(main)["source"]?["displayMode"] != "preview" || after.Top <= before.Top || after.MeshCount == 0)
                 throw new InvalidDataException("The Main controls did not restore the 3D preview below the Source strip.");
@@ -426,10 +436,11 @@ namespace ScriptSaber.TestHarness
         private IEnumerable ProbeSwing(ViewerPanel panel, ScreenMeasurement screen)
         {
 
-            float right = panel.IsSoloTab ? 12f + 0.48f * (Width(panel) - 36f) : Width(panel) - 12f;
-            float cell = ((right - 28f) * 0.72f - 8f) / 3f;
-            float slower = 20f + cell * 0.5f, faster = 28f + cell * 2.5f;
-            float y = Height(panel) - 39f;
+            float previewWidth = panel.IsSoloTab ? 0.48f * (Width(panel) - 36f) : Width(panel) - 24f;
+            // Three buttons and a tempo label with grow(1.1), inside 10 px padding and 4 px gaps.
+            float cell = (previewWidth - 20f - 12f) / 4.1f;
+            float slower = 22f + cell * 0.5f, faster = 30f + cell * 2.5f;
+            float y = Height(panel) - 36f;
             if (State(panel)["swingPlayback"]?.Type != JTokenType.Null)
                 throw new InvalidDataException("Viewer did not start stopped.");
             var exhibit = panel.transform.Find("ScriptSaber world exhibit");
@@ -637,31 +648,40 @@ namespace ScriptSaber.TestHarness
             ? 960f : Mathf.Max(1f, Mathf.Round(panel.Bounds.rect.width * 8f));
         private static float Height(ViewerPanel panel) => panel.IsSoloTab ? 480f : 600f;
         private static float ScrollOffset(ViewerPanel panel) => (float)State(panel)["scroll"]!;
+
+        // Solo adds the 36 px header and 10 px gap above the shared folder tabs.
+        private static float BodyTop(ViewerPanel panel) => panel.IsSoloTab ? 106f : 60f;
         private static float RowCenter(ViewerPanel panel, int row) =>
-            (panel.IsSoloTab ? 105f : 99f) + (row + 0.5f) * 42f - ScrollOffset(panel);
+            BodyTop(panel) + (panel.IsSoloTab ? 0f : 32f + 6f) + row * 42f + 19f - ScrollOffset(panel);
 
         private IEnumerable SetAdjustments(ViewerPanel panel, byte[] input)
         {
             foreach (object? step in SelectPage(panel, "adjustments")) yield return step;
-            float Slider(float amount) => 25f + (Width(panel) - 57f) * amount;
-            foreach (object? step in Click(panel, Slider(0.4f), RowCenter(panel, 1), Slider(0.33f))) yield return step;
-            foreach (object? step in Click(panel, Slider(0.4f), RowCenter(panel, 2))) yield return step;
-            foreach (object? step in Click(panel, Slider(0.4f), RowCenter(panel, 3))) yield return step;
-            foreach (object? step in Click(panel, Slider(0.45f), RowCenter(panel, 4))) yield return step;
+            // List body is [28, width - 35]. The track adds shear, panel inset and track padding.
+            const float trackInset = (42f - 4f) * 0.12f / 2f + 1.5f + 10f;
+            float trackLeft = 28f + trackInset, trackRight = Width(panel) - 35f - trackInset;
+            float SliderX(float amount) => trackLeft + (trackRight - trackLeft) * amount;
+            // Track center is 9 px above the fitted row's bottom, after the 1.5 px panel inset.
+            IEnumerable SetSlider(int row, float amount, float? from = null) =>
+                Click(panel, SliderX(amount), RowCenter(panel, row) + 8.5f, from.HasValue ? SliderX(from.Value) : (float?)null);
+            foreach (object? step in SetSlider(1, 0.4f, 0.33f)) yield return step;
+            foreach (object? step in SetSlider(2, 0.4f)) yield return step;
+            foreach (object? step in SetSlider(3, 0.4f)) yield return step;
+            foreach (object? step in SetSlider(4, 0.45f)) yield return step;
             foreach (object? step in Click(panel, 180f, RowCenter(panel, 6))) yield return step;
-            foreach (object? step in Click(panel, Slider(74f / 255f), RowCenter(panel, 7))) yield return step;
-            foreach (object? step in Click(panel, Slider(182f / 255f), RowCenter(panel, 8))) yield return step;
-            foreach (object? step in Click(panel, Slider(222f / 255f), RowCenter(panel, 9))) yield return step;
+            foreach (object? step in SetSlider(7, 74f / 255f)) yield return step;
+            foreach (object? step in SetSlider(8, 182f / 255f)) yield return step;
+            foreach (object? step in SetSlider(9, 222f / 255f)) yield return step;
             if (Encoding.UTF8.GetString(input).Contains("param width = 30mm range(20mm, 60mm) step(10mm)"))
             {
                 foreach (object? step in Scroll(panel, 0.5f, 0.5f, 64f)) yield return step;
-                foreach (object? step in Click(panel, Slider(0.5f), RowCenter(panel, 11))) yield return step;
+                foreach (object? step in SetSlider(11, 0.5f)) yield return step;
             }
             foreach (object? step in SelectPage(panel, "events")) yield return step;
-            foreach (object? step in Click(panel, 180f, 82f)) yield return step;
+            foreach (object? step in Click(panel, 180f, BodyTop(panel) + 19f)) yield return step;
             if ((bool?)SavedSettings()["events"]?[0] != false)
                 throw new InvalidDataException("The selected event was not disabled and saved.");
-            foreach (object? step in Click(panel, 180f, 82f)) yield return step;
+            foreach (object? step in Click(panel, 180f, BodyTop(panel) + 19f)) yield return step;
             if ((bool?)SavedSettings()["events"]?[0] != true)
                 throw new InvalidDataException("The selected event was not restored and saved.");
         }

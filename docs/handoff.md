@@ -5,6 +5,7 @@
 ## 現在の成果物と検証
 
 - Windows と PC Mod は同じ `scriptsaber.dll` を使い、Web は同じクレートから生成した `scriptsaber.wasm` を使う。作品選択と調整は自動保存され、ソースタブで本文編集・補完・断面操作・セッション TOML の共有ができる。[アーキテクチャ](unified-runtime-architecture.md) · [編集・解析設計](studio-architecture.md)
+- 共通 UI は `app/src/ui/theme.rs` の配色・寸法・同梱フォント、`views/*.rs` の画面宣言、`engine.rs` / `painter.rs` のレイアウト・ヒット判定・メッシュ生成で構成する。同梱 TTF/OTF は `ttf-parser` で読み取り、ビルド時に差し替えられる。画面はフォルダー型タブ、連結セグメント、見出し付き `group(...)` を使う。[アーキテクチャ](unified-runtime-architecture.md#アプリの画面構成)
 - PC Mod の専用画面は 3 ペイン、Solo 選曲中はクイックタブ。TestHarness はペインごとの曲面・照準・展示との距離、Mod 無効時の標準描画、有効化後のカスタム描画、派生版の復元と Reset を検証する。[実機検証](test-harness.md)
 - デスクトップの Windows 検証では、日本語の本文とファイル名、保存の往復、ライブ・バッチでの GPU 撮影を確認した。Web は Chromium の WebGL2 で配信サブパス起動、IME・履歴、入出力、SDF とプレビューを確認した。Web の試験結果は `target/web/runs/<runId>/` に保存する。[Windows](../hosts/desktop/README.md) · [Web](../hosts/web/README.md#chromium-での検証)
 - 編集中の TOML と UI を含む描画シーンは `scriptsaber-app` が担当する。頂点上限や `.onFrame` の評価は独立した `scriptsaber-core` で検証する。[描画契約](rendering-contract.md) · [パーツ所属イベント](part-events.md)

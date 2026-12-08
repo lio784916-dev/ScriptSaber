@@ -13,7 +13,7 @@ ScriptSaber は、**作品の選択・調整・ソース編集を 1 つの Rust 
 - **単一本体・単一窓口。** すべてのホストは、単一の公開窓口クレート `scriptsaber`（`cdylib`）だけを呼び出す。`cdylib` やホストが内部の `scriptsaber-core` を直接呼ぶバイパス経路は作らない。
 - **Windows は物理的に同一の DLL。** Beat Saber PC Mod と Windows デスクトップアプリ（`ScriptSaber.exe`）は、物理的に同一の `scriptsaber.dll` をロードし、同一の C ABI を通す。デスクトップアプリでの動作確認（GUI・コマンド操作）が、そのまま Mod が使う DLL と C ABI の検証になる。
 - **Web は同一本体の WASM ビルド。** ブラウザー仕様上 `.dll` は直接読めないため、まったく同じ `scriptsaber` クレート・同一の単一窓口を `wasm32-unknown-unknown` でビルドした `scriptsaber.wasm` を極薄の HTML/JS から呼ぶ。
-- **VR 向けベクター描画＋同梱日本語フォント SDF（Noto Sans Mono CJK）。** UI は固定解像度のビットマップではなく、2D 三角形メッシュと動的 SDF フォントアトラスで出力する。同梱フォントは **Noto Sans Mono CJK（JP 単体 OTF、SIL OFL 1.1）** を採用し、VR で顔を近づけても文字や輪郭が劣化しないようにする。
+- **共通ベクター UI。** 本体は 2D 三角形メッシュと動的 SDF フォントアトラスを出力し、ホストは画面や曲面パネルに描画する。既定の同梱フォントは Noto Sans Mono CJK JP Regular（OTF、SIL OFL 1.1）。`theme.rs` が参照する同梱ファイルを TTF または OTF に差し替えて再ビルドできる。字形と送り幅の読み取りは `ttf-parser` が担う。
 - **デスクトップでの自動操作。** `ScriptSaber.exe` が、起動中の画面へのライブ操作と、同じ GPU 描画経路を使う非表示バッチでの PNG・JSON 出力を提供する。
 - **OS・ゲーム I/O の分離。** `scriptsaber` 本体自身はディスクや OS ダイアログを直接触らない。ファイル読み書き、ディレクトリ一覧、設定保存、クリップボードはホスト側が担い、本体とデータ・要求キューでやり取りする。
 
@@ -25,7 +25,7 @@ ScriptSaber は、**作品の選択・調整・ソース編集を 1 つの Rust 
 flowchart TD
     subgraph Body["ScriptSaber 本体（唯一の公開窓口）"]
         Facade["ffi/ (scriptsaber / cdylib)<br/>唯一の公開窓口（単一 ABI / 契約）<br/>Windows: scriptsaber.dll / Web: scriptsaber.wasm"]
-        App["app/ (scriptsaber-app / rlib)<br/>作品の選択・調整・ソース編集・セイバー実行<br/>UI状態・レイアウト・2Dメッシュ・Noto Sans Mono CJK SDF・3Dシーン"]
+        App["app/ (scriptsaber-app / rlib)<br/>作品の選択・調整・ソース編集・セイバー実行<br/>宣言 UI・2D メッシュ・SDF アトラス・3D シーン"]
         Core["src/ (scriptsaber-core / rlib)<br/>純粋な言語処理系（外部依存ゼロ・内部専用）"]
         Facade --> App
         App --> Core
@@ -43,7 +43,7 @@ flowchart TD
 | 層 | パス / クレート | 責務と制約 |
 | --- | --- | --- |
 | 言語処理系 | `src/` (`scriptsaber-core`) | 構文解析・回復・補完・静的検証・メッシュ/材質/トレイル/フレーム評価。外部クレート依存ゼロ・`rlib` 専用を維持する。 |
-| アプリ本体 | `app/` (`scriptsaber-app`) | 作品の選択・調整、ソース編集、セイバー実行（イベント個別 ON/OFF・フレーム評価・トレイル断面生成）を担当する。ソースの編集状態と評価は `app/src/authoring/` に置く。2D ベクター UI と同梱 Noto Sans Mono CJK からの動的 SDF アトラス生成を持つ。`wasm32` 対応・OS/Unity 非依存。細かいレイアウト・ヒットテスト・SDF 生成は GPU なしの `cargo test` で単体検証する。 |
+| アプリ本体 | `app/` (`scriptsaber-app`) | 作品の選択・調整、ソース編集、セイバー実行（イベント個別 ON/OFF・フレーム評価・トレイル断面生成）を担当する。ソースの編集状態と評価は `app/src/authoring/`、宣言 UI は `app/src/ui/` に置く。`wasm32` 対応・OS/Unity 非依存。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
 | 唯一の公開窓口 | `ffi/` (`scriptsaber`) | `cdylib`。`scriptsaber-app` のみに依存し、Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
 | VR ホスト | `mod/ScriptSaber/` | `Libs/Native/scriptsaber.dll` をロードし、BSML の `MenuButtons` で左の Mod 一覧に専用画面の入口を、`GameplaySetup` で Solo の Mods 内にタブを登録する。UI は共通の本体から受け取る。レーザー入力転送、`Ui.shader` による 2D UI 描画、本物の 3D セイバー＆トレイル描画のみを行う。 |
 | Desktop ホスト | `hosts/desktop/` | `scriptsaber.dll` をロードする Direct3D 11 の exe（`ScriptSaber.exe`）。Beat Saber フォルダの `UserData/ScriptSaber/` だけでなく、ユーザーが指定した任意ディレクトリの `.scriptsaber` も一覧・読み込み・保存できる。GUI 起動に加え、**コマンドで同じ exe を操作するライブ操作モード（名前付きパイプ）とヘッドレスバッチモード（オフスクリーン GPU 描画＋PNG/JSON 出力）**を備える。 |
@@ -51,13 +51,15 @@ flowchart TD
 
 ## アプリの画面構成
 
+`app/src/ui/` は、色・傾き・角丸・余白・文字サイズと同梱フォントを定義する `theme.rs`、表示モデルから画面構造と操作を宣言する `views/*.rs`、それをレイアウト・ヒット判定・描画メッシュへ変換する `engine.rs` / `painter.rs` の 3 層で構成する。画面定義は座標計算やホスト描画を持たず、フォルダー型のメインタブ、連結セグメントバー、見出し付きの `group(...)` を共通部品として組み合わせる。
+
 ### Desktop と Web のワークスペース
 
 - 左にプレビュー、右に「作品一覧」「調整」「イベント」「ソース」の作業タブを並べる。左上の「ファイル」から Desktop ではフォルダーを開き、Web ではファイルを読み込む。表示言語とリセットもこのメニューから操作する。タブごとに一覧のスクロール位置を保ち、ヘッダーには作品名と状態を表示する。対応する最小ビューポートは 960×600 論理ピクセルで、1280×720 以上を推奨する。
 - **作品一覧とプリインストール**: `examples/` の公式作例をベースに 4〜5 本（`compact-prism-core`・`blade-and-grip`・`etched-blade`・`etched-saber`・`cone-and-rotate` 等）を本体に内蔵し、読み込み済み `.scriptsaber` と合わせて一覧表示する。各セルには `meta` のタイトル（未指定時はファイル名）を主行に、作者名やファイル名をサブ行に表示する。収まらない名前は「…」で省略し、マウスやレーザーで指すかセルにフォーカスすると、折り返した全文を表示する。
 - **輪郭の平滑化**はホストが担当する。字形には共通の SDF を使う。Windows は UI とプレビューを同じターゲットに描き、カラーと深度の両方が対応する 4、2、1 サンプルの順に選ぶ。Web はキャンバスのアンチエイリアスを要求し、3D は対応するサンプル数で別に描く。ゲーム内ではカメラの設定を変えず、UI の線・矩形・クリップ境界が画素を覆う割合をシェーダーで求める。空間に展示する 3D モデルはゲームの描画設定に従う。
 - **プレビュー表示**: 選択した作品を左右 2 本の 3D セイバーで展示する。スイングを再生すると、姿勢・速度・色・トレイルを更新する。VR（Beat Saber のメニュー）では操作性を保つため手元のレーザーは通常どおり維持し、画面前の空間にカスタムセイバーを展示表示する。
-- **UI 表示言語**: 日本語・英語の切替に対応する（既定は英語、UI 上で日本語へ即切替可）。作品名・作者名・コメント等のユーザー入力は言語設定にかかわらず同梱 Noto Sans Mono CJK で表示する。
+- **UI 表示言語**は日本語と英語をその場で切り替えられる。既定は英語。作品名・作者名・コメント等のユーザー入力は、表示言語にかかわらず同じ同梱フォントで表示する。
 - **共通調整と `param` 調整**は、太さ・長さ・トレイル長・透明度・色・表示と、作者定義の `param` をソースの `adjust` ブロックとして保存する。調整版を元作品の Content ID で管理して一覧から自動解決し、リセットで作者の原版を適用する。
 - **イベントごとの個別 ON/OFF**: 固定イベント（成功カット・方向違い・手違い・ボム切断・フルコンボ成立）を種類ごとに有効／無効化できる。本体は時刻付きのゲーム通知を順に処理し、設定を適用した入力で選択中の各パーツのイベント履歴を更新する。描画時はその履歴を参照する。[パーツ所属イベントとフレームハンドラ](part-events.md)
 - **Beat Saber フォルダ連携と任意ディレクトリ対応**:
@@ -88,7 +90,7 @@ flowchart TD
 
 ## 単一窓口 ABI 契約
 
-Windows の DLL と Web の WASM は、バッファを呼び出し側が所有し、本体がセッションハンドルを管理する契約を共有する。2D UI は仮想ピクセル空間の三角形、バッチごとのクリップ矩形、同梱 Noto Sans Mono CJK JP Regular から生成した R8 SDF アトラスとして出力する。この構成により、同じ UI を平面ウィンドウと VR パネルで描画できる。関数、構造体、呼び出し順序、字形のサンプリング規約は ABI 文書に記載する。[統合ランタイム C ABI v1](unified-runtime-abi.md)
+Windows の DLL と Web の WASM は、バッファを呼び出し側が所有し、本体がセッションハンドルを管理する契約を共有する。2D UI は論理画素空間の三角形、バッチごとのクリップ矩形、同梱フォントの R8 SDF アトラスとして出力する。48 バイトの `UiVertex` は `UI_PANEL` の角丸・枠線の属性を持ち、シアーによる傾きは頂点位置に反映済みのため、平面と曲面のホストで同じ契約を使える。[統合ランタイム C ABI v1](unified-runtime-abi.md)
 
 ## ホストの検証
 

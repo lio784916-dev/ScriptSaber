@@ -96,35 +96,50 @@ try {
     return png;
   };
 
-  // Logical CSS pixels match app/src/layout.rs and app/src/studio/layout.rs at either DPR.
+  // Logical CSS pixels from app/src/ui/views/ and app/src/ui/engine.rs, independent of DPR.
   const pages = ["sabers", "adjustments", "events", "source"];
+  const previewWidth = () => (page.viewportSize().width - 36) * 0.48;
   const workArea = () => {
     const { width } = page.viewportSize();
-    const left = 31 + (width - 36) * 0.48;
-    return { left, width: width - 19 - left };
+    // Workspace padding and gap, then panel (10 px) and folder body (6 px) padding.
+    const left = 40 + previewWidth();
+    return { left, right: width - 28 };
   };
+  const bodyTop = 60; // 12 px workspace + 6 px panel + 36 px strip + 6 px body
+  const rowCenter = (top, height, index) => top + index * height + (height - 4) / 2;
   const cell = (weights, index, left, width) => {
     const unit = (width - 4 * (weights.length - 1)) / weights.reduce((a, b) => a + b);
     return left + weights.slice(0, index).reduce((sum, weight) => sum + weight * unit + 4, 0)
       + weights[index] * unit / 2;
   };
   const tab = async name => {
-    const { left, width } = workArea();
-    await page.mouse.click(cell([1, 1.38, 1, 1], pages.indexOf(name), left, width), 36);
+    const { left, right } = workArea();
+    await page.mouse.click(cell([1, 1.38, 1, 1], pages.indexOf(name), left - 2, right - left + 4), 36);
     await wait(name => scriptSaberTest.read().viewer.page === name, name);
   };
+  const segmentCenter = (left, width, height, index, count) => {
+    const inset = 2 + height * 0.12 / 2;
+    const segment = (width - 2 * inset - 2 * (count - 1)) / count;
+    return left + inset + index * (segment + 2) + segment / 2;
+  };
   const sourceButton = index => {
-    const { left, width } = workArea();
-    return page.mouse.click(cell([1, 1, 1, 1], index, left, width * 0.83 - 4), 77);
+    const { left, right } = workArea();
+    const height = 34;
+    const unit = (right - left - 4 * 4 - 6 - 78) / 3.8;
+    const modesWidth = 1.8 * unit;
+    const save = left + modesWidth + 4 + 6 + 4 + unit / 2;
+    const x = [segmentCenter(left, modesWidth, height, 0, 2), segmentCenter(left, modesWidth, height, 1, 2),
+      save, save + unit + 4, right - 78 / 2][index];
+    return page.mouse.click(x, bodyTop + height / 2);
   };
   const workClick = (fraction, y) => {
-    const { left, width } = workArea();
-    return page.mouse.click(left + fraction * width, y);
+    const { left, right } = workArea();
+    return page.mouse.click(left + fraction * (right - left), y);
   };
-  const fileMenu = () => page.mouse.click(62, 30);
+  const fileMenu = () => page.mouse.click(64, 30);
   const language = async lang => {
     await fileMenu();
-    await page.mouse.click(96, 109);
+    await page.mouse.click(117, 118);
     await wait(lang => scriptSaberTest.read().viewer.settings.language === lang, lang);
   };
   const drop = (name, bytes) => page.evaluate(({ name, bytes }) => {
@@ -206,7 +221,7 @@ try {
   const openPicker = async () => {
     await fileMenu();
     const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
-    await page.mouse.click(96, 72);
+    await page.mouse.click(117, 78);
     return chooser;
   };
   await openPicker();
@@ -226,12 +241,13 @@ try {
   await reload();
   await selected(fixtureName);
   await tab("events");
-  await workClick(0.3, 80);
+  const eventY = rowCenter(bodyTop, 42, 0);
+  await workClick(0.3, eventY);
   await wait(() => scriptSaberTest.read().viewer.status === "Settings saved");
   const settings = JSON.parse(await stored(""));
   check("automatic-event-settings-keep-enabled", settings, !settings.events[0] && settings.enabled === false
     && Object.keys(settings).sort().join(",") === "enabled,events,language,selected,version");
-  await workClick(0.9, 80);
+  await page.mouse.click(workArea().right - 7 - 104 / 2, eventY);
   // The fixture has one blade and one grip per hand. The trial targets the right hand.
   await wait(() => scriptSaberTest.previewColor(2) === 0xff8822ea);
   const trial = await page.evaluate(() => [scriptSaberTest.previewColor(0), scriptSaberTest.previewColor(2)]);
@@ -241,7 +257,13 @@ try {
 
   stage = "adjusted-persistence";
   await tab("adjustments");
-  await workClick(0.85, 162);
+  const { left: workLeft, right: workRight } = workArea();
+  // Slider track is inset by the fitted row's shear, 1.5 px panel inset and 10 px track padding.
+  const trackInset = (42 - 4) * 0.12 / 2 + 1.5 + 10;
+  const trackLeft = workLeft + trackInset;
+  const trackRight = workRight - 7 - trackInset;
+  const thicknessTop = bodyTop + 32 + 6 + 42;
+  await page.mouse.click(trackLeft + 0.85 * (trackRight - trackLeft), thicknessTop + 42 - 4 - 1.5 - 9);
   await wait(() => scriptSaberTest.read().viewer.adjusted);
   const adjustedKey = `adjusted/${original}.scriptsaber`;
   // The action acknowledgment is asynchronous with respect to the canvas click.
@@ -258,7 +280,7 @@ try {
     && restored.calls.register_adjusted_source === 1 && restored.catalog.length === 6
     && !restored.viewer.settings.enabled && !restored.viewer.settings.events[0]);
   await tab("adjustments");
-  await workClick(0.5, 78);
+  await workClick(0.5, bodyTop + 32 / 2);
   await wait(original => {
     const v = scriptSaberTest.read().viewer;
     return !v.adjusted && v.contentId === original && v.settings.events.every(Boolean);
@@ -278,8 +300,10 @@ try {
   await wait(() => scriptSaberTest.read().viewer.sourceSubPage === "share");
   await sourceButton(0);
   await wait(() => scriptSaberTest.read().viewer.sourceSubPage === "edit");
+  // Toolbar, gap, editor panel padding, history buttons, gap, then the first 32 px display row.
+  const clickEditor = () => workClick(0.35, bodyTop + 34 + 4 + 6 + 34 + 4 + 16);
   const edit = async suffix => {
-    await workClick(0.35, 155);
+    await clickEditor();
     await page.keyboard.press("End");
     await page.keyboard.insertText(suffix);
     await wait(text => scriptSaberTest.read().viewer.source?.source.includes(text), suffix);
@@ -293,9 +317,9 @@ try {
   check("source-draft-survives-tab-switch", { dirty: draft.dirty, diagnostics: draft.diagnostics },
     draft.dirty && draft.source === edited.source && await stored(fixtureName) === fixture);
   await tab("sabers");
-  await workClick(0.3, 89);
+  await workClick(0.3, rowCenter(bodyTop, 59, 0));
   await selected("builtin/compact-prism-core");
-  await workClick(0.3, 385);
+  await workClick(0.3, rowCenter(bodyTop, 59, 5));
   await selected(fixtureName);
   await tab("source");
   check("source-draft-survives-work-switch", { dirty: (await state()).viewer.source?.dirty },
@@ -305,7 +329,7 @@ try {
   check("source-revert-restores-original", { bytes: (await state()).viewer.source.source.length },
     (await state()).viewer.source.source === fixture && downloads.length === 0);
 
-  await workClick(0.35, 155);
+  await clickEditor();
   await page.keyboard.press("End");
   const cdp = await context.newCDPSession(page);
   await cdp.send("Input.imeSetComposition", { text: "// にほん", selectionStart: 6, selectionEnd: 6 });
@@ -342,7 +366,7 @@ try {
   await selected(fixtureName);
   await tab("source");
   await wait(source => scriptSaberTest.read().viewer.source?.source === source, edited.source);
-  await page.mouse.click(226, 79);
+  await page.mouse.click(segmentCenter(22, previewWidth() - 20, 32, 1, 4), 80);
   await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "section");
   check("source-section-hides-3d", (await state()).scene, !(await state()).scene[1]);
 
@@ -358,14 +382,14 @@ try {
   const turned = await measureScreenshot(page, await screenshot("viewer-rotated.png"), still.clip, stillPng);
   check("drag-rotates-with-fixed-framing", turned, turned.changed > 100
     && JSON.stringify((await state()).framing) === JSON.stringify(still.framing));
-  const { width: viewWidth, height: viewHeight } = page.viewportSize();
-  await page.mouse.click((viewWidth - 36) * 0.48 * 0.63, viewHeight - 38);
+  const swingY = page.viewportSize().height - 36;
+  await page.mouse.click(cell([1, 1, 1, 1.1], 1, 22, previewWidth() - 20), swingY);
   await wait(() => scriptSaberTest.read().draws.alpha > 0 && scriptSaberTest.read().draws.additive > 0);
   const swing = await state();
   await screenshot("viewer-swing.png");
   check("webgl2-draws-both-trail-blends", swing.draws, swing.draws.surface > 0
     && swing.draws.alpha > 0 && swing.draws.additive > 0 && !swing.draws.invalid);
-  await page.mouse.click(68, viewHeight - 38);
+  await page.mouse.click(cell([1, 1, 1, 1.1], 0, 22, previewWidth() - 20), swingY);
   await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
 
   stage = "surface-textures-and-halo";
