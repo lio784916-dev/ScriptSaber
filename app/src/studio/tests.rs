@@ -3,7 +3,9 @@ use crate::{
     FrameEvent, FrameNotification, HostKind, Viewport,
     editor::{FONT_SIZE, TEXT_ROW},
     settings::Language,
-    tests::{assert_resolved_ui, click_on_pane, pane_control, tip_bounds, vr_app},
+    tests::{
+        assert_resolved_ui, assert_slanted_hit, click_on_pane, pane_control, tip_bounds, vr_app,
+    },
     ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction},
     ui::{Rect, UI_SOLID, rgba},
 };
@@ -107,11 +109,38 @@ fn source_controls_fit_both_subpages_at_supported_sizes() {
                     hit(&mut app, StudioAction::Page(page));
                     let layout = source_layout(&app, page);
                     assert_resolved_ui(&app, &layout);
+                    assert_slanted_hit(&layout, UiAction::Studio(StudioAction::Page(page)));
+                    assert_slanted_hit(
+                        &layout,
+                        UiAction::Studio(StudioAction::Display(DisplayMode::Preview)),
+                    );
+                    let controls = layout.slot(SlotId::SourcePreviewControls);
+                    for caption in [
+                        language.text("Step execution", "ステップ実行"),
+                        "<<",
+                        "<",
+                        ">",
+                        ">>",
+                    ] {
+                        assert!(layout.labels().any(|(text, rect, ..)| {
+                            text == caption && rect.intersect(controls) == rect
+                        }));
+                    }
                     if page == SourcePage::Edit {
                         assert!(layout.slot(SlotId::CodeEditor).height() >= TEXT_ROW * 8.0);
                     } else {
                         assert!(layout.slot(SlotId::FileInput).has_area());
                         assert!(layout.slot(SlotId::RequestInput).has_area());
+                        let form = layout.slot(SlotId::SharePanel);
+                        for caption in [
+                            language.text("Save as", "保存するファイル名"),
+                            language.text("AI request", "AI に相談する内容"),
+                            language.text("Session sharing", "セッション共有"),
+                        ] {
+                            assert!(layout.labels().any(|(text, rect, ..)| {
+                                text == caption && rect.intersect(form) == rect
+                            }));
+                        }
                     }
                     assert!(
                         layout.slot(SlotId::Preview).width() >= 400.0
@@ -1238,6 +1267,18 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
 
     hit(&mut app, StudioAction::StepNext);
     assert_operation(&app, "path2", true, SourcePage::Edit);
+    let studio = app.studio.as_ref().unwrap();
+    let (stop, steps, _) = studio.session.selected_step();
+    let operation = studio.session.selected_operation().unwrap();
+    for (language, line) in [
+        (Language::En, format!("line {}", operation.line)),
+        (Language::Ja, format!("{} 行", operation.line)),
+    ] {
+        assert_eq!(
+            studio.step_caption(language),
+            format!("{stop}/{steps} · {line} · path2 blade.{outline}")
+        );
+    }
     assert_eq!(
         app.studio.as_ref().unwrap().source.range(session(&app)),
         selected
@@ -1547,6 +1588,17 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
     );
     assert_eq!(app.studio.as_ref().unwrap().session.current(), source);
     hit(&mut app, StudioAction::Save);
+    let saving = app.layout(Pane::Main);
+    for action in [
+        StudioAction::Page(SourcePage::Edit),
+        StudioAction::Page(SourcePage::Share),
+        StudioAction::Display(DisplayMode::Preview),
+        StudioAction::Display(DisplayMode::Section),
+        StudioAction::Display(DisplayMode::Texture),
+        StudioAction::Display(DisplayMode::Material),
+    ] {
+        assert!(saving.action_rect(UiAction::Studio(action)).is_none());
+    }
     input(
         &mut app,
         [

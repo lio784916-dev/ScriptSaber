@@ -105,22 +105,19 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
 
 pub(super) fn tabs(vm: &ViewModel, pages: &[Page]) -> Node {
     let s = &THEME.space;
-    let tabs = row(pages.iter().map(|&page| {
-        tab(page.caption(vm.language), vm.page == page)
+    let tabs = pages.iter().map(|&page| {
+        folder_tab(page.caption(vm.language), vm.page == page)
             .grow(if page == Page::Adjustments { 1.38 } else { 1.0 })
             .action(UiAction::Page(page))
-    }))
-    .height(36.0)
-    .gap(s.xs);
+    });
     let content = match vm.page {
         Page::Sabers => sabers::list(vm),
         Page::Adjustments => adjustments::list(vm),
         Page::Events => events::list(vm),
         Page::Source => source::body(vm),
     };
-    panel([tabs, content])
+    panel([folder_tabs(tabs, content)])
         .slot(SlotId::TabsPanel)
         .padding_xy(s.md, s.sm)
-        .gap(s.sm)
         .slant(THEME.slant.editor)
 }

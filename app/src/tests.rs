@@ -215,6 +215,7 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
                     );
                     assert_eq!(app.preview_scene().visible, 1);
                     assert_eq!(app.preview_scene().clip_rect, preview.0);
+                    assert_folder_tabs(&layout, &Page::ALL);
                     assert_resolved_ui(&app, &layout);
                     assert_widget_rows(&mut app, Pane::Main);
 
@@ -273,6 +274,21 @@ fn assert_vr_layout_labels(app: &App, pane: Pane) {
     assert!(!layout.slot(SlotId::FileMenu).has_area());
     assert!(layout.action_rect(UiAction::FileMenu).is_none());
     assert_resolved_ui(app, &layout);
+}
+
+fn assert_folder_tabs(layout: &ResolvedLayout, pages: &[Page]) {
+    let panel = layout.slot(SlotId::TabsPanel);
+    let mut right = panel.left();
+    for &page in pages {
+        let action = UiAction::Page(page);
+        let tab = layout.action_rect(action).unwrap();
+        assert_eq!(tab.height(), 36.0);
+        assert!(right < tab.left() && tab.right() < panel.right());
+        assert_slanted_hit(layout, action);
+        let seam = [(tab.left() + tab.right()) * 0.5, tab.bottom()];
+        assert_ne!(layout.hit(seam), Some(action));
+        right = tab.right();
+    }
 }
 
 fn assert_widget_rows(app: &mut App, pane: Pane) {
@@ -390,6 +406,7 @@ fn vr_layout_fits_both_languages_and_publishes_each_pane_separately() {
             for pane in Pane::ALL {
                 assert_vr_layout_labels(&app, pane);
                 if pane == Pane::Right {
+                    assert_folder_tabs(&app.layout(pane), &Page::ALL);
                     assert_widget_rows(&mut app, pane);
                 }
             }
@@ -523,6 +540,7 @@ fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
             click_pane_control(&mut app, pane, UiAction::Page(page));
             let layout = app.layout(pane);
             assert_vr_layout_labels(&app, pane);
+            assert_folder_tabs(&layout, &[Page::Sabers, Page::Adjustments, Page::Events]);
             assert_widget_rows(&mut app, pane);
             assert_eq!(layout.page, page);
             assert_eq!(
@@ -1514,14 +1532,11 @@ fn rotation_axis_is_analog_and_only_applies_for_the_current_panel_sample() {
     }
 }
 
-#[test]
-fn slanted_buttons_hit_the_visible_overhang_and_sliders_hold_capture() {
-    let mut app = App::new().unwrap();
-    let layout = app.layout(Pane::Main);
+pub(crate) fn assert_slanted_hit(layout: &ResolvedLayout, action: UiAction) {
     let region = layout
         .hits
         .iter()
-        .find(|region| region.action == UiAction::FileMenu)
+        .find(|region| region.action == action)
         .unwrap();
     let y = region.rect.top() + 4.0;
     let shift = (region.rect.center_y() - y) * region.slant;
@@ -1529,8 +1544,14 @@ fn slanted_buttons_hit_the_visible_overhang_and_sliders_hold_capture() {
     let outside = [region.rect.left() + shift * 0.5, y];
     assert!(!region.rect.contains(inside));
     assert!(region.rect.contains(outside));
-    assert_eq!(layout.hit(inside), Some(UiAction::FileMenu));
-    assert_eq!(layout.hit(outside), None);
+    assert_eq!(layout.hit(inside), Some(action));
+    assert_ne!(layout.hit(outside), Some(action));
+}
+
+#[test]
+fn slanted_buttons_hit_the_visible_overhang_and_sliders_hold_capture() {
+    let mut app = App::new().unwrap();
+    assert_slanted_hit(&app.layout(Pane::Main), UiAction::FileMenu);
 
     click_control(&mut app, UiAction::Page(Page::Adjustments));
     let track = viewer_control(&app, UiAction::Edit(1));

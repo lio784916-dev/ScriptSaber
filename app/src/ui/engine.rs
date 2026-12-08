@@ -242,9 +242,23 @@ enum Flow {
     Stack,
 }
 
+#[derive(Clone, Copy)]
+enum Choice {
+    FolderTab,
+    Segment,
+}
+
 enum Content {
     Empty,
     Panel(u32),
+    Surface {
+        fill: u32,
+        border: u32,
+        radius: f32,
+    },
+    FolderTabs(Box<Node>),
+    Segmented,
+    Choice(Choice, String),
     Label(String, f32, u32),
     InlineHints(Vec<&'static str>),
     Button(String),
@@ -411,8 +425,54 @@ pub(crate) fn button(text: impl Into<String>) -> Node {
         .align_x(Align::Center)
         .style(ButtonStyle::Secondary)
 }
-pub(crate) fn tab(text: impl Into<String>, selected: bool) -> Node {
-    button(text).style(ButtonStyle::Tab).selected(selected)
+pub(crate) fn folder_tabs(tabs: impl IntoIterator<Item = Node>, body: Node) -> Node {
+    let body = surface(
+        THEME.palette.tab_surface,
+        THEME.palette.panel_border,
+        THEME.radius.small,
+    )
+    .padding(THEME.space.sm)
+    .children([body]);
+    Node::new(Content::FolderTabs(Box::new(body)))
+        .children(tabs)
+        .padding_xy(4.0, 0.0)
+        .gap(THEME.space.xs)
+}
+pub(crate) fn folder_tab(text: impl Into<String>, selected: bool) -> Node {
+    choice(Choice::FolderTab, text, selected)
+}
+pub(crate) fn segmented(items: impl IntoIterator<Item = Node>) -> Node {
+    Node::new(Content::Segmented)
+        .children(items)
+        .padding(2.0)
+        .gap(2.0)
+}
+pub(crate) fn segment(text: impl Into<String>, selected: bool) -> Node {
+    choice(Choice::Segment, text, selected)
+}
+pub(crate) fn group(title: impl Into<String>, children: impl IntoIterator<Item = Node>) -> Node {
+    let header = label(title, THEME.text.small, THEME.palette.accent).height(18.0);
+    surface(
+        THEME.palette.group_bg,
+        THEME.palette.group_border,
+        THEME.radius.button,
+    )
+    .padding_xy(THEME.space.sm, THEME.space.xs)
+    .gap(THEME.space.xs)
+    .children(std::iter::once(header).chain(children))
+}
+fn surface(fill: u32, border: u32, radius: f32) -> Node {
+    Node::new(Content::Surface {
+        fill,
+        border,
+        radius,
+    })
+    .slant(THEME.slant.editor)
+}
+fn choice(kind: Choice, text: impl Into<String>, selected: bool) -> Node {
+    Node::new(Content::Choice(kind, text.into()))
+        .align_x(Align::Center)
+        .selected(selected)
 }
 pub(crate) fn toggle(text: impl Into<String>, checked: bool) -> Node {
     Node::new(Content::Toggle(text.into(), checked)).style(ButtonStyle::Toggle)
@@ -454,6 +514,43 @@ fn fitted_panel(rect: Rect, slant: f32, max_shift: f32) -> (Rect, f32) {
         .min(rect.width() * 0.2);
     let slant = slant.signum() * shift * 2.0 / rect.height().max(1.0);
     (inner(rect, [shift + 1.5, 1.5]), slant)
+}
+
+fn child_layout(
+    flow: Flow,
+    children: Vec<Node>,
+    rect: Rect,
+    gap: f32,
+) -> impl Iterator<Item = (Node, Rect)> {
+    let axis = usize::from(!matches!(flow, Flow::Row));
+    let lengths = [rect.width(), rect.height()];
+    let gap = gap.min(lengths[axis] / children.len().max(1) as f32);
+    let available = (lengths[axis] - gap * children.len().saturating_sub(1) as f32).max(0.0);
+    let fixed: f32 = children.iter().filter_map(|child| child.size[axis]).sum();
+    let scale = (available / fixed.max(f32::EPSILON)).min(1.0);
+    let unit = (available - fixed).max(0.0)
+        / children
+            .iter()
+            .filter(|child| child.size[axis].is_none())
+            .map(|child| child.grow)
+            .sum::<f32>()
+            .max(f32::EPSILON);
+    let origin = [rect.left(), rect.top()];
+    let mut cursor = origin[axis];
+    children.into_iter().map(move |child| {
+        let mut size: [f32; 2] =
+            std::array::from_fn(|i| child.size[i].unwrap_or(lengths[i]).min(lengths[i]));
+        let mut start = origin;
+        if !matches!(flow, Flow::Stack) {
+            size[axis] = child.size[axis].map_or(unit * child.grow, |size| size * scale);
+            start[axis] = cursor;
+            cursor += size[axis] + gap;
+        }
+        (
+            child,
+            Rect::new(start[0], start[1], start[0] + size[0], start[1] + size[1]),
+        )
+    })
 }
 
 struct Paint {
@@ -637,28 +734,16 @@ impl ResolvedLayout {
             self.hits.push(HitRegion {
                 action,
                 rect: hit_rect,
-                clip,
+                clip: if matches!(node.content, Content::Choice(..)) {
+                    parent_clip
+                } else {
+                    clip
+                },
                 slant: hit_slant,
             });
         }
         if let Some(style) = node.surface {
-            let pointer = if matches!(node.action, Some(UiAction::Studio(_))) {
-                self.studio_pointer
-            } else {
-                self.pointer
-            };
-            let state = if node.disabled {
-                ButtonState::Disabled
-            } else if node.action.is_some() && pointer.pressed == node.action {
-                ButtonState::Pressed
-            } else if node.selected {
-                ButtonState::Active
-            } else if node.action.is_some() && pointer.hover == node.action {
-                ButtonState::Hover
-            } else {
-                ButtonState::Normal
-            };
-            let colors = style.colors(state);
+            let colors = style.colors(self.button_state(&node));
             self.add(
                 shape,
                 clip,
@@ -673,6 +758,39 @@ impl ResolvedLayout {
             self.place_control(&node, shape, clip, colors.text, tip);
         } else {
             match node.content {
+                Content::FolderTabs(body) => {
+                    let bottom = (rect.top() + 36.0).min(rect.bottom());
+                    let strip = Rect::new(rect.left(), rect.top(), rect.right(), bottom);
+                    let strip = inner(strip, node.padding);
+                    let mut active = Vec::new();
+                    for (tab, bounds) in child_layout(Flow::Row, node.children, strip, node.gap) {
+                        if tab.selected {
+                            active.push((tab, bounds));
+                        } else {
+                            self.place(tab, bounds, clip, tip);
+                        }
+                    }
+                    let body_rect = Rect::new(rect.left(), bottom, rect.right(), rect.bottom());
+                    self.place(*body, body_rect, clip, tip);
+                    for (tab, bounds) in active {
+                        self.place(tab, bounds, clip, tip);
+                    }
+                    return;
+                }
+                Content::Segmented => {
+                    self.place_segmented(node, rect, clip, tip);
+                    return;
+                }
+                Content::Choice(kind, _) => self.place_choice(&node, kind, rect, parent_clip, tip),
+                Content::Surface {
+                    fill,
+                    border,
+                    radius,
+                } => self.add(
+                    rect,
+                    clip,
+                    Drawing::Panel(fill, border, radius, THEME.border.panel, node.slant),
+                ),
                 Content::Panel(fill) => self.add(
                     shape,
                     clip,
@@ -723,6 +841,161 @@ impl ResolvedLayout {
         }
         let content = inner(rect, node.padding);
         self.place_children(node.flow, node.children, content, clip, node.gap, tip);
+    }
+
+    fn button_state(&self, node: &Node) -> ButtonState {
+        let pointer = if matches!(node.action, Some(UiAction::Studio(_))) {
+            self.studio_pointer
+        } else {
+            self.pointer
+        };
+        if node.disabled {
+            ButtonState::Disabled
+        } else if node.action.is_some() && pointer.pressed == node.action {
+            ButtonState::Pressed
+        } else if node.selected {
+            ButtonState::Active
+        } else if node.action.is_some() && pointer.hover == node.action {
+            ButtonState::Hover
+        } else {
+            ButtonState::Normal
+        }
+    }
+
+    fn place_segmented(&mut self, node: Node, rect: Rect, clip: Rect, tip: Option<UiAction>) {
+        let p = &THEME.palette;
+        let slant = node.slant;
+        let track = inner(rect, [rect.height() * 0.5 * slant.abs(), 0.0]);
+        self.add(
+            track,
+            clip,
+            Drawing::Panel(
+                p.segment_track,
+                p.panel_border,
+                THEME.radius.button + 1.0,
+                THEME.border.panel,
+                slant,
+            ),
+        );
+        let row = inner(track, node.padding);
+        let mut previous_inactive: Option<Rect> = None;
+        for (item, bounds) in child_layout(Flow::Row, node.children, row, node.gap) {
+            if let Some(previous) = previous_inactive
+                && !item.selected
+            {
+                let x = (previous.right() + bounds.left()) * 0.5;
+                let y = row.center_y();
+                let half_height = row.height() * 0.55 * 0.5;
+                self.add(
+                    Rect::new(x - 0.5, y - half_height, x + 0.5, y + half_height),
+                    clip,
+                    Drawing::Panel(p.divider, 0, 0.0, 0.0, slant),
+                );
+            }
+            previous_inactive = (!item.selected).then_some(bounds);
+            self.place(item, bounds, clip, tip);
+        }
+    }
+
+    fn place_choice(
+        &mut self,
+        node: &Node,
+        kind: Choice,
+        rect: Rect,
+        clip: Rect,
+        tip: Option<UiAction>,
+    ) {
+        if !rect.intersect(clip).has_area() {
+            return;
+        }
+        let p = &THEME.palette;
+        let slant = node.slant;
+        let state = self.button_state(node);
+        let hovered = matches!(state, ButtonState::Hover | ButtonState::Pressed);
+        let color = if !node.disabled && (node.selected || hovered) {
+            p.text
+        } else {
+            p.muted
+        };
+        match kind {
+            Choice::FolderTab => self.paint_folder_tab(rect, clip, slant, node.selected, hovered),
+            Choice::Segment => {
+                let (fill, border, width) = if node.selected {
+                    (p.active, p.active_border, THEME.border.active)
+                } else if hovered {
+                    (p.hover, 0, 0.0)
+                } else {
+                    (0, 0, 0.0)
+                };
+                if fill != 0 {
+                    self.add(
+                        rect,
+                        clip,
+                        Drawing::Panel(fill, border, THEME.radius.small, width, slant),
+                    );
+                }
+            }
+        }
+        self.place_control(node, rect, clip, color, tip);
+    }
+
+    fn paint_folder_tab(
+        &mut self,
+        rect: Rect,
+        clip: Rect,
+        slant: f32,
+        active: bool,
+        hovered: bool,
+    ) {
+        let p = &THEME.palette;
+        let (fill, border, overlap) = if active {
+            (p.tab_surface, p.panel_border, 1.5)
+        } else {
+            (
+                if hovered { p.hover } else { p.tab_inactive },
+                p.tab_inactive_border,
+                0.0,
+            )
+        };
+        let extension = 8.0;
+        // 下へ延長しても、せん断の中心の移動を相殺して見た目と当たり判定を揃える。
+        let shift = extension * 0.5 * slant;
+        let panel = Rect::new(
+            rect.left() - shift,
+            rect.top(),
+            rect.right() - shift,
+            rect.bottom() + extension,
+        );
+        let tab_clip = Rect::new(
+            clip.left(),
+            clip.top(),
+            clip.right(),
+            rect.bottom() + overlap,
+        )
+        .intersect(clip);
+        self.add(
+            panel,
+            tab_clip,
+            Drawing::Panel(fill, border, THEME.radius.button, THEME.border.panel, slant),
+        );
+        if active {
+            let top = rect.top() + 1.5;
+            let bottom = top + 2.5;
+            let inset = 5.0;
+            let shift = (rect.center_y() - (top + bottom) * 0.5) * slant;
+            let accent = Rect::new(
+                rect.left() + inset + shift,
+                top,
+                rect.right() - inset + shift,
+                bottom,
+            );
+            let accent_clip = Rect::new(clip.left(), rect.top(), clip.right(), bottom + 1.0);
+            self.add(
+                accent,
+                tab_clip.intersect(accent_clip),
+                Drawing::Panel(p.accent, 0, 0.0, 0.0, slant),
+            );
+        }
     }
 
     fn place_list(
@@ -781,36 +1054,8 @@ impl ResolvedLayout {
         if children.is_empty() || !clip.has_area() {
             return;
         }
-        let axis = usize::from(!matches!(flow, Flow::Row));
-        let lengths = [rect.width(), rect.height()];
-        let gap = gap.min(lengths[axis] / children.len().max(1) as f32);
-        let available = (lengths[axis] - gap * children.len().saturating_sub(1) as f32).max(0.0);
-        let fixed: f32 = children.iter().filter_map(|child| child.size[axis]).sum();
-        let scale = (available / fixed.max(f32::EPSILON)).min(1.0);
-        let unit = (available - fixed).max(0.0)
-            / children
-                .iter()
-                .filter(|child| child.size[axis].is_none())
-                .map(|child| child.grow)
-                .sum::<f32>()
-                .max(f32::EPSILON);
-        let origin = [rect.left(), rect.top()];
-        let mut cursor = origin[axis];
-        for child in children {
-            let mut size: [f32; 2] =
-                std::array::from_fn(|i| child.size[i].unwrap_or(lengths[i]).min(lengths[i]));
-            let mut start = origin;
-            if !matches!(flow, Flow::Stack) {
-                size[axis] = child.size[axis].map_or(unit * child.grow, |size| size * scale);
-                start[axis] = cursor;
-                cursor += size[axis] + gap;
-            }
-            self.place(
-                child,
-                Rect::new(start[0], start[1], start[0] + size[0], start[1] + size[1]),
-                clip,
-                tip,
-            );
+        for (child, bounds) in child_layout(flow, children, rect, gap) {
+            self.place(child, bounds, clip, tip);
         }
     }
 
@@ -830,7 +1075,9 @@ impl ResolvedLayout {
             slant,
         };
         match &node.content {
-            Content::Button(text) => self.add_label(clip, rect, text.clone(), style, tip),
+            Content::Button(text) | Content::Choice(_, text) => {
+                self.add_label(clip, rect, text.clone(), style, tip);
+            }
             Content::Toggle(text, on) => {
                 let right = (rect.right() - THEME.space.md).max(rect.left());
                 let left = (right - 36.0).max(rect.left());

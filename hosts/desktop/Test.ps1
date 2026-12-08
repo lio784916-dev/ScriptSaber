@@ -28,8 +28,8 @@ function Click {
 
 function Tab-Centers {
     param([int]$Width)
-    $left = 40 + ($Width - 36) * 0.48
-    $unit = (($Width - 36) * 0.52 - 44) / 4.38
+    $left = 38 + ($Width - 36) * 0.48
+    $unit = (($Width - 36) * 0.52 - 40) / 4.38
     @(
         ($left + $unit / 2),
         ($left + 4 + $unit * 1.69),
@@ -48,28 +48,42 @@ function Capture-Layout {
         "capture $output/$label-$($tabs[$index]).png"
     }
     $sequence += @(
+        (Click $centers[2] 36 $Width $Height),
         (Click 64 30 $Width $Height),
         "capture $output/$label-file.png",
-        (Click 240 28 $Width $Height)
+        (Click 240 28 $Width $Height),
+        (Click $centers[3] 36 $Width $Height),
+        'studio share',
+        "capture $output/$label-share.png",
+        'studio edit'
     )
     $captures = @(Invoke-Desktop $HostOptions $label ($sequence -join ' --then ') | Where-Object command -eq 'capture')
-    if ($captures.Count -ne 5) { throw "Expected five captures for $label" }
+    $expectedTabs = $tabs + @('events', 'source')
+    if ($captures.Count -ne $expectedTabs.Count) { throw "Expected six captures for $label" }
     for ($index = 0; $index -lt $captures.Count; $index++) {
         $status = $captures[$index].status
-        $expectedTab = $tabs[[Math]::Min($index, 3)]
         $png = [IO.File]::ReadAllBytes($captures[$index].path)
         $pngWidth = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 16))
         $pngHeight = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 20))
-        if ($status.viewer.page -ne $expectedTab -or $status.viewer.settings.language -ne $Language -or
+        if ($status.viewer.page -ne $expectedTabs[$index] -or $status.viewer.settings.language -ne $Language -or
             $status.previewClip[2] -ge ($Width / 2) -or $status.previewClip[2] -le $status.previewClip[0] -or
             $status.previewMeshes.Count -lt 2 -or $pngWidth -ne $Width -or $pngHeight -ne $Height) {
             throw "Unexpected layout in $($captures[$index].path)"
         }
     }
-    if ($captures[4].status.previewClip[1] -le $captures[3].status.previewClip[1]) {
+    if ($captures[4].status.previewClip[1] -le $captures[2].status.previewClip[1]) {
         throw "The File menu did not make space above the preview in $label"
     }
-    Write-Output "$label`: 5 PNG"
+    if ($captures[5].status.viewer.sourceSubPage -ne 'share') {
+        throw "Share did not open in $label"
+    }
+    foreach ($index in @(3, 5)) {
+        $clip = $captures[$index].status.previewClip
+        if (($clip[2] - $clip[0]) -lt 400 -or ($clip[3] - $clip[1]) -lt 300) {
+            throw "The Source preview is smaller than 400x300 in $($captures[$index].path)"
+        }
+    }
+    Write-Output "$label`: 6 PNG"
 }
 
 Push-Location $repo

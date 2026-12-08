@@ -1,6 +1,7 @@
 use super::{DisplayMode, SlotId, SourcePage, StudioAction, UiAction, ViewModel};
 use crate::ui::{
     engine::*,
+    painter::Align,
     theme::{ButtonStyle, THEME},
 };
 
@@ -8,34 +9,42 @@ pub(super) fn preview_controls(vm: &ViewModel) -> Node {
     use StudioAction::*;
     let s = &THEME.space;
     let display = vm.source.as_ref().map(|source| source.display);
-    let modes = row([
-        (DisplayMode::Preview, vm.tr("3D preview", "3D 表示")),
-        (DisplayMode::Section, vm.tr("XY section", "XY 断面")),
-        (DisplayMode::Texture, vm.tr("Texture", "テクスチャ")),
-        (DisplayMode::Material, vm.tr("Material", "材質")),
-    ]
-    .map(|(mode, caption)| {
-        tab(caption, Some(mode) == display)
-            .action(UiAction::Studio(Display(mode)))
-            .disabled(vm.source.is_none() || vm.saving)
-    }))
-    .gap(s.xs)
+    let modes = segmented(
+        [
+            (DisplayMode::Preview, vm.tr("3D preview", "3D 表示")),
+            (DisplayMode::Section, vm.tr("XY section", "XY 断面")),
+            (DisplayMode::Texture, vm.tr("Texture", "テクスチャ")),
+            (DisplayMode::Material, vm.tr("Material", "材質")),
+        ]
+        .map(|(mode, caption)| {
+            segment(caption, Some(mode) == display)
+                .action(UiAction::Studio(Display(mode)))
+                .disabled(vm.source.is_none() || vm.saving)
+        }),
+    )
     .height(32.0);
     let steps = row([
-        action(vm, StepStart, vm.tr("First", "先頭")),
-        action(vm, StepBack, vm.tr("Previous", "前へ")),
-        action(vm, StepNext, vm.tr("Next", "次へ")),
-        action(vm, StepEnd, vm.tr("Last", "末尾")),
+        action(vm, StepStart, "<<"),
+        action(vm, StepBack, "<"),
+        action(vm, StepNext, ">"),
+        action(vm, StepEnd, ">>"),
     ])
     .gap(s.xs)
-    .height(32.0);
-    let caption = vm
-        .source
-        .as_ref()
-        .map_or(vm.tr("Step —", "ステップ —"), |source| &source.step);
-    column([modes, steps, action(vm, StepSource, caption).height(30.0)])
+    .height(28.0);
+    let caption = vm.source.as_ref().map_or("—", |source| &source.step);
+    let execution = group(
+        vm.tr("Step execution", "ステップ実行"),
+        [
+            steps,
+            action(vm, StepSource, caption)
+                .style(ButtonStyle::Ghost)
+                .align_x(Align::Left)
+                .height(26.0),
+        ],
+    );
+    column([modes, execution])
         .gap(s.xs)
-        .height(102.0)
+        .height(124.0)
         .slot(SlotId::SourcePreviewControls)
 }
 
@@ -57,13 +66,18 @@ pub(super) fn body(vm: &ViewModel) -> Node {
         ])
         .gap(s.sm);
     };
-    let toolbar = row([
-        tab(vm.tr("Edit", "編集"), source.page == SourcePage::Edit)
+    let modes = segmented([
+        segment(vm.tr("Edit", "編集"), source.page == SourcePage::Edit)
             .action(UiAction::Studio(Page(SourcePage::Edit)))
             .disabled(vm.saving),
-        tab(vm.tr("Share", "共有"), source.page == SourcePage::Share)
+        segment(vm.tr("Share", "共有"), source.page == SourcePage::Share)
             .action(UiAction::Studio(Page(SourcePage::Share)))
             .disabled(vm.saving),
+    ])
+    .grow(1.8);
+    let toolbar = row([
+        modes,
+        spacer().width(6.0),
         action(vm, Save, vm.tr("Save", "保存")).style(ButtonStyle::Primary),
         action(vm, Revert, vm.tr("Revert", "戻す")),
         new,
@@ -116,7 +130,7 @@ fn edit(vm: &ViewModel) -> Node {
             32.0,
             source.details.iter().map(|item| {
                 action(vm, item.action, &item.label)
-                    .align_x(crate::ui::painter::Align::Left)
+                    .align_x(Align::Left)
                     .selected(item.selected)
                     .tip(item.label.clone())
             }),
@@ -133,50 +147,55 @@ fn edit(vm: &ViewModel) -> Node {
 fn share(vm: &ViewModel) -> Node {
     use StudioAction::*;
     let s = &THEME.space;
-    let caption =
-        |en, ja| label(vm.tr(en, ja), THEME.text.subtitle, THEME.palette.accent).height(24.0);
-    panel([
-        caption("Save as", "保存するファイル名"),
-        field(SlotId::FileInput)
+    let save_as = group(
+        vm.tr("Save as", "保存するファイル名"),
+        [field(SlotId::FileInput)
             .action(UiAction::Studio(File))
             .height(34.0)
-            .disabled(vm.saving),
-        caption("AI request", "AI に相談する内容"),
-        field(SlotId::RequestInput)
-            .action(UiAction::Studio(Request))
-            .height(34.0)
-            .disabled(vm.saving),
-        row([
-            action(
-                vm,
-                CopyPrompt,
-                vm.tr("Copy source prompt", "本文の依頼をコピー"),
-            ),
-            action(
-                vm,
-                CopyCommandPrompt,
-                vm.tr("Copy command prompt", "コマンドの依頼をコピー"),
-            ),
-        ])
-        .gap(s.xs)
-        .height(34.0),
-        row([
-            action(
-                vm,
-                PasteSource,
-                vm.tr("Paste source reply", "本文の回答を貼り付け"),
-            ),
-            action(
-                vm,
-                PasteCommands,
-                vm.tr("Paste command reply", "コマンドの回答を貼り付け"),
-            ),
-        ])
-        .gap(s.xs)
-        .height(34.0),
-        divider(),
-        caption("Session sharing", "セッション共有"),
-        row([
+            .disabled(vm.saving)],
+    )
+    .height(64.0);
+    let ai_request = group(
+        vm.tr("AI request", "AI に相談する内容"),
+        [
+            field(SlotId::RequestInput)
+                .action(UiAction::Studio(Request))
+                .height(34.0)
+                .disabled(vm.saving),
+            row([
+                action(
+                    vm,
+                    CopyPrompt,
+                    vm.tr("Copy source prompt", "本文の依頼をコピー"),
+                ),
+                action(
+                    vm,
+                    CopyCommandPrompt,
+                    vm.tr("Copy command prompt", "コマンドの依頼をコピー"),
+                ),
+            ])
+            .gap(s.xs)
+            .height(34.0),
+            row([
+                action(
+                    vm,
+                    PasteSource,
+                    vm.tr("Paste source reply", "本文の回答を貼り付け"),
+                ),
+                action(
+                    vm,
+                    PasteCommands,
+                    vm.tr("Paste command reply", "コマンドの回答を貼り付け"),
+                ),
+            ])
+            .gap(s.xs)
+            .height(34.0),
+        ],
+    )
+    .height(140.0);
+    let session = group(
+        vm.tr("Session sharing", "セッション共有"),
+        [row([
             action(
                 vm,
                 CopySession,
@@ -189,11 +208,12 @@ fn share(vm: &ViewModel) -> Node {
             ),
         ])
         .gap(s.xs)
-        .height(34.0),
-    ])
-    .slot(SlotId::SharePanel)
-    .padding(s.md)
-    .gap(s.xs)
+        .height(34.0)],
+    )
+    .height(64.0);
+    column([save_as, ai_request, session])
+        .slot(SlotId::SharePanel)
+        .gap(s.sm)
 }
 
 fn action(vm: &ViewModel, action: StudioAction, text: &str) -> Node {

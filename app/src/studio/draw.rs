@@ -139,7 +139,7 @@ impl Studio {
 
     pub(super) fn step_caption(&self, language: Language) -> String {
         let (stop, steps, _) = self.session.selected_step();
-        let mut caption = format!("{} {stop}/{steps}", language.text("Step", "ステップ"));
+        let mut caption = format!("{stop}/{steps}");
         if let Some(step) = self.session.selected_operation() {
             use std::fmt::Write as _;
             let line = match language {
