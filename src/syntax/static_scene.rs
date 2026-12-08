@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use crate::{
     BladeColor, Dimension, FramePart, Geometry, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
     MeshMaterial, TextureValue,
+    analysis::completion::{Operation, mesh_constructor},
     extrusion::{Extrusion, ExtrusionError, Section},
-    mesh::{BOX_VERTICES, CONE_VERTICES, CYLINDER_VERTICES, Rotation, translated_span},
+    mesh::{Rotation, translated_span},
     surface::REMOVED_MATCAP,
 };
 
@@ -219,7 +220,7 @@ impl<'a> Parser<'a> {
         let name = self.take_word();
         self.skip_trivia();
         let matched =
-            matches!(name, "path2" | "box" | "cylinder" | "cone") && self.rest().starts_with('(');
+            (name == "path2" || mesh_constructor(name).is_some()) && self.rest().starts_with('(');
         self.offset = start;
         matched
     }
@@ -263,46 +264,57 @@ impl<'a> Parser<'a> {
         resolve: &super::number::ResolveNumber<'_>,
         budget: &mut MeshBudget,
     ) -> Result<(Geometry, &'static str, usize), Diagnostic> {
-        if self.rest().starts_with('(') {
-            match head {
-                "box" => {
-                    self.reserve_mesh(budget, start, BOX_VERTICES)?;
-                    self.punctuation('(')?;
-                    let x = self.parameter_dimension('X', true, resolve)?;
-                    self.punctuation(',')?;
-                    let y = self.parameter_dimension('Y', true, resolve)?;
-                    self.punctuation(',')?;
-                    let z = self.parameter_dimension('Z', true, resolve)?;
-                    self.punctuation(')')?;
-                    return Ok((Geometry::Box([x, y, z]), "box", start));
-                }
-                "cylinder" | "cone" => {
-                    let (name, vertices) = if head == "cone" {
-                        ("cone", CONE_VERTICES)
-                    } else {
-                        ("cylinder", CYLINDER_VERTICES)
-                    };
-                    self.reserve_mesh(budget, start, vertices)?;
-                    self.punctuation('(')?;
-                    let radius = self.parameter_dimension('R', false, resolve)?;
-                    self.punctuation(',')?;
-                    let length = self.parameter_dimension('Z', true, resolve)?;
-                    self.punctuation(')')?;
-                    let geometry = if head == "cone" {
-                        Geometry::Cone { radius, length }
-                    } else {
-                        Geometry::Cylinder { radius, length }
-                    };
-                    if !geometry.valid_transform([0.0; 3], Rotation::IDENTITY) {
-                        return Err(self.error(
-                            start,
-                            format!("{name} dimensions must produce a representable mesh"),
-                        ));
+        if self.rest().starts_with('(')
+            && let Some(operation) = mesh_constructor(head)
+        {
+            let (values, starts) = self.primitive_arguments(operation, resolve)?;
+            let [first, second, third] = values;
+            let geometry = match operation.name {
+                "box" => Geometry::Box(values),
+                "cylinder" => Geometry::Cylinder {
+                    radius: first,
+                    length: second,
+                },
+                "cone" => Geometry::Cone {
+                    radius: first,
+                    length: second,
+                },
+                "torus" => {
+                    if second >= first {
+                        return Err(
+                            self.error(starts[1], "tubeRadius must be less than majorRadius")
+                        );
                     }
-                    return Ok((geometry, name, start));
+                    let axial_radius = if third == 0.0 { second } else { third };
+                    Geometry::Torus {
+                        major_radius: first,
+                        tube_radius: second,
+                        axial_radius,
+                    }
                 }
-                _ => {}
+                "sphere" => Geometry::Sphere { radius: first },
+                "tube" => {
+                    if second >= first {
+                        return Err(
+                            self.error(starts[1], "innerRadius must be less than outerRadius")
+                        );
+                    }
+                    Geometry::Tube {
+                        outer_radius: first,
+                        inner_radius: second,
+                        length: third,
+                    }
+                }
+                _ => unreachable!(),
+            };
+            self.reserve_mesh(budget, start, geometry.vertex_count())?;
+            if !geometry.valid_transform([0.0; 3], Rotation::IDENTITY) {
+                return Err(self.error(
+                    start,
+                    format!("{head} dimensions must produce a representable mesh"),
+                ));
             }
+            return Ok((geometry, operation.name, start));
         }
         let Some(LocalValue::Path(section)) = locals.get(head) else {
             let mut paths = locals.iter().filter_map(|(name, value)| match value {
@@ -313,7 +325,7 @@ impl<'a> Parser<'a> {
                 (Some(name), None) => format!("unknown path `{head}`; expected section `{name}`"),
                 _ => {
                     format!(
-                        "expected `box`, `cylinder`, `cone`, or a defined path; unknown name `{head}`"
+                        "expected a primitive constructor or a defined path; unknown name `{head}`"
                     )
                 }
             };
@@ -334,6 +346,75 @@ impl<'a> Parser<'a> {
         }
         self.extrusion(section)
             .map(|extrusion| (Geometry::Extrusion(extrusion), "extrude", operation_start))
+    }
+
+    fn primitive_arguments(
+        &mut self,
+        operation: &Operation,
+        resolve: &super::number::ResolveNumber<'_>,
+    ) -> Result<([f32; 3], [usize; 3]), Diagnostic> {
+        self.punctuation('(')?;
+        let parameters = operation.parameters;
+        let mut values = [0.0; 3];
+        let mut starts = [0; 3];
+        let mut named = false;
+        let mut position = 0;
+        self.skip_trivia();
+        while !self.rest().starts_with(')') {
+            let start = self.offset;
+            let name = self.take_word();
+            self.skip_trivia();
+            let index = if !name.is_empty() && self.consume('=') {
+                named = true;
+                parameters
+                    .iter()
+                    .position(|param| param.name == name)
+                    .ok_or_else(|| self.error(start, format!("unknown argument `{name}`")))?
+            } else {
+                self.offset = start;
+                if named {
+                    return Err(
+                        self.error(start, "positional arguments must precede named arguments")
+                    );
+                }
+                if position == parameters.len() {
+                    return Err(self.error(start, "too many arguments"));
+                }
+                position
+            };
+            let parameter = &parameters[index];
+            if values[index] != 0.0 {
+                return Err(self.error(start, format!("duplicate argument `{}`", parameter.name)));
+            }
+            let (axis, centered) = match parameter.name {
+                "x" => ('X', true),
+                "y" => ('Y', true),
+                "z" | "length" => ('Z', true),
+                _ => ('R', false),
+            };
+            self.skip_trivia();
+            starts[index] = self.offset;
+            values[index] = self.parameter_dimension(axis, centered, resolve)?;
+            self.skip_trivia();
+            if !self.consume(',') {
+                break;
+            }
+            self.skip_trivia();
+            if self.rest().starts_with(')') {
+                return Err(self.error(self.offset, "expected an argument after `,`"));
+            }
+            position += 1;
+        }
+        for (parameter, value) in parameters.iter().zip(values) {
+            if !parameter.optional && value == 0.0 {
+                return Err(self.error(
+                    self.offset,
+                    format!("missing argument `{}`", parameter.name),
+                ));
+            }
+        }
+        self.punctuation(')')?;
+        Ok((values, starts))
     }
 
     fn reserve_mesh(

@@ -70,20 +70,8 @@ impl Plane {
         let [x, y] = self.origin;
         painter.line([rect.left(), y], [rect.right(), y], 1.0, rgba(0x34465b));
         painter.line([x, rect.top()], [x, rect.bottom()], 1.0, rgba(0x34465b));
-        let points = &section.points_m;
-        for pair in points.windows(2) {
-            painter.line(
-                self.screen(pair[0]),
-                self.screen(pair[1]),
-                2.0,
-                rgba(0x8dd2fa),
-            );
-        }
-        if section.closed
-            && let (Some(&a), Some(&b)) = (points.last(), points.first())
-        {
-            painter.line(self.screen(a), self.screen(b), 2.0, rgba(0x8dd2fa));
-        }
+        self.draw_outline(painter, &section.points_m, section.closed);
+        self.draw_outline(painter, &section.inner_points_m, true);
         for handle in &section.handles {
             let [x, y] = self.screen(handle.position_m);
             let color = match (stale, handle.coordinates.each_ref().map(Option::is_some)) {
@@ -94,6 +82,20 @@ impl Plane {
             painter.fill(Rect::new(x - 4.0, y - 4.0, x + 4.0, y + 4.0), color);
         }
         painter.clip = clip;
+    }
+
+    fn draw_outline(self, painter: &mut Painter<'_>, points: &[[f32; 2]], closed: bool) {
+        for pair in points.windows(2) {
+            painter.line(
+                self.screen(pair[0]),
+                self.screen(pair[1]),
+                2.0,
+                rgba(0x8dd2fa),
+            );
+        }
+        if closed && let (Some(&a), Some(&b)) = (points.last(), points.first()) {
+            painter.line(self.screen(a), self.screen(b), 2.0, rgba(0x8dd2fa));
+        }
     }
 }
 

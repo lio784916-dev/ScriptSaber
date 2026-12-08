@@ -304,8 +304,27 @@ pub enum MeshKind {
 #[derive(Debug, PartialEq)]
 enum Geometry {
     Box([f32; 3]),
-    Cylinder { radius: f32, length: f32 },
-    Cone { radius: f32, length: f32 },
+    Cylinder {
+        radius: f32,
+        length: f32,
+    },
+    Cone {
+        radius: f32,
+        length: f32,
+    },
+    Torus {
+        major_radius: f32,
+        tube_radius: f32,
+        axial_radius: f32,
+    },
+    Sphere {
+        radius: f32,
+    },
+    Tube {
+        outer_radius: f32,
+        inner_radius: f32,
+        length: f32,
+    },
     Extrusion(extrusion::Extrusion),
 }
 

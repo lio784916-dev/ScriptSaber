@@ -58,7 +58,12 @@ impl DisplayMode {
     fn for_step(session: &Session) -> Self {
         if session.step_texture().is_some() {
             Self::Texture
-        } else if session.scene().section.is_some() {
+        } else if session
+            .scene()
+            .section
+            .as_ref()
+            .is_some_and(|section| !section.handles.is_empty())
+        {
             Self::Section
         } else {
             Self::Preview
@@ -163,7 +168,7 @@ impl Studio {
             "candidates": self.source.completion.as_ref().map_or(0, |list| list.candidates.len()),
             "stop": stop, "steps": count, "stale": stale,
             "displayMode": self.display_mode.key(),
-            "sectionPoints": section.as_ref().map_or(0, |path| path.points_m.len()),
+            "sectionPoints": section.as_ref().map_or(0, |section| section.points_m.len() + section.inner_points_m.len()),
             "sectionHandles": section.as_ref().map_or(0, |path| path.handles.len()),
             "combo": self.session.combo(),
             "swingPlayback": view.swing.json(),

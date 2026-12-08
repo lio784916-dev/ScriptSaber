@@ -154,7 +154,23 @@ blade {
 
 Etched Saber の全体作例は、刃本体とリブを `blade`、柄と口金を `grip` に記述する。各ブロックに `let` で複数のメッシュと断面を宣言できる。`delete guide` は先に宣言した仮メッシュを取り除く。残ったメッシュは宣言順に使われる。[動作する全体作例](../examples/etched-saber.scriptsaber)
 
-`box(x, y, z)`、`cylinder(半径, 長さ)`、`cone(底面半径, 高さ)` は部品原点を中心に生成する。円柱と円錐の軸は Z。円錐は −Z 側を閉じ、+Z 側に先端を置く。`.move(x = ..., y = ..., z = ...)` は符号付きの距離を加算する。`path2` の押し出しは Z = 0 から +Z へ伸びる。リブは独立した円柱なので、刃の `endScale` を変更しても同じ形状と位置を保つ。
+基本図形は部品原点を中心に生成する。`box(x, y, z)` は各軸の全幅を取る。`cylinder(radius, length)` と `cone(radius, length)` の軸は Z。円錐は −Z 側を閉じ、+Z 側に先端を置く。`sphere(radius)` は球、`tube(outerRadius, innerRadius, length)` は Z 軸に沿う中空円柱。Z 軸を主軸とする `torus(majorRadius, tubeRadius, axialRadius = tubeRadius)` は、中心円の半径と、管断面の半径方向・Z 方向の半径を取る。
+
+寸法は正の有限な長さで、`param` や `let` の値も使える。位置引数に続けて名前付き引数を書ける。中空円柱は `innerRadius < outerRadius`、トーラスは `tubeRadius < majorRadius` とする。次の例は刃元の細長いリング、切っ先の球、柄の中空円柱を配置する。
+
+```text
+blade {
+    let body = cone(radius = 8mm, length = 700mm).move(z = 350mm)
+    let ring = torus(30mm, 3mm, axialRadius = 12mm)
+    let tip = sphere(radius = 5mm).move(z = 700mm)
+}
+grip {
+    let handle = tube(outerRadius = 14mm, innerRadius = 10mm, length = 150mm).move(z = -75mm)
+}
+trail {}
+```
+
+`.move(x = ..., y = ..., z = ...)` は符号付きの距離を加算する。`path2` の押し出しは Z = 0 から +Z へ伸びる。Etched Saber のリブは独立した円柱なので、刃の `endScale` を変更しても同じ形状と位置を保つ。
 
 ### メタデータを添える
 

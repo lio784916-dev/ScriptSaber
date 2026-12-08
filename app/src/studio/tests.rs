@@ -738,14 +738,14 @@ fn argument_hints_follow_the_caret_without_candidates() {
         &mut app,
         [
             Input::Key(Key::SelectAll),
-            Input::Text("blade {\n    let body = box(10mm, 20mm, ".into()),
+            Input::Text("blade {\n    let body = box(10mm, 20mm, z = ".into()),
         ],
     );
     let studio = app.studio.as_ref().unwrap();
     assert!(studio.source.completion.is_none());
     assert_eq!(signature(&app), Some(("box", Some(2))));
     let first = session(&app).current().find("10mm").unwrap();
-    for _ in 0.."10mm, 20mm, ".len() {
+    for _ in 0.."10mm, 20mm, z = ".len() {
         input(&mut app, [Input::Key(Key::Left)]);
     }
     assert_eq!(session(&app).cursor_byte(), first);

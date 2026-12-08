@@ -32,10 +32,17 @@ fn blade_and_grip_share_the_live_vertex_budget() {
     assert_eq!(counts, [3000, 3000, 3000, 3000, 3000, 3000, 1902, 98]);
     assert_eq!(counts.iter().sum::<usize>(), 20_000);
 
-    let overflow = format!("{source} let spare = cone(1mm, 1mm) }} trail {{}}");
-    let error = open(overflow.as_bytes()).unwrap_err();
-    assert!(error.message.contains("20000 live vertices"), "{error}");
-    assert_eq!(error.byte_offset, overflow.rfind("cone(").unwrap());
+    for spare in [
+        "cone(1mm, 1mm)",
+        "torus(3mm, 1mm)",
+        "sphere(1mm)",
+        "tube(3mm, 2mm, 1mm)",
+    ] {
+        let overflow = format!("{source} let spare = {spare} }} trail {{}}");
+        let error = open(overflow.as_bytes()).unwrap_err();
+        assert!(error.message.contains("20000 live vertices"), "{error}");
+        assert_eq!(error.byte_offset, overflow.rfind(spare).unwrap());
+    }
 
     let replaced = format!("{source} delete tip let spare = cone(1mm, 1mm) }} trail {{}}");
     let definition = open(replaced.as_bytes()).unwrap();
@@ -213,6 +220,122 @@ fn cone_has_one_cap_and_a_separate_apex_per_side_triangle() {
         assert!((normal[1] - slope * ny).abs() < 1e-6);
     }
     assert_closed_outward_faces(&mesh);
+}
+
+#[test]
+fn round_primitives_close_their_seams_and_have_outward_unit_normals() {
+    let definition = open(
+        br#"
+        blade {
+            let ring = torus(30mm, 3mm, axialRadius = 12mm)
+            let ball = sphere(10mm)
+            let pipe = tube(12mm, 8mm, 30mm)
+        }
+        grip {} trail {}
+    "#,
+    )
+    .unwrap();
+    let meshes: Vec<_> = definition.meshes().iter().map(build_mesh).collect();
+    for (mesh, (vertices, triangles, half_extent)) in meshes.iter().zip([
+        (561, 1024, [33.0, 33.0, 12.0]),
+        (559, 960, [10.0, 10.0, 10.0]),
+        (260, 256, [12.0, 12.0, 15.0]),
+    ]) {
+        assert_eq!(mesh.positions.len(), vertices);
+        assert_eq!(mesh.normals.len(), vertices);
+        assert_eq!(mesh.uvs.len(), vertices);
+        assert_eq!(mesh.indices.len(), triangles * 3);
+        assert_bounds(mesh, [half_extent.map(|value| -value), half_extent]);
+        assert_closed_outward_faces(mesh);
+    }
+    let [torus, sphere, tube] = meshes.as_slice() else {
+        unreachable!()
+    };
+    let [nx, ny, nz] = torus.normals[2 * 33];
+    assert!((nx - 4.0 / 17.0f32.sqrt()).abs() < 1e-6);
+    assert_eq!(ny, 0.0);
+    assert!((nz - 1.0 / 17.0f32.sqrt()).abs() < 1e-6);
+    assert_eq!(torus.normals[8 * 33], [-1.0, 0.0, 0.0]);
+    assert_eq!(torus.positions[0], torus.positions[16 * 33 + 32]);
+    assert_eq!(torus.uvs[16 * 33 + 32], [1.0, 1.0]);
+    for (&point, &normal) in sphere.positions.iter().zip(&sphere.normals) {
+        assert!(dot(point, normal) > 0.00999);
+    }
+    assert_eq!(tube.normals[128], [1.0, 0.0, 0.0]);
+    assert_eq!(tube.normals[194], [-1.0, 0.0, 0.0]);
+    assert_eq!(tube.normals[0], [0.0, 0.0, -1.0]);
+    assert_eq!(tube.normals[64], [0.0, 0.0, 1.0]);
+    assert_eq!(tube.uvs[0], [1.0, 0.5]);
+    assert!((tube.uvs[1][0] - (0.5 + 8.0 / 24.0)).abs() < 1e-6);
+}
+
+#[test]
+fn primitive_arguments_support_names_and_scene_number_bindings() {
+    let source = r#"
+        param size = 10mm range(5mm, 15mm) step(1mm)
+        blade {
+            let half = size / 2
+            let a = box(z = half, x = size, y = size)
+            let b = cylinder(length = size, radius = half)
+            let c = cone(half, length = size)
+            let d = torus(tubeRadius = half, majorRadius = size)
+            let e = sphere(radius = half)
+            let f = tube(size, length = size, innerRadius = half)
+        }
+        grip {} trail {}
+    "#;
+    let analysis = scriptsaber_core::analysis::analyze(source);
+    assert!(
+        analysis.diagnostics().is_empty(),
+        "{:?}",
+        analysis.diagnostics()
+    );
+    let definition = scriptsaber_core::open_with_parameters(source.as_bytes(), &[0.012]).unwrap();
+    for (mesh, extent) in definition.meshes().iter().zip([
+        [6.0, 6.0, 3.0],
+        [6.0; 3],
+        [6.0; 3],
+        [18.0, 18.0, 6.0],
+        [6.0; 3],
+        [12.0, 12.0, 6.0],
+    ]) {
+        assert_bounds(&build_mesh(mesh), [extent.map(|value| -value), extent]);
+    }
+}
+
+#[test]
+fn rejects_invalid_primitive_dimensions_and_argument_lists() {
+    for (call, message) in [
+        (
+            "torus(3mm, 3mm)",
+            "tubeRadius must be less than majorRadius",
+        ),
+        ("torus(3mm, 1mm, axialRadius = 0mm)", "positive"),
+        ("sphere(-1mm)", "positive"),
+        (
+            "sphere(1000000000000000000000000000000000000000m)",
+            "representable",
+        ),
+        (
+            "tube(3mm, 4mm, 2mm)",
+            "innerRadius must be less than outerRadius",
+        ),
+        ("tube(3mm, 1mm, 0mm)", "positive"),
+        ("box(1mm, x = 2mm, z = 3mm)", "duplicate argument `x`"),
+        (
+            "cylinder(radius = 2mm, 3mm)",
+            "positional arguments must precede",
+        ),
+        ("sphere(r = 2mm)", "unknown argument `r`"),
+        (
+            "tube(outerRadius = 3mm, length = 2mm)",
+            "missing argument `innerRadius`",
+        ),
+    ] {
+        let source = format!("blade {{ let part = {call} }} grip {{}} trail {{}}");
+        let error = open(source.as_bytes()).unwrap_err();
+        assert!(error.message.contains(message), "{call}: {error}");
+    }
 }
 
 #[test]

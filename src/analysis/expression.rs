@@ -609,6 +609,10 @@ impl<'a, 's> Infer<'a, 's> {
             self.unordered_arguments(operation, depth)?;
             return Ok(Value::typed(operation.result));
         }
+        if parameters[0].form == ParameterForm::PositionalOrNamed {
+            self.mesh_arguments(operation, depth)?;
+            return Ok(Value::typed(operation.result));
+        }
         let mut minimum = None;
         let mut maximum = None;
         for (index, parameter) in parameters.iter().enumerate() {
@@ -689,6 +693,63 @@ impl<'a, 's> Infer<'a, 's> {
         }
     }
 
+    fn mesh_arguments(&mut self, operation: &Operation, depth: usize) -> Result<(), Problem> {
+        let parameters = operation.parameters;
+        let mut seen = vec![false; parameters.len()];
+        let mut named = false;
+        let mut position = 0;
+        while !self.next_symbol(')') {
+            let has_name = self
+                .tokens
+                .get(self.index + 1)
+                .is_some_and(|token| token.text == "=");
+            let at = self.position();
+            let index = if has_name {
+                named = true;
+                let name = self.word("expected a named argument")?;
+                self.punctuation('=')?;
+                parameters
+                    .iter()
+                    .position(|param| param.name == name.text)
+                    .ok_or_else(|| {
+                        Problem::new(
+                            name.range.clone(),
+                            format!("unknown argument `{}`", name.text),
+                        )
+                    })?
+            } else {
+                if named {
+                    return Err(self.expected("positional arguments must precede named arguments"));
+                }
+                if position == parameters.len() {
+                    return Err(self.expected("too many arguments"));
+                }
+                position
+            };
+            let parameter = &parameters[index];
+            if std::mem::replace(&mut seen[index], true) {
+                return Err(Problem::new(
+                    at..at + parameter.name.len(),
+                    format!("duplicate argument `{}`", parameter.name),
+                ));
+            }
+            self.argument(operation, parameter, depth)?;
+            if !self.consume(',') {
+                break;
+            }
+            if self.next_symbol(')') {
+                return Err(self.expected("expected an argument after `,`"));
+            }
+            position += 1;
+        }
+        for (parameter, seen) in parameters.iter().zip(seen) {
+            if !parameter.optional && !seen {
+                return Err(self.expected(format!("missing argument `{}`", parameter.name)));
+            }
+        }
+        self.punctuation(')')
+    }
+
     fn argument(
         &mut self,
         operation: &Operation,
@@ -751,7 +812,7 @@ impl<'a, 's> Infer<'a, 's> {
                     | "fresnel"
                     | "bloom"
             )
-            || matches!(operation.name, "box" | "cylinder" | "cone")
+            || parameter.form == ParameterForm::PositionalOrNamed
                 && matches!(tokens.first(), Some(first) if first.kind == TokenKind::Word);
         if matches!(value.ty, ValueType::Number(_))
             && !accepts_numeric_expression
@@ -791,8 +852,9 @@ impl<'a, 's> Infer<'a, 's> {
             if !meters.is_finite() || (meters == 0.0 && value != 0.0) {
                 return Err(Problem::new(range, "length is unrepresentable in meters"));
             }
-            let centered = (operation.name == "box")
-                || (matches!(operation.name, "cylinder" | "cone") && parameter.name == "length");
+            let centered = operation.name == "box"
+                || (parameter.form == ParameterForm::PositionalOrNamed
+                    && parameter.name == "length");
             if centered && !crate::valid_dimension(meters, true) {
                 return Err(Problem::new(range, "size is unrepresentable"));
             }

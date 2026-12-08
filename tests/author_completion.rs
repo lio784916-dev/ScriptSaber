@@ -19,6 +19,47 @@ fn labels(completion: &Completion) -> Vec<&str> {
 }
 
 #[test]
+fn primitive_completions_offer_names_and_length_arguments() {
+    for (prefix, name, arguments) in [
+        (
+            "to",
+            "torus",
+            &["majorRadius", "tubeRadius", "axialRadius"][..],
+        ),
+        ("sp", "sphere", &["radius"][..]),
+        ("tu", "tube", &["outerRadius", "innerRadius", "length"][..]),
+    ] {
+        assert_eq!(
+            labels(&complete(&format!("blade {{ let part = {prefix}| }}"))),
+            [name]
+        );
+        let completion = complete(&format!("grip {{ let part = {name}(| }}"));
+        for argument in arguments {
+            assert!(completion.candidates.iter().any(|item| {
+                item.kind == CompletionKind::Parameter
+                    && item.insert_text == format!("{argument} = ")
+            }));
+        }
+        let signature = completion.signature.unwrap();
+        assert_eq!(
+            signature
+                .parameters
+                .iter()
+                .map(|param| param.name)
+                .collect::<Vec<_>>(),
+            arguments
+        );
+    }
+    let trailing = complete("blade { let part = torus(10mm, 2mm, ax|) }");
+    assert_eq!(labels(&trailing), ["axialRadius"]);
+    assert!(trailing.signature.unwrap().parameters[2].optional);
+    let named =
+        complete("let size = 4mm\nblade { let part = tube(length = 5mm, innerRadius = |) }");
+    assert_eq!(labels(&named), ["size"]);
+    assert_eq!(named.signature.unwrap().active_parameter, Some(1));
+}
+
+#[test]
 fn clamp_bounds_offer_frame_constants_with_scalar_dimension() {
     let source = "blade { let body = box(1mm, 2mm, 3mm).onFrame {
             let only = 0.2

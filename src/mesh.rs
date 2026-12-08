@@ -1,11 +1,15 @@
 use crate::{Geometry, MeshDefinition, MeshKind, SaberDefinition};
 
 const CYLINDER_SIDES: usize = 32;
+const ROUND_ROWS: usize = 16;
 const CONE_APEX: usize = CYLINDER_SIDES + 1;
 const CONE_CAP_CENTER: usize = CONE_APEX + CYLINDER_SIDES;
-pub(crate) const BOX_VERTICES: usize = 24;
-pub(crate) const CYLINDER_VERTICES: usize = 4 * (CYLINDER_SIDES + 1);
-pub(crate) const CONE_VERTICES: usize = 3 * CYLINDER_SIDES + 2;
+const BOX_VERTICES: usize = 24;
+const CYLINDER_VERTICES: usize = 4 * (CYLINDER_SIDES + 1);
+const CONE_VERTICES: usize = 3 * CYLINDER_SIDES + 2;
+const TORUS_VERTICES: usize = (CYLINDER_SIDES + 1) * (ROUND_ROWS + 1);
+const SPHERE_VERTICES: usize = (CYLINDER_SIDES + 1) * (ROUND_ROWS - 1) + 2 * CYLINDER_SIDES;
+const TUBE_VERTICES: usize = 2 * CYLINDER_VERTICES - 4;
 
 /// A triangle mesh in saber-local meters. Its front faces use Unity's clockwise
 /// winding. Normals point outward, and UV coordinates are in the 0–1 range.
@@ -103,6 +107,17 @@ impl Geometry {
             Self::Box(size) => build_box(*size),
             Self::Cylinder { radius, length } => build_cylinder(*radius, *length),
             Self::Cone { radius, length } => build_cone(*radius, *length),
+            Self::Torus {
+                major_radius,
+                tube_radius,
+                axial_radius,
+            } => build_torus(*major_radius, *tube_radius, *axial_radius),
+            Self::Sphere { radius } => build_sphere(*radius),
+            Self::Tube {
+                outer_radius,
+                inner_radius,
+                length,
+            } => build_tube(*outer_radius, *inner_radius, *length),
             Self::Extrusion(extrusion) => extrusion.mesh(),
         };
         if rotation != Rotation::IDENTITY {
@@ -130,12 +145,19 @@ impl Geometry {
             Self::Box(_) => BOX_VERTICES,
             Self::Cylinder { .. } => CYLINDER_VERTICES,
             Self::Cone { .. } => CONE_VERTICES,
+            Self::Torus { .. } => TORUS_VERTICES,
+            Self::Sphere { .. } => SPHERE_VERTICES,
+            Self::Tube { .. } => TUBE_VERTICES,
             Self::Extrusion(extrusion) => extrusion.section.vertex_count(),
         }
     }
 
     pub(crate) fn valid_transform(&self, offset: [f32; 3], rotation: Rotation) -> bool {
-        if rotation != Rotation::IDENTITY {
+        let sampled = matches!(
+            self,
+            Self::Torus { .. } | Self::Sphere { .. } | Self::Tube { .. }
+        );
+        if sampled || rotation != Rotation::IDENTITY {
             let mesh = self.transformed_mesh(offset, rotation);
             // A flattened cone can still have individually valid triangles.
             // Its apex must remain on the inward side of the rounded cap.
@@ -144,6 +166,20 @@ impl Geometry {
                 let base = mesh.positions[CONE_CAP_CENTER].map(f64::from);
                 std::array::from_fn(|axis| apex[axis] - base[axis])
             });
+            if sampled {
+                for axis in 0..3 {
+                    let (min, max) = mesh
+                        .positions
+                        .iter()
+                        .map(|p| p[axis])
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), value| {
+                            (min.min(value), max.max(value))
+                        });
+                    if !translated_span(min, max, 0.0) {
+                        return false;
+                    }
+                }
+            }
             return mesh
                 .positions
                 .iter()
@@ -180,7 +216,34 @@ impl Geometry {
                 translated_span(0.0, extrusion.length, offset[2])
                     && extrusion.valid_translation([offset[0], offset[1]])
             }
+            Self::Torus { .. } | Self::Sphere { .. } | Self::Tube { .. } => unreachable!(),
         }
+    }
+
+    pub(crate) fn xy_outlines(&self) -> Option<[Vec<[f32; 2]>; 2]> {
+        let round = |radius| cylinder_ring(radius).to_vec();
+        Some(match self {
+            Self::Box([x, y, _]) => {
+                let (x, y) = (x / 2.0, y / 2.0);
+                [vec![[-x, -y], [x, -y], [x, y], [-x, y]], Vec::new()]
+            }
+            Self::Cylinder { radius, .. } | Self::Sphere { radius } => [round(*radius), Vec::new()],
+            Self::Cone { radius, .. } => [round(radius / 2.0), Vec::new()],
+            Self::Torus {
+                major_radius,
+                tube_radius,
+                ..
+            } => [
+                round(major_radius + tube_radius),
+                round(major_radius - tube_radius),
+            ],
+            Self::Tube {
+                outer_radius,
+                inner_radius,
+                ..
+            } => [round(*outer_radius), round(*inner_radius)],
+            Self::Extrusion(_) => return None,
+        })
     }
 }
 
@@ -251,7 +314,6 @@ fn valid_cylinder_ring(radius: f32, center: [f32; 2]) -> bool {
 }
 
 fn build_cylinder(radius: f32, length: f32) -> Mesh {
-    let sides = CYLINDER_SIDES as u32;
     let half = length / 2.0;
     let ring = cylinder_ring(radius);
     let outward = cylinder_ring(1.0);
@@ -264,7 +326,18 @@ fn build_cylinder(radius: f32, length: f32) -> Mesh {
     for (z, sign) in [(-half, -1.0), (half, 1.0)] {
         add_round_cap(&mut mesh, &ring, &outward, z, sign);
     }
+    add_cylinder_side(&mut mesh, &ring, &outward, half, 1.0);
+    mesh
+}
 
+fn add_cylinder_side(
+    mesh: &mut Mesh,
+    ring: &[[f32; 2]; CYLINDER_SIDES],
+    outward: &[[f32; 2]; CYLINDER_SIDES],
+    half: f32,
+    sign: f32,
+) {
+    let sides = CYLINDER_SIDES as u32;
     let side = mesh.positions.len() as u32;
     for i in 0..=CYLINDER_SIDES {
         let ring_index = i % CYLINDER_SIDES;
@@ -272,13 +345,150 @@ fn build_cylinder(radius: f32, length: f32) -> Mesh {
         let [nx, ny] = outward[ring_index];
         let u = i as f32 / sides as f32;
         mesh.positions.extend([[x, y, -half], [x, y, half]]);
-        mesh.normals.extend([[nx, ny, 0.0]; 2]);
+        mesh.normals.extend([[sign * nx, sign * ny, 0.0]; 2]);
         mesh.uvs.extend([[u, 0.0], [u, 1.0]]);
     }
     for i in 0..sides {
         let a = side + 2 * i;
-        mesh.indices.extend([a, a + 2, a + 3, a, a + 3, a + 1]);
+        let corners = [a, a + 2, a + 3, a + 1];
+        add_quad(mesh, corners, sign < 0.0);
     }
+}
+
+fn add_quad(mesh: &mut Mesh, [a, mut b, c, mut d]: [u32; 4], reverse: bool) {
+    if reverse {
+        std::mem::swap(&mut b, &mut d);
+    }
+    mesh.indices.extend([a, b, c, a, c, d]);
+}
+
+fn build_torus(major_radius: f32, tube_radius: f32, axial_radius: f32) -> Mesh {
+    let [major, tube, axial] = [major_radius, tube_radius, axial_radius].map(f64::from);
+    let stride = (CYLINDER_SIDES + 1) as u32;
+    let mut mesh = Mesh {
+        positions: Vec::with_capacity(TORUS_VERTICES),
+        normals: Vec::with_capacity(TORUS_VERTICES),
+        uvs: Vec::with_capacity(TORUS_VERTICES),
+        indices: Vec::with_capacity(6 * CYLINDER_SIDES * ROUND_ROWS),
+    };
+    for row in 0..=ROUND_ROWS {
+        let v = row as f64 / ROUND_ROWS as f64;
+        let (sine, cosine) = sin_cos_degrees(v * 360.0);
+        let radius = major + tube * cosine;
+        // Scale the ellipse gradient by tube * axial before normalizing.
+        let radial_normal = axial * cosine;
+        let z_normal = tube * sine;
+        let norm = radial_normal.hypot(z_normal);
+        for column in 0..=CYLINDER_SIDES {
+            let u = column as f64 / CYLINDER_SIDES as f64;
+            let (y, x) = sin_cos_degrees(u * 360.0);
+            mesh.positions.push([
+                (radius * x) as f32,
+                (radius * y) as f32,
+                (axial * sine) as f32,
+            ]);
+            mesh.normals.push(
+                [
+                    x * radial_normal / norm,
+                    y * radial_normal / norm,
+                    z_normal / norm,
+                ]
+                .map(|n| n as f32),
+            );
+            mesh.uvs.push([u as f32, v as f32]);
+        }
+        if row != 0 {
+            add_round_strip(&mut mesh, (row - 1) as u32 * stride);
+        }
+    }
+    mesh
+}
+
+fn add_round_strip(mesh: &mut Mesh, start: u32) {
+    let stride = (CYLINDER_SIDES + 1) as u32;
+    for column in 0..CYLINDER_SIDES as u32 {
+        let a = start + column;
+        add_quad(mesh, [a, a + 1, a + stride + 1, a + stride], false);
+    }
+}
+
+fn build_sphere(radius: f32) -> Mesh {
+    let stride = (CYLINDER_SIDES + 1) as u32;
+    let mut mesh = Mesh {
+        positions: Vec::with_capacity(SPHERE_VERTICES),
+        normals: Vec::with_capacity(SPHERE_VERTICES),
+        uvs: Vec::with_capacity(SPHERE_VERTICES),
+        indices: Vec::with_capacity(6 * CYLINDER_SIDES * (ROUND_ROWS - 1)),
+    };
+    for row in 1..ROUND_ROWS {
+        let v = row as f64 / ROUND_ROWS as f64;
+        let (z, radial) = sin_cos_degrees(180.0 * v - 90.0);
+        for column in 0..=CYLINDER_SIDES {
+            let u = column as f64 / CYLINDER_SIDES as f64;
+            let (y, x) = sin_cos_degrees(u * 360.0);
+            let normal = [radial * x, radial * y, z];
+            mesh.positions
+                .push(normal.map(|n| (n * f64::from(radius)) as f32));
+            mesh.normals.push(normal.map(|n| n as f32));
+            mesh.uvs.push([u as f32, v as f32]);
+        }
+        if row > 1 {
+            add_round_strip(&mut mesh, (row - 2) as u32 * stride);
+        }
+    }
+    let top_ring = (ROUND_ROWS - 2) as u32 * stride;
+    for column in 0..CYLINDER_SIDES as u32 {
+        let u = (column as f32 + 0.5) / CYLINDER_SIDES as f32;
+        let south = mesh.positions.len() as u32;
+        mesh.positions
+            .extend([[0.0, 0.0, -radius], [0.0, 0.0, radius]]);
+        mesh.normals.extend([[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]);
+        mesh.uvs.extend([[u, 0.0], [u, 1.0]]);
+        mesh.indices.extend([
+            south,
+            column + 1,
+            column,
+            top_ring + column,
+            top_ring + column + 1,
+            south + 1,
+        ]);
+    }
+    mesh
+}
+
+fn build_tube(outer_radius: f32, inner_radius: f32, length: f32) -> Mesh {
+    let half = length / 2.0;
+    let outer = cylinder_ring(outer_radius);
+    let inner = cylinder_ring(inner_radius);
+    let outward = cylinder_ring(1.0);
+    let mut mesh = Mesh {
+        positions: Vec::with_capacity(TUBE_VERTICES),
+        normals: Vec::with_capacity(TUBE_VERTICES),
+        uvs: Vec::with_capacity(TUBE_VERTICES),
+        indices: Vec::with_capacity(24 * CYLINDER_SIDES),
+    };
+    let uv_ratio = inner_radius / outer_radius;
+    for (z, sign) in [(-half, -1.0), (half, 1.0)] {
+        let base = mesh.positions.len() as u32;
+        for (i, &[x, y]) in outward.iter().enumerate() {
+            let [ox, oy] = outer[i];
+            let [ix, iy] = inner[i];
+            mesh.positions.extend([[ox, oy, z], [ix, iy, z]]);
+            mesh.normals.extend([[0.0, 0.0, sign]; 2]);
+            mesh.uvs.extend([
+                [0.5 + x / 2.0, 0.5 + y / 2.0],
+                [0.5 + x * uv_ratio / 2.0, 0.5 + y * uv_ratio / 2.0],
+            ]);
+        }
+        let sides = CYLINDER_SIDES as u32;
+        for i in 0..sides {
+            let a = base + 2 * i;
+            let b = base + 2 * ((i + 1) % sides);
+            add_quad(&mut mesh, [a, b, b + 1, a + 1], sign < 0.0);
+        }
+    }
+    add_cylinder_side(&mut mesh, &outer, &outward, half, 1.0);
+    add_cylinder_side(&mut mesh, &inner, &outward, half, -1.0);
     mesh
 }
 

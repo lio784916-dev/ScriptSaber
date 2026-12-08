@@ -569,6 +569,7 @@ impl RenderScene<'_> {
             "section": self.section.map(|section| json!({
                 "name": self.highlight.map(|op| op.step.target.as_ref()),
                 "pointsM": section.points_m,
+                "innerPointsM": section.inner_points_m,
                 "closed": section.closed,
                 "controls": section.handles.iter().map(|handle| control_json(handle, source)).collect::<Vec<_>>(),
                 "provenance": self.section_provenance.iter().map(SceneOperation::json).collect::<Vec<_>>(),

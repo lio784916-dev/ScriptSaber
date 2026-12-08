@@ -46,6 +46,7 @@ pub struct SignatureHelp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParameterForm {
     Positional,
+    PositionalOrNamed,
     Named,
     NamedInAnyOrder,
 }
@@ -84,11 +85,11 @@ pub struct ValueRange {
     pub max_inclusive: bool,
 }
 
-pub(super) struct Operation {
+pub(crate) struct Operation {
     pub(super) receiver: Option<ValueType>,
-    pub(super) name: &'static str,
+    pub(crate) name: &'static str,
     pub(super) result: ValueType,
-    pub(super) parameters: &'static [ParameterHint],
+    pub(crate) parameters: &'static [ParameterHint],
     pub(super) callable: bool,
 }
 
@@ -96,6 +97,10 @@ pub(super) fn operation(receiver: Option<ValueType>, name: &str) -> Option<&'sta
     OPERATIONS
         .iter()
         .find(|operation| operation.receiver == receiver && operation.name == name)
+}
+
+pub(crate) fn mesh_constructor(name: &str) -> Option<&'static Operation> {
+    operation(None, name).filter(|operation| operation.result == ValueType::Mesh)
 }
 
 const fn call(
@@ -188,10 +193,14 @@ const fn non_negative(parameter: ParameterHint) -> ParameterHint {
 const SCALAR: ValueType = Number(Dimension::Scalar);
 const LENGTH: ValueType = Number(Dimension::Length);
 const ANGLE: ValueType = Number(Dimension::Angle);
-const ROUND_MESH: &[ParameterHint] = &[
-    positive(positional("radius", LENGTH), None),
-    positive(positional("length", LENGTH), None),
-];
+const fn mesh_size(name: &'static str) -> ParameterHint {
+    ParameterHint {
+        form: ParameterForm::PositionalOrNamed,
+        ..positive(positional(name, LENGTH), None)
+    }
+}
+
+const ROUND_MESH: &[ParameterHint] = &[mesh_size("radius"), mesh_size("length")];
 const TIME: ValueType = Number(Dimension::Time);
 const XY: &[ParameterHint] = &[positional("x", LENGTH), positional("y", LENGTH)];
 const EMISSION: &[ParameterHint] = &[between(
@@ -301,14 +310,34 @@ const OPERATIONS: &[Operation] = &[
         None,
         "box",
         Mesh,
-        &[
-            positive(positional("x", LENGTH), None),
-            positive(positional("y", LENGTH), None),
-            positive(positional("z", LENGTH), None),
-        ],
+        &[mesh_size("x"), mesh_size("y"), mesh_size("z")],
     ),
     call(None, "cylinder", Mesh, ROUND_MESH),
     call(None, "cone", Mesh, ROUND_MESH),
+    call(
+        None,
+        "torus",
+        Mesh,
+        &[
+            mesh_size("majorRadius"),
+            mesh_size("tubeRadius"),
+            ParameterHint {
+                optional: true,
+                ..mesh_size("axialRadius")
+            },
+        ],
+    ),
+    call(None, "sphere", Mesh, &[mesh_size("radius")]),
+    call(
+        None,
+        "tube",
+        Mesh,
+        &[
+            mesh_size("outerRadius"),
+            mesh_size("innerRadius"),
+            mesh_size("length"),
+        ],
+    ),
     call(None, "material", Material, &[]),
     call(None, "plane", Trail, TRAIL_PLANE),
     call(None, "line", Trail, TRAIL_LINE),
@@ -727,15 +756,22 @@ impl Analysis<'_> {
         candidates: &mut Candidates<'_>,
     ) {
         let argument = &tokens[call.argument_start()..];
-        if argument.is_empty() && call.unordered() {
-            for parameter in call.operation.parameters.iter().filter(|parameter| {
-                !call.starts[..call.starts.len() - 1]
+        if argument.is_empty() && (call.unordered() || call.positional_or_named()) {
+            for (_, parameter) in
+                call.operation
+                    .parameters
                     .iter()
-                    .any(|&start| tokens[start].text == parameter.name)
-            }) {
+                    .enumerate()
+                    .filter(|(index, _)| {
+                        !call.starts[..call.starts.len() - 1].iter().enumerate().any(
+                            |(position, &start)| {
+                                call.argument_parameter(tokens, position, start) == Some(*index)
+                            },
+                        )
+                    })
+            {
                 self.parameter_candidate(parameter, candidates);
             }
-            return;
         }
         let Some(parameter) = call
             .active_parameter(tokens, candidates.prefix)
@@ -743,19 +779,18 @@ impl Analysis<'_> {
         else {
             return;
         };
-        if !matches!(parameter.form, ParameterForm::Positional) {
-            if argument.is_empty() {
+        let value = match parameter.form {
+            form if form != ParameterForm::Positional
+                && argument.get(1).is_some_and(|token| token.text == "=") =>
+            {
+                &argument[2..]
+            }
+            ParameterForm::Positional | ParameterForm::PositionalOrNamed => argument,
+            ParameterForm::Named if argument.is_empty() => {
                 self.parameter_candidate(parameter, candidates);
                 return;
             }
-            if !matches!(argument.get(1), Some(token) if token.text == "=") {
-                return;
-            }
-        }
-        let value = if parameter.form == ParameterForm::Positional {
-            argument
-        } else {
-            &argument[2..]
+            _ => return,
         };
         let expected_type = if value.first().is_some_and(|token| token.text == "(") {
             parameter.component_type().unwrap_or(parameter.value_type)
@@ -802,9 +837,10 @@ impl Analysis<'_> {
         for declaration in self.visible_declarations(candidates.replacement.start) {
             let value_type = declaration.value_type;
             let allowed = !matches!(value_type, Number(_))
+                || call.positional_or_named()
                 || match call.operation.name {
-                    "box" | "cylinder" | "cone" | "rotate" | "path2" | "lineTo" | "cubicTo"
-                    | "plane" | "line" | "metallic" | "roughness" | "fresnel" | "bloom" => true,
+                    "rotate" | "path2" | "lineTo" | "cubicTo" | "plane" | "line" | "metallic"
+                    | "roughness" | "fresnel" | "bloom" => true,
                     "mix" => matches!(value_type, Number(d) if d.usable_in_frame()),
                     "clamp" => {
                         declaration.value.is_some()
@@ -847,7 +883,7 @@ impl Analysis<'_> {
 fn is_constructor(name: &str, scope: Scope) -> bool {
     match scope {
         Scope::Global => name == "material",
-        Scope::Blade | Scope::Grip => matches!(name, "path2" | "box" | "cylinder" | "cone"),
+        Scope::Blade | Scope::Grip => name == "path2" || mesh_constructor(name).is_some(),
         Scope::Trail => matches!(name, "plane" | "line"),
         Scope::Frame | Scope::Condition => false,
     }
@@ -891,6 +927,13 @@ struct ActiveCall {
 }
 
 impl ActiveCall {
+    fn positional_or_named(&self) -> bool {
+        self.operation
+            .parameters
+            .first()
+            .is_some_and(|parameter| parameter.form == ParameterForm::PositionalOrNamed)
+    }
+
     fn unordered(&self) -> bool {
         self.operation
             .parameters
@@ -903,18 +946,46 @@ impl ActiveCall {
     }
 
     fn active_parameter(&self, tokens: &[&Token<'_>], prefix: &str) -> Option<usize> {
-        if self.unordered() {
-            let name = tokens
-                .get(self.argument_start())
-                .map_or(prefix, |token| token.text);
-            self.operation
+        let position = self.starts.len() - 1;
+        let start = self.argument_start();
+        if self.unordered() || (self.positional_or_named() && tokens.len() == start) {
+            let name = tokens.get(start).map_or(prefix, |token| token.text);
+            if let Some(index) = self
+                .operation
                 .parameters
                 .iter()
                 .position(|parameter| parameter.name == name)
-        } else {
-            let index = self.starts.len() - 1;
-            (index < self.operation.parameters.len()).then_some(index)
+            {
+                return Some(index);
+            }
+            if self.unordered() {
+                return None;
+            }
         }
+        self.argument_parameter(tokens, position, start)
+    }
+
+    fn argument_parameter(
+        &self,
+        tokens: &[&Token<'_>],
+        position: usize,
+        start: usize,
+    ) -> Option<usize> {
+        let is_named = |start: usize| tokens.get(start + 1).is_some_and(|token| token.text == "=");
+        if self.unordered() || (self.positional_or_named() && is_named(start)) {
+            let name = tokens.get(start)?.text;
+            return self
+                .operation
+                .parameters
+                .iter()
+                .position(|parameter| parameter.name == name);
+        }
+        if self.positional_or_named()
+            && self.starts[..position].iter().any(|&start| is_named(start))
+        {
+            return None;
+        }
+        (position < self.operation.parameters.len()).then_some(position)
     }
 }
 

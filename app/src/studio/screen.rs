@@ -282,8 +282,8 @@ impl Studio {
                     plane.draw(painter, layout.preview, section, stale);
                 } else {
                     let help = tr(
-                        "Select a step that constructs a path.",
-                        "断面を作るステップを選択してください",
+                        "Select a path or primitive step.",
+                        "パスか基本図形のステップを選択してください",
                     );
                     text(
                         painter,
@@ -550,7 +550,7 @@ impl Studio {
                 segments.push((", ".to_owned(), MUTED));
             }
             let syntax = match parameter.form {
-                ParameterForm::Positional => {
+                ParameterForm::Positional | ParameterForm::PositionalOrNamed => {
                     format!("{}: {}", parameter.name, type_label(parameter))
                 }
                 _ => format!("{} = {}", parameter.name, type_label(parameter)),
