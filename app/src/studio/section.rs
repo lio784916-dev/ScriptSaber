@@ -2,7 +2,7 @@ use scriptsaber_core::SceneSection;
 
 use crate::{
     authoring::Session,
-    ui::{Painter, Rect, rgba},
+    ui::{Painter, Rect, theme::THEME},
 };
 
 #[derive(Clone, Copy)]
@@ -68,16 +68,26 @@ impl Plane {
         let clip = painter.clip;
         painter.clip = rect;
         let [x, y] = self.origin;
-        painter.line([rect.left(), y], [rect.right(), y], 1.0, rgba(0x34465b));
-        painter.line([x, rect.top()], [x, rect.bottom()], 1.0, rgba(0x34465b));
+        painter.line(
+            [rect.left(), y],
+            [rect.right(), y],
+            1.0,
+            THEME.palette.button,
+        );
+        painter.line(
+            [x, rect.top()],
+            [x, rect.bottom()],
+            1.0,
+            THEME.palette.button,
+        );
         self.draw_outline(painter, &section.points_m, section.closed);
         self.draw_outline(painter, &section.inner_points_m, true);
         for handle in &section.handles {
             let [x, y] = self.screen(handle.position_m);
             let color = match (stale, handle.coordinates.each_ref().map(Option::is_some)) {
-                (false, [true, true]) => rgba(0xf1f6fb),
-                (false, [true, false] | [false, true]) => rgba(0xf2c173),
-                _ => rgba(0x677786),
+                (false, [true, true]) => THEME.palette.text,
+                (false, [true, false] | [false, true]) => THEME.palette.section_partial,
+                _ => THEME.palette.section_locked,
             };
             painter.fill(Rect::new(x - 4.0, y - 4.0, x + 4.0, y + 4.0), color);
         }
@@ -90,11 +100,11 @@ impl Plane {
                 self.screen(pair[0]),
                 self.screen(pair[1]),
                 2.0,
-                rgba(0x8dd2fa),
+                THEME.palette.accent,
             );
         }
         if closed && let (Some(&a), Some(&b)) = (points.last(), points.first()) {
-            painter.line(self.screen(a), self.screen(b), 2.0, rgba(0x8dd2fa));
+            painter.line(self.screen(a), self.screen(b), 2.0, THEME.palette.accent);
         }
     }
 }

@@ -13,7 +13,7 @@ use crate::{
     ui::Rect,
 };
 
-use super::layout::GUTTER;
+pub(super) const GUTTER: f32 = 67.0;
 
 #[derive(Default)]
 pub(super) struct SourceEditor {
@@ -316,7 +316,6 @@ pub(super) struct DisplayRow {
     pub start: usize,
     pub end: usize,
     pub number: Option<usize>,
-    pub comment: bool,
     pub continues: bool,
     pub newline: bool,
 }
@@ -345,7 +344,6 @@ impl DisplayRows {
         let text = composition.as_ref().map_or(source, |preedit| &preedit.text);
         let mut rows = Vec::new();
         for (number, (line_start, line)) in lines(text).enumerate() {
-            let comment = line.trim_start().starts_with("//");
             let mut start = 0;
             loop {
                 let end = start + wrap_at(&line[start..], width, atlas);
@@ -354,7 +352,6 @@ impl DisplayRows {
                     start: line_start + start,
                     end: line_start + end,
                     number: (start == 0).then_some(number + 1),
-                    comment,
                     continues,
                     newline: !continues && line_start + end < text.len(),
                 });

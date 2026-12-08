@@ -1,0 +1,161 @@
+use crate::{App, ui::views::Page};
+use scriptsaber_core::{Dimension, ParameterDefinition};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Adjustment {
+    Thickness,
+    Length,
+    TrailLength,
+    TrailOpacity,
+    Color(usize),
+    Parameter(usize),
+}
+
+pub(crate) enum Widget {
+    Caption,
+    Slider {
+        adjustment: Adjustment,
+        value: f64,
+        range: [f64; 2],
+        step: f64,
+        dimension: Option<Dimension>,
+    },
+    TrailVisible,
+    TrailColor,
+    Event(usize),
+}
+
+pub(crate) struct Row {
+    pub label: String,
+    pub widget: Widget,
+}
+
+impl Row {
+    fn new(label: &str, widget: Widget) -> Self {
+        Self {
+            label: label.to_owned(),
+            widget,
+        }
+    }
+    fn slider(label: &str, adjustment: Adjustment, value: u16, min: f64, max: f64) -> Self {
+        Self::new(
+            label,
+            Widget::Slider {
+                adjustment,
+                value: value.into(),
+                range: [min, max],
+                step: 1.0,
+                dimension: None,
+            },
+        )
+    }
+    fn parameter(index: usize, parameter: &ParameterDefinition, value: f64) -> Self {
+        Self::new(
+            &parameter.label,
+            Widget::Slider {
+                adjustment: Adjustment::Parameter(index),
+                value,
+                range: [parameter.min, parameter.max],
+                step: parameter.step,
+                dimension: Some(parameter.dimension),
+            },
+        )
+    }
+}
+
+impl App {
+    pub(crate) fn widgets(&self) -> Vec<Row> {
+        let lang = self.settings.language;
+        let tr = |en, ja| lang.text(en, ja);
+        match self.page {
+            Page::Sabers | Page::Source => return Vec::new(),
+            Page::Events => {
+                return [
+                    tr("Note cut", "成功カット"),
+                    tr("Wrong direction", "方向違い"),
+                    tr("Wrong hand", "手違い"),
+                    tr("Bomb cut", "ボム切断"),
+                    tr("Full combo", "フルコンボ成立"),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, label)| Row::new(label, Widget::Event(index)))
+                .collect();
+            }
+            Page::Adjustments => {}
+        }
+        let Some(work) = &self.assembly.work else {
+            return Vec::new();
+        };
+        let values = work.definition.adjustments();
+        let mut rows = vec![
+            Row::new(tr("Common adjustments", "共通調整"), Widget::Caption),
+            Row::slider(
+                tr("Thickness", "太さ"),
+                Adjustment::Thickness,
+                percent(values.thickness),
+                50.0,
+                200.0,
+            ),
+            Row::slider(
+                tr("Length", "長さ"),
+                Adjustment::Length,
+                percent(values.length),
+                50.0,
+                200.0,
+            ),
+            Row::slider(
+                tr("Trail length", "残像時間"),
+                Adjustment::TrailLength,
+                percent(values.trail_length),
+                50.0,
+                200.0,
+            ),
+            Row::slider(
+                tr("Trail opacity", "軌跡の不透明度"),
+                Adjustment::TrailOpacity,
+                percent(values.trail_opacity),
+                0.0,
+                200.0,
+            ),
+            Row::new(tr("Show trail", "軌跡を表示"), Widget::TrailVisible),
+            Row::new(tr("Trail color", "軌跡の色"), Widget::TrailColor),
+        ];
+        if let Some(color) = values.trail_color {
+            rows.extend(
+                [tr("Red", "赤"), tr("Green", "緑"), tr("Blue", "青")]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(channel, label)| {
+                        Row::slider(
+                            label,
+                            Adjustment::Color(channel),
+                            u16::from(color[channel]),
+                            0.0,
+                            255.0,
+                        )
+                    }),
+            );
+        }
+        let definition = &work.definition;
+        if !definition.parameters().is_empty() {
+            rows.push(Row::new(
+                tr("Author parameters", "作者パラメーター"),
+                Widget::Caption,
+            ));
+            rows.extend(
+                definition
+                    .parameters()
+                    .iter()
+                    .zip(definition.parameter_values())
+                    .enumerate()
+                    .map(|(index, (parameter, &value))| Row::parameter(index, parameter, value)),
+            );
+        }
+        rows
+    }
+}
+
+fn percent(scale: f32) -> u16 {
+    (scale * 100.0).round() as u16
+}

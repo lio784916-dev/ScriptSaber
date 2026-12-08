@@ -2,9 +2,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
-use crate::ui::Rect;
+use crate::ui::{Rect, theme::FONT_BYTES};
 
-const FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansMonoCJKjp-Regular.otf");
 pub const ATLAS_SIZE: usize = 1024;
 pub const SDF_RANGE: f32 = 5.0;
 pub(crate) const GLYPH_EM: f32 = 40.0;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{authoring::TempoChange, catalog::SAMPLE_SOURCE};
+use crate::{authoring::TempoChange, catalog::SAMPLE_SOURCE, ui::theme::THEME};
 
 fn point(view: Viewport, x: f32, y: f32) -> [f32; 2] {
     [x / view.width, y / view.height]
@@ -20,15 +20,13 @@ pub(crate) fn click_on_pane(app: &mut App, pane: Pane, rect: ui::Rect) -> Step {
     app.step(0.016).unwrap()
 }
 
-pub(crate) fn viewer_control(app: &App, control: Control) -> ui::Rect {
+pub(crate) fn viewer_control(app: &App, control: UiAction) -> ui::Rect {
     pane_control(app, Pane::Main, control)
 }
 
-pub(crate) fn pane_control(app: &App, pane: Pane, control: Control) -> ui::Rect {
+pub(crate) fn pane_control(app: &App, pane: Pane, control: UiAction) -> ui::Rect {
     app.layout(pane)
-        .controls
-        .into_iter()
-        .find_map(|(candidate, rect)| (candidate == control).then_some(rect))
+        .action_rect(control)
         .expect("control on the active workspace tab")
 }
 
@@ -53,21 +51,16 @@ pub(crate) fn vr_app() -> App {
     app
 }
 
-fn click_pane_control(app: &mut App, pane: Pane, control: Control) -> Step {
+fn click_pane_control(app: &mut App, pane: Pane, control: UiAction) -> Step {
     click_on_pane(app, pane, pane_control(app, pane, control))
 }
 
-fn click_control(app: &mut App, control: Control) {
-    if matches!(control, Control::OpenFolder | Control::Language)
-        || (control == Control::Reset && app.page != Page::Adjustments)
+fn click_control(app: &mut App, control: UiAction) {
+    if matches!(control, UiAction::OpenFolder | UiAction::Language)
+        || (control == UiAction::Reset && app.page != Page::Adjustments)
     {
-        click(app, viewer_control(app, Control::FileMenu));
-        let rect = app
-            .layout(Pane::Main)
-            .menu_controls
-            .into_iter()
-            .find_map(|(candidate, rect)| (candidate == control).then_some(rect))
-            .unwrap();
+        click(app, viewer_control(app, UiAction::FileMenu));
+        let rect = viewer_control(app, control);
         click(app, rect);
     } else {
         click(app, viewer_control(app, control));
@@ -117,7 +110,11 @@ fn pane_has_glyph(app: &mut App, pane: Pane, rect: ui::Rect, character: char, si
         .any(|quad| {
             quad[0].kind == UI_SDF
                 && quad[0].uv == [glyph.uv[0], glyph.uv[1]]
-                && (quad[2].pos[0] - quad[0].pos[0] - width).abs() < 0.0001
+                && [0.0, THEME.slant.ui].into_iter().any(|slant| {
+                    let measured =
+                        quad[2].pos[0] - quad[0].pos[0] + (quad[2].pos[1] - quad[0].pos[1]) * slant;
+                    (measured - width).abs() < 0.0002
+                })
                 && rect.contains(quad[0].pos)
         })
 }
@@ -149,7 +146,10 @@ fn retained_ui_has_valid_indices_catalog_clips_and_stable_atlas_pages() {
             .iter()
             .all(|&index| (index as usize) < ui.vertices.len())
     );
-    let row = layout.rows.row(5, 0.0).intersect(layout.rows.rect);
+    let row = layout
+        .list(SlotId::RowsList)
+        .row(5, 0.0)
+        .intersect(layout.list(SlotId::RowsList).rect);
     assert!(
         ui.batches
             .iter()
@@ -170,11 +170,6 @@ fn retained_ui_has_valid_indices_catalog_clips_and_stable_atlas_pages() {
 
 #[test]
 fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
-    use crate::{
-        editor::FONT_SIZE,
-        screen::{SUBTITLE_SIZE, VALUE_SIZE, control_caption},
-    };
-
     let mut app = App::new().unwrap();
     app.sync_catalog(br#"[{"id":"parameters","name":"Parameter Lab"}]"#)
         .unwrap();
@@ -185,256 +180,128 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
     )
     .unwrap();
     app.adjust_widget(&Widget::TrailColor, None);
-    for (host, (width, height)) in [HostKind::Desktop, HostKind::Web]
-        .into_iter()
-        .flat_map(|host| WORKSPACE_SIZES.map(|size| (host, size)))
-    {
-        app.set_viewport(
-            Pane::Main,
-            Viewport {
-                width,
-                height,
-                dpi_scale: 1.0,
-            },
-        )
-        .unwrap();
+    for host in [HostKind::Desktop, HostKind::Web] {
         app.set_host(host);
-        for language in [Language::En, Language::Ja] {
-            app.settings.language = language;
-            for page in Page::ALL {
-                click_control(&mut app, Control::Page(page));
-                assert_eq!(app.page, page);
-                let layout = app.layout(Pane::Main);
-                let measure = |text: &str, size| app.atlas.measure(text, size);
-                let fits = |text: &str, rect: ui::Rect, size, padding| {
+        for (width, height) in WORKSPACE_SIZES {
+            app.set_viewport(
+                Pane::Main,
+                Viewport {
+                    width,
+                    height,
+                    dpi_scale: 1.0,
+                },
+            )
+            .unwrap();
+            for language in [Language::En, Language::Ja] {
+                app.settings.language = language;
+                for page in Page::ALL {
+                    click_control(&mut app, UiAction::Page(page));
+                    assert_eq!(app.page, page);
+                    app.message("Could not save settings", "設定を保存できませんでした");
+                    let layout = app.layout(Pane::Main);
+                    let preview = layout.slot(SlotId::Preview);
+                    assert!(preview.width() >= 400.0 && preview.height() >= 300.0);
                     assert!(
-                        measure(text, size) + padding <= rect.width(),
-                        "{text:?} is too wide for {rect:?} at {width}x{height}"
+                        layout.slot(SlotId::PreviewPanel).right()
+                            < layout.slot(SlotId::TabsPanel).left()
                     );
-                };
-                for &(control, rect) in &layout.controls {
-                    fits(
-                        control_caption(control, language, host),
-                        rect,
-                        FONT_SIZE,
-                        6.0,
-                    );
-                    assert!(rect.height() >= 30.0);
                     assert_eq!(
-                        layout.hit([rect.left() + rect.width() / 2.0, rect.top() + 1.0], 0.0, 0),
-                        Some(control)
+                        layout.slot(SlotId::SourcePreviewControls).has_area(),
+                        page == Page::Source
                     );
-                }
+                    assert_eq!(
+                        app.preview_scene().mesh_count,
+                        2 * app.active_saber(FrameHand::Right).mesh_count
+                    );
+                    assert_eq!(app.preview_scene().visible, 1);
+                    assert_eq!(app.preview_scene().clip_rect, preview.0);
+                    assert_resolved_ui(&app, &layout);
+                    assert_widget_rows(&mut app, Pane::Main);
 
-                let mut regions = layout
-                    .controls
-                    .iter()
-                    .map(|&(_, rect)| rect)
-                    .collect::<Vec<_>>();
-                regions.extend([
-                    layout.preview,
-                    layout.title,
-                    layout.status,
-                    layout.rows.rect,
-                ]);
-                let mut playing = Swing::Stopped;
-                playing.change_tempo(TempoChange::Faster);
-                let mut maximum = Swing::Stopped;
-                maximum.set_tempo(f64::MAX).unwrap();
-                for swing in [Swing::Stopped, playing, maximum] {
-                    fits(&swing.tempo_label(), layout.tempo_label, VALUE_SIZE, 8.0);
-                }
-                fits(
-                    language.text("Stop", "停止"),
-                    viewer_control(&app, Control::SwingPlayback),
-                    FONT_SIZE,
-                    6.0,
-                );
-                regions.push(layout.tempo_label);
-                for (i, &rect) in regions.iter().enumerate() {
-                    assert_eq!(rect.intersect(layout.viewport), rect);
-                    for &other in &regions[..i] {
-                        let intersection = rect.intersect(other);
-                        assert!(
-                            intersection.width() * intersection.height() == 0.0,
-                            "{rect:?} overlaps {other:?}"
-                        );
+                    app.set_file_menu(true);
+                    let menu = app.layout(Pane::Main);
+                    assert_resolved_ui(&app, &menu);
+                    for action in [UiAction::OpenFolder, UiAction::Language, UiAction::Reset] {
+                        let item = menu.action_rect(action).unwrap();
+                        assert_eq!(item.intersect(menu.slot(SlotId::FileMenu)), item);
                     }
-                }
-
-                fits(
-                    "ScriptSaber · Parameter Lab",
-                    layout.title,
-                    SUBTITLE_SIZE,
-                    6.0,
-                );
-                for message in [
-                    language.text("Settings saved", "設定を保存しました"),
-                    language.text("Could not save settings", "設定を保存できませんでした"),
-                ] {
-                    fits(message, layout.status, VALUE_SIZE, 6.0);
-                }
-                assert!(layout.preview.height() >= 300.0 && layout.preview.width() >= 400.0);
-                assert!(layout.preview_panel.right() < layout.tabs_panel.left());
-                assert_eq!(
-                    layout.source_preview_controls.height() > 0.0,
-                    page == Page::Source
-                );
-                assert_eq!(
-                    app.preview_scene().mesh_count,
-                    2 * app.active_saber(FrameHand::Right).mesh_count
-                );
-                assert_eq!(app.preview_scene().visible, 1);
-                let preview = app.preview_scene();
-                assert_eq!(preview.clip_rect, layout.preview.0);
-
-                assert_widget_labels_fit(&app, &layout, fits);
-                for (control, rect) in layout.menu_controls {
-                    fits(
-                        control_caption(control, language, host),
-                        rect,
-                        FONT_SIZE,
-                        6.0,
+                    assert!(
+                        !menu
+                            .slot(SlotId::Preview)
+                            .intersect(menu.slot(SlotId::FileMenu))
+                            .has_area()
                     );
+                    app.set_file_menu(false);
+                    app.set_status("");
                 }
             }
         }
     }
 }
 
-fn assert_vr_layout_labels(app: &App, pane: Pane) {
-    use crate::{
-        editor::FONT_SIZE,
-        screen::{SUBTITLE_SIZE, VALUE_SIZE, control_caption},
-    };
-
-    let layout = app.layout(pane);
-    let lang = app.settings.language;
-    let fits = |label: &str, rect: ui::Rect, size, padding| {
+pub(crate) fn assert_resolved_ui(app: &App, layout: &ResolvedLayout) {
+    for (text, bounds, size, slant, padding) in layout.labels() {
+        let required = app.atlas.measure(text, size) + 2.0 * (padding + size * slant.abs());
         assert!(
-            app.atlas.measure(label, size) + padding <= rect.width(),
-            "{label:?} does not fit {rect:?} on {pane:?}"
-        );
-    };
-    assert!(layout.menu_controls.is_empty());
-    let mut regions = vec![
-        layout.title,
-        layout.status,
-        layout.preview,
-        layout.tempo_label,
-        layout.rows.rect,
-        layout.source_preview_controls,
-    ];
-    for &(control, rect) in &layout.controls {
-        assert_ne!(control, Control::FileMenu);
-        fits(
-            control_caption(control, lang, app.host),
-            rect,
-            FONT_SIZE,
-            if control == Control::Enabled {
-                29.0
-            } else {
-                6.0
-            },
-        );
-        assert!(rect.height() >= 30.0);
-        assert_eq!(
-            layout.hit([rect.left() + rect.width() / 2.0, rect.top() + 1.0], 0.0, 0),
-            Some(control)
-        );
-        regions.push(rect);
-    }
-    assert_disjoint_regions(layout.viewport, &regions);
-    if layout.title.width() > 0.0 {
-        fits("Parameter Lab", layout.title, SUBTITLE_SIZE, 6.0);
-        let status = format!(
-            "{} · {}",
-            lang.text("Adjusted", "調整済み"),
-            lang.text("Could not save settings", "設定を保存できませんでした")
-        );
-        fits(&status, layout.status, VALUE_SIZE, 6.0);
-    }
-    if layout.preview.width() > 0.0 {
-        let mut swing = Swing::Stopped;
-        fits(&swing.tempo_label(), layout.tempo_label, VALUE_SIZE, 8.0);
-        swing.set_tempo(f64::MAX).unwrap();
-        fits(&swing.tempo_label(), layout.tempo_label, VALUE_SIZE, 8.0);
-        fits(
-            lang.text("Stop", "停止"),
-            pane_control(app, pane, Control::SwingPlayback),
-            FONT_SIZE,
-            6.0,
+            required <= bounds.width(),
+            "{text:?} needs {required} px in {bounds:?} on {:?}",
+            layout.pane
         );
     }
-    if layout.has_rows {
-        assert_widget_labels_fit(app, &layout, fits);
+    let menu = layout.slot(SlotId::FileMenu);
+    for (layer, hits) in layout.hit_layers().into_iter().enumerate() {
+        let regions = hits
+            .iter()
+            .filter(|region| region.action != UiAction::MenuBackground)
+            .map(|region| {
+                let rect = region.rect.intersect(region.clip);
+                let point = [(rect.left() + rect.right()) / 2.0, rect.center_y()];
+                if layer == 0 && menu.contains(point) {
+                    assert_ne!(layout.hit(point), Some(region.action));
+                } else {
+                    assert_eq!(layout.hit(point), Some(region.action));
+                }
+                rect
+            })
+            .collect::<Vec<_>>();
+        assert_disjoint_regions(layout.viewport, &regions);
     }
 }
 
-fn assert_widget_labels_fit(app: &App, layout: &Layout, fits: impl Fn(&str, ui::Rect, f32, f32)) {
-    use crate::{
-        editor::FONT_SIZE,
-        screen::{VALUE_SIZE, control_caption, display_value},
-    };
+fn assert_vr_layout_labels(app: &App, pane: Pane) {
+    let layout = app.layout(pane);
+    assert!(!layout.slot(SlotId::FileMenu).has_area());
+    assert!(layout.action_rect(UiAction::FileMenu).is_none());
+    assert_resolved_ui(app, &layout);
+}
 
-    let language = app.settings.language;
-    let host = app.host;
-    let measure = |text: &str, size| app.atlas.measure(text, size);
-    let widgets = app.widgets();
-    let mut event_count = 0;
-    for (index, row) in widgets.iter().enumerate() {
-        let scroll = layout.rows.reveal(index, 0.0, widgets.len());
-        let rect = layout.rows.row(index, scroll);
-        assert_eq!(rect.intersect(layout.rows.rect), rect);
-        assert!(rect.height() >= 30.0);
-        assert_eq!(
-            layout.hit([rect.left() + 1.0, rect.top() + 1.0], scroll, widgets.len()),
-            Some(Control::Edit(index)),
-        );
-        let mut label_rect = rect;
-        let padding = match row.widget {
-            Widget::Caption => 10.0,
-            Widget::Slider {
-                adjustment,
-                value,
-                dimension,
-                ..
-            } => {
-                let value = if matches!(adjustment, Adjustment::Color(_)) {
-                    format!("{value:.0}")
-                } else {
-                    display_value(value, dimension)
-                };
-                measure(&value, VALUE_SIZE) + 20.0
-            }
-            Widget::TrailColor => 61.0,
-            Widget::TrailVisible => 29.0,
+fn assert_widget_rows(app: &mut App, pane: Pane) {
+    let previous = app.scroll[app.page as usize];
+    let list = app.layout(pane).list(SlotId::RowsList);
+    for (index, row) in app.widgets().iter().enumerate() {
+        app.scroll[app.page as usize] = list.reveal(index, 0.0);
+        let layout = app.layout(pane);
+        assert_resolved_ui(app, &layout);
+        let edit = layout.action_rect(UiAction::Edit(index));
+        match row.widget {
+            Widget::Caption => assert!(edit.is_none()),
             Widget::Event(event) => {
-                assert_eq!(event, event_count);
-                event_count += 1;
-                let (toggle, trial) = layout.event_controls(rect);
-                assert_disjoint_regions(rect, &[toggle, trial]);
-                label_rect = toggle;
-                fits(
-                    control_caption(Control::Trial(event), language, host),
-                    trial.inset(2.0),
-                    FONT_SIZE,
-                    6.0,
-                );
-                assert_eq!(
-                    layout.hit(
-                        [trial.left() + 1.0, trial.top() + 1.0],
-                        scroll,
-                        widgets.len()
-                    ),
-                    Some(Control::Trial(event))
-                );
-                29.0
+                let trial = layout.action_rect(UiAction::Trial(event)).unwrap();
+                assert_disjoint_regions(list.rect, &[edit.unwrap(), trial]);
+                assert!((95.0..=104.0).contains(&trial.width()));
             }
-        };
-        fits(&row.label, label_rect, FONT_SIZE, padding);
+            Widget::Slider { .. } => {
+                let edit = edit.unwrap();
+                assert_eq!(layout.amount(UiAction::Edit(index), edit.left()), Some(0.0));
+                assert_eq!(
+                    layout.amount(UiAction::Edit(index), edit.right()),
+                    Some(1.0)
+                );
+            }
+            _ => assert!(edit.is_some()),
+        }
     }
-    assert_eq!(event_count, if layout.page == Page::Events { 5 } else { 0 });
+    app.scroll[app.page as usize] = previous;
 }
 
 pub(crate) fn assert_disjoint_regions(viewport: ui::Rect, regions: &[ui::Rect]) {
@@ -518,17 +385,20 @@ fn vr_layout_fits_both_languages_and_publishes_each_pane_separately() {
         assert_eq!(app.step(0.0).unwrap().flags, 0);
 
         for page in Page::ALL {
-            click_pane_control(&mut app, Pane::Right, Control::Page(page));
+            click_pane_control(&mut app, Pane::Right, UiAction::Page(page));
             assert_eq!(app.page, page);
             for pane in Pane::ALL {
                 assert_vr_layout_labels(&app, pane);
+                if pane == Pane::Right {
+                    assert_widget_rows(&mut app, pane);
+                }
             }
             let main = app.layout(Pane::Main);
             assert_eq!(
-                main.source_preview_controls.height() > 0.0,
+                main.slot(SlotId::SourcePreviewControls).height() > 0.0,
                 page == Page::Source
             );
-            assert_eq!(app.preview_scene().clip_rect, main.preview.0);
+            assert_eq!(app.preview_scene().clip_rect, main.slot(SlotId::Preview).0);
             assert_eq!(
                 app.preview_scene().mesh_count,
                 2 * app.active_saber(FrameHand::Right).mesh_count
@@ -552,16 +422,16 @@ fn assert_vr_status_glyphs(app: &mut App, pane: Pane) {
     assert!(pane_has_glyph(
         app,
         pane,
-        layout.title,
+        layout.slot(SlotId::Title),
         first,
-        screen::SUBTITLE_SIZE
+        THEME.text.title
     ));
     assert!(pane_has_glyph(
         app,
         pane,
-        layout.status,
+        layout.slot(SlotId::Status),
         adjusted,
-        screen::VALUE_SIZE
+        THEME.text.small
     ));
 }
 
@@ -570,7 +440,7 @@ fn vr_left_controls_save_settings_reload_and_reset() {
     let mut app = vr_app();
     select_parameter_lab(&mut app);
     app.step(0.0).unwrap();
-    let enabled = pane_control(&app, Pane::Left, Control::Enabled);
+    let enabled = pane_control(&app, Pane::Left, UiAction::Enabled);
     let center = point(
         app.views[Pane::Left as usize],
         (enabled.left() + enabled.right()) / 2.0,
@@ -586,13 +456,13 @@ fn vr_left_controls_save_settings_reload_and_reset() {
         false
     );
 
-    click_pane_control(&mut app, Pane::Left, Control::Language);
+    click_pane_control(&mut app, Pane::Left, UiAction::Language);
     assert!(app.settings.language == Language::Ja);
     assert_eq!(
         complete_action(&mut app, ActionKind::SaveState)["language"],
         "ja"
     );
-    click_pane_control(&mut app, Pane::Left, Control::OpenFolder);
+    click_pane_control(&mut app, Pane::Left, UiAction::OpenFolder);
     let (reload, payload) = action(&mut app, ActionKind::ChooseFolder);
     assert!(payload.is_empty());
     app.complete_io(
@@ -604,15 +474,15 @@ fn vr_left_controls_save_settings_reload_and_reset() {
     assert_eq!(app.step(0.0).unwrap().flags, Pane::Left.flag());
     assert_eq!(viewer(&app)["status"], "一覧を読み込めませんでした");
 
-    click_pane_control(&mut app, Pane::Right, Control::Page(Page::Events));
+    click_pane_control(&mut app, Pane::Right, UiAction::Page(Page::Events));
     let layout = app.layout(Pane::Right);
-    let (toggle, _) = layout.event_controls(layout.rows.row(0, 0.0));
+    let toggle = layout.action_rect(UiAction::Edit(0)).unwrap();
     click_on_pane(&mut app, Pane::Right, toggle);
     assert_eq!(
         complete_action(&mut app, ActionKind::SaveState)["events"][0],
         false
     );
-    click_pane_control(&mut app, Pane::Left, Control::Reset);
+    click_pane_control(&mut app, Pane::Left, UiAction::Reset);
     assert_eq!(app.settings.events, [true; 5]);
     assert!(app.adjusted.is_empty());
     assert_eq!(
@@ -650,27 +520,34 @@ fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
         assert!(matches!(app.ui_mesh(Pane::Right), Err(AppError::NotFound)));
         assert_eq!(viewer(&app)["page"], "sabers");
         for page in [Page::Sabers, Page::Adjustments, Page::Events] {
-            click_pane_control(&mut app, pane, Control::Page(page));
+            click_pane_control(&mut app, pane, UiAction::Page(page));
             let layout = app.layout(pane);
             assert_vr_layout_labels(&app, pane);
+            assert_widget_rows(&mut app, pane);
             assert_eq!(layout.page, page);
             assert_eq!(
                 layout
-                    .controls
+                    .hits
                     .iter()
-                    .filter(|(control, _)| matches!(control, Control::Page(_)))
+                    .filter(|hit| matches!(hit.action, UiAction::Page(_)))
                     .count(),
                 3
             );
-            assert!(layout.controls.iter().all(|(control, _)| !matches!(
-                control,
-                Control::Page(Page::Source) | Control::NewSource
+            assert!(layout.hits.iter().all(|hit| !matches!(
+                hit.action,
+                UiAction::Page(Page::Source) | UiAction::NewSource
             )));
-            assert_eq!(layout.source_preview_controls, ui::Rect::default());
-            assert!(layout.title.right() <= layout.status.left());
-            assert!(layout.status.bottom() < layout.tabs_panel.top());
-            assert!(layout.preview.right() < layout.tabs_panel.left());
-            assert_eq!(app.preview_scene().clip_rect, layout.preview.0);
+            assert_eq!(
+                layout.slot(SlotId::SourcePreviewControls),
+                ui::Rect::default()
+            );
+            assert!(layout.slot(SlotId::Title).right() <= layout.slot(SlotId::Status).left());
+            assert!(layout.slot(SlotId::Status).bottom() < layout.slot(SlotId::TabsPanel).top());
+            assert!(layout.slot(SlotId::Preview).right() < layout.slot(SlotId::TabsPanel).left());
+            assert_eq!(
+                app.preview_scene().clip_rect,
+                layout.slot(SlotId::Preview).0
+            );
             assert_eq!(
                 app.preview_scene().mesh_count,
                 2 * app.active_saber(FrameHand::Right).mesh_count
@@ -679,22 +556,22 @@ fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
             assert_eq!(app.preview_scene().visible, 1);
         }
 
-        click_pane_control(&mut app, pane, Control::Enabled);
+        click_pane_control(&mut app, pane, UiAction::Enabled);
         assert_eq!(
             complete_action(&mut app, ActionKind::SaveState)["enabled"],
             false
         );
-        click_pane_control(&mut app, pane, Control::Enabled);
+        click_pane_control(&mut app, pane, UiAction::Enabled);
         assert_eq!(
             complete_action(&mut app, ActionKind::SaveState)["enabled"],
             true
         );
-        click_pane_control(&mut app, pane, Control::SwingPlayback);
+        click_pane_control(&mut app, pane, UiAction::SwingPlayback);
         assert!(matches!(app.swing, Swing::Playing(_)));
-        click_pane_control(&mut app, pane, Control::SwingPlayback);
+        click_pane_control(&mut app, pane, UiAction::SwingPlayback);
         assert_eq!(app.swing, Swing::Stopped);
-        click_pane_control(&mut app, pane, Control::Page(Page::Adjustments));
-        let thickness = app.layout(pane).rows.row(1, 0.0);
+        click_pane_control(&mut app, pane, UiAction::Page(Page::Adjustments));
+        let thickness = app.layout(pane).list(SlotId::RowsList).row(1, 0.0);
         click(&mut app, thickness);
         assert_ne!(
             app.assembly
@@ -712,7 +589,7 @@ fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
                 .unwrap()
                 .contains("thickness")
         );
-        click_pane_control(&mut app, pane, Control::Reset);
+        click_pane_control(&mut app, pane, UiAction::Reset);
         assert_eq!(
             complete_action(&mut app, ActionKind::SaveAdjusted)["source"],
             ""
@@ -725,9 +602,10 @@ fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
         let (read, _) = action(&mut app, ActionKind::ReadSource);
         app.complete_io(read, IoResult::Success, TRIAL_SOURCE.as_bytes())
             .unwrap();
-        click_pane_control(&mut app, pane, Control::Page(Page::Events));
+        click_pane_control(&mut app, pane, UiAction::Page(Page::Events));
         let layout = app.layout(pane);
-        let (toggle, trial) = layout.event_controls(layout.rows.row(0, 0.0));
+        let toggle = layout.action_rect(UiAction::Edit(0)).unwrap();
+        let trial = layout.action_rect(UiAction::Trial(0)).unwrap();
         click(&mut app, toggle);
         assert_eq!(
             complete_action(&mut app, ActionKind::SaveState)["events"][0],
@@ -756,7 +634,7 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
     .unwrap();
     app.sync_catalog(br#"[{"id":"a","name":"A"},{"id":"b","name":"B"},{"id":"c","name":"C"},{"id":"d","name":"D"},{"id":"e","name":"E"},{"id":"f","name":"F"}]"#).unwrap();
     let scroll_list = |app: &mut App, delta_y| {
-        let rect = app.layout(Pane::Main).rows.rect;
+        let rect = app.layout(Pane::Main).list(SlotId::RowsList).rect;
         app.push_input(
             Pane::Main,
             Input::Scroll {
@@ -772,12 +650,16 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
         app.step(0.0).unwrap();
     };
     scroll_list(&mut app, 59.0);
-    let list = app.layout(Pane::Main).rows;
+    let list = app.layout(Pane::Main).list(SlotId::RowsList);
     let layout = app.layout(Pane::Main);
-    let p = [list.rect.left() + 1.0, list.rect.top() + 1.0];
-    assert_eq!(layout.hit(p, 59.0, 6), Some(Control::Catalog(1)));
-    assert_eq!(layout.hit([p[0], p[1] - 4.0], 59.0, 6), None);
-    assert_eq!(layout.hit(p, 59.0, 1), None);
+    let p = [list.rect.left() + 20.0, list.rect.top() + 10.0];
+    assert_eq!(layout.hit(p), Some(UiAction::Catalog(1)));
+    assert_eq!(layout.hit([p[0], list.rect.top() - 1.0]), None);
+    assert!(
+        layout
+            .action_rect(UiAction::Catalog(app.catalog.entries.len()))
+            .is_none()
+    );
     let index = app.catalog.index("a").unwrap();
     click(&mut app, list.row(index, 59.0));
     app.register_catalog_source(
@@ -791,21 +673,21 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
     let adjusted = viewer(&app)["contentId"].clone();
     assert_eq!(focus, Some(index));
 
-    click_control(&mut app, Control::Page(Page::Adjustments));
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
     scroll_list(&mut app, 1000.0);
     let adjustment_scroll = app.scroll[Page::Adjustments as usize];
     assert!(adjustment_scroll > 0.0);
-    click_control(&mut app, Control::Page(Page::Events));
+    click_control(&mut app, UiAction::Page(Page::Events));
     let layout = app.layout(Pane::Main);
-    click(&mut app, layout.rows.row(0, 0.0));
+    click(&mut app, layout.list(SlotId::RowsList).row(0, 0.0));
     assert_eq!(app.settings.events, [false, true, true, true, true]);
     assert_eq!(viewer(&app)["contentId"], adjusted);
 
-    click_control(&mut app, Control::Page(Page::Sabers));
+    click_control(&mut app, UiAction::Page(Page::Sabers));
     assert_eq!(app.settings.selected, selected);
     assert_eq!(app.catalog_focus, focus);
     assert_eq!(app.scroll[Page::Sabers as usize], 59.0);
-    click_control(&mut app, Control::Page(Page::Adjustments));
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
     assert_eq!(app.scroll[Page::Adjustments as usize], adjustment_scroll);
 }
 
@@ -815,36 +697,41 @@ fn file_menu_dismisses_and_routes_only_its_items() {
         let mut app = App::new().unwrap();
         app.set_host(host);
         app.load_state(br#"{"enabled":false}"#).unwrap();
-        let file = viewer_control(&app, Control::FileMenu);
+        let file = viewer_control(&app, UiAction::FileMenu);
         assert!(
-            !app.layout(Pane::Main)
-                .controls
-                .iter()
-                .any(|(control, _)| *control == Control::Enabled)
+            app.layout(Pane::Main)
+                .action_rect(UiAction::Enabled)
+                .is_none()
         );
         click(&mut app, file);
         assert!(app.file_menu_open);
         let layout = app.layout(Pane::Main);
-        assert_eq!(layout.preview.intersect(layout.file_menu).height(), 0.0);
+        assert_eq!(
+            layout
+                .slot(SlotId::Preview)
+                .intersect(layout.slot(SlotId::FileMenu))
+                .height(),
+            0.0
+        );
         let scene = app.preview_scene();
         assert_eq!(scene.visible, 1);
-        assert_eq!(scene.clip_rect, layout.preview.0);
+        assert_eq!(scene.clip_rect, layout.slot(SlotId::Preview).0);
         click(&mut app, file);
         assert!(!app.file_menu_open);
 
         click(&mut app, file);
-        let events = viewer_control(&app, Control::Page(Page::Events));
+        let events = viewer_control(&app, UiAction::Page(Page::Events));
         click(&mut app, events);
         assert!(!app.file_menu_open);
         assert_eq!(app.page, Page::Sabers);
         assert!(app.next_action().is_none());
 
-        click_control(&mut app, Control::OpenFolder);
+        click_control(&mut app, UiAction::OpenFolder);
         assert!(!app.file_menu_open);
         let (id, payload) = action(&mut app, ActionKind::ChooseFolder);
         assert!(payload.is_empty());
         app.complete_io(id, IoResult::Canceled, &[]).unwrap();
-        click_control(&mut app, Control::Language);
+        click_control(&mut app, UiAction::Language);
         let settings = complete_action(&mut app, ActionKind::SaveState);
         assert_eq!(settings["language"], "ja");
         assert_eq!(settings["enabled"], false);
@@ -881,11 +768,12 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
         let (id, _) = action(&mut app, ActionKind::ReadSource);
         app.complete_io(id, IoResult::Success, source.as_bytes())
             .unwrap();
-        click_control(&mut app, Control::Page(Page::Events));
+        click_control(&mut app, UiAction::Page(Page::Events));
         let color = |app: &App| app.preview_mesh(1).unwrap().info.color;
         assert_eq!(color(&app), 0xff332211);
-        let row = app.layout(Pane::Main).rows.row(index, 0.0);
-        let (toggle, trial) = app.layout(Pane::Main).event_controls(row);
+        let layout = app.layout(Pane::Main);
+        let toggle = layout.action_rect(UiAction::Edit(index)).unwrap();
+        let trial = layout.action_rect(UiAction::Trial(index)).unwrap();
         click(&mut app, toggle);
         let saved = complete_action(&mut app, ActionKind::SaveState);
         assert_eq!(saved["events"][index], false);
@@ -976,7 +864,7 @@ fn extreme_viewports_keep_meshes_and_scene_finite() {
 #[test]
 fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
     let mut app = App::new().unwrap();
-    let title = "長い作品名と作者の詳細".repeat(14);
+    let title = "長い作品名と作者の詳細".repeat(22);
     app.catalog.entries[1].title = title.clone();
     app.catalog.entries[1].author = title;
     for (width, height) in WORKSPACE_SIZES {
@@ -990,7 +878,7 @@ fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
         )
         .unwrap();
         let layout = app.layout(Pane::Main);
-        let row = layout.rows.row(1, 0.0);
+        let row = layout.list(SlotId::RowsList).row(1, 0.0);
         let pointer = point(
             app.views[Pane::Main as usize],
             row.left() + 12.0,
@@ -998,11 +886,11 @@ fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
         );
         app.push_input(Pane::Main, Input::Move(pointer)).unwrap();
         app.step(0.0).unwrap();
-        assert!(has_glyph(&mut app, row, '長', 22.5));
-        assert!(has_glyph(&mut app, row, '長', 16.5));
-        assert!(has_glyph(&mut app, row, '…', 22.5));
+        assert!(has_glyph(&mut app, row, '長', THEME.text.body));
+        assert!(has_glyph(&mut app, row, '長', THEME.text.subtitle));
+        assert!(has_glyph(&mut app, row, '…', THEME.text.body));
         let popup = tip_bounds(&app).unwrap();
-        let overlap = popup.intersect(layout.preview);
+        let overlap = popup.intersect(layout.slot(SlotId::Preview));
         assert_eq!(overlap.width() * overlap.height(), 0.0);
         click(&mut app, row);
         app.push_input(Pane::Main, Input::Move([-1.0; 2])).unwrap();
@@ -1023,7 +911,10 @@ fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
         )
         .unwrap();
         app.step(0.0).unwrap();
-        assert_ne!(app.ui_mesh(Pane::Main).unwrap().vertices, previous);
+        assert!(
+            app.ui_mesh(Pane::Main).unwrap().vertices != previous,
+            "scrolling the tooltip changes its vertices"
+        );
         app.push_input(Pane::Main, Input::FocusLost).unwrap();
         app.step(0.0).unwrap();
         assert!(tip_bounds(&app).is_none());
@@ -1083,17 +974,17 @@ fn settings_are_saved_only_on_confirmed_changes() {
     assert!(app.next_action().is_none());
 
     app.set_host(HostKind::VrSolo);
-    click_control(&mut app, Control::Enabled);
+    click_control(&mut app, UiAction::Enabled);
     let id = action(&mut app, ActionKind::SaveState).0;
     app.complete_io(id, IoResult::Failed, b"").unwrap();
     assert_eq!(app.status, "Could not save settings");
-    let bounds = app.layout(Pane::Main).status;
+    let bounds = app.layout(Pane::Main).slot(SlotId::Status);
     app.step(0.0).unwrap();
-    assert!(has_glyph(&mut app, bounds, 'C', screen::VALUE_SIZE));
+    assert!(has_glyph(&mut app, bounds, 'C', THEME.text.small));
     assert_eq!(app.active_saber(FrameHand::Right).enabled, 1);
 
     app.set_host(HostKind::Desktop);
-    click_control(&mut app, Control::Language);
+    click_control(&mut app, UiAction::Language);
     assert_eq!(
         complete_action(&mut app, ActionKind::SaveState)["language"],
         "ja"
@@ -1104,8 +995,8 @@ fn settings_are_saved_only_on_confirmed_changes() {
         "builtin/etched-blade"
     );
 
-    click_control(&mut app, Control::Page(Page::Events));
-    let event = app.layout(Pane::Main).rows.row(0, 0.0);
+    click_control(&mut app, UiAction::Page(Page::Events));
+    let event = app.layout(Pane::Main).list(SlotId::RowsList).row(0, 0.0);
     click(&mut app, event);
     let saved = complete_action(&mut app, ActionKind::SaveState);
     assert_eq!(
@@ -1121,7 +1012,7 @@ fn source_reads_only_apply_to_the_current_selection() {
     let mut app = App::new().unwrap();
     app.sync_catalog(r#"[{"id":"a","name":"日本語の剣"},{"id":"b","name":"B"}]"#.as_bytes())
         .unwrap();
-    click_control(&mut app, Control::OpenFolder);
+    click_control(&mut app, UiAction::OpenFolder);
     action(&mut app, ActionKind::ChooseFolder);
     app.select_source("a").unwrap();
     complete_action(&mut app, ActionKind::SaveState);
@@ -1172,7 +1063,7 @@ adjust { length = 1.5 }
     let active = app.active_mesh(right, 0).unwrap().vertices.clone();
     let geometry = |app: &App| app.preview_mesh(1).unwrap().vertices.clone();
     let color = |app: &App| app.preview_mesh(1).unwrap().info.color;
-    click_control(&mut app, Control::Page(Page::Adjustments));
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
     app.notify(1.0, FrameNotification::Combo(10)).unwrap();
     app.step(0.0).unwrap();
     let rest = geometry(&app);
@@ -1181,7 +1072,7 @@ adjust { length = 1.5 }
     assert_eq!(app.preview_scene().trail_count, 0);
     assert_eq!(color(&app), 0xff443322);
 
-    click_control(&mut app, Control::Tempo(Faster));
+    click_control(&mut app, UiAction::Tempo(Faster));
     let speed = app.preview_scene().speed_mps;
     let expected = 0.9 * 60_f32.to_radians() * std::f32::consts::TAU / 4.0;
     assert!((speed - expected).abs() < 1e-5);
@@ -1202,7 +1093,7 @@ adjust { length = 1.5 }
     assert_eq!(paints[0].paint.stops[0].color, 0xff0000ff);
 
     app.step(0.125).unwrap();
-    click_control(&mut app, Control::Tempo(Slower));
+    click_control(&mut app, UiAction::Tempo(Slower));
     assert_eq!(app.swing, Swing::Stopped);
     assert_eq!(geometry(&app), rest);
     assert_eq!(app.preview_scene().speed_mps, 0.0);
@@ -1211,7 +1102,7 @@ adjust { length = 1.5 }
     assert!(app.step(1.0).unwrap().flags & 2 == 0);
 
     app.adjust_widget(&Widget::TrailVisible, None);
-    click_control(&mut app, Control::Tempo(Faster));
+    click_control(&mut app, UiAction::Tempo(Faster));
     app.step(0.05).unwrap();
     assert_ne!(geometry(&app), rest);
     assert_eq!(app.preview_scene().trail_count, 0);
@@ -1302,7 +1193,7 @@ trail {
     assert_eq!(viewer(&restored)["contentId"], viewer(&app)["contentId"]);
     assert_eq!(viewer(&restored)["adjusted"], true);
     assert!(restored.next_action().is_none());
-    click_control(&mut restored, Control::Reset);
+    click_control(&mut restored, UiAction::Reset);
     let payload = complete_action(&mut restored, ActionKind::SaveAdjusted);
     assert_eq!(
         payload,
@@ -1317,7 +1208,7 @@ trail {
 fn last_default_adjustment_deletes_the_derived_source() {
     let mut app = App::new().unwrap();
     let parent = app.parent.clone().unwrap();
-    click_control(&mut app, Control::Page(Page::Adjustments));
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
     let thickness = app.widgets().remove(1).widget;
     app.adjust_widget(&thickness, Some(0.5));
     let saved = complete_action(&mut app, ActionKind::SaveAdjusted);
@@ -1456,8 +1347,8 @@ let edge = line(z = 1.6m, width = 60mm, duration = 150ms)
             }
             previous = Some(rest);
 
-            click_control(&mut app, Control::Page(Page::Adjustments));
-            click_control(&mut app, Control::Tempo(TempoChange::Faster));
+            click_control(&mut app, UiAction::Page(Page::Adjustments));
+            click_control(&mut app, UiAction::Tempo(TempoChange::Faster));
             assert_eq!(
                 app.preview_scene().trail_count,
                 if with_trails { 4 } else { 0 }
@@ -1473,7 +1364,7 @@ let edge = line(z = 1.6m, width = 60mm, duration = 150ms)
                 assert_eq!(framing(&app), playing);
                 assert_preview_fits(&app);
             }
-            click_control(&mut app, Control::Tempo(TempoChange::Slower));
+            click_control(&mut app, UiAction::Tempo(TempoChange::Slower));
             assert_eq!(framing(&app), rest);
         }
     }
@@ -1515,31 +1406,31 @@ fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation()
     assert!(app.step(0.0).unwrap().flags & 2 == 0);
     assert_eq!(vertex(&app), rotated);
 
-    click_control(&mut app, Control::Page(Page::Adjustments));
-    click_control(&mut app, Control::Tempo(TempoChange::Faster));
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
+    click_control(&mut app, UiAction::Tempo(TempoChange::Faster));
     app.step(0.33).unwrap();
-    click_control(&mut app, Control::Tempo(TempoChange::Slower));
+    click_control(&mut app, UiAction::Tempo(TempoChange::Slower));
     assert_eq!(vertex(&app), rotated);
 
     let key = app.parent.as_ref().unwrap().content_id.clone();
-    let row = app.layout(Pane::Main).rows.row(1, 0.0);
+    let row = app.layout(Pane::Main).list(SlotId::RowsList).row(1, 0.0);
     click(&mut app, row);
     assert_ne!(app.adjusted[&key].definition.adjustments().thickness, 1.0);
-    click_control(&mut app, Control::Page(Page::Events));
-    let event = app.layout(Pane::Main).rows.row(4, 0.0);
+    click_control(&mut app, UiAction::Page(Page::Events));
+    let event = app.layout(Pane::Main).list(SlotId::RowsList).row(4, 0.0);
     click(&mut app, event);
     assert!(!app.settings.events[4]);
-    click_control(&mut app, Control::Page(Page::Adjustments));
-    click_control(&mut app, Control::Tempo(TempoChange::Faster));
-    click_control(&mut app, Control::Page(Page::Events));
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
+    click_control(&mut app, UiAction::Tempo(TempoChange::Faster));
+    click_control(&mut app, UiAction::Page(Page::Events));
     let playing = app.swing.json();
-    click_control(&mut app, Control::Reset);
+    click_control(&mut app, UiAction::Reset);
     assert_eq!(app.page, Page::Events);
     assert_eq!(app.swing.json()["bpm"], playing["bpm"]);
     assert_eq!(app.settings.events, [true; 5]);
     assert!(!app.adjusted.contains_key(&key));
-    click_control(&mut app, Control::Page(Page::Adjustments));
-    click_control(&mut app, Control::Tempo(TempoChange::Slower));
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
+    click_control(&mut app, UiAction::Tempo(TempoChange::Slower));
     assert_eq!(vertex(&app), rest);
 
     send(&mut app, &[Input::Press, Input::Release], &[a, b]);
@@ -1621,4 +1512,51 @@ fn rotation_axis_is_analog_and_only_applies_for_the_current_panel_sample() {
             assert!((actual - expected).abs() < 1e-6);
         }
     }
+}
+
+#[test]
+fn slanted_buttons_hit_the_visible_overhang_and_sliders_hold_capture() {
+    let mut app = App::new().unwrap();
+    let layout = app.layout(Pane::Main);
+    let region = layout
+        .hits
+        .iter()
+        .find(|region| region.action == UiAction::FileMenu)
+        .unwrap();
+    let y = region.rect.top() + 4.0;
+    let shift = (region.rect.center_y() - y) * region.slant;
+    let inside = [region.rect.right() + shift * 0.5, y];
+    let outside = [region.rect.left() + shift * 0.5, y];
+    assert!(!region.rect.contains(inside));
+    assert!(region.rect.contains(outside));
+    assert_eq!(layout.hit(inside), Some(UiAction::FileMenu));
+    assert_eq!(layout.hit(outside), None);
+
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
+    let track = viewer_control(&app, UiAction::Edit(1));
+    let view = app.views[Pane::Main as usize];
+    app.push_input(
+        Pane::Main,
+        Input::Press(point(
+            view,
+            (track.left() + track.right()) * 0.5,
+            track.center_y(),
+        )),
+    )
+    .unwrap();
+    app.push_input(Pane::Main, Input::Move(point(view, view.width, 0.0)))
+        .unwrap();
+    app.push_input(Pane::Main, Input::Release(point(view, view.width, 0.0)))
+        .unwrap();
+    app.step(0.0).unwrap();
+    assert_eq!(
+        app.assembly
+            .work
+            .as_ref()
+            .unwrap()
+            .definition
+            .adjustments()
+            .thickness,
+        2.0
+    );
 }

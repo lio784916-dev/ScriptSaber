@@ -26,24 +26,29 @@ function Click {
     'click ' + ($X / $Width).ToString('R', $culture) + ' ' + ($Y / $Height).ToString('R', $culture)
 }
 
-function Capture-Layout {
-    param([string]$HostOptions, [int]$Width, [int]$Height, [string]$Language, [string]$Mode)
-    $label = "$Mode-${Width}x${Height}-$Language"
-    $left = 31 + ($Width - 36) * 0.48
-    $unit = ($Width - 19 - $left - 12) / 4.38
-    $centers = @(
+function Tab-Centers {
+    param([int]$Width)
+    $left = 40 + ($Width - 36) * 0.48
+    $unit = (($Width - 36) * 0.52 - 44) / 4.38
+    @(
         ($left + $unit / 2),
         ($left + 4 + $unit * 1.69),
         ($left + 8 + $unit * 2.88),
         ($left + 12 + $unit * 3.88)
     )
+}
+
+function Capture-Layout {
+    param([string]$HostOptions, [int]$Width, [int]$Height, [string]$Language, [string]$Mode)
+    $label = "$Mode-${Width}x${Height}-$Language"
+    $centers = Tab-Centers $Width
     $tabs = 'sabers', 'adjustments', 'events', 'source'
     $sequence = for ($index = 0; $index -lt $tabs.Count; $index++) {
         Click $centers[$index] 36 $Width $Height
         "capture $output/$label-$($tabs[$index]).png"
     }
     $sequence += @(
-        (Click 62 30 $Width $Height),
+        (Click 64 30 $Width $Height),
         "capture $output/$label-file.png",
         (Click 240 28 $Width $Height)
     )
@@ -74,7 +79,15 @@ try {
     $batch = "batch --folder $fixture"
     $initial = [ordered]@{ version = 1; enabled = $false; language = 'en'; selected = $sample; events = @($true) * 5 }
     $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$fixture/runtime-state.json" -Encoding Ascii
-    $commands = 'status --then click 0.677 0.06 --then click 0.906 0.27 --then click 0.801 0.06 --then click 0.65 0.13 --then state'
+    $centers = Tab-Centers 960
+    $commands = @(
+        'status',
+        (Click $centers[1] 36 960 600),
+        (Click 870 160 960 600),
+        (Click $centers[2] 36 960 600),
+        (Click 620 79 960 600),
+        'state'
+    ) -join ' --then '
     $changed = @(Invoke-Desktop $batch 'adjusted-save' $commands)
     $parent = $changed[0].status.viewer.contentId
     $derived = "$fixture/adjusted/$parent.scriptsaber"
@@ -93,7 +106,13 @@ try {
         $switched[1].status.viewer.contentId -ne $parent -or !$switched[2].status.viewer.adjusted) {
         throw 'Adjusted sources leaked across folders'
     }
-    $commands = 'list --then status --then click 0.064 0.05 --then click 0.1 0.245 --then state'
+    $commands = @(
+        'list',
+        'status',
+        (Click 64 30 960 600),
+        (Click 117 158 960 600),
+        'state'
+    ) -join ' --then '
     $restored = @(Invoke-Desktop $batch 'adjusted-reset' $commands)
     if (!$restored[0].status.viewer.adjusted -or $restored[0].sources.Count -ne 6 -or
         $restored[-1].status.viewer.adjusted -or $restored[-1].status.viewer.contentId -ne $parent -or

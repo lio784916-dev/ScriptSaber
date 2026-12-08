@@ -4,14 +4,13 @@ pub mod authoring;
 mod catalog;
 mod editor;
 mod font;
-mod layout;
 mod render_data;
 mod runtime;
 mod scene;
-mod screen;
 mod settings;
 mod studio;
 mod ui;
+mod widgets;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -23,15 +22,17 @@ use authoring::Swing;
 use catalog::{Catalog, Work};
 use editor::{LABEL_LIMIT, single_line};
 use font::Atlas;
-use layout::{Control, Layout, Page};
 use runtime::{Assembly, VIEWER_PLAYER_COLORS, ViewerPreview};
 use scene::{AxialDrag, PreviewFit};
-use screen::{Adjustment, Widget};
 use settings::{Language, Settings};
+use ui::{
+    ResolvedLayout,
+    views::{Page, SlotId, UiAction},
+};
+use widgets::{Adjustment, Widget};
 
 pub use actions::{Action, ActionKind, IoResult};
 pub use font::{ATLAS_SIZE, AtlasPage};
-pub use layout::Viewport;
 pub use render_data::{
     ColorStop, EvaluatedPaint, MaterialInfo, PaintInfo, SaberInfo, TrailColorSample, TrailInfo,
 };
@@ -43,6 +44,7 @@ pub use scene::{
 pub use scriptsaber_core::{
     FrameContext, FrameEvent, FrameHand, FrameNotification, MAX_SOURCE_BYTES,
 };
+pub use ui::Viewport;
 pub use ui::{NO_ATLAS_PAGE, UI_PANEL, UI_SDF, UI_SOLID, UiDrawBatch, UiMesh, UiVertex};
 
 const IO_LIMIT: usize = 2 * 1024 * 1024;
@@ -143,8 +145,8 @@ impl Pane {
 
 #[derive(Clone, Copy, Default)]
 struct Pointer {
-    hover: Option<Control>,
-    captured: Option<Control>,
+    hover: Option<UiAction>,
+    captured: Option<UiAction>,
 }
 
 pub struct App {
@@ -597,21 +599,6 @@ impl App {
         Ok(())
     }
 
-    fn layout(&self, pane: Pane) -> Layout {
-        let mut layout = Layout::new(self.views[pane as usize], self.page, self.host, pane);
-        if self.file_menu_open && pane == Pane::Main {
-            // Hosts composite the 3D scene after the UI mesh.
-            layout.preview = ui::Rect::new(
-                layout.preview.left(),
-                layout.preview.top().max(layout.file_menu.bottom() + 4.0),
-                layout.preview.right(),
-                layout.preview.bottom(),
-            )
-            .intersect(layout.preview);
-        }
-        layout
-    }
-
     pub fn step(&mut self, dt: f32) -> Result<Step, AppError> {
         if !dt.is_finite() || dt < 0.0 {
             return Err(AppError::InvalidArgument);
@@ -659,7 +646,7 @@ impl App {
             && position.iter().all(|value| (0.0..1.0).contains(value))
             && self.active_source().is_none_or(|studio| {
                 studio
-                    .rotation_clip(self.layout(Pane::Main).preview)
+                    .rotation_clip(self.layout(Pane::Main).slot(SlotId::Preview))
                     .height()
                     > 0.0
             })
@@ -681,17 +668,10 @@ impl App {
                 continue;
             }
             let layout = self.layout(pane);
-            let widgets = if layout.has_rows {
-                self.widgets()
-            } else {
-                Vec::new()
-            };
-            if layout.has_rows {
-                let count = self.row_count(widgets.len());
-                let scroll = &mut self.scroll[self.page as usize];
-                *scroll = layout.rows.clamp(*scroll, count);
+            if layout.slot(SlotId::RowsList).has_area() {
+                self.scroll[self.page as usize] = layout.list(SlotId::RowsList).scroll;
             }
-            self.render(&layout, &widgets, pane);
+            self.render(&layout);
             let generation = &mut self.mesh_generations[pane as usize];
             *generation = generation.wrapping_add(1).max(1);
             flags |= pane.flag();
@@ -768,7 +748,7 @@ impl App {
     }
 
     fn refresh_viewer_preview(&mut self) {
-        let clip = self.layout(Pane::Main).preview;
+        let clip = self.layout(Pane::Main).slot(SlotId::Preview);
         let bounds = self.assembly.bounds[usize::from(matches!(self.swing, Swing::Playing(_)))];
         let mut scene = self.preview_fit.view(bounds, clip);
         scene.visible = u32::from(clip.width() > 0.0 && clip.height() > 0.0);
@@ -937,49 +917,42 @@ impl App {
         self.set_status(self.settings.language.text(en, ja));
     }
 
-    fn row_count(&self, widgets: usize) -> usize {
-        match self.page {
-            Page::Sabers => self.catalog.entries.len(),
-            Page::Adjustments | Page::Events => widgets,
-            Page::Source => 0,
-        }
-    }
-
-    fn handle_input(&mut self, input: &Input, layout: &Layout, pane: Pane) {
+    fn handle_input(&mut self, input: &Input, layout: &ResolvedLayout, pane: Pane) {
         let index = pane as usize;
         let view = self.views[index];
-        let widgets = if layout.has_rows {
-            self.widgets()
-        } else {
-            Vec::new()
-        };
-        let count = self.row_count(widgets.len());
+        let list = layout.list(SlotId::RowsList);
+        let has_rows = layout.slot(SlotId::RowsList).has_area();
+        let count = list.count;
         let page = layout.page as usize;
-        if layout.has_rows {
-            self.scroll[page] = layout.rows.clamp(self.scroll[page], count);
+        let scroll = list.scroll;
+        if has_rows {
+            self.scroll[page] = scroll;
         }
-        let scroll = self.scroll[page];
         match *input {
             Input::Move(point) | Input::Press(point) | Input::Release(point) => {
                 let [u, v] = point;
                 let point = [u * view.width, v * view.height];
                 if pane == Pane::Main {
-                    let clip = self.active_source().map_or(layout.preview, |studio| {
-                        studio.rotation_clip(layout.preview)
-                    });
+                    let clip = self
+                        .active_source()
+                        .map_or(layout.slot(SlotId::Preview), |studio| {
+                            studio.rotation_clip(layout.slot(SlotId::Preview))
+                        });
                     self.scene_dirty |= self.axial_drag.pointer(input, clip, point);
                 }
                 if matches!(input, Input::Move(_))
                     && self.pointers[index].captured.is_none()
-                    && layout.has_rows
+                    && has_rows
                     && self.catalog_tip.keeps_hover(point)
                 {
                     return;
                 }
-                let control = layout.hit(point, scroll, count);
+                let control = layout
+                    .hit(point)
+                    .filter(|action| !matches!(action, UiAction::Studio(_)));
                 if self.pointers[index].hover != control {
                     self.pointers[index].hover = control;
-                    if layout.has_rows {
+                    if has_rows {
                         self.catalog_tip.reset();
                     }
                     self.pane_ui_dirty |= pane.flag();
@@ -989,26 +962,26 @@ impl App {
                 } else {
                     self.pointers[index].captured
                 };
-                if let Some(Control::Edit(index)) = dragging
-                    && let Some(widget) = widgets.get(index)
+                if let Some(UiAction::Edit(index)) = dragging
+                    && let Some(widget) = self.widgets().get(index)
                     && matches!(widget.widget, Widget::Slider { .. })
-                    && let Some(amount) = layout.amount(layout.rows.row(index, scroll), point[0])
+                    && let Some(amount) = layout.amount(UiAction::Edit(index), point[0])
                 {
                     self.adjust_widget(&widget.widget, Some(amount));
                 }
                 match *input {
                     Input::Press(_) => {
                         self.pointers[index].captured = control;
-                        if layout.has_rows
+                        if has_rows
                             && self.page == Page::Sabers
-                            && !matches!(control, Some(Control::Page(_)))
+                            && !matches!(control, Some(UiAction::Page(_)))
                         {
                             self.catalog_focus = match control {
-                                Some(Control::Catalog(index)) => Some(index),
+                                Some(UiAction::Catalog(index)) => Some(index),
                                 _ => None,
                             };
                         }
-                        if layout.has_rows {
+                        if has_rows {
                             self.catalog_tip.reset();
                         }
                         self.pane_ui_dirty |= pane.flag();
@@ -1019,7 +992,7 @@ impl App {
                             .take()
                             .filter(|control| Some(*control) == self.pointers[index].hover)
                         {
-                            self.activate(control, &widgets);
+                            self.activate(control);
                         }
                         self.pane_ui_dirty |= pane.flag();
                     }
@@ -1031,15 +1004,18 @@ impl App {
                 delta_y,
             } => {
                 let point = [u * view.width, v * view.height];
-                if layout.has_rows && self.catalog_tip.scroll(point, delta_y) {
+                if has_rows && self.catalog_tip.scroll(point, delta_y) {
                     self.pane_ui_dirty |= pane.flag();
                     return;
                 }
-                if layout.rows.rect.contains(point) {
-                    self.scroll[page] = layout.rows.clamp(scroll + delta_y, count);
+                if list.rect.contains(point) {
+                    self.scroll[page] = list.clamp(scroll + delta_y);
                 }
-                self.pointers[index].hover = layout.hit(point, self.scroll[page], count);
-                if layout.has_rows {
+                self.pointers[index].hover = self
+                    .layout(pane)
+                    .hit(point)
+                    .filter(|action| !matches!(action, UiAction::Studio(_)));
+                if has_rows {
                     self.catalog_tip.reset();
                 }
                 self.pane_ui_dirty |= pane.flag();
@@ -1048,7 +1024,7 @@ impl App {
                 self.clear_pane_pointer(pane);
                 self.pane_ui_dirty |= pane.flag();
             }
-            Input::Key(key) if self.page == Page::Sabers && layout.rows.rect.height() > 0.0 => {
+            Input::Key(key) if self.page == Page::Sabers && list.rect.height() > 0.0 => {
                 match (key, self.catalog_focus) {
                     (Key::Tab, None) | (Key::Up | Key::Down, _) if count > 0 => {
                         let focus = self.catalog_focus;
@@ -1058,17 +1034,17 @@ impl App {
                             _ => 0,
                         };
                         self.catalog_focus = Some(index);
-                        self.scroll[page] = layout.rows.reveal(index, scroll, count);
+                        self.scroll[page] = list.reveal(index, scroll);
                         self.pointers[index].hover = None;
                     }
-                    (Key::Enter, Some(index)) => self.activate(Control::Catalog(index), &widgets),
+                    (Key::Enter, Some(index)) => self.activate(UiAction::Catalog(index)),
                     (Key::Escape, Some(_)) => {
                         self.catalog_focus = None;
                         self.pointers[index].hover = None;
                     }
                     _ => return,
                 }
-                if layout.has_rows {
+                if has_rows {
                     self.catalog_tip.reset();
                 }
                 self.pane_ui_dirty |= pane.flag();
@@ -1086,21 +1062,20 @@ impl App {
         self.ui_dirty = true;
     }
 
-    fn handle_file_menu(&mut self, input: &Input, layout: &Layout, pane: Pane) -> bool {
+    fn handle_file_menu(&mut self, input: &Input, layout: &ResolvedLayout, pane: Pane) -> bool {
         let index = pane as usize;
         match *input {
             Input::Move([x, y]) | Input::Press([x, y]) | Input::Release([x, y]) => {
                 let point = [x * layout.viewport.width(), y * layout.viewport.height()];
-                let control = layout::hit_control(&layout.menu_controls, point).or_else(|| {
-                    layout::hit_control(&layout.controls, point)
-                        .filter(|&control| control == Control::FileMenu)
+                let control = layout.hit_overlay(point).or_else(|| {
+                    layout
+                        .hit(point)
+                        .filter(|action| *action == UiAction::FileMenu)
                 });
                 let pointer = &mut self.pointers[index];
                 pointer.hover = control;
                 match input {
-                    Input::Press(_) if control.is_none() && !layout.file_menu.contains(point) => {
-                        self.set_file_menu(false)
-                    }
+                    Input::Press(_) if control.is_none() => self.set_file_menu(false),
                     Input::Press(_) => pointer.captured = control,
                     Input::Release(_) => {
                         if let Some(control) = pointer
@@ -1108,9 +1083,11 @@ impl App {
                             .take()
                             .filter(|&captured| Some(captured) == control)
                         {
-                            self.set_file_menu(false);
-                            if control != Control::FileMenu {
-                                self.activate(control, &[]);
+                            if control != UiAction::MenuBackground {
+                                self.set_file_menu(false);
+                            }
+                            if !matches!(control, UiAction::FileMenu | UiAction::MenuBackground) {
+                                self.activate(control);
                             }
                         }
                     }
@@ -1128,9 +1105,9 @@ impl App {
         true
     }
 
-    fn activate(&mut self, control: Control, widgets: &[screen::Row]) {
+    fn activate(&mut self, control: UiAction) {
         match control {
-            Control::Language => {
+            UiAction::Language => {
                 let mut settings = self.settings.clone();
                 settings.language = match settings.language {
                     Language::En => Language::Ja,
@@ -1141,15 +1118,15 @@ impl App {
                     Err(error) => self.report_change_error(error),
                 }
             }
-            Control::Enabled => {
+            UiAction::Enabled => {
                 if let Err(error) = self.set_enabled(!self.settings.enabled) {
                     self.report_change_error(error);
                 }
             }
-            Control::OpenFolder => {
+            UiAction::OpenFolder => {
                 self.request(ActionKind::ChooseFolder, Vec::new());
             }
-            Control::Reset => {
+            UiAction::Reset => {
                 let mut settings = self.settings.clone();
                 settings.events = [true; 5];
                 match self.commit_adjustment(settings, None) {
@@ -1160,13 +1137,13 @@ impl App {
                     Err(error) => self.report_change_error(error),
                 }
             }
-            Control::FileMenu => self.set_file_menu(true),
-            Control::NewSource => {
+            UiAction::FileMenu => self.set_file_menu(true),
+            UiAction::NewSource => {
                 if let Err(error) = self.new_source() {
                     self.set_status(&error.to_string());
                 }
             }
-            Control::SwingPlayback => {
+            UiAction::SwingPlayback => {
                 if self.swing == Swing::Stopped {
                     self.swing = self.paused_swing;
                     if self.swing == Swing::Stopped {
@@ -1177,24 +1154,29 @@ impl App {
                 }
                 self.scene_dirty = true;
             }
-            Control::Trial(index) => {
+            UiAction::Trial(index) => {
                 if let Err(error) = self.assembly.fire_trial(index) {
                     self.report_change_error(error);
                 }
                 self.scene_dirty = true;
             }
-            Control::Tempo(change) => {
+            UiAction::Tempo(change) => {
                 self.swing.change_tempo(change);
                 self.scene_dirty = true;
             }
-            Control::Page(page) => self.set_page(page),
-            Control::Catalog(row) => {
+            UiAction::Page(page) => self.set_page(page),
+            UiAction::Catalog(row) => {
                 let id = self.catalog.entries[row].id.clone();
                 if let Err(error) = self.select_source(&id) {
                     self.report_change_error(error);
                 }
             }
-            Control::Edit(row) => self.adjust_widget(&widgets[row].widget, None),
+            UiAction::Edit(row) => {
+                if let Some(row) = self.widgets().get(row) {
+                    self.adjust_widget(&row.widget, None);
+                }
+            }
+            UiAction::Studio(_) | UiAction::MenuBackground => {}
         }
     }
 

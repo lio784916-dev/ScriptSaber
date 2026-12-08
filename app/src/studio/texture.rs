@@ -7,7 +7,7 @@ use crate::{
     ui::{Painter, Rect, ellipsize},
 };
 
-use super::screen::{BUTTON_PADDING, HEADING_SIZE, MUTED, heading, text};
+use super::draw::{BUTTON_PADDING, HEADING_SIZE, MUTED, heading, text};
 
 const CAPTION_HEIGHT: f32 = 23.0;
 const GAP: f32 = 8.0;

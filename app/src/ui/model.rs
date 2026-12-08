@@ -1,0 +1,342 @@
+use scriptsaber_core::{Dimension, SaberAdjustments};
+
+use super::{
+    Interaction, Painter, Rect, ResolvedLayout, UiMesh,
+    views::{self, DisplayMode, Page, SlotId, SourcePage, StudioAction, UiAction},
+};
+use crate::{
+    App, HostKind, Pane,
+    authoring::Swing,
+    render_data::rgb,
+    settings::Language,
+    studio::Studio,
+    widgets::{Adjustment, Widget},
+};
+
+pub(crate) struct ViewModel {
+    pub host: HostKind,
+    pub page: Page,
+    pub language: Language,
+    pub title: String,
+    pub status: String,
+    pub playback: &'static str,
+    pub tempo: String,
+    pub file_menu: bool,
+    pub enabled: bool,
+    pub rows_scroll: f32,
+    pub catalog: Vec<CatalogItem>,
+    pub adjustments: Vec<AdjustmentRow>,
+    pub events: Vec<EventRow>,
+    pub source: Option<SourceView>,
+    pub saving: bool,
+}
+
+pub(crate) struct CatalogItem {
+    pub title: String,
+    pub subtitle: String,
+    pub selected: bool,
+}
+
+pub(crate) enum AdjustmentRow {
+    Caption(String),
+    Slider {
+        label: String,
+        value: String,
+        amount: f32,
+    },
+    Toggle {
+        label: String,
+        checked: bool,
+        swatch: Option<u32>,
+    },
+}
+
+pub(crate) struct EventRow {
+    pub label: String,
+    pub enabled: bool,
+}
+
+pub(crate) struct SourceView {
+    pub page: SourcePage,
+    pub display: DisplayMode,
+    pub step: String,
+    pub status: String,
+    pub status_color: u32,
+    pub shortcuts: Vec<&'static str>,
+    pub detail_heading: String,
+    pub detail_color: u32,
+    pub detail_scroll: f32,
+    pub details: Vec<DetailItem>,
+}
+
+pub(crate) struct DetailItem {
+    pub action: StudioAction,
+    pub label: String,
+    pub selected: bool,
+}
+
+impl ViewModel {
+    pub fn tr(&self, en: &'static str, ja: &'static str) -> &'static str {
+        self.language.text(en, ja)
+    }
+
+    fn new(app: &App, pane: Pane) -> Self {
+        let language = app.settings.language;
+        let tr = |en, ja| language.text(en, ja);
+        let page = app.page.for_host(app.host);
+        let studio = app.studio.as_ref().filter(|_| page == Page::Source);
+        let entry = app
+            .catalog
+            .index(&app.settings.selected)
+            .map(|index| &app.catalog.entries[index]);
+        let name = studio
+            .and_then(Studio::standalone_name)
+            .or_else(|| entry.map(|entry| entry.title()));
+        let vr = matches!(app.host, HostKind::Vr | HostKind::VrSolo);
+        let title = match name {
+            Some(name) if !vr => format!("ScriptSaber · {name}"),
+            name => name.unwrap_or("ScriptSaber").to_owned(),
+        };
+        let studio_status = studio
+            .filter(|_| app.host == HostKind::Vr)
+            .map_or("", Studio::status_text);
+        let status = if !studio_status.is_empty() {
+            studio_status
+        } else if !app.status.is_empty() {
+            &app.status
+        } else if entry.is_some_and(|entry| entry.invalid.is_some()) {
+            tr("Source error", "ソースエラー")
+        } else {
+            ""
+        };
+        let adjusted = app
+            .parent
+            .as_ref()
+            .is_some_and(|work| app.adjusted.contains_key(&work.content_id));
+        let status = if adjusted && status.is_empty() {
+            tr("Adjusted", "調整済み").to_owned()
+        } else if adjusted && vr {
+            format!("{} · {status}", tr("Adjusted", "調整済み"))
+        } else {
+            status.to_owned()
+        };
+        let mut model = Self {
+            host: app.host,
+            page,
+            language,
+            title,
+            status,
+            playback: if app.swing == Swing::Stopped {
+                tr("Play", "再生")
+            } else {
+                tr("Stop", "停止")
+            },
+            tempo: if app.swing == Swing::Stopped {
+                app.paused_swing
+            } else {
+                app.swing
+            }
+            .tempo_label(),
+            file_menu: app.file_menu_open && pane == Pane::Main,
+            enabled: app.settings.enabled,
+            rows_scroll: app.scroll[page as usize],
+            catalog: Vec::new(),
+            adjustments: Vec::new(),
+            events: Vec::new(),
+            source: studio
+                .map(|studio| studio.view_model(language, app.host, pane == app.catalog_pane())),
+            saving: app.source_is_saving(),
+        };
+        if pane == app.catalog_pane() {
+            match page {
+                Page::Sabers => {
+                    model.catalog = app
+                        .catalog
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .map(|(index, entry)| {
+                            let mut subtitle = if entry.title.is_empty() && entry.author.is_empty()
+                            {
+                                if entry.builtin {
+                                    tr("Built-in", "内蔵")
+                                } else {
+                                    tr("External file", "外部ファイル")
+                                }
+                                .to_owned()
+                            } else if entry.author.is_empty() {
+                                entry.display_name().to_owned()
+                            } else {
+                                format!("{} · {}", entry.author, entry.display_name())
+                            };
+                            if app.adjusted.contains_key(&entry.content_id) {
+                                subtitle = format!("{} · {subtitle}", tr("Adjusted", "調整済み"));
+                            }
+                            CatalogItem {
+                                title: entry.title().to_owned(),
+                                subtitle,
+                                selected: app.settings.selected == entry.id
+                                    || app.catalog_focus == Some(index),
+                            }
+                        })
+                        .collect();
+                }
+                Page::Adjustments => {
+                    let values = app
+                        .assembly
+                        .work
+                        .as_ref()
+                        .map_or_else(SaberAdjustments::default, |work| {
+                            work.definition.adjustments()
+                        });
+                    model.adjustments = app
+                        .widgets()
+                        .into_iter()
+                        .map(|row| {
+                            let label = row.label;
+                            match row.widget {
+                                Widget::Caption => AdjustmentRow::Caption(label),
+                                Widget::Slider {
+                                    adjustment,
+                                    value,
+                                    range: [min, max],
+                                    dimension,
+                                    ..
+                                } => {
+                                    let amount = if max > min {
+                                        ((value - min) / (max - min)) as f32
+                                    } else {
+                                        0.0
+                                    };
+                                    let value = if matches!(adjustment, Adjustment::Color(_)) {
+                                        format!("{value:.0}")
+                                    } else {
+                                        display_value(value, dimension)
+                                    };
+                                    AdjustmentRow::Slider {
+                                        label,
+                                        value,
+                                        amount: amount.clamp(0.0, 1.0),
+                                    }
+                                }
+                                Widget::TrailVisible => AdjustmentRow::Toggle {
+                                    label,
+                                    checked: values.show_trail,
+                                    swatch: None,
+                                },
+                                Widget::TrailColor => AdjustmentRow::Toggle {
+                                    label,
+                                    checked: values.trail_color.is_some(),
+                                    swatch: values.trail_color.map(rgb),
+                                },
+                                Widget::Event(_) => unreachable!("event outside Events page"),
+                            }
+                        })
+                        .collect();
+                }
+                Page::Events => {
+                    model.events = app
+                        .widgets()
+                        .into_iter()
+                        .filter_map(|row| {
+                            let Widget::Event(index) = row.widget else {
+                                return None;
+                            };
+                            Some(EventRow {
+                                label: row.label,
+                                enabled: app.settings.events[index],
+                            })
+                        })
+                        .collect();
+                }
+                Page::Source => {}
+            }
+        }
+        model
+    }
+}
+
+fn display_value(value: f64, dimension: Option<Dimension>) -> String {
+    match dimension {
+        None => format!("{value:.0}%"),
+        Some(Dimension::Length) => format!("{:.2} mm", value * 1000.0),
+        Some(Dimension::Angle) => format!("{value:.2}°"),
+        Some(Dimension::Time) => format!("{:.2} ms", value * 1000.0),
+        Some(Dimension::Speed) => format!("{value:.2} m/s"),
+        Some(Dimension::Scalar) => format!("{value:.3}"),
+    }
+}
+
+impl App {
+    pub(crate) fn layout(&self, pane: Pane) -> ResolvedLayout {
+        let view = self.views[pane as usize];
+        let viewport = Rect::new(0.0, 0.0, view.width, view.height);
+        let model = ViewModel::new(self, pane);
+        let (base, overlay) = match self.host {
+            HostKind::Vr => (views::vr_pane_view(&model, pane), None),
+            HostKind::VrSolo => (views::vr_solo_view(&model), None),
+            HostKind::Desktop | HostKind::Web => views::workspace_view(&model),
+        };
+        let pointer = self.pointers[pane as usize];
+        let studio = self
+            .studio
+            .as_ref()
+            .map_or_else(Interaction::default, |studio| studio.interaction(pane));
+        ResolvedLayout::new(
+            base,
+            overlay,
+            viewport,
+            pane,
+            model.page,
+            Interaction {
+                hover: pointer.hover,
+                pressed: pointer.captured,
+            },
+            studio,
+        )
+    }
+
+    pub(crate) fn render(&mut self, layout: &ResolvedLayout) {
+        let pane = layout.pane;
+        let editor_pane = self.catalog_pane();
+        let catalog = pane == editor_pane && layout.page == Page::Sabers;
+        let target = if catalog {
+            self.pointers[pane as usize]
+                .hover
+                .filter(|action| matches!(action, UiAction::Catalog(_)))
+                .or(self.catalog_focus.map(UiAction::Catalog))
+        } else if layout.page == Page::Source && pane == editor_pane {
+            self.studio
+                .as_ref()
+                .and_then(|studio| studio.diagnostic_target(pane))
+                .map(UiAction::Studio)
+        } else {
+            None
+        };
+        let mut painter = Painter {
+            mesh: UiMesh::default(),
+            atlas: &mut self.atlas,
+            clip: layout.viewport,
+        };
+        let tip = layout.paint_base(&mut painter, target);
+        if catalog {
+            if let Some((anchor, text)) = tip {
+                self.catalog_tip
+                    .draw(&mut painter, layout.slot(SlotId::TabsPanel), anchor, text);
+            } else {
+                self.catalog_tip.reset();
+            }
+        }
+        if layout.page == Page::Source
+            && pane != Pane::Left
+            && let Some(studio) = &mut self.studio
+        {
+            studio.draw_slots(&mut painter, layout, self.settings.language);
+            if pane == editor_pane {
+                studio.draw_detail_tip(&mut painter, layout.slot(SlotId::SourcePanel), tip);
+            }
+        }
+        layout.paint_overlay(&mut painter);
+        self.meshes[pane as usize] = painter.mesh;
+    }
+}

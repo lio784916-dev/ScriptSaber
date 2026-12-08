@@ -1,9 +1,9 @@
 mod command;
-mod layout;
+mod draw;
 mod preview;
-mod screen;
 mod section;
 mod source;
+mod syntax;
 mod texture;
 
 use std::sync::Arc;
@@ -18,35 +18,19 @@ use crate::{
     catalog::{Entry, Work},
     editor::{Editor, LABEL_LIMIT, TEXT_ROW, single_line},
     font::Atlas,
-    layout::Page,
     runtime::viewer_pose,
-    ui::{Rect, TextTip},
+    ui::{
+        Rect, ResolvedLayout, TextTip,
+        views::{DisplayMode, Page, SlotId, SourcePage, StudioAction, UiAction},
+    },
 };
 
-use layout::{Control, Layout};
 use preview::Preview;
 use section::{Drag, Plane};
 use source::SourceEditor;
 use texture::TexturePreview;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum SourcePage {
-    #[default]
-    Edit,
-    Share,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum DisplayMode {
-    #[default]
-    Preview,
-    Section,
-    Texture,
-    Material,
-}
-
 impl DisplayMode {
-    const ALL: [Self; 4] = [Self::Preview, Self::Section, Self::Texture, Self::Material];
     const MATERIAL_CAPTION_HEIGHT: f32 = 24.0;
 
     fn key(self) -> &'static str {
@@ -99,7 +83,7 @@ enum Paste {
     AiSource,
     AiCommands,
     Session,
-    Field(Control),
+    Field(StudioAction),
 }
 
 enum Intent {
@@ -117,8 +101,8 @@ pub(crate) struct Draft {
 
 #[derive(Clone, Copy, Default)]
 struct Pointer {
-    hover: Option<Control>,
-    pressed: Option<Control>,
+    hover: Option<StudioAction>,
+    pressed: Option<StudioAction>,
 }
 
 pub(crate) struct Studio {
@@ -135,10 +119,10 @@ pub(crate) struct Studio {
     texture: TexturePreview,
     refresh_preview: bool,
     status: String,
-    focus: Option<Control>,
+    focus: Option<StudioAction>,
     pointers: [Pointer; 3],
     last_source_point: [f32; 2],
-    diagnostic_focus: Option<Control>,
+    diagnostic_focus: Option<StudioAction>,
     diagnostic_tip: TextTip,
     drag: Option<Drag>,
     pending_clipboard: Option<(u32, Paste, u64)>,
@@ -179,7 +163,7 @@ impl Studio {
             texture: TexturePreview::default(),
             refresh_preview: true,
             status: String::new(),
-            focus: Some(Control::Source),
+            focus: Some(StudioAction::Source),
             pointers: [Pointer::default(); 3],
             last_source_point: [0.0; 2],
             diagnostic_focus: None,
@@ -293,19 +277,20 @@ impl Studio {
         }
     }
 
-    fn fit_viewport(&mut self, layout: &Layout, atlas: &Atlas, editor_pane: Pane) {
+    fn fit_viewport(&mut self, layout: &ResolvedLayout, atlas: &Atlas, editor_pane: Pane) {
         self.cancel_pane_pointer(layout.pane, editor_pane);
         self.refresh_preview |= layout.pane == Pane::Main;
-        if layout.code.height() > 0.0 {
-            self.source.scroll(&self.session, layout.code, 0.0, atlas);
-            self.reveal_step(layout.code, atlas);
+        if layout.slot(SlotId::CodeEditor).height() > 0.0 {
+            self.source
+                .scroll(&self.session, layout.slot(SlotId::CodeEditor), 0.0, atlas);
+            self.reveal_step(layout.slot(SlotId::CodeEditor), atlas);
             self.source.detail_scroll = layout
-                .detail_list
-                .clamp(self.source.detail_scroll, self.detail_count());
+                .list(SlotId::DetailList)
+                .clamp(self.source.detail_scroll);
         }
     }
 
-    fn change_focus(&mut self, control: Option<Control>) {
+    fn change_focus(&mut self, control: Option<StudioAction>) {
         if self.focus != control {
             self.pending_clipboard = None;
             self.focus = control;
@@ -316,7 +301,7 @@ impl Studio {
     }
 
     fn update_analysis(&mut self, select_completion: bool) {
-        let source_focused = self.focus == Some(Control::Source) && self.drag.is_none();
+        let source_focused = self.focus == Some(StudioAction::Source) && self.drag.is_none();
         self.source
             .update_analysis(&self.session, source_focused, select_completion);
     }
@@ -324,7 +309,7 @@ impl Studio {
     fn input(
         &mut self,
         input: Input,
-        layout: &Layout,
+        layout: &ResolvedLayout,
         atlas: &Atlas,
         editor_pane: Pane,
     ) -> Result<Intent> {
@@ -341,7 +326,10 @@ impl Studio {
                     position[1] * layout.viewport.height(),
                 ];
                 if preview {
-                    self.texture.pointer = layout.preview.contains(point).then_some(point);
+                    self.texture.pointer = layout
+                        .slot(SlotId::Preview)
+                        .contains(point)
+                        .then_some(point);
                 }
                 if editor
                     && matches!(input, Input::Move(_))
@@ -362,22 +350,24 @@ impl Studio {
                     self.pointers[pane].pressed = control;
                     if editor {
                         self.diagnostic_focus =
-                            control.filter(|c| matches!(c, Control::Diagnostic(_)));
+                            control.filter(|c| matches!(c, StudioAction::Diagnostic(_)));
                         self.diagnostic_tip.reset();
                     }
-                    if self.display_mode == DisplayMode::Section && layout.preview.contains(point) {
+                    if self.display_mode == DisplayMode::Section
+                        && layout.slot(SlotId::Preview).contains(point)
+                    {
                         self.change_focus(None);
-                        self.start_drag(layout.preview, point)?;
+                        self.start_drag(layout.slot(SlotId::Preview), point)?;
                     } else {
                         match control {
-                            Some(Control::Source) => {
+                            Some(StudioAction::Source) => {
                                 if self.focus != control {
                                     self.change_focus(control);
                                 }
                                 self.last_source_point = point;
                                 self.source.focus_pointer(
                                     &mut self.session,
-                                    layout.code,
+                                    layout.slot(SlotId::CodeEditor),
                                     point,
                                     false,
                                     atlas,
@@ -386,13 +376,12 @@ impl Studio {
                                     self.follow_section_line(layout, atlas)?;
                                 }
                             }
-                            Some(field @ (Control::File | Control::Request)) => {
-                                let rect = layout
-                                    .controls
-                                    .iter()
-                                    .find(|(which, _)| *which == field)
-                                    .unwrap()
-                                    .1;
+                            Some(field @ (StudioAction::File | StudioAction::Request)) => {
+                                let rect = layout.slot(if field == StudioAction::File {
+                                    SlotId::FileInput
+                                } else {
+                                    SlotId::RequestInput
+                                });
                                 let focused = self.focus == control;
                                 self.field(field)
                                     .focus_pointer(rect, point[0], focused, atlas);
@@ -401,13 +390,18 @@ impl Studio {
                             _ => {}
                         }
                     }
-                } else if self.pointers[pane].pressed == Some(Control::Source)
+                } else if self.pointers[pane].pressed == Some(StudioAction::Source)
                     && point != self.last_source_point
-                    && !layout.shortcuts.contains(point)
+                    && !layout.slot(SlotId::Shortcuts).contains(point)
                 {
                     self.last_source_point = point;
-                    self.source
-                        .focus_pointer(&mut self.session, layout.code, point, true, atlas);
+                    self.source.focus_pointer(
+                        &mut self.session,
+                        layout.slot(SlotId::CodeEditor),
+                        point,
+                        true,
+                        atlas,
+                    );
                 }
                 if preview && let Some(drag) = &mut self.drag {
                     let outcome = drag.preview(&mut self.session, point);
@@ -447,13 +441,17 @@ impl Studio {
                 if self.diagnostic_tip.scroll(point, delta_y) {
                     return Ok(Intent::None);
                 }
-                if layout.code.contains(point) {
-                    self.source
-                        .scroll(&self.session, layout.code, delta_y, atlas);
-                } else if layout.details.contains(point) {
+                if layout.slot(SlotId::CodeEditor).contains(point) {
+                    self.source.scroll(
+                        &self.session,
+                        layout.slot(SlotId::CodeEditor),
+                        delta_y,
+                        atlas,
+                    );
+                } else if layout.slot(SlotId::DetailsPanel).contains(point) {
                     self.source.detail_scroll = layout
-                        .detail_list
-                        .clamp(self.source.detail_scroll + delta_y, self.detail_count());
+                        .list(SlotId::DetailList)
+                        .clamp(self.source.detail_scroll + delta_y);
                 }
                 self.pointers[pane].hover = self.hit(layout, point);
                 self.diagnostic_tip.reset();
@@ -465,54 +463,60 @@ impl Studio {
                 self.cancel_pane_pointer(layout.pane, editor_pane);
             }
             Input::Text(text) => match self.focus {
-                Some(Control::Source) => {
+                Some(StudioAction::Source) => {
                     self.source.insert(&mut self.session, text)?;
                     self.source_changed(layout, atlas);
                 }
-                Some(field @ (Control::File | Control::Request)) => self.field(field).insert(&text),
+                Some(field @ (StudioAction::File | StudioAction::Request)) => {
+                    self.field(field).insert(&text)
+                }
                 _ => {}
             },
             Input::Preedit(text) => match self.focus {
-                Some(Control::Source) => {
+                Some(StudioAction::Source) => {
                     self.diagnostic_focus = None;
                     self.source.composing = single_line(&text, LABEL_LIMIT * 4);
-                    self.source.reveal(&self.session, layout.code, atlas);
+                    self.source
+                        .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
                 }
-                Some(field @ (Control::File | Control::Request)) => {
+                Some(field @ (StudioAction::File | StudioAction::Request)) => {
                     self.field(field).preedit = single_line(&text, LABEL_LIMIT);
                 }
                 _ => {}
             },
             Input::Key(key) => return self.key(key, layout, atlas),
             Input::Select(direction)
-                if self.focus == Some(Control::Source) && self.source.composing.is_empty() =>
+                if self.focus == Some(StudioAction::Source) && self.source.composing.is_empty() =>
             {
                 self.diagnostic_focus = None;
+                self.source.navigate(
+                    &mut self.session,
+                    direction,
+                    true,
+                    layout.slot(SlotId::CodeEditor),
+                    atlas,
+                );
                 self.source
-                    .navigate(&mut self.session, direction, true, layout.code, atlas);
-                self.source.reveal(&self.session, layout.code, atlas);
+                    .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
             }
             Input::Select(_) | Input::RotationAxis { .. } => {}
         }
         Ok(Intent::None)
     }
 
-    fn field(&mut self, field: Control) -> &mut Editor {
-        if field == Control::File {
+    fn field(&mut self, field: StudioAction) -> &mut Editor {
+        if field == StudioAction::File {
             &mut self.file
         } else {
             &mut self.request
         }
     }
 
-    fn hit(&self, layout: &Layout, point: [f32; 2]) -> Option<Control> {
-        crate::layout::hit_control(&layout.controls, point).or_else(|| {
-            self.detail_rows(layout).find_map(|(control, rect)| {
-                rect.intersect(layout.detail_list.rect)
-                    .contains(point)
-                    .then_some(control)
-            })
-        })
+    fn hit(&self, layout: &ResolvedLayout, point: [f32; 2]) -> Option<StudioAction> {
+        match layout.hit(point) {
+            Some(UiAction::Studio(action)) => Some(action),
+            _ => None,
+        }
     }
 
     fn detail_count(&self) -> usize {
@@ -522,29 +526,14 @@ impl Studio {
         }
     }
 
-    fn detail_rows<'a>(
-        &'a self,
-        layout: &'a Layout,
-    ) -> impl Iterator<Item = (Control, crate::ui::Rect)> + 'a {
-        let list = &layout.detail_list;
-        list.visible(self.source.detail_scroll, self.detail_count())
-            .map(|index| {
-                let control = if self.source.completion.is_some() {
-                    Control::Candidate(index)
-                } else {
-                    Control::Diagnostic(index)
-                };
-                (control, list.row(index, self.source.detail_scroll))
-            })
-    }
-
-    fn key(&mut self, key: Key, layout: &Layout, atlas: &Atlas) -> Result<Intent> {
+    fn key(&mut self, key: Key, layout: &ResolvedLayout, atlas: &Atlas) -> Result<Intent> {
         let had_diagnostic_focus = self.diagnostic_focus.take().is_some();
         self.diagnostic_tip.reset();
         if !self.source.composing.is_empty() {
             if key == Key::Escape {
                 self.source.composing.clear();
-                self.source.reveal(&self.session, layout.code, atlas);
+                self.source
+                    .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
             }
             return Ok(Intent::None);
         }
@@ -562,7 +551,7 @@ impl Studio {
             }
             return Ok(Intent::None);
         }
-        if let Some(field @ (Control::File | Control::Request)) = self.focus {
+        if let Some(field @ (StudioAction::File | StudioAction::Request)) = self.focus {
             let editor = self.field(field);
             match key {
                 Key::Home => editor.caret = 0,
@@ -578,7 +567,7 @@ impl Studio {
             }
             return Ok(Intent::None);
         }
-        if self.focus != Some(Control::Source) {
+        if self.focus != Some(StudioAction::Source) {
             return Ok(Intent::None);
         }
         let revision = self.session.revision();
@@ -619,11 +608,9 @@ impl Studio {
                 } else {
                     (self.source.candidate + 1).min(max)
                 };
-                self.source.detail_scroll = layout.detail_list.reveal(
-                    self.source.candidate,
-                    self.source.detail_scroll,
-                    self.detail_count(),
-                );
+                self.source.detail_scroll = layout
+                    .list(SlotId::DetailList)
+                    .reveal(self.source.candidate, self.source.detail_scroll);
             }
             Key::Enter | Key::Tab if self.source.keyboard_completion => {
                 self.source
@@ -656,15 +643,27 @@ impl Studio {
                     Key::End => Direction::End,
                     _ => return Ok(Intent::None),
                 };
-                self.source
-                    .navigate(&mut self.session, direction, false, layout.code, atlas);
+                self.source.navigate(
+                    &mut self.session,
+                    direction,
+                    false,
+                    layout.slot(SlotId::CodeEditor),
+                    atlas,
+                );
             }
         }
-        self.source.reveal(&self.session, layout.code, atlas);
+        self.source
+            .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
         Ok(Intent::None)
     }
 
-    fn history(&mut self, undo: bool, revision: u64, layout: &Layout, atlas: &Atlas) -> Result<()> {
+    fn history(
+        &mut self,
+        undo: bool,
+        revision: u64,
+        layout: &ResolvedLayout,
+        atlas: &Atlas,
+    ) -> Result<()> {
         if undo {
             self.session.undo(revision)?;
         } else {
@@ -675,22 +674,29 @@ impl Studio {
         Ok(())
     }
 
-    fn source_changed(&mut self, layout: &Layout, atlas: &Atlas) {
+    fn source_changed(&mut self, layout: &ResolvedLayout, atlas: &Atlas) {
         self.refresh_preview = true;
         self.step_scroll_pending = false;
         self.diagnostic_focus = None;
         self.diagnostic_tip.reset();
-        self.source.reveal(&self.session, layout.code, atlas);
+        self.source
+            .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
         self.status.clear();
     }
 
-    fn reveal_range(&mut self, range: std::ops::Range<usize>, layout: &Layout, atlas: &Atlas) {
+    fn reveal_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        layout: &ResolvedLayout,
+        atlas: &Atlas,
+    ) {
         self.step_scroll_pending = false;
         self.page = SourcePage::Edit;
-        self.change_focus(Some(Control::Source));
+        self.change_focus(Some(StudioAction::Source));
         self.source.select(&mut self.session, range.start, false);
         self.source.select(&mut self.session, range.end, true);
-        self.source.reveal(&self.session, layout.code, atlas);
+        self.source
+            .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
     }
 
     fn reveal_step(&mut self, code: Rect, atlas: &Atlas) {
@@ -707,8 +713,13 @@ impl Studio {
         }
     }
 
-    fn activate(&mut self, control: Control, layout: &Layout, atlas: &Atlas) -> Result<Intent> {
-        use Control::*;
+    fn activate(
+        &mut self,
+        control: StudioAction,
+        layout: &ResolvedLayout,
+        atlas: &Atlas,
+    ) -> Result<Intent> {
+        use StudioAction::*;
         let revision = self.session.revision();
         let (stop, count, stale) = self.session.selected_step();
         match control {
@@ -738,7 +749,7 @@ impl Studio {
             StepSource if !stale => {
                 if let Some(operation) = self.session.selected_operation() {
                     self.reveal_range(operation.call_span.clone(), layout, atlas);
-                    self.step_scroll_pending = layout.code.height() < TEXT_ROW;
+                    self.step_scroll_pending = layout.slot(SlotId::CodeEditor).height() < TEXT_ROW;
                 }
             }
             Display(mode) => self.set_display_mode(mode),
@@ -759,26 +770,26 @@ impl Studio {
 
     fn set_page(&mut self, page: SourcePage) {
         self.page = page;
-        self.change_focus((page == SourcePage::Edit).then_some(Control::Source));
+        self.change_focus((page == SourcePage::Edit).then_some(StudioAction::Source));
         self.texture.pointer = None;
     }
 
     fn select_step(
         &mut self,
         stop: usize,
-        layout: &Layout,
+        layout: &ResolvedLayout,
         atlas: &Atlas,
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
         self.session.step(Some(stop), publish)?;
         self.set_display_mode(DisplayMode::for_step(&self.session));
         self.step_scroll_pending = true;
-        self.reveal_step(layout.code, atlas);
+        self.reveal_step(layout.slot(SlotId::CodeEditor), atlas);
         self.status.clear();
         Ok(())
     }
 
-    fn follow_section_line(&mut self, layout: &Layout, atlas: &Atlas) -> Result<()> {
+    fn follow_section_line(&mut self, layout: &ResolvedLayout, atlas: &Atlas) -> Result<()> {
         let (_, _, stale) = self.session.selected_step();
         if stale {
             return Ok(());
@@ -793,7 +804,8 @@ impl Studio {
         {
             self.session.step(Some(index + 1), |_| Ok(()))?;
             self.refresh_preview = true;
-            self.source.reveal(&self.session, layout.code, atlas);
+            self.source
+                .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
         }
         Ok(())
     }
@@ -834,7 +846,13 @@ impl Studio {
         Ok(())
     }
 
-    fn paste(&mut self, kind: Paste, text: &str, layout: &Layout, atlas: &Atlas) -> Result<()> {
+    fn paste(
+        &mut self,
+        kind: Paste,
+        text: &str,
+        layout: &ResolvedLayout,
+        atlas: &Atlas,
+    ) -> Result<()> {
         match kind {
             Paste::Source => self.source.insert(&mut self.session, text.to_owned())?,
             Paste::Field(field) => {
@@ -867,9 +885,9 @@ impl Studio {
         Ok(())
     }
 
-    fn show_source(&mut self, layout: &Layout, atlas: &Atlas) {
+    fn show_source(&mut self, layout: &ResolvedLayout, atlas: &Atlas) {
         self.page = SourcePage::Edit;
-        self.change_focus(Some(Control::Source));
+        self.change_focus(Some(StudioAction::Source));
         self.source_changed(layout, atlas);
     }
 }
@@ -945,7 +963,7 @@ impl App {
         let layout = self.layout(pane);
         let editor_pane = self.catalog_pane();
         if let Some(studio) = &mut self.studio {
-            studio.fit_viewport(&Layout::new(&layout, studio.page), &self.atlas, editor_pane);
+            studio.fit_viewport(&layout, &self.atlas, editor_pane);
         }
     }
 
@@ -1074,7 +1092,7 @@ impl App {
         }
     }
 
-    pub(crate) fn studio_input(&mut self, input: Input, workspace: &crate::layout::Layout) {
+    pub(crate) fn studio_input(&mut self, input: Input, workspace: &ResolvedLayout) {
         let editor_pane = self.catalog_pane();
         let studio = self.studio.as_mut().expect("source input has a workspace");
         let pane = workspace.pane;
@@ -1087,8 +1105,7 @@ impl App {
         let typed = matches!(&input, Input::Text(text) if !text.is_empty());
         let caret = studio.session.editor_cursor();
         let dragging_preview = pane == Pane::Main && studio.drag.is_some();
-        let layout = Layout::new(workspace, studio.page);
-        let outcome = studio.input(input, &layout, &self.atlas, editor_pane);
+        let outcome = studio.input(input, workspace, &self.atlas, editor_pane);
         studio.refresh_preview |=
             studio.display_mode == DisplayMode::Material && caret != studio.session.editor_cursor();
         studio.update_analysis(typed && outcome.is_ok());
@@ -1147,7 +1164,7 @@ impl App {
     }
 
     pub(crate) fn step_source_preview(&mut self) {
-        let clip = self.layout(Pane::Main).preview;
+        let clip = self.layout(Pane::Main).slot(SlotId::Preview);
         if self.page == Page::Source
             && let Some(studio) = &mut self.studio
             && (std::mem::take(&mut studio.refresh_preview) || self.scene_dirty)
@@ -1291,8 +1308,7 @@ impl App {
                     std::str::from_utf8(bytes)
                         .map_err(Box::<dyn std::error::Error>::from)
                         .and_then(|text| {
-                            let layout = Layout::new(&workspace, studio.page);
-                            studio.paste(paste, text, &layout, &self.atlas)?;
+                            studio.paste(paste, text, &workspace, &self.atlas)?;
                             if paste == Paste::Session {
                                 self.swing = studio.session.view_settings().swing;
                             }

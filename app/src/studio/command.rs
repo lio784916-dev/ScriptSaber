@@ -112,12 +112,9 @@ impl App {
                         .parse()
                         .map_err(|_| "studio step requires a nonnegative step number or last")?
                 };
-                studio.select_step(
-                    next,
-                    &super::Layout::new(&workspace, studio.page),
-                    &self.atlas,
-                    |view| publish(json!({"stop": view["stop"]})),
-                )?;
+                studio.select_step(next, &workspace, &self.atlas, |view| {
+                    publish(json!({"stop": view["stop"]}))
+                })?;
                 self.set_page(super::Page::Source);
                 self.ui_dirty = true;
             }

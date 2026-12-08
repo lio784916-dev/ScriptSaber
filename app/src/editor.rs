@@ -1,7 +1,7 @@
 use crate::{font::Atlas, ui::Rect};
 
 pub(crate) const LABEL_LIMIT: usize = 512;
-pub(crate) const FONT_SIZE: f32 = 22.5;
+pub(crate) const FONT_SIZE: f32 = crate::ui::theme::THEME.text.code;
 pub(crate) const TEXT_ROW: f32 = 32.0;
 pub(crate) const FIELD_PADDING: f32 = 8.0;
 

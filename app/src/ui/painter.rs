@@ -1,9 +1,9 @@
+use super::{engine::ScrollList, theme::THEME};
 use std::borrow::Cow;
 
 use crate::{
     editor::{Editor, FIELD_PADDING, FONT_SIZE, TEXT_ROW},
     font::{Atlas, SDF_RANGE},
-    layout::ScrollList,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -64,7 +64,7 @@ impl Rect {
         )
     }
 
-    fn has_area(self) -> bool {
+    pub fn has_area(self) -> bool {
         self.width() > 0.0 && self.height() > 0.0
     }
 }
@@ -114,6 +114,21 @@ pub(crate) struct Painter<'a> {
     pub mesh: UiMesh,
     pub atlas: &'a mut Atlas,
     pub clip: Rect,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TextStyle {
+    pub size: f32,
+    pub color: u32,
+    pub align: Align,
+    pub slant: f32,
 }
 
 impl Painter<'_> {
@@ -242,18 +257,51 @@ impl Painter<'_> {
     }
 
     pub fn label(&mut self, text: &str, rect: Rect, padding: f32, size: f32, color: u32) -> bool {
-        let fitted = ellipsize(
-            self.atlas,
+        self.label_aligned(
             text,
-            (rect.width() - 2.0 * padding).max(0.0),
+            rect,
+            padding,
+            TextStyle {
+                size,
+                color,
+                align: Align::Left,
+                slant: 0.0,
+            },
+        )
+    }
+
+    pub fn label_aligned(
+        &mut self,
+        text: &str,
+        rect: Rect,
+        padding: f32,
+        style: TextStyle,
+    ) -> bool {
+        let TextStyle {
             size,
-        );
-        self.text(
+            color,
+            align,
+            slant,
+        } = style;
+        let padding = padding + size * slant.abs();
+        let available = (rect.width() - 2.0 * padding).max(0.0);
+        let fitted = ellipsize(self.atlas, text, available, size);
+        let remaining = available - self.atlas.measure(&fitted, size);
+        let offset = match align {
+            Align::Left => 0.0,
+            Align::Center => remaining * 0.5,
+            Align::Right => remaining,
+        };
+        self.text_slanted(
             &fitted,
-            [rect.left() + padding, self.atlas.baseline(rect, size)],
+            [
+                rect.left() + padding + offset.max(0.0),
+                self.atlas.baseline(rect, size),
+            ],
             size,
             color,
             rect,
+            slant,
         );
         matches!(fitted, Cow::Owned(_))
     }
@@ -426,6 +474,10 @@ impl TextTip {
 
     pub fn draw(&mut self, painter: &mut Painter<'_>, viewport: Rect, anchor: Rect, text: &str) {
         let outer = viewport.inset(6.0);
+        if !outer.has_area() {
+            self.reset();
+            return;
+        }
         let width = outer.width().min(640.0);
         let rows = wrap(painter.atlas, text, (width - 27.0).max(0.0));
         let height = (rows.len() as f32 * TEXT_ROW + 12.0).min(outer.height() * 0.65);
@@ -441,7 +493,7 @@ impl TextTip {
         };
         self.bounds = Rect::new(x, y, x + width, y + height);
         let inner = self.bounds.inset(6.0);
-        let list = ScrollList {
+        let mut list = ScrollList {
             rect: Rect::new(
                 inner.left(),
                 inner.top(),
@@ -449,25 +501,35 @@ impl TextTip {
                 inner.bottom(),
             ),
             height: TEXT_ROW,
+            count: rows.len(),
+            scroll: 0.0,
         };
-        self.max_scroll = list.max_scroll(rows.len());
-        self.scroll = list.clamp(self.scroll, rows.len());
-        painter.panel(self.bounds, rgba(0x172838), rgba(0x8dd2fa), 0.0, 1.0, 0.0);
+        self.max_scroll = list.max_scroll();
+        self.scroll = list.clamp(self.scroll);
+        list.scroll = self.scroll;
+        painter.panel(
+            self.bounds,
+            THEME.palette.tooltip_bg,
+            THEME.palette.accent,
+            THEME.radius.small,
+            THEME.border.panel,
+            THEME.slant.editor,
+        );
         let previous = painter.clip;
         painter.clip = list.rect;
-        for index in list.visible(self.scroll, rows.len()) {
+        for index in list.visible(self.scroll) {
             let row = list.row(index, self.scroll);
             painter.text(
                 rows[index],
                 [row.left() + 4.0, painter.atlas.baseline(row, FONT_SIZE)],
                 FONT_SIZE,
-                rgba(0xf1f6fb),
+                THEME.palette.text,
                 row,
             );
         }
         painter.clip = previous;
-        if let Some(thumb) = list.thumb(self.scroll, rows.len()) {
-            painter.fill(thumb, rgba(0x8dd2fa));
+        if let Some(thumb) = list.thumb() {
+            painter.fill(thumb, THEME.palette.accent);
         }
     }
 }

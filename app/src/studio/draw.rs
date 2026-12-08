@@ -6,56 +6,135 @@ use scriptsaber_core::analysis::{
 use crate::{
     HostKind, Pane,
     editor::{Editor, FONT_SIZE, LABEL_LIMIT, TEXT_ROW, single_line},
-    layout::{Layout as WorkspaceLayout, row},
-    screen::{ACCENT, ACTIVE, BUTTON, FIELD, HOVER, PANEL, TEXT},
     settings::Language,
-    ui::{Painter, Rect, ellipsize, rgba},
+    ui::{
+        DetailItem, Interaction, Painter, Rect, ResolvedLayout, SourceView, ellipsize,
+        theme::THEME,
+        views::{SlotId, UiAction},
+    },
 };
 
-use super::{
-    DisplayMode, SourcePage, Studio,
-    layout::{Control, Layout},
-    section::Plane,
-    source::text_left,
-};
+use super::{DisplayMode, Studio, StudioAction, section::Plane, source::text_left, syntax};
 
-pub(super) use crate::screen::MUTED;
-const ERROR: u32 = rgba(0xf3ad95);
-const TOGGLE: u32 = rgba(0x24384a);
-pub(super) const CONTROL_SIZE: f32 = 15.5;
-pub(super) const BUTTON_PADDING: f32 = 3.0;
-pub(super) const HEADING_SIZE: f32 = 17.0;
-const SHORTCUT_SIZE: f32 = 13.0;
-const SHORTCUT_PADDING: f32 = 6.0;
-const SHORTCUT_GAP: f32 = 8.0;
+pub(super) const MUTED: u32 = THEME.palette.muted;
+const ERROR: u32 = THEME.palette.error;
+const ACCENT: u32 = THEME.palette.accent;
+const TEXT: u32 = THEME.palette.text;
+const ACTIVE: u32 = THEME.palette.active;
+pub(super) const BUTTON_PADDING: f32 = THEME.space.xs;
+pub(super) const HEADING_SIZE: f32 = THEME.text.subtitle;
 
 impl Studio {
-    pub(super) fn control_caption(control: Control, language: Language) -> Option<&'static str> {
-        use Control::*;
+    pub(crate) fn interaction(&self, pane: Pane) -> Interaction {
+        let pointer = self.pointers[pane as usize];
+        Interaction {
+            hover: pointer.hover.map(UiAction::Studio),
+            pressed: pointer.pressed.map(UiAction::Studio),
+        }
+    }
+
+    pub(crate) fn diagnostic_target(&self, pane: Pane) -> Option<StudioAction> {
+        self.pointers[pane as usize]
+            .hover
+            .filter(|action| matches!(action, StudioAction::Diagnostic(_)))
+            .or(self.diagnostic_focus)
+    }
+
+    pub(crate) fn view_model(
+        &self,
+        language: Language,
+        host: HostKind,
+        editor: bool,
+    ) -> SourceView {
         let tr = |en, ja| language.text(en, ja);
-        Some(match control {
-            Page(SourcePage::Edit) => tr("Edit", "編集"),
-            Page(SourcePage::Share) => tr("Share", "共有"),
-            Revert => tr("Revert", "戻す"),
-            Save => tr("Save", "保存"),
-            Undo => tr("Undo", "元に戻す"),
-            Redo => tr("Redo", "やり直す"),
-            StepStart => tr("First", "先頭"),
-            StepBack => tr("Previous", "前へ"),
-            StepNext => tr("Next", "次へ"),
-            StepEnd => tr("Last", "末尾"),
-            Display(DisplayMode::Section) => tr("XY section", "XY 断面"),
-            Display(DisplayMode::Preview) => tr("3D preview", "3D 表示"),
-            Display(DisplayMode::Texture) => tr("Texture", "テクスチャ"),
-            Display(DisplayMode::Material) => tr("Material", "材質"),
-            CopyPrompt => tr("Copy source prompt", "本文の依頼をコピー"),
-            CopyCommandPrompt => tr("Copy command prompt", "コマンドの依頼をコピー"),
-            PasteSource => tr("Paste source reply", "本文の回答を貼り付け"),
-            PasteCommands => tr("Paste command reply", "コマンドの回答を貼り付け"),
-            CopySession => tr("Export session TOML", "セッション TOML を出力"),
-            ImportSession => tr("Import session TOML", "セッション TOML を読込"),
-            _ => return None,
-        })
+        let stale = self.session.selected_step().2;
+        let frame_error = self.preview.frame_error.as_deref();
+        let status = if !self.status.is_empty() {
+            &self.status
+        } else if stale {
+            tr(
+                "Showing the last valid geometry",
+                "直近の有効な形状を表示中",
+            )
+        } else {
+            frame_error.unwrap_or("")
+        };
+        let status = if self.dirty() {
+            format!("* {}  {status}", self.file.text)
+        } else {
+            status.to_owned()
+        };
+        let count = self.source.diagnostics.len();
+        let (detail_heading, details) = if !editor {
+            (String::new(), Vec::new())
+        } else if let Some(completion) = &self.source.completion {
+            (
+                format!(
+                    "{}  {}",
+                    tr("Completion", "入力補完"),
+                    completion.candidates.len()
+                ),
+                completion
+                    .candidates
+                    .iter()
+                    .enumerate()
+                    .map(|(index, candidate)| DetailItem {
+                        action: StudioAction::Candidate(index),
+                        label: candidate.label.clone(),
+                        selected: self.source.keyboard_completion && self.source.candidate == index,
+                    })
+                    .collect(),
+            )
+        } else {
+            (
+                format!("{}  {count}", tr("Diagnostics", "診断")),
+                self.source
+                    .diagnostics
+                    .iter()
+                    .enumerate()
+                    .map(|(index, diagnostic)| {
+                        let action = StudioAction::Diagnostic(index);
+                        DetailItem {
+                            action,
+                            label: format!(
+                                "{}:{}  {}",
+                                diagnostic.line, diagnostic.column, diagnostic.message
+                            ),
+                            selected: self.diagnostic_focus == Some(action),
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        SourceView {
+            page: self.page,
+            display: self.display_mode,
+            step: self.step_caption(language),
+            status: single_line(&status, LABEL_LIMIT),
+            status_color: if frame_error.is_some() { ERROR } else { MUTED },
+            shortcuts: if editor {
+                self.shortcut_hints(language, host).collect()
+            } else {
+                Vec::new()
+            },
+            detail_heading,
+            detail_color: if count == 0 { ACCENT } else { ERROR },
+            detail_scroll: self.source.detail_scroll,
+            details,
+        }
+    }
+
+    pub(crate) fn draw_detail_tip(
+        &mut self,
+        painter: &mut Painter<'_>,
+        panel: Rect,
+        tip: Option<(Rect, &str)>,
+    ) {
+        if let Some((anchor, text)) = tip {
+            self.diagnostic_tip.draw(painter, panel, anchor, text);
+        } else {
+            self.diagnostic_tip.reset();
+        }
     }
 
     pub(super) fn step_caption(&self, language: Language) -> String {
@@ -72,153 +151,43 @@ impl Studio {
         caption
     }
 
-    pub(crate) fn draw_unloaded_preview(
-        painter: &mut Painter<'_>,
-        workspace: &WorkspaceLayout,
-        language: Language,
-    ) {
-        let layout = Layout::new(workspace, SourcePage::Edit);
-        for (control, rect) in layout.controls {
-            let caption = if control == Control::StepSource {
-                language.text("Step —", "ステップ —")
-            } else if let Some(caption) = Self::control_caption(control, language) {
-                caption
-            } else {
-                continue;
-            };
-            painter.fill(rect, FIELD);
-            painter.label(caption, rect, BUTTON_PADDING, CONTROL_SIZE, MUTED);
-        }
-    }
-
-    pub(crate) fn draw_in_workspace(
+    pub(crate) fn draw_slots(
         &mut self,
         painter: &mut Painter<'_>,
-        workspace: &WorkspaceLayout,
+        layout: &ResolvedLayout,
         language: Language,
-        host: HostKind,
     ) {
-        let layout = &Layout::new(workspace, self.page);
-        if layout.code.height() > 0.0 {
-            self.source
-                .layout(&self.session, layout.code, painter.atlas);
-            self.reveal_step(layout.code, painter.atlas);
-        }
-        let tr = |en, ja| language.text(en, ja);
-        let (_, _, stale) = self.session.selected_step();
-        let screenshot_status = self.preview.frame_error.as_deref().unwrap_or("");
-        let status = if self.status.is_empty() {
-            if stale {
-                tr(
-                    "Showing the last valid geometry",
-                    "直近の有効な形状を表示中",
-                )
-            } else {
-                screenshot_status
+        let code = layout.slot(SlotId::CodeEditor);
+        if code.has_area() {
+            self.source.layout(&self.session, code, painter.atlas);
+            self.source.detail_scroll = layout.list(SlotId::DetailList).scroll;
+            self.reveal_step(code, painter.atlas);
+            if let Some(caret) = self.draw_source(painter, code) {
+                self.draw_signature(painter, code, caret);
             }
-        } else {
-            &self.status
-        };
-        painter.fill(layout.source, PANEL);
-        painter.fill(layout.share, PANEL);
-        let status = if self.dirty() {
-            format!("* {}  {}", self.file.text, status)
-        } else {
-            status.to_owned()
-        };
-        text(
-            painter,
-            layout.status,
-            &single_line(&status, LABEL_LIMIT),
-            if self.preview.frame_error.is_some() {
-                ERROR
-            } else {
-                MUTED
-            },
-        );
-
-        for &(control, rect) in &layout.controls {
-            use Control::*;
-            if matches!(control, File | Request) {
-                let editor = if control == File {
-                    &self.file
-                } else {
-                    &self.request
-                };
-                painter.fill(rect, FIELD);
-                let placeholder = (self.focus != Some(control)).then_some("");
+        }
+        for (slot, action, editor) in [
+            (SlotId::FileInput, StudioAction::File, &self.file),
+            (SlotId::RequestInput, StudioAction::Request, &self.request),
+        ] {
+            let rect = layout.slot(slot);
+            if rect.has_area() {
+                let placeholder = (self.focus != Some(action)).then_some("");
                 painter.edit_field(rect, editor, placeholder, TEXT, ACCENT);
-                continue;
             }
-            if control == StepSource {
-                self.button(
-                    painter,
-                    rect,
-                    layout.pane,
-                    control,
-                    &self.step_caption(language),
-                    false,
-                );
-                continue;
-            }
-            let Some(caption) = Self::control_caption(control, language) else {
-                continue;
-            };
-            let selected = match control {
-                Page(page) => self.page == page,
-                Display(mode) => mode == self.display_mode,
-                _ => false,
-            };
-            self.button(painter, rect, layout.pane, control, caption, selected);
         }
 
-        if self.page == SourcePage::Share {
-            let rect = layout.share.inset(10.0);
-            for (y, label) in [
-                (0.0, tr("Save as", "保存するファイル名")),
-                (64.0, tr("AI request", "AI に相談する内容")),
-            ] {
-                text(painter, row(rect, rect.top() + y, 27.0), label, ACCENT);
-            }
-            text(
-                painter,
-                layout.session_heading,
-                tr("Session sharing", "セッション共有"),
-                ACCENT,
-            );
-        }
-        let mut tip = None;
-        if layout.code.height() > 0.0 {
-            let caret = self.draw_source(painter, layout);
-            let shortcuts = layout.shortcuts;
-            let mut x = shortcuts.left() + SHORTCUT_PADDING;
-            for hint in self.shortcut_hints(language, host) {
-                let width = painter.atlas.measure(hint, SHORTCUT_SIZE);
-                if x + width > shortcuts.right() - SHORTCUT_PADDING {
-                    break;
-                }
-                painter.text(
-                    hint,
-                    [x, painter.atlas.baseline(shortcuts, SHORTCUT_SIZE)],
-                    SHORTCUT_SIZE,
-                    MUTED,
-                    shortcuts,
-                );
-                x += width + SHORTCUT_GAP;
-            }
-            tip = self.draw_details(painter, layout, language);
-            if let Some(caret) = caret {
-                self.draw_signature(painter, layout.code, caret);
-            }
-        }
-        if layout.preview.height() > 0.0 {
+        let tr = |en, ja| language.text(en, ja);
+        let stale = self.session.selected_step().2;
+        let preview = layout.slot(SlotId::Preview);
+        if preview.height() > 0.0 {
             if self.display_mode == DisplayMode::Section {
                 if let Some(section) = &self.session.scene().section {
                     let plane = self
                         .drag
                         .as_ref()
-                        .map_or_else(|| Plane::new(layout.preview, section), |drag| drag.plane);
-                    plane.draw(painter, layout.preview, section, stale);
+                        .map_or_else(|| Plane::new(preview, section), |drag| drag.plane);
+                    plane.draw(painter, preview, section, stale);
                 } else {
                     let help = tr(
                         "Select a path or primitive step.",
@@ -227,31 +196,21 @@ impl Studio {
                     text(
                         painter,
                         Rect::new(
-                            layout.preview.left(),
-                            layout.preview.top(),
-                            layout.preview.right(),
-                            layout.preview.top() + 30.0,
+                            preview.left(),
+                            preview.top(),
+                            preview.right(),
+                            preview.top() + 30.0,
                         ),
                         help,
                         MUTED,
                     );
                 }
             } else if self.display_mode == DisplayMode::Texture {
-                self.texture.draw(
-                    painter,
-                    layout.preview,
-                    self.session.inspected_texture(),
-                    language,
-                );
+                self.texture
+                    .draw(painter, preview, self.session.inspected_texture(), language);
             } else if self.display_mode == DisplayMode::Material {
-                self.draw_material_caption(painter, layout.preview, language);
+                self.draw_material_caption(painter, preview, language);
             }
-        }
-        if let Some((anchor, text)) = tip {
-            self.diagnostic_tip
-                .draw(painter, layout.source, anchor, &text);
-        } else if host != HostKind::Vr || layout.pane == Pane::Right {
-            self.diagnostic_tip.reset();
         }
     }
 
@@ -301,32 +260,6 @@ impl Studio {
         );
     }
 
-    fn button(
-        &self,
-        painter: &mut Painter<'_>,
-        rect: Rect,
-        pane: Pane,
-        control: Control,
-        label: &str,
-        selected: bool,
-    ) -> bool {
-        let pointer = self.pointers[pane as usize];
-        let color = if self.pending_save.is_some() {
-            FIELD
-        } else if pointer.pressed == Some(control) || selected || matches!(control, Control::Save) {
-            ACTIVE
-        } else if pointer.hover == Some(control) {
-            HOVER
-        } else if matches!(control, Control::Page(_) | Control::Display(_)) {
-            TOGGLE
-        } else {
-            BUTTON
-        };
-        painter.fill(rect, color);
-        painter.label(label, rect, BUTTON_PADDING, CONTROL_SIZE, TEXT)
-    }
-
-    /// Draws the source text and returns the caret's row-height anchor when it is visible.
     pub(super) fn shortcut_hints(
         &self,
         language: Language,
@@ -359,12 +292,12 @@ impl Studio {
         hints.split('\t')
     }
 
-    fn draw_source(&self, painter: &mut Painter<'_>, layout: &Layout) -> Option<Rect> {
-        let rect = layout.code;
+    /// Returns the caret anchor when the caret is visible.
+    fn draw_source(&self, painter: &mut Painter<'_>, rect: Rect) -> Option<Rect> {
         let mut caret_anchor = None;
         let previous_clip = painter.clip;
         painter.clip = rect;
-        painter.fill(rect, FIELD);
+
         let x = text_left(rect);
         let content = Rect::new(x, rect.top(), rect.right(), rect.bottom());
         let display = &self.source.display;
@@ -390,14 +323,17 @@ impl Studio {
             .session
             .selected_operation()
             .filter(|_| !self.session.selected_step().2);
+        let first = display.rows.get(visible).map_or(0, |row| row.start);
+        let offset = source[..first].rfind('\n').map_or(0, |index| index + 1);
+        let mut tokens = syntax::tokens(&source[offset..]).peekable();
         for (index, row) in display.rows.iter().enumerate().take(end).skip(visible) {
             let y = rect.top() + index as f32 * TEXT_ROW - self.source.scroll;
             let (start, end) = (row.start, row.end);
             let row_rect = Rect::new(x, y, rect.right(), y + TEXT_ROW);
             let baseline = painter.atlas.baseline(row_rect, FONT_SIZE);
-            let caret_on_row = self.focus == Some(Control::Source) && index == caret_row;
+            let caret_on_row = self.focus == Some(StudioAction::Source) && index == caret_row;
             if caret_on_row {
-                painter.fill(row_rect, rgba(0x192a36));
+                painter.fill(row_rect, THEME.palette.caret_row);
             }
             let diagnostic = self.drag.is_none()
                 && self.source.diagnostics.iter().any(|diag| {
@@ -460,44 +396,45 @@ impl Studio {
                     );
                 }
             }
-            let color = if row.comment { MUTED } else { TEXT };
             let comp_start = preedit.start.max(start);
             let comp_end = preedit.end.min(end);
+            let mut x_run = x;
+            while let Some((range, color)) = tokens.peek() {
+                let left = offset + range.start;
+                let right = offset + range.end;
+                if left >= end {
+                    break;
+                }
+                let left = left.max(start);
+                let mut paint_run = |from, to, color| {
+                    if from < to {
+                        let text = &source[from..to];
+                        painter.text(text, [x_run, baseline], FONT_SIZE, color, content);
+                        x_run += Editor::measure(text, painter.atlas);
+                    }
+                };
+                let clipped_right = right.min(end);
+                if left < comp_end && clipped_right > comp_start {
+                    paint_run(left, clipped_right.min(comp_start), *color);
+                    paint_run(left.max(comp_start), clipped_right.min(comp_end), ACCENT);
+                    paint_run(left.max(comp_end), clipped_right, *color);
+                } else {
+                    paint_run(left, clipped_right, *color);
+                }
+                if right > end {
+                    break;
+                }
+                tokens.next();
+            }
             if comp_start < comp_end {
-                let left = x_at(painter, comp_start);
-                let right = x_at(painter, comp_end);
-                painter.text(
-                    &source[start..comp_start],
-                    [x, baseline],
-                    FONT_SIZE,
-                    color,
-                    content,
-                );
-                painter.text(
-                    &source[comp_start..comp_end],
-                    [left, baseline],
-                    FONT_SIZE,
-                    ACCENT,
-                    content,
-                );
-                painter.text(
-                    &source[comp_end..end],
-                    [right, baseline],
-                    FONT_SIZE,
-                    color,
-                    content,
-                );
                 painter.fill(
-                    Rect::new(left, baseline + 4.0, right, baseline + 6.0),
+                    Rect::new(
+                        x_at(painter, comp_start),
+                        baseline + 4.0,
+                        x_at(painter, comp_end),
+                        baseline + 6.0,
+                    ),
                     ACCENT,
-                );
-            } else {
-                painter.text(
-                    &source[start..end],
-                    [x, baseline],
-                    FONT_SIZE,
-                    color,
-                    content,
                 );
             }
             if caret_on_row {
@@ -544,6 +481,9 @@ impl Studio {
         segments.push((")".to_owned(), MUTED));
 
         let outer = code.inset(4.0);
+        if !outer.has_area() {
+            return;
+        }
         let width = outer.width().min(640.0);
         let available = (width - 16.0).max(0.0);
         let mut rows: Vec<Vec<(String, u32)>> = vec![Vec::new()];
@@ -573,7 +513,14 @@ impl Studio {
         let bounds = Rect::new(left, top, left + width, top + height);
         let previous = painter.clip;
         painter.clip = code;
-        painter.panel(bounds, rgba(0x172838), ACCENT, 0.0, 1.0, 0.0);
+        painter.panel(
+            bounds,
+            THEME.palette.tooltip_bg,
+            ACCENT,
+            THEME.radius.small,
+            THEME.border.panel,
+            THEME.slant.editor,
+        );
         let clip = bounds.inset(4.0);
         for (index, row) in rows.iter().enumerate() {
             let y = bounds.top() + 4.0 + index as f32 * TEXT_ROW;
@@ -600,72 +547,6 @@ impl Studio {
             );
         }
         painter.clip = previous;
-    }
-
-    fn draw_details(
-        &self,
-        painter: &mut Painter<'_>,
-        layout: &Layout,
-        language: Language,
-    ) -> Option<(Rect, String)> {
-        let tr = |en, ja| language.text(en, ja);
-        let count = self.source.diagnostics.len();
-        let heading = match &self.source.completion {
-            Some(completion) => {
-                let title = tr("Completion", "入力補完");
-                format!("{title}  {}", completion.candidates.len())
-            }
-            None => format!("{}  {count}", tr("Diagnostics", "診断")),
-        };
-        let rect = layout.details;
-        text(
-            painter,
-            Rect::new(rect.left(), rect.top(), rect.right(), rect.top() + TEXT_ROW),
-            &heading,
-            if count == 0 { ACCENT } else { ERROR },
-        );
-        let tip_control = match self.pointers[layout.pane as usize].hover {
-            Some(control @ Control::Diagnostic(_)) => Some(control),
-            _ => self.diagnostic_focus,
-        };
-        let mut tip = None;
-        let previous = painter.clip;
-        painter.clip = layout.detail_list.rect;
-        for (control, rect) in self.detail_rows(layout) {
-            let (label, selected) = match control {
-                Control::Candidate(index) => {
-                    let candidate = &self.source.completion.as_ref().unwrap().candidates[index];
-                    (
-                        candidate.label.clone(),
-                        self.source.keyboard_completion && self.source.candidate == index,
-                    )
-                }
-                Control::Diagnostic(index) => {
-                    let diagnostic = &self.source.diagnostics[index];
-                    (
-                        format!(
-                            "{}:{}  {}",
-                            diagnostic.line, diagnostic.column, diagnostic.message
-                        ),
-                        self.diagnostic_focus == Some(control),
-                    )
-                }
-                _ => unreachable!(),
-            };
-            if self.button(painter, rect, layout.pane, control, &label, selected)
-                && tip_control == Some(control)
-            {
-                tip = Some((rect.intersect(layout.detail_list.rect), label));
-            }
-        }
-        painter.clip = previous;
-        if let Some(thumb) = layout
-            .detail_list
-            .thumb(self.source.detail_scroll, self.detail_count())
-        {
-            painter.fill(thumb, ACCENT);
-        }
-        tip
     }
 }
 
@@ -706,14 +587,14 @@ fn range_label(parameter: &ParameterHint) -> Option<String> {
 }
 
 pub(super) fn text(painter: &mut Painter<'_>, rect: Rect, text: &str, color: u32) {
-    painter.label(text, rect, 6.0, FONT_SIZE, color);
+    painter.label(text, rect, THEME.space.sm, THEME.text.body, color);
 }
 
 pub(super) fn heading(painter: &mut Painter<'_>, rect: Rect, label: &str, divided: bool) {
     if divided {
         painter.fill(
             Rect::new(rect.left(), rect.top(), rect.right(), rect.top() + 1.0).intersect(rect),
-            BUTTON,
+            THEME.palette.divider,
         );
     }
     painter.label(label, rect, BUTTON_PADDING, HEADING_SIZE, ACCENT);
