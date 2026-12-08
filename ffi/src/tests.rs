@@ -1,4 +1,7 @@
-use super::{viewer::scriptsaber_viewer_state_v1, *};
+use super::{
+    viewer::{scriptsaber_studio_command_v1, scriptsaber_viewer_state_v1},
+    *,
+};
 use std::mem::{align_of, offset_of, size_of};
 
 #[test]
@@ -308,6 +311,58 @@ fn rotation_axis_uses_normalized_panel_positions_and_step_seconds() {
             let [turned_x, turned_y, turned_z] = new.position;
             assert!((turned_x + y).abs() < 1e-6 && (turned_y - x).abs() < 1e-6 && turned_z == z);
         }
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+}
+
+#[test]
+fn studio_open_commits_only_when_the_reply_fits() {
+    let mut handle = 0;
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
+        let source = b"blade {";
+        let open = |output: *mut u8, capacity, count| {
+            scriptsaber_studio_command_v1(
+                handle,
+                b"open".as_ptr(),
+                4,
+                source.as_ptr(),
+                source.len() as u32,
+                output,
+                capacity,
+                count,
+            )
+        };
+        let mut count = 0;
+        assert_eq!(open(ptr::null_mut(), 0, &mut count), Status::BufferTooSmall);
+        assert_eq!(
+            session(handle, |app| {
+                let state = app.viewer_json()?;
+                assert!(
+                    std::str::from_utf8(&state)
+                        .unwrap()
+                        .contains(r#""studio":null"#)
+                );
+                Ok(())
+            }),
+            Status::Ok
+        );
+        let mut data = vec![0; count as usize];
+        assert_eq!(open(data.as_mut_ptr(), count, &mut count), Status::Ok);
+        let json = std::str::from_utf8(&data[..count as usize]).unwrap();
+        assert!(json.contains(r#""ok":true"#));
+        assert_eq!(
+            session(handle, |app| {
+                let state = app.viewer_json()?;
+                assert!(
+                    std::str::from_utf8(&state)
+                        .unwrap()
+                        .contains(r#""source":"blade {""#)
+                );
+                Ok(())
+            }),
+            Status::Ok
+        );
         assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
     }
 }

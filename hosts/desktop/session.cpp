@@ -442,6 +442,24 @@ JsonObject Desktop::command(const JsonArray& args, bool& quit) {
     } else if (op == L"save") {
         count(args, 3);
         runtime_.save(utf8(arg(args, 1)), utf8(arg(args, 2)));
+    } else if (op == L"studio") {
+        if (args.Size() < 2) throw std::runtime_error("Expected a Studio command");
+        const auto operation = arg(args, 1);
+        auto command = utf8(operation);
+        std::string source;
+        if (operation == L"open") {
+            count(args, 3);
+            source = read_bytes(arg(args, 2), source_limit);
+        } else if (operation == L"diagnostics" || operation == L"steps") {
+            count(args, 2);
+        } else if (operation == L"step" || operation == L"view") {
+            count(args, 3);
+            command += " " + utf8(arg(args, 2));
+        } else {
+            throw std::runtime_error("Unknown Studio command: " + command);
+        }
+        field(result, L"operation", operation);
+        result.SetNamedValue(L"result", runtime_.studio_command(command, source));
     } else if (op == L"click" || op == L"move" || op == L"press" || op == L"release" || op == L"scroll") {
         count(args, op == L"scroll" ? 4 : 3);
         const auto x = static_cast<float>(number(args, 1));

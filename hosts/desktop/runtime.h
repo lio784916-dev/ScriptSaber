@@ -44,6 +44,7 @@ public:
     void register_source(std::string_view id, std::string_view source);
     JsonArray sources();
     JsonObject viewer();
+    JsonValue studio_command(std::string_view command, std::string_view source);
     void load_state(std::string_view json);
     void select(std::string_view id);
     void select_part(uint32_t part, std::string_view id);
@@ -89,6 +90,7 @@ private:
     decltype(&scriptsaber_register_catalog_source_v1) register_catalog_source_;
     decltype(&scriptsaber_catalog_list_v1) catalog_list_;
     decltype(&scriptsaber_viewer_state_v1) viewer_state_;
+    decltype(&scriptsaber_studio_command_v1) studio_command_;
     decltype(&scriptsaber_select_part_v1) select_part_;
     decltype(&scriptsaber_notify_game_v1) notify_game_;
     decltype(&scriptsaber_reset_song_v1) reset_song_;

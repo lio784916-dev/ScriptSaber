@@ -5,9 +5,7 @@ use serde_json::{Value, json};
 
 use crate::authoring::Result;
 
-use super::{
-    CommandOutput, Session, authoring::diagnostic_values, command::Command, document_lines,
-};
+use super::{Session, authoring::diagnostic_values, document_lines};
 
 impl Session {
     pub(super) fn ai_prompt_snapshot(&self) -> Result<Value> {
@@ -88,21 +86,6 @@ impl Session {
         self.paste_commands(pasted_block(input, &["scriptsaber-commands", "commands"])?)
     }
 
-    pub fn ai_context(&self) -> Result<String> {
-        let snapshot = self.snapshot()?;
-        let mut state = self.status();
-        state["view"] = self.view.json();
-        state["diagnostics"] = self.diagnostics()["diagnostics"].take();
-        let state = serde_json::to_string_pretty(&state)?;
-        let mut context = String::from("# ScriptSaber Studio session\n\n## Current source\n\n");
-        append_code_block(&mut context, "scriptsaber", self.current());
-        context.push_str("\n## Editing state and diagnostics\n\n");
-        append_code_block(&mut context, "json", &state);
-        context.push_str("\n## Restore session\n\n");
-        append_code_block(&mut context, "toml", &snapshot);
-        Ok(context)
-    }
-
     /// Replace the document body as a single undoable edit.
     pub fn paste_source(&mut self, base_revision: u64, input: &str) -> Result<Value> {
         self.require_revision(base_revision)?;
@@ -111,18 +94,10 @@ impl Session {
         Ok(self.displayed_stop())
     }
 
-    /// Apply logical commands in order. Source edits share one undo entry up to any
-    /// explicit history move or document switch. The first error reports its
+    /// Apply editing commands in order. Source edits share one undo entry up to any
+    /// explicit history move. The first error reports its
     /// one-based line, leaving the successful prefix applied and undoable.
-    pub fn paste_commands(&mut self, input: &str) -> Result<Value> {
-        self.paste_commands_observed(input, |_, _| {})
-    }
-
-    pub(super) fn paste_commands_observed(
-        &mut self,
-        input: &str,
-        mut applied: impl FnMut(&str, &str),
-    ) -> Result<Value> {
+    fn paste_commands(&mut self, input: &str) -> Result<Value> {
         let mut replies = Vec::new();
         let mut history_start = self.undo.len();
         for (line, command) in document_lines(input).enumerate() {
@@ -134,29 +109,21 @@ impl Session {
                 .split_once(char::is_whitespace)
                 .unwrap_or((command, ""));
             let args = args.trim_start();
-            let history_boundary = matches!(name, "undo" | "redo" | "example");
+            let history_boundary = matches!(name, "undo" | "redo");
             if history_boundary {
                 self.group_history_since(history_start);
             }
-            let mut reply = Value::Null;
-            let handled = Command::parse(name, args).map_or(Ok(false), |request| {
-                self.execute_single(request, |output| {
-                    reply = output_value(output);
-                    Ok(())
-                })
-            });
+            let reply = self.apply_pasted_command(name, args);
             if history_boundary {
                 history_start = self.undo.len();
             }
             let line = line + 1;
-            let error = match handled {
-                Ok(true) => {
-                    applied(name, args);
+            let error = match reply {
+                Ok(reply) => {
                     replies.push(json!({"line": line, "command": name, "result": reply}));
                     continue;
                 }
-                Ok(false) => format!("unknown logical command: {name}"),
-                Err(error) => error.to_string(),
+                Err(error) => error,
             };
             self.group_history_since(history_start);
             return Err(format!("paste-commands line {line}: {error}").into());
@@ -164,14 +131,59 @@ impl Session {
         self.group_history_since(history_start);
         Ok(json!({"commands": replies}))
     }
+
+    fn apply_pasted_command(&mut self, name: &str, args: &str) -> Result<Value> {
+        match name {
+            "replace-text" => {
+                let (base, replacements) = args
+                    .split_once(char::is_whitespace)
+                    .filter(|(_, replacements)| !replacements.trim().is_empty())
+                    .ok_or("replace-text requires BASE_REVISION JSON_ARRAY")?;
+                self.replace_text(base_revision(base)?, replacements.trim_start())
+            }
+            "cursor" => {
+                let position = || -> Option<(i64, i64)> {
+                    let mut fields = args.split_whitespace();
+                    let line = fields.next()?.parse().ok()?;
+                    let column = fields.next()?.parse().ok()?;
+                    if fields.next().is_some() {
+                        return None;
+                    }
+                    Some((line, column))
+                };
+                let (line, column) =
+                    position().ok_or("cursor requires two integers: line column")?;
+                self.move_cursor(line, column)?;
+                Ok(Value::Null)
+            }
+            "step" => {
+                let stop = if args.is_empty() {
+                    None
+                } else {
+                    Some(
+                        args.trim_end()
+                            .parse()
+                            .map_err(|_| "step requires a nonnegative integer stop number")?,
+                    )
+                };
+                let mut reply = Value::Null;
+                self.step(stop, |view| {
+                    reply = view;
+                    Ok(())
+                })?;
+                Ok(reply)
+            }
+            "undo" => self.undo(base_revision(args.trim_end())?),
+            "redo" => self.redo(base_revision(args.trim_end())?),
+            _ => Err(format!("unsupported command: {name}").into()),
+        }
+    }
 }
 
-fn output_value(output: CommandOutput<'_>) -> Value {
-    match output {
-        CommandOutput::Text(text) => json!(text),
-        CommandOutput::Json(value) => value,
-        CommandOutput::Steps(steps) => steps.into_json(),
-    }
+fn base_revision(field: &str) -> Result<u64> {
+    field
+        .parse()
+        .map_err(|_| "base revision requires a nonnegative integer".into())
 }
 
 fn append_code_block(out: &mut String, language: &str, body: &str) {
@@ -270,26 +282,25 @@ mod tests {
     #[test]
     fn command_failure_keeps_the_applied_prefix_and_skips_later_lines() {
         let mut session = Session::from_example("etched-saber").unwrap();
-        let commands = json!("speed left 2\nspeed right 6\npose right invalid\nspeed right reset");
-        let mut applied = Vec::new();
+        let results = session
+            .paste_command_reply(concat!(
+                "```scriptsaber-commands\n",
+                "replace-text 1 [{\"start\":0,\"end\":0,\"text\":\"// AI edit\\n\"}]\n",
+                "step 4\n",
+                "```",
+            ))
+            .unwrap();
+        assert!(session.current().starts_with("// AI edit\n"));
+        assert_eq!(results["commands"][1]["result"]["stop"], 4);
+        assert_eq!(session.selected_step().0, 4);
         let error = session
-            .execute_observed(
-                "paste-commands",
-                &commands.to_string(),
-                |_| Ok(()),
-                |command, args| applied.push((command.to_owned(), args.to_owned())),
-            )
+            .paste_command_reply("step 2\nshow\nstep 0\n")
             .unwrap_err();
-        assert!(error.to_string().starts_with("paste-commands line 3:"));
         assert_eq!(
-            applied,
-            [
-                ("speed".to_owned(), "left 2".to_owned()),
-                ("speed".to_owned(), "right 6".to_owned())
-            ]
+            error.to_string(),
+            "paste-commands line 2: unsupported command: show"
         );
-        assert_eq!(session.view_settings().left.speed_mps, 2.0);
-        assert_eq!(session.view_settings().right.speed_mps, 6.0);
+        assert_eq!(session.selected_step().0, 2);
     }
 
     #[test]
@@ -304,10 +315,10 @@ mod tests {
         let error = session
             .paste_commands(concat!(
                 "replace-text 2 [{\"start\":0,\"end\":0,\"text\":\"// first\\n\"}]\n",
-                "speed right 6\n",
+                "cursor 1 3\n",
                 "replace-text 3 [{\"start\":0,\"end\":0,\"text\":\"// second\\n\"}]\n",
                 "replace-text 3 []\n",
-                "speed right reset",
+                "step 0",
             ))
             .unwrap_err();
         assert!(
@@ -324,7 +335,6 @@ mod tests {
         session.redo(7).unwrap();
         assert_eq!(session.redo(8).unwrap()["stop"], 4);
         assert_eq!(session.current(), &*edited);
-        assert_eq!(session.view_settings().right.speed_mps, 6.0);
     }
 
     #[test]
@@ -332,15 +342,15 @@ mod tests {
         let mut session = Session::new("test.scriptsaber", "test").unwrap();
         let results = session
             .paste_commands(concat!(
-                "paste-source 1 \"first\"\n",
-                "paste-source 2 \"second\"\n",
+                "replace-text 1 [{\"start\":0,\"end\":4,\"text\":\"first\"}]\n",
+                "replace-text 2 [{\"start\":0,\"end\":5,\"text\":\"second\"}]\n",
                 "undo 3\n",
-                "show\n",
+                "cursor 1 2\n",
                 "redo 5\n",
-                "paste-source 7 \"third\"",
+                "replace-text 7 [{\"start\":0,\"end\":6,\"text\":\"third\"}]",
             ))
             .unwrap();
-        assert_eq!(results["commands"][3]["result"], "test");
+        assert!(results["commands"][3]["result"].is_null());
         assert_eq!(session.current(), "third");
         session.undo(8).unwrap();
         assert_eq!(session.current(), "second");

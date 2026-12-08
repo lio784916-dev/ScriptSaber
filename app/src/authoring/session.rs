@@ -10,16 +10,14 @@ use crate::authoring::{
 };
 
 mod authoring;
-mod command;
 mod events;
 mod examples;
 mod preview;
 mod scene;
 mod sharing;
 mod snapshot;
-mod view_commands;
 
-pub use command::CommandOutput;
+pub(crate) use authoring::diagnostic_value;
 pub use examples::{Example, builtin_examples};
 use preview::{Changes, Preview};
 pub use scene::{

@@ -45,7 +45,8 @@ Runtime::Runtime()
       IMPORT(ui_mesh, ui_mesh), IMPORT(ui_atlas, ui_atlas), IMPORT(preview_scene, preview_scene),
       IMPORT(preview_mesh, preview_mesh), IMPORT(preview_material, preview_material), IMPORT(preview_trail, preview_trail),
       IMPORT(register_catalog_source, register_catalog_source),
-      IMPORT(catalog_list, catalog_list), IMPORT(viewer_state, viewer_state), IMPORT(select_part, select_part),
+      IMPORT(catalog_list, catalog_list), IMPORT(viewer_state, viewer_state),
+      IMPORT(studio_command, studio_command), IMPORT(select_part, select_part),
       IMPORT(notify_game, notify_game), IMPORT(reset_song, reset_song), IMPORT(song_time, song_time),
       IMPORT(evaluate_frame, evaluate_frame), IMPORT(active_saber, active_saber) {
     check(create_(SCRIPTSABER_HOST_DESKTOP, &id_), "Create runtime session");
@@ -67,18 +68,24 @@ void Runtime::register_source(std::string_view id, std::string_view source) {
     if (status != SCRIPTSABER_INVALID_SOURCE) check(status, "Read work metadata");
 }
 
-using ReadJson = decltype(&scriptsaber_catalog_list_v1);
-
-static std::wstring read_json(ReadJson read, uint32_t handle) {
+template<typename Read, typename... Args>
+static std::wstring read_json(Read read, uint32_t handle, Args... args) {
     uint32_t length = 0;
-    check_size(read(handle, nullptr, 0, &length), "Size runtime JSON");
+    check_size(read(handle, args..., nullptr, 0, &length), "Size runtime JSON");
     std::string json(length, '\0');
-    check(read(handle, reinterpret_cast<uint8_t*>(json.data()), length, &length), "Read runtime JSON");
+    check(read(handle, args..., reinterpret_cast<uint8_t*>(json.data()), length, &length), "Read runtime JSON");
     return utf16(json);
 }
 
 JsonArray Runtime::sources() { return JsonArray::Parse(read_json(catalog_list_, id_)); }
 JsonObject Runtime::viewer() { return JsonObject::Parse(read_json(viewer_state_, id_)); }
+
+JsonValue Runtime::studio_command(std::string_view command, std::string_view source) {
+    const auto reply = JsonObject::Parse(read_json(studio_command_, id_, bytes(command), size(command),
+                                                   bytes(source), size(source)));
+    if (!reply.GetNamedBoolean(L"ok")) throw std::runtime_error(utf8(reply.GetNamedString(L"error")));
+    return reply.GetNamedValue(L"result");
+}
 
 void Runtime::select_part(uint32_t part, std::string_view id) {
     check(select_part_(id_, part, bytes(id), size(id)), "Select part source");

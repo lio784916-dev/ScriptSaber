@@ -1,4 +1,4 @@
-use scriptsaber_app::authoring::{CommandOutput, Session};
+use scriptsaber_app::authoring::Session;
 use serde_json::{Value, json};
 
 const SOURCE: &str = r#"
@@ -17,21 +17,6 @@ grip {}
 trail {}
 "#;
 
-fn command(session: &mut Session, name: &str, args: &str) -> Value {
-    let mut json = Value::Null;
-    assert!(
-        session
-            .execute(name, args, |output| {
-                if let CommandOutput::Json(value) = output {
-                    json = value;
-                }
-                Ok(())
-            })
-            .unwrap()
-    );
-    json
-}
-
 fn color(frame: &Value, hand: &str, kind: &str) -> Value {
     frame["hands"][hand][kind][0][if kind == "meshes" {
         "frameColorSrgb"
@@ -47,7 +32,7 @@ fn events_are_atomic_session_inputs_and_seek_independently_of_swing() {
     session
         .step(Some(session.steps().entries().count()), |_| Ok(()))
         .unwrap();
-    assert_eq!(command(&mut session, "tempo", "get"), Value::Null);
+    assert_eq!(session.view_settings().swing.json(), Value::Null);
     let rows = r#"[
         {"timeS":0,"kind":"noteCut","hand":"left"},
         {"timeS":1,"kind":"wrongDirection","hand":"right"},
@@ -56,14 +41,9 @@ fn events_are_atomic_session_inputs_and_seek_independently_of_swing() {
         {"timeS":2,"kind":"fullCombo"},
         {"timeS":2,"kind":"noteCut","hand":"left"}
     ]"#;
-    assert_eq!(
-        command(&mut session, "events", &format!("replace {rows}"))
-            .as_array()
-            .unwrap()
-            .len(),
-        6
-    );
-    let get = command(&mut session, "events", "get");
+    session.replace_events(rows).unwrap();
+    let events = session.events();
+    assert_eq!(events.as_array().unwrap().len(), 6);
     for invalid in [
         r#"[{"timeS":-1,"kind":"fullCombo"}]"#,
         r#"[{"timeS":1,"kind":"fullCombo","hand":"left"}]"#,
@@ -72,12 +52,8 @@ fn events_are_atomic_session_inputs_and_seek_independently_of_swing() {
         r#"[{"timeS":1,"kind":"combo","count":4294967296}]"#,
         r#"[{"timeS":2,"kind":"fullCombo"},{"timeS":1,"kind":"fullCombo"}]"#,
     ] {
-        assert!(
-            session
-                .execute("events", &format!("replace {invalid}"), |_| Ok(()))
-                .is_err()
-        );
-        assert_eq!(command(&mut session, "events", "get"), get);
+        assert!(session.replace_events(invalid).is_err());
+        assert_eq!(session.events(), events);
     }
     let scene = session.render_scene().to_json();
     let final_frame = session.sample_preview(2.0);
@@ -110,9 +86,10 @@ fn events_are_atomic_session_inputs_and_seek_independently_of_swing() {
 
     let snapshot = session.snapshot().unwrap();
     let mut restored = Session::restore(&snapshot).unwrap();
-    assert_eq!(command(&mut restored, "events", "get"), get);
+    assert_eq!(restored.events(), events);
     assert_eq!(restored.sample_preview(2.0), final_frame);
-    assert_eq!(command(&mut restored, "events", "clear"), json!([]));
+    restored.clear_events();
+    assert_eq!(restored.events(), json!([]));
     assert_eq!(
         color(&restored.sample_preview(2.0), "left", "frameColors"),
         json!([0, 0, 0])
@@ -136,17 +113,16 @@ trail {}
 "#;
     let mut session = Session::new("pulse.scriptsaber", source).unwrap();
     session.step(Some(1), |_| Ok(())).unwrap();
-    command(
-        &mut session,
-        "events",
-        concat!(
-            "replace [",
-            r#"{"timeS":1,"kind":"combo","count":99},"#,
-            r#"{"timeS":1,"kind":"combo","count":100},"#,
-            r#"{"timeS":1,"kind":"combo","count":101},"#,
-            r#"{"timeS":2,"kind":"combo","count":100}]"#,
-        ),
-    );
+    session
+        .replace_events(
+            r#"[
+            {"timeS":1,"kind":"combo","count":99},
+            {"timeS":1,"kind":"combo","count":100},
+            {"timeS":1,"kind":"combo","count":101},
+            {"timeS":2,"kind":"combo","count":100}
+        ]"#,
+        )
+        .unwrap();
     let restored = Session::restore(&session.snapshot().unwrap()).unwrap();
     for (time, expected) in [
         (0.5, json!([0, 0, 0])),

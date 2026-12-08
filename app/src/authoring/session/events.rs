@@ -122,7 +122,7 @@ impl EventTimeline {
 }
 
 impl Session {
-    pub(crate) fn shoot(&mut self, notification: FrameNotification) -> Result<()> {
+    pub fn shoot(&mut self, notification: FrameNotification) -> Result<()> {
         if self.events.samples.len() == MAX_EVENTS {
             return Err("the Studio event timeline is full".into());
         }
@@ -145,21 +145,17 @@ impl Session {
             .unwrap_or(0)
     }
 
-    pub(crate) fn clear_events(&mut self) {
+    pub fn clear_events(&mut self) {
         self.events = EventTimeline::default();
     }
 
-    pub(super) fn events_command(&mut self, args: &str) -> Result<Value> {
-        let args = args.trim();
-        let (operation, rest) = args
-            .split_once(char::is_whitespace)
-            .map_or((args, ""), |(operation, rest)| (operation, rest.trim()));
-        match (operation, rest) {
-            ("" | "get", "") => {}
-            ("clear", "") => self.events = EventTimeline::default(),
-            ("replace", json) if !json.is_empty() => self.events = EventTimeline::parse(json)?,
-            _ => return Err("events requires get, clear, or replace JSON_ARRAY".into()),
-        }
-        Ok(self.events.json())
+    pub fn events(&self) -> Value {
+        self.events.json()
+    }
+
+    /// Replace the timeline only after every notification is validated.
+    pub fn replace_events(&mut self, json: &str) -> Result<()> {
+        self.events = EventTimeline::parse(json)?;
+        Ok(())
     }
 }

@@ -88,6 +88,10 @@ try {
 | `notify EVENT SECONDS HAND_OR_COMBO` | 曲内時刻の通知を送る。`combo` はコンボ数、`full-combo` は `song`、`note-cut`・`wrong-direction`・`wrong-hand`・`bomb-cut` は `left` または `right` を指定する。 |
 | `frame SECONDS SPEED` / `reset-song` | ビューワーのメッシュ色を、指定した曲内秒と速度 m/s で診断する。`reset-song` は履歴と診断サンプルを初期化する。 |
 | `save ID INPUT_FILE` | UTF-8 の本文ファイルを選択中フォルダー直下の `.scriptsaber` に保存する。新規・上書きに対応する。 |
+| `studio open FILE` | UTF-8 の本文で Studio を開き直し、末尾ステップを表示する。結果は診断件数 `diagnostics`、ステップ数 `steps`、選択位置 `stop`。 |
+| `studio diagnostics` | 現在の診断を配列で返す。行と列は 1 始まり、範囲は UTF-8 の半開バイト範囲。 |
+| `studio steps` / `studio step N\|last` | ステップ一覧 `steps` と選択位置 `stop` を取得するか、ステップを選択する。番号は先頭の操作前が 0、最初の操作が 1。選択時は操作に応じて表示モードを切り替える。 |
+| `studio view 3d\|section\|texture` | 3D・XY 断面・テクスチャの表示モードを切り替える。結果の `displayMode` はそれぞれ `preview`・`section`・`texture`。 |
 | `click X Y` / `move X Y` / `press X Y` / `release X Y` | 左上 `(0,0)`、右下 `(1,1)` のウィンドウ座標でポインター入力を送る。 |
 | `scroll X Y DELTA` | 指定位置で論理画素単位のスクロールを送る。正の値が下方向。 |
 | `key KEY` / `text TEXT` / `text-file FILE` / `preedit TEXT` / `focus-lost` | キー操作、確定文字列、UTF-8 ファイルの本文、IME の未確定文字列、フォーカス喪失を送る。Studio では `select-all`、`select-left` などの選択、`undo`、`redo`、`complete` も使える。 |
@@ -100,4 +104,14 @@ try {
 
 960×600・DPI 1 の画面では、`click 0.232 0.140 --then click 0.208 0.210 --then advance 0.25 --then status` で 15 BPM の再生を確認できます。`click 0.081 0.210 --then status` で停止し、状態 JSON の `viewer.swingPlayback` が `null` に戻ります。
 
-960×600・DPI 1 の画面では、`click 0.556 0.935 --then key select-all --then text-file path/to/edited.scriptsaber --then click 0.925 0.285 --then capture target/desktop/studio.png --then click 0.935 0.046 --then status` で Studio を開いて本文を置き換え、末尾ステップの画面を撮り、保存後のビューワーを確認できます。開いている間は `status.viewer.studio` に本文・診断件数・表示ステップが入り、ビューワーへ戻ると `null` です。
+`batch` と `live` のどちらでも、座標を使わずに Studio を操作できます。
+
+```powershell
+$process = Start-Process -FilePath target/desktop/ScriptSaber.exe -ArgumentList (
+    'batch --json target/desktop/studio.json studio open examples/etched-saber.scriptsaber ' +
+    '--then studio diagnostics --then studio steps --then studio step last --then studio view 3d ' +
+    '--then capture target/desktop/studio.png --then status'
+) -WindowStyle Hidden -Wait -PassThru
+```
+
+Studio の操作結果は各コマンドの `result` に入ります。Studio が閉じているときに照会や切替をすると、応答の `ok` は `false` になります。開いている間は `status.viewer.studio` に本文・診断件数・表示ステップ・表示モードが入ります。入力ファイルは確認用の本文として読み込み、保存欄には `saber-edit.scriptsaber` をもとにした空き名を設定します。

@@ -1,5 +1,5 @@
 use scriptsaber_app::authoring::{RenderHand, RenderMesh, Session, Swing};
-use scriptsaber_core::FrameEvaluationError;
+use scriptsaber_core::{FrameEvaluationError, FrameEvent, FrameHand, FrameNotification};
 use serde_json::json;
 
 const ETCHED: &str = include_str!("../../examples/etched-saber.scriptsaber");
@@ -11,9 +11,13 @@ fn mesh<'a>(hand: &'a RenderHand<'_>, name: &str) -> &'a RenderMesh<'a> {
         .unwrap()
 }
 
-fn trial_cut(session: &mut Session, hand: &str) {
-    let args = format!(r#"replace [{{"timeS":0,"kind":"noteCut","hand":"{hand}"}}]"#);
-    assert!(session.execute("events", &args, |_| Ok(())).unwrap());
+fn trial_cut(session: &mut Session, hand: FrameHand) {
+    session
+        .shoot(FrameNotification::Cut {
+            kind: FrameEvent::NoteCut,
+            hand,
+        })
+        .unwrap();
 }
 
 fn step(session: &mut Session, stop: usize) {
@@ -37,7 +41,7 @@ fn etched_scene_exposes_mirrored_geometry_and_independent_frame_colors() {
 
     step(&mut session, end);
     let mut settings = *session.view_settings();
-    trial_cut(&mut session, "right");
+    trial_cut(&mut session, FrameHand::Right);
     settings.right.visible = false;
     session.set_view_settings(settings).unwrap();
     let scene = session.render_scene();
@@ -237,7 +241,7 @@ fn an_arithmetic_failure_falls_back_for_only_the_affected_hand() {
         trail {{}}"
     );
     let mut session = Session::new("overflow.scriptsaber", source.as_str()).unwrap();
-    trial_cut(&mut session, "left");
+    trial_cut(&mut session, FrameHand::Left);
     step(&mut session, 2);
     let scene = session.render_scene();
     let [left, right] = &scene.hands;

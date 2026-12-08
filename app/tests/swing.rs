@@ -1,5 +1,5 @@
-use scriptsaber_app::authoring::{CommandOutput, RenderTrail, Session, Swing};
-use scriptsaber_core::TrailBlend;
+use scriptsaber_app::authoring::{RenderTrail, Session, Swing, TempoChange};
+use scriptsaber_core::{FrameEvent, FrameHand, FrameNotification, TrailBlend};
 use serde_json::{Value, json};
 
 const EMPTY: &str = "blade {}\ngrip {}\ntrail {}";
@@ -21,19 +21,11 @@ fn finish(session: &mut Session) {
     session.step(Some(last), |_| Ok(())).unwrap();
 }
 
-fn run(session: &mut Session, line: &str) -> Value {
-    let (command, arg) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    let mut output = Value::Null;
-    let handled = session
-        .execute(command, arg.trim_start(), |response| {
-            if let CommandOutput::Json(value) = response {
-                output = value;
-            }
-            Ok(())
-        })
-        .unwrap();
-    assert!(handled, "unhandled command: {line}");
-    output
+fn change_tempo(session: &mut Session, change: TempoChange) -> Swing {
+    let mut settings = *session.view_settings();
+    settings.swing.change_tempo(change);
+    session.set_view_settings(settings).unwrap();
+    settings.swing
 }
 
 fn swing_session(source: &str) -> Session {
@@ -395,13 +387,16 @@ fn stopping_discards_the_swing_and_preserves_the_base_pose() {
     assert!(moving.hands[0].pose.speed_mps > 0.0);
     assert!(!moving.hands[0].trails.is_empty());
 
-    assert_eq!(run(&mut session, "tempo slower"), Value::Null);
+    assert_eq!(
+        change_tempo(&mut session, TempoChange::Slower),
+        Swing::Stopped
+    );
     let scene = session.render_scene();
     assert_eq!(scene.hands[0].pose.rotation_deg, [0.0, 0.0, 15.0]);
     assert_eq!(scene.hands[0].pose.speed_mps, 0.0);
     assert!(scene.hands[0].trails.is_empty());
 
-    let sample = run(&mut session, "sample-preview 0.25");
+    let sample = session.sample_preview(0.25);
     assert_eq!(
         sample["hands"]["left"]["pose"]["rotationDeg"],
         json!([0.0, 0.0, 15.0])
@@ -438,16 +433,19 @@ trail {}";
         moving.hands[1].pose.speed_mps
     );
 
-    run(
-        &mut session,
-        r#"events replace [{"timeS":0,"kind":"noteCut","hand":"left"}]"#,
-    );
+    session
+        .shoot(FrameNotification::Cut {
+            kind: FrameEvent::NoteCut,
+            hand: FrameHand::Left,
+        })
+        .unwrap();
     let trial = session.render_scene();
     assert_eq!(trial.hands[0].meshes[0].frame_color_srgb, Some([0, 255, 0]));
     assert_eq!(trial.hands[1].meshes[0].frame_color_srgb, Some([255, 0, 0]));
 
-    run(&mut session, "tempo bpm 15");
-    run(&mut session, "tempo slower");
+    settings.swing.set_tempo(15.0).unwrap();
+    session.set_view_settings(settings).unwrap();
+    change_tempo(&mut session, TempoChange::Slower);
     let event_color =
         |time| session.sample_preview(time)["hands"]["left"]["frameColors"][0]["colorSrgb"].clone();
     assert_eq!(event_color(0.1), json!([0, 255, 0]));
@@ -455,42 +453,52 @@ trail {}";
 }
 
 #[test]
-fn tempo_commands_step_through_stop_and_preserve_phase_while_playing() {
+fn tempo_changes_step_through_stop_and_preserve_phase_while_playing() {
     let mut session = swing_session(TRAILS);
     finish(&mut session);
     assert_eq!(
-        run(&mut session, "tempo get"),
+        session.view_settings().swing.json(),
         json!({"bpm": 120.0, "phase": 0.0})
     );
     for expected in [json!(60.0), json!(30.0), json!(15.0), Value::Null] {
-        let state = run(&mut session, "tempo slower");
+        let state = change_tempo(&mut session, TempoChange::Slower).json();
         assert_eq!(state["bpm"], expected);
         if !state.is_null() {
             assert_eq!(state["phase"], 0.0);
         }
     }
-    assert_eq!(run(&mut session, "tempo slower"), Value::Null);
+    assert_eq!(
+        change_tempo(&mut session, TempoChange::Slower),
+        Swing::Stopped
+    );
     for bpm in [15.0, 30.0] {
         assert_eq!(
-            run(&mut session, "tempo faster"),
+            change_tempo(&mut session, TempoChange::Faster).json(),
             json!({"bpm": bpm, "phase": 0.25})
         );
     }
-    assert_eq!(run(&mut session, "tempo bpm 20")["bpm"], 20.0);
-    assert_eq!(run(&mut session, "tempo slower")["bpm"], 15.0);
-    for args in ["bpm 14.9", "bpm NaN", "bpm inf"] {
-        assert!(session.execute("tempo", args, |_| Ok(())).is_err());
+    let mut settings = *session.view_settings();
+    settings.swing.set_tempo(20.0).unwrap();
+    assert_eq!(settings.swing.json()["bpm"], 20.0);
+    session.set_view_settings(settings).unwrap();
+    assert_eq!(
+        change_tempo(&mut session, TempoChange::Slower).json()["bpm"],
+        15.0
+    );
+    let mut swing = session.view_settings().swing;
+    for bpm in [14.9, f64::NAN, f64::INFINITY] {
+        assert!(swing.set_tempo(bpm).is_err());
     }
 
     let before = session.snapshot().unwrap();
-    assert_eq!(run(&mut session, "sample-preview 0.25")["timeS"], 0.25);
+    assert_eq!(session.sample_preview(0.25)["timeS"], 0.25);
     assert_eq!(session.snapshot().unwrap(), before);
 
     for _ in 0..1100 {
-        run(&mut session, "tempo faster");
+        change_tempo(&mut session, TempoChange::Faster);
     }
     assert_eq!(
-        run(&mut session, "tempo get"),
+        session.view_settings().swing.json(),
         json!({"bpm": f64::MAX, "phase": 0.25})
     );
     let scene = session.render_scene();
@@ -504,9 +512,7 @@ fn tempo_commands_step_through_stop_and_preserve_phase_while_playing() {
                 .all(|vertex| vertex.position_m.into_iter().all(f64::is_finite))
         );
     }
-    assert!(
-        run(&mut session, "sample-preview 1e300")["hands"]["right"]["pose"]["speedMps"].is_number()
-    );
+    assert!(session.sample_preview(1e300)["hands"]["right"]["pose"]["speedMps"].is_number());
 }
 
 #[test]
@@ -519,18 +525,22 @@ fn playing_and_stopped_round_trip_through_session_toml() {
     let dump = session.snapshot().unwrap();
     assert!(dump.starts_with("format = \"scriptsaber-studio-state\"\nversion = 11\n"));
     assert!(dump.contains("[view.swing_playback]\nbpm = 600.1\nphase = 0.375"));
-    let mut restored = Session::restore(&dump).unwrap();
+    let restored = Session::restore(&dump).unwrap();
     assert_eq!(*restored.view_settings(), *session.view_settings());
     assert_eq!(
-        run(&mut restored, "tempo get"),
+        restored.view_settings().swing.json(),
         json!({"bpm": 600.1, "phase": 0.375})
     );
     assert!(Session::restore(&dump.replace("600.1", "15.0")).is_ok());
     assert!(Session::restore(&dump.replace("600.1", "14.9")).is_err());
     assert!(Session::restore(&dump.replace("0.375", "1.0")).is_err());
 
-    run(&mut session, "tempo bpm 15");
-    assert_eq!(run(&mut session, "tempo slower"), Value::Null);
+    settings.swing.set_tempo(15.0).unwrap();
+    session.set_view_settings(settings).unwrap();
+    assert_eq!(
+        change_tempo(&mut session, TempoChange::Slower),
+        Swing::Stopped
+    );
     let stopped = session.snapshot().unwrap();
     assert!(!stopped.contains("swing_playback"));
     assert_eq!(

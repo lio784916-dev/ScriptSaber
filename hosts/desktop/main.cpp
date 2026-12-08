@@ -29,6 +29,7 @@ ScriptSaber.exe batch [--folder DIR | --beat-saber DIR] [--size WIDTH HEIGHT] [-
 
 Commands: list, folder DIR, beat-saber DIR, select ID, part all|blade|grip|trail ID,
           save NAME.scriptsaber INPUT_FILE, notify EVENT SECONDS HAND_OR_COMBO, frame SECONDS SPEED, reset-song,
+          studio open FILE, studio diagnostics, studio steps, studio step N|last, studio view 3d|section|texture,
           click X Y, move X Y, press X Y, release X Y, scroll X Y DELTA, key KEY, text TEXT,
           text-file FILE, preedit TEXT, advance SECONDS, focus-lost, state, status, capture OUTPUT.png, quit (live only)
 Keys: backspace, delete, left, right, home, end, enter, escape, copy, paste
@@ -92,6 +93,9 @@ void parse(Options& options) {
         if (op == L"save" && values.size() == 2) values[1] = utf16(read_bytes(values[1], source_limit));
         if ((op == L"capture" || op == L"folder" || op == L"beat-saber") && values.size() == 1) {
             values[0] = fs::absolute(values[0]).native();
+        }
+        if (op == L"studio" && values.size() == 2 && values[0] == L"open") {
+            values[1] = fs::absolute(values[1]).native();
         }
         JsonArray command;
         command.Append(JsonValue::CreateStringValue(op));

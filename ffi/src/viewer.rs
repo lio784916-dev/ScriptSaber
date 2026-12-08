@@ -92,6 +92,32 @@ pub(super) unsafe extern "C" fn scriptsaber_viewer_state_v1(
 }
 
 #[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn scriptsaber_studio_command_v1(
+    handle: u32,
+    command: *const u8,
+    command_length: u32,
+    source: *const u8,
+    source_length: u32,
+    json: *mut u8,
+    capacity: u32,
+    count: *mut u32,
+) -> Status {
+    session(handle, |app| {
+        let command = unsafe { id(command, command_length)? };
+        let source = std::str::from_utf8(unsafe {
+            buffer::bytes(source, source_length, MAX_SOURCE_BYTES as u32)?
+        })
+        .map_err(|_| Status::InvalidArgument)?;
+        let mut result = Ok(());
+        app.studio_command(command, source, |reply| {
+            result = copy_count(json, capacity, count, reply.to_string().as_bytes());
+            result.is_ok()
+        });
+        result
+    })
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_select_part_v1(
     handle: u32,
     target: u32,

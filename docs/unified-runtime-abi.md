@@ -28,6 +28,18 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 ## I/O とコマンド操作
 
+Desktop では `scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` で Studio を操作できます。`command` は UTF-8 の `open`、`diagnostics`、`steps`、`step N`、`step last`、`view 3d`、`view section`、`view texture` のいずれかです。`open` にはホストが読んだ UTF-8 の本文を `source` で渡します。その他の操作では `source_length=0` です。
+
+応答は成功時に `{"ok":true,"result":…}`、Studio が閉じている場合などのコマンドエラー時に `{"ok":false,"error":"…"}` です。`count` は UTF-8 応答のバイト数です。`BufferTooSmall` では Studio の状態を変えず、`count` をもとに同じコマンドを再度呼び出せます。成功後は `scriptsaber_step_v1` で描画データを更新します。
+
+| コマンド | `result` |
+| --- | --- |
+| `open` | 診断件数 `diagnostics`、ステップ数 `steps`、選択位置 `stop`。 |
+| `diagnostics` | `line`、`column`、`severity`、`message`、UTF-8 バイト範囲の `start`・`end` を含む配列。行と列は 1 始まり。 |
+| `steps` | 選択位置 `stop` と、番号 `stop`、操作名 `operation`、対象 `target` などを持つ `steps` 配列。 |
+| `step` | 選択後の `stop`。 |
+| `view` | `displayMode`（`preview`、`section`、`texture`）。 |
+
 `scriptsaber_sync_catalog_v1` に UTF-8 JSON 配列 `[{"id":"saber.scriptsaber","name":"日本語の剣"}]` を渡します。`id` はホストが割り当てる一意の識別子で、最大 4096 バイトです。`name` は一覧表示で使用し、最大 512 バイトの 1 行に整えます。登録順で表示し、先頭に標準セイバー `builtin/stock` と内蔵作例 5 本が入ります。`builtin/` で始まる ID は本体が管理します。外部作品は最大 4096 件、入力 JSON は最大 2 MiB です。
 
 外部作品の本文を `scriptsaber_register_catalog_source_v1` に渡すと、`meta` の `title` と `author`、Content ID を一覧に反映します。本文が無効な場合は `InvalidSource` が返り、ファイル名で行を表示します。`scriptsaber_catalog_list_v1` は `id`、`name`、`title`、`author`、`contentId`、`builtin` の配列を UTF-8 JSON で返します。タイトルが空なら表示には `name` を使います。登録済みの作品 ID を `scriptsaber_select_source_v1` で指定すると全体に、`scriptsaber_select_part_v1` では `All=0`、`Blade=1`、`Grip=2`、`Trail=3` の選択範囲に適用します。標準本体の選択は刃と柄を同時に切り替え、トレイルは独立に選べます。

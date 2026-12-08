@@ -1,4 +1,4 @@
-//! ScriptSaber Studio sessions and logical commands, independent of host I/O.
+//! ScriptSaber Studio sessions, independent of host I/O.
 
 mod editing;
 mod geometry;
@@ -7,14 +7,15 @@ mod view;
 
 pub use geometry::Steps;
 pub use session::{
-    CommandOutput, Example, RenderHand, RenderMesh, RenderScene, RenderTrail, SceneHalt,
-    SceneOperation, SceneSource, Session, TrailVertex, builtin_examples,
+    Example, RenderHand, RenderMesh, RenderScene, RenderTrail, SceneHalt, SceneOperation,
+    SceneSource, Session, TrailVertex, builtin_examples,
 };
-pub use view::{Rotation, SaberSide, SaberView, Swing, ViewSettings};
+pub use view::{Rotation, SaberSide, SaberView, Swing, TempoChange, ViewSettings};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) use session::{
-    TrailAppearance, blade_length, build_trail, document_lines, preview_trail_settings,
+    TrailAppearance, blade_length, build_trail, diagnostic_value, document_lines,
+    preview_trail_settings,
 };
-pub(crate) use view::{SWING_HALF_ANGLE_DEG, SwingCycle, TempoChange};
+pub(crate) use view::{SWING_HALF_ANGLE_DEG, SwingCycle};

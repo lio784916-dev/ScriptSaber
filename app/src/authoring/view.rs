@@ -123,13 +123,13 @@ const UPRIGHT_PHASE: f64 = 0.25;
 pub(crate) const SWING_HALF_ANGLE_DEG: f64 = 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TempoChange {
+pub enum TempoChange {
     Slower,
     Faster,
 }
 
 impl TempoChange {
-    pub fn caption(self, language: Language) -> &'static str {
+    pub(crate) fn caption(self, language: Language) -> &'static str {
         match self {
             Self::Slower => language.text("Slower", "遅く"),
             Self::Faster => language.text("Faster", "速く"),
@@ -178,7 +178,7 @@ impl Swing {
         saber
     }
 
-    pub(crate) fn change_tempo(&mut self, change: TempoChange) {
+    pub fn change_tempo(&mut self, change: TempoChange) {
         *self = match (*self, change) {
             (Self::Stopped, TempoChange::Slower) => Self::Stopped,
             (Self::Stopped, TempoChange::Faster) => Self::Playing(SwingCycle {
@@ -196,7 +196,7 @@ impl Swing {
         };
     }
 
-    pub(crate) fn set_tempo(&mut self, bpm: f64) -> Result<()> {
+    pub fn set_tempo(&mut self, bpm: f64) -> Result<()> {
         let phase = match self {
             Self::Stopped => UPRIGHT_PHASE,
             Self::Playing(cycle) => cycle.phase,
@@ -279,21 +279,6 @@ impl ViewSettings {
             SaberSide::Left => &self.left,
             SaberSide::Right => &self.right,
         }
-    }
-
-    pub(crate) fn saber_mut(&mut self, side: SaberSide) -> &mut SaberView {
-        match side {
-            SaberSide::Left => &mut self.left,
-            SaberSide::Right => &mut self.right,
-        }
-    }
-
-    pub fn json(self) -> Value {
-        json!({
-            "left": self.left.json(),
-            "right": self.right.json(),
-            "swingPlayback": self.swing.json(),
-        })
     }
 
     pub(crate) fn validate(self) -> Result<()> {

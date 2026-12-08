@@ -1,3 +1,4 @@
+mod command;
 mod layout;
 mod preview;
 mod screen;
@@ -632,12 +633,7 @@ impl Studio {
                     StepNext => (stop + 1).min(count),
                     _ => count,
                 };
-                self.session.step(Some(next), |_| Ok(()))?;
-                self.set_display_mode(DisplayMode::for_step(&self.session));
-                self.step_scroll_pending = true;
-                self.reveal_step(Layout::new(view, self.page).code, atlas);
-                self.refresh_preview = true;
-                self.status.clear();
+                self.select_step(next, view, atlas, |_| Ok(()))?;
             }
             StepSource if !stale => {
                 if let Some(operation) = self.session.selected_operation() {
@@ -681,6 +677,21 @@ impl Studio {
             Source | File | Request | StepSource => {}
         }
         Ok(Intent::None)
+    }
+
+    fn select_step(
+        &mut self,
+        stop: usize,
+        view: Viewport,
+        atlas: &Atlas,
+        publish: impl FnOnce(Value) -> Result<()>,
+    ) -> Result<()> {
+        self.session.step(Some(stop), publish)?;
+        self.set_display_mode(DisplayMode::for_step(&self.session));
+        self.step_scroll_pending = true;
+        self.reveal_step(Layout::new(view, self.page).code, atlas);
+        self.status.clear();
+        Ok(())
     }
 
     fn set_display_mode(&mut self, mode: DisplayMode) {
@@ -800,15 +811,17 @@ impl App {
             self.studio_copy_name(name)
         };
         match Studio::new(id, self.target, name, source) {
-            Ok(studio) => {
-                self.set_focus(false);
-                self.studio = Some(studio);
-                self.text_focused = true;
-                self.scene_dirty = true;
-                self.ui_dirty = true;
-            }
+            Ok(studio) => self.install_studio(studio),
             Err(error) => self.set_status(&error.to_string()),
         }
+    }
+
+    fn install_studio(&mut self, studio: Studio) {
+        self.set_focus(false);
+        self.studio = Some(studio);
+        self.text_focused = true;
+        self.scene_dirty = true;
+        self.ui_dirty = true;
     }
 
     fn studio_copy_name(&self, name: &str) -> String {

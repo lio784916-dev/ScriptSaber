@@ -409,6 +409,9 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_catalog_list_v1(
     uint32_t handle, uint8_t *json, uint32_t capacity, uint32_t *count);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_viewer_state_v1(
     uint32_t handle, uint8_t *json, uint32_t capacity, uint32_t *count);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_studio_command_v1(
+    uint32_t handle, const uint8_t *command, uint32_t command_length,
+    const uint8_t *source, uint32_t source_length, uint8_t *json, uint32_t capacity, uint32_t *count);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_select_part_v1(
     uint32_t handle, uint32_t target, const uint8_t *id, uint32_t length);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_material_v1(
