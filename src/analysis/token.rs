@@ -26,6 +26,23 @@ pub(super) fn lex(source: &str) -> Vec<Token<'_>> {
     tokens_from(source, start).collect()
 }
 
+pub(crate) fn top_level_words(source: &str) -> impl Iterator<Item = (&str, usize)> {
+    let start = source.len() - source.strip_prefix('\u{feff}').unwrap_or(source).len();
+    let mut braces = 0usize;
+    tokens_from(source, start).filter_map(move |token| match token.kind {
+        TokenKind::Symbol('{') => {
+            braces += 1;
+            None
+        }
+        TokenKind::Symbol('}') => {
+            braces = braces.saturating_sub(1);
+            None
+        }
+        TokenKind::Word if braces == 0 => Some((token.text, token.range.start)),
+        _ => None,
+    })
+}
+
 fn tokens_from(source: &str, mut offset: usize) -> impl Iterator<Item = Token<'_>> {
     let mut braces = 0usize;
     std::iter::from_fn(move || {
@@ -113,7 +130,7 @@ fn is_declaration(source: &str) -> bool {
     let end = word_end(source);
     let after = without_trivia(&source[end..]);
     match &source[..end] {
-        "blade" | "grip" | "trail" | "meta" => after.starts_with('{'),
+        "blade" | "grip" | "trail" | "meta" | "adjust" => after.starts_with('{'),
         "let" | "param" => {
             word_end(after) > 0 && without_trivia(&after[word_end(after)..]).starts_with('=')
         }

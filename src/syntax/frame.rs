@@ -76,12 +76,14 @@ impl<'a> FrameSource<'a> {
         let mut combined = Vec::new();
         for (part, name, mut instructions) in self.handlers {
             let target = if part == FramePart::Trail {
-                Target::Trail(
-                    trails
-                        .iter()
-                        .position(|trail| trail.name() == name)
-                        .expect("surviving trail") as u8,
-                )
+                let index = trails
+                    .iter()
+                    .position(|trail| trail.name() == name)
+                    .expect("surviving trail");
+                if trails[index].has_color_override() {
+                    continue;
+                }
+                Target::Trail(index as u8)
             } else {
                 Target::Mesh(
                     meshes

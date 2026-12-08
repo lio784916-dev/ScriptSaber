@@ -162,8 +162,19 @@ impl<'a> Parser<'a> {
                                 &resolve,
                                 budget,
                             )?;
-                            let mut mesh =
-                                MeshDefinition::new(name, kind, geometry, MeshMaterial::default());
+                            let mut mesh = MeshDefinition::new(
+                                name,
+                                kind,
+                                geometry,
+                                self.adjustments.mesh_scale(),
+                            );
+                            if !mesh.valid_adjusted_transform() {
+                                self.mark_mesh_geometry_failure();
+                                return Err(self.error(
+                                    operation_start,
+                                    "adjust makes the mesh unrepresentable",
+                                ));
+                            }
                             let bounds = self.record_new_mesh(
                                 operation_start..self.offset,
                                 operation,
@@ -563,6 +574,10 @@ impl<'a> Parser<'a> {
                 }
             }
             self.punctuation(')')?;
+            if matches!(method, "move" | "rotate") && !mesh.valid_adjusted_transform() {
+                self.mark_mesh_geometry_failure();
+                return Err(self.error(start, "adjust makes the mesh unrepresentable"));
+            }
             end = self.offset;
             if let Some(name) = material_name {
                 self.record_material_texture(name, start..end);

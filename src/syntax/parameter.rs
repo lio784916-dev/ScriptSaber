@@ -2,13 +2,23 @@ use std::collections::HashMap;
 
 use crate::ParameterDefinition;
 
-use super::{Diagnostic, GlobalValue, Parser, number::NumberBinding};
+use super::{
+    Diagnostic, GlobalValue, Parser,
+    number::{Number, NumberBinding},
+};
+
+pub(crate) fn parameter_at(source: &str, start: usize) -> Result<ParameterDefinition, Diagnostic> {
+    let mut parser = Parser::new(source, start + "param".len());
+    let (name, at) = parser.identifier()?;
+    parser.parameter_declaration(name, at)
+}
 
 impl<'a> Parser<'a> {
     pub(super) fn parameter(
         &mut self,
         globals: &HashMap<&str, GlobalValue>,
         overrides: &[f64],
+        adjusted_values: &HashMap<&str, f64>,
         index: usize,
     ) -> Result<(&'a str, NumberBinding, ParameterDefinition), Diagnostic> {
         let (name, start) = self.identifier()?;
@@ -18,6 +28,37 @@ impl<'a> Parser<'a> {
         if index >= 32 {
             return Err(self.error(start, "at most 32 parameters are supported"));
         }
+        let parameter = self.parameter_declaration(name, start)?;
+        let value = overrides
+            .get(index)
+            .copied()
+            .filter(|v| !v.is_nan())
+            .or_else(|| adjusted_values.get(name).copied())
+            .unwrap_or(parameter.default);
+        if !value.is_finite() || !(parameter.min..=parameter.max).contains(&value) {
+            return Err(self.error(
+                start,
+                format!("parameter `{name}` value is outside its range"),
+            ));
+        }
+        Ok((
+            name,
+            NumberBinding {
+                number: Number {
+                    dimension: parameter.dimension,
+                    value,
+                },
+                span: start..start + name.len(),
+            },
+            parameter,
+        ))
+    }
+
+    fn parameter_declaration(
+        &mut self,
+        name: &str,
+        start: usize,
+    ) -> Result<ParameterDefinition, Diagnostic> {
         self.punctuation('=')?;
         let default = self
             .number_binding(&|_| None, start..start + name.len())?
@@ -71,34 +112,14 @@ impl<'a> Parser<'a> {
         } else {
             self.offset = before_label;
         }
-        let value = overrides
-            .get(index)
-            .copied()
-            .filter(|v| !v.is_nan())
-            .unwrap_or(default.value);
-        if !value.is_finite() || value < min.value || value > max.value {
-            return Err(self.error(
-                start,
-                format!("parameter `{name}` value is outside its range"),
-            ));
-        }
-        let mut number = default;
-        number.value = value;
-        Ok((
-            name,
-            NumberBinding {
-                number,
-                span: start..start + name.len(),
-            },
-            ParameterDefinition {
-                name: name.to_owned(),
-                label,
-                dimension: default.dimension,
-                default: default.value,
-                min: min.value,
-                max: max.value,
-                step: step.value,
-            },
-        ))
+        Ok(ParameterDefinition {
+            name: name.to_owned(),
+            label,
+            dimension: default.dimension,
+            default: default.value,
+            min: min.value,
+            max: max.value,
+            step: step.value,
+        })
     }
 }

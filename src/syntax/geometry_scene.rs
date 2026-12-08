@@ -1,7 +1,7 @@
 use std::{collections::HashMap, ops::Range};
 
 use crate::{
-    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, TrailDefinition,
+    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, SaberAdjustments, TrailDefinition,
     analysis::{missing_before_statement, token_span},
     build_mesh,
     extrusion::SectionPoint,
@@ -25,6 +25,14 @@ pub struct GeometryScene {
     pub trails: Vec<TrailDefinition>,
     /// One-based creation steps parallel to `trails`.
     pub trail_creation_stops: Vec<usize>,
+    adjustments: SaberAdjustments,
+}
+
+impl GeometryScene {
+    /// Returns the source adjustments, including scales for stock trail renderers.
+    pub fn adjustments(&self) -> SaberAdjustments {
+        self.adjustments
+    }
 }
 
 /// The sampled outline and any source controls of the active section.
@@ -270,6 +278,7 @@ impl SceneCapture<'_> {
                 meshes: Vec::new(),
                 trails: Vec::new(),
                 trail_creation_stops: Vec::new(),
+                adjustments: SaberAdjustments::default(),
             },
             live_mesh_stops: HashMap::new(),
             live_trail_stops: HashMap::new(),
@@ -311,6 +320,12 @@ pub(super) struct ScenePoint {
 }
 
 impl<'a> Parser<'a> {
+    pub(super) fn record_scene_adjustments(&mut self) {
+        if let Some(capture) = &mut self.scene {
+            capture.result.adjustments = self.adjustments;
+        }
+    }
+
     pub(super) fn record_scene_mesh_created(&mut self, kind: MeshKind, name: &'a str) {
         if let Some(capture) = &mut self.scene {
             capture

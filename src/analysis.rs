@@ -11,7 +11,7 @@ mod token;
 
 use expression::Infer;
 use token::{Token, TokenKind};
-pub(crate) use token::{missing_before_statement, token_span};
+pub(crate) use token::{missing_before_statement, token_span, top_level_words};
 
 /// The physical dimension of a numeric value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +121,7 @@ pub enum Scope {
     Blade,
     Grip,
     Trail,
+    Adjust,
     Frame,
     Condition,
 }
@@ -162,6 +163,7 @@ pub struct Declaration {
     pub deleted_at: Option<usize>,
     owner: Option<usize>,
     value: Option<f64>,
+    parameter: bool,
 }
 
 /// One use of a name that could be resolved to its declaration.
@@ -269,18 +271,23 @@ impl Analysis<'_> {
         let context = scope_context(self.source, &self.blocks, offset);
         let mut seen = HashSet::new();
         self.declarations.iter().rev().filter(move |binding| {
-            context.is_some_and(|(_, owner)| visible_in(binding, owner, offset, &self.blocks))
-                && seen.insert(binding.name.as_str())
+            context.is_some_and(|(scope, owner)| {
+                scope != Scope::Adjust && visible_in(binding, owner, offset, &self.blocks)
+            }) && seen.insert(binding.name.as_str())
                 && binding.value_type != ValueType::Unknown
         })
     }
 
     fn statement_start(&self, offset: usize) -> usize {
+        self.statement_at(offset)
+            .map_or(offset, |statement| statement.start)
+    }
+
+    fn statement_at(&self, offset: usize) -> Option<&Range<usize>> {
         self.statements
             .iter()
             .rev()
             .find(|statement| statement.start <= offset && offset <= statement.end)
-            .map_or(offset, |statement| statement.start)
     }
 
     fn expression_type(&self, tokens: &[&Token<'_>], offset: usize) -> ValueType {

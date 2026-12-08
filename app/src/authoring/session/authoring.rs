@@ -122,6 +122,7 @@ fn scope_name(scope: Scope) -> &'static str {
         Scope::Blade => "blade",
         Scope::Grip => "grip",
         Scope::Trail => "trail",
+        Scope::Adjust => "adjust",
         Scope::Frame => "frame",
         Scope::Condition => "condition",
     }

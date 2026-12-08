@@ -59,7 +59,39 @@ pub struct SaberDefinition {
     trails: Vec<TrailDefinition>,
     frame: Option<FrameProgram>,
     parameters: Vec<ParameterDefinition>,
+    parameter_values: Vec<f64>,
+    adjustments: SaberAdjustments,
     metadata_json: Option<String>,
+}
+
+/// Global mesh and trail adjustments resolved from the source.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SaberAdjustments {
+    pub thickness: f32,
+    pub length: f32,
+    pub trail_length: f32,
+    pub trail_opacity: f32,
+    pub trail_color: Option<[u8; 3]>,
+    pub show_trail: bool,
+}
+
+impl Default for SaberAdjustments {
+    fn default() -> Self {
+        Self {
+            thickness: 1.0,
+            length: 1.0,
+            trail_length: 1.0,
+            trail_opacity: 1.0,
+            trail_color: None,
+            show_trail: true,
+        }
+    }
+}
+
+impl SaberAdjustments {
+    fn mesh_scale(self) -> [f32; 3] {
+        [self.thickness, self.thickness, self.length]
+    }
 }
 
 /// A user-adjustable numeric parameter in canonical units.
@@ -110,6 +142,8 @@ pub struct TrailDefinition {
     color: TrailColor,
     emission: f32,
     blend: TrailBlend,
+    visible: bool,
+    has_color_override: bool,
 }
 
 /// A trail color at one age. The color is sRGB and the Bloom alpha is already
@@ -245,6 +279,16 @@ impl TrailDefinition {
         &self.color
     }
 
+    /// Whether the trail is enabled by the source adjustments.
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Whether a static adjustment color takes precedence over frame updates.
+    pub fn has_color_override(&self) -> bool {
+        self.has_color_override
+    }
+
     /// The constant emission multiplier, from 0 through 8.
     pub fn emission(&self) -> f32 {
         self.emission
@@ -265,17 +309,19 @@ pub struct MeshDefinition {
     material: MeshMaterial,
     translation: [f32; 3],
     rotation: mesh::Rotation,
+    scale: [f32; 3],
 }
 
 impl MeshDefinition {
-    fn new(name: &str, kind: MeshKind, geometry: Geometry, material: MeshMaterial) -> Self {
+    fn new(name: &str, kind: MeshKind, geometry: Geometry, scale: [f32; 3]) -> Self {
         Self {
             name: name.into(),
             kind,
             geometry,
-            material,
+            material: MeshMaterial::default(),
             translation: [0.0; 3],
             rotation: mesh::Rotation::IDENTITY,
+            scale,
         }
     }
 
@@ -338,6 +384,16 @@ impl SaberDefinition {
     /// Returns parameter declarations in source order.
     pub fn parameters(&self) -> &[ParameterDefinition] {
         &self.parameters
+    }
+
+    /// Returns the resolved parameter values in declaration order and canonical units.
+    pub fn parameter_values(&self) -> &[f64] {
+        &self.parameter_values
+    }
+
+    /// Returns the resolved global mesh and trail adjustments.
+    pub fn adjustments(&self) -> SaberAdjustments {
+        self.adjustments
     }
 
     /// Returns surviving meshes in the order in which the source created them.

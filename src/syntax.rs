@@ -1,10 +1,14 @@
 use std::{collections::HashMap, error::Error, fmt, ops::Range, str};
 
 use crate::{
-    BladeColor, MAX_EMISSION, MeshDefinition, MeshKind, SaberDefinition,
+    BladeColor, MAX_EMISSION, MeshDefinition, MeshKind, SaberAdjustments, SaberDefinition,
     analysis::Dimension,
     extrusion::{CUBIC_STEPS, MAX_SECTION_POINTS, Section, SectionPoint, append_cubic},
     valid_dimension,
+};
+mod adjustment;
+pub(crate) use adjustment::{
+    ADJUSTMENT_FIELDS, ParameterAdjustment, adjusted_parameter_values, recover_adjustment_entry,
 };
 mod frame;
 pub(crate) use frame::frame_reserved;
@@ -28,6 +32,7 @@ pub use geometry_steps::{
     TextureReference, geometry_steps,
 };
 use number::ResolveNumber;
+pub(crate) use parameter::parameter_at;
 use static_scene::{GlobalValue, MeshBudget};
 
 /// The first error found when reading a definition.
@@ -117,7 +122,8 @@ pub fn open(bytes: &[u8]) -> Result<SaberDefinition, Diagnostic> {
     open_with_parameters(bytes, &[])
 }
 
-/// Opens a definition with positional parameter values; NaN selects the default.
+/// Opens a definition with positional parameter values.
+/// Missing values and NaN use the file adjustment or the declared default.
 pub fn open_with_parameters(
     bytes: &[u8],
     overrides: &[f64],
@@ -141,13 +147,7 @@ fn parser(bytes: &[u8]) -> Result<Parser<'_>, Diagnostic> {
     } else {
         0
     };
-    Ok(Parser {
-        source,
-        offset,
-        geometry_trace: None,
-        scene: None,
-        frames: FrameSource::default(),
-    })
+    Ok(Parser::new(source, offset))
 }
 
 struct Parser<'a> {
@@ -156,9 +156,21 @@ struct Parser<'a> {
     geometry_trace: Option<GeometryTrace<'a>>,
     scene: Option<SceneCapture<'a>>,
     frames: FrameSource<'a>,
+    adjustments: SaberAdjustments,
 }
 
 impl<'a> Parser<'a> {
+    fn new(source: &'a str, offset: usize) -> Self {
+        Self {
+            source,
+            offset,
+            geometry_trace: None,
+            scene: None,
+            frames: FrameSource::default(),
+            adjustments: SaberAdjustments::default(),
+        }
+    }
+
     fn definition(&mut self) -> Result<SaberDefinition, Diagnostic> {
         self.definition_with_parameters(&[])
     }
@@ -168,6 +180,20 @@ impl<'a> Parser<'a> {
         overrides: &[f64],
     ) -> Result<SaberDefinition, Diagnostic> {
         let mut parameters = Vec::new();
+        let mut parameter_values = Vec::new();
+        let prepared = adjustment::prepare_adjustments(self.source);
+        let (adjustment_start, block, mut adjustment_error) = match prepared {
+            Some((start, Ok(block))) => (Some(start), block, None),
+            Some((start, Err(error))) => (
+                Some(start),
+                adjustment::AdjustmentBlock::default(),
+                Some(error),
+            ),
+            None => (None, adjustment::AdjustmentBlock::default(), None),
+        };
+        self.adjustments = block.adjustments;
+        self.record_scene_adjustments();
+        let mut has_adjust = false;
         let mut has_blade = false;
         let mut has_grip = false;
         let mut has_trail = false;
@@ -208,10 +234,33 @@ impl<'a> Parser<'a> {
                         metadata_json = Some(self.source[object_start..self.offset].into());
                     }
                     "param" => {
-                        let (name, binding, parameter) =
-                            self.parameter(&globals, overrides, parameters.len())?;
+                        let (name, binding, parameter) = self.parameter(
+                            &globals,
+                            overrides,
+                            &block.parameter_values,
+                            parameters.len(),
+                        )?;
+                        parameter_values.push(binding.number.value);
                         globals.insert(name, GlobalValue::Number(binding));
                         parameters.push(parameter);
+                    }
+                    "adjust" => {
+                        if has_adjust {
+                            return Err(Diagnostic::with_span(
+                                self.source,
+                                start..self.offset,
+                                "duplicate `adjust` block",
+                            ));
+                        }
+                        if adjustment_start == Some(start) {
+                            if let Some(error) = adjustment_error.take() {
+                                return Err(error);
+                            }
+                            self.offset = block.end;
+                        } else {
+                            self.adjustment_block()?;
+                        }
+                        has_adjust = true;
                     }
                     "let" => {
                         let (name, name_start) = self.identifier()?;
@@ -250,7 +299,7 @@ impl<'a> Parser<'a> {
                     _ => {
                         return Err(self.error(
                             start,
-                            "expected `let`, `param`, `meta`, `blade`, `grip`, or `trail`",
+                            "expected `let`, `param`, `meta`, `adjust`, `blade`, `grip`, or `trail`",
                         ));
                     }
                 }
@@ -279,6 +328,8 @@ impl<'a> Parser<'a> {
             trails,
             frame,
             parameters,
+            parameter_values,
+            adjustments: self.adjustments,
             metadata_json,
         })
     }

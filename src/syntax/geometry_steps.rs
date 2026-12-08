@@ -453,7 +453,11 @@ impl<'a> Parser<'a> {
         let trace = self.geometry_trace.as_mut()?;
         // Track the untransformed bounds so a translation alone needs no mesh build.
         let bounds = MeshBounds {
-            local: Bounds::from_points(build_mesh(mesh).positions),
+            local: Bounds::from_points(
+                mesh.geometry
+                    .transformed_mesh([0.0; 3], Rotation::IDENTITY)
+                    .positions,
+            ),
             end_scale: match &mesh.geometry {
                 Geometry::Extrusion(extrusion) => Some(extrusion.end_scale),
                 _ => None,
@@ -522,7 +526,7 @@ impl MeshBounds {
                     }
                 }
             }
-            bounds
+            bounds.map(|point| std::array::from_fn(|axis| point[axis] * mesh.scale[axis]))
         } else {
             Bounds::from_points(build_mesh(mesh).positions).0
         };

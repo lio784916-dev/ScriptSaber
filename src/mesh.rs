@@ -46,9 +46,30 @@ pub fn build_handle(definition: &SaberDefinition) -> Option<Mesh> {
 
 /// Builds an owned copy of a named mesh in saber-local coordinates.
 pub fn build_mesh(definition: &MeshDefinition) -> Mesh {
-    definition
+    let mut mesh = definition
         .geometry
-        .transformed_mesh(definition.translation, definition.rotation)
+        .transformed_mesh(definition.translation, definition.rotation);
+    let scale = definition.scale;
+    if scale != [1.0; 3] {
+        for position in &mut mesh.positions {
+            for (value, factor) in position.iter_mut().zip(scale) {
+                *value *= factor;
+            }
+        }
+        for normal in &mut mesh.normals {
+            let scaled =
+                std::array::from_fn(|axis| f64::from(normal[axis]) / f64::from(scale[axis]));
+            let length = dot(scaled, scaled).sqrt();
+            *normal = scaled.map(|value| (value / length) as f32);
+        }
+    }
+    mesh
+}
+
+impl MeshDefinition {
+    pub(crate) fn valid_adjusted_transform(&self) -> bool {
+        self.scale == [1.0; 3] || self.geometry.valid_sampled_transform(&build_mesh(self))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,7 +123,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 impl Geometry {
-    fn transformed_mesh(&self, translation: [f32; 3], rotation: Rotation) -> Mesh {
+    pub(crate) fn transformed_mesh(&self, translation: [f32; 3], rotation: Rotation) -> Mesh {
         let mut mesh = match self {
             Self::Box(size) => build_box(*size),
             Self::Cylinder { radius, length } => build_cylinder(*radius, *length),
@@ -159,13 +180,6 @@ impl Geometry {
         );
         if sampled || rotation != Rotation::IDENTITY {
             let mesh = self.transformed_mesh(offset, rotation);
-            // A flattened cone can still have individually valid triangles.
-            // Its apex must remain on the inward side of the rounded cap.
-            let cone_height = matches!(self, Self::Cone { .. }).then(|| {
-                let apex = mesh.positions[CONE_APEX].map(f64::from);
-                let base = mesh.positions[CONE_CAP_CENTER].map(f64::from);
-                std::array::from_fn(|axis| apex[axis] - base[axis])
-            });
             if sampled {
                 for axis in 0..3 {
                     let (min, max) = mesh
@@ -180,25 +194,7 @@ impl Geometry {
                     }
                 }
             }
-            return mesh
-                .positions
-                .iter()
-                .flatten()
-                .all(|value| value.is_finite())
-                && mesh.indices.as_chunks::<3>().0.iter().all(|triangle| {
-                    let [a, b, c] =
-                        triangle.map(|index| mesh.positions[index as usize].map(f64::from));
-                    let ab = std::array::from_fn(|axis| b[axis] - a[axis]);
-                    let ac = std::array::from_fn(|axis| c[axis] - a[axis]);
-                    let outward = cross(ab, ac);
-                    let has_height = cone_height.is_none_or(|height| {
-                        triangle[0] as usize != CONE_CAP_CENTER || dot(outward, height) < 0.0
-                    });
-                    has_height
-                        && triangle.iter().all(|&index| {
-                            dot(outward, mesh.normals[index as usize].map(f64::from)) > 0.0
-                        })
-                });
+            return self.valid_sampled_transform(&mesh);
         }
         match self {
             Self::Box(size) => size.iter().zip(offset).all(|(size, offset)| {
@@ -218,6 +214,33 @@ impl Geometry {
             }
             Self::Torus { .. } | Self::Sphere { .. } | Self::Tube { .. } => unreachable!(),
         }
+    }
+
+    fn valid_sampled_transform(&self, mesh: &Mesh) -> bool {
+        // A flattened cone can still have individually valid triangles.
+        // Its apex must remain on the inward side of the rounded cap.
+        let cone_height = matches!(self, Self::Cone { .. }).then(|| {
+            let apex = mesh.positions[CONE_APEX].map(f64::from);
+            let base = mesh.positions[CONE_CAP_CENTER].map(f64::from);
+            std::array::from_fn(|axis| apex[axis] - base[axis])
+        });
+        mesh.positions
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+            && mesh.indices.as_chunks::<3>().0.iter().all(|triangle| {
+                let [a, b, c] = triangle.map(|index| mesh.positions[index as usize].map(f64::from));
+                let ab = std::array::from_fn(|axis| b[axis] - a[axis]);
+                let ac = std::array::from_fn(|axis| c[axis] - a[axis]);
+                let outward = cross(ab, ac);
+                let has_height = cone_height.is_none_or(|height| {
+                    triangle[0] as usize != CONE_CAP_CENTER || dot(outward, height) < 0.0
+                });
+                has_height
+                    && triangle.iter().all(|&index| {
+                        dot(outward, mesh.normals[index as usize].map(f64::from)) > 0.0
+                    })
+            })
     }
 
     pub(crate) fn xy_outlines(&self) -> Option<[Vec<[f32; 2]>; 2]> {

@@ -2,7 +2,11 @@
 
 use std::ops::Range;
 
-use crate::{MAX_EMISSION, surface::MAX_STRIPE_REPEAT};
+use crate::{
+    MAX_EMISSION,
+    surface::MAX_STRIPE_REPEAT,
+    syntax::{ADJUSTMENT_FIELDS, recover_adjustment_entry},
+};
 
 use super::{
     Analysis, Dimension, Scope, ValueType,
@@ -501,6 +505,9 @@ impl Analysis<'_> {
         {
             return Completion::default();
         }
+        if scope == Scope::Adjust {
+            return self.complete_adjustment(offset);
+        }
 
         let start = self.statement_start(offset);
         let edited = touches_cursor().find(|token| {
@@ -528,7 +535,14 @@ impl Analysis<'_> {
             active_parameter: call.active_parameter(&tokens, prefix),
         });
 
-        if tokens.last().is_some_and(|token| token.text == ".") {
+        if scope == Scope::Global && tokens.is_empty() {
+            candidates.push(
+                "adjust",
+                "adjust { }",
+                CompletionKind::Operation,
+                ValueType::Unknown,
+            );
+        } else if tokens.last().is_some_and(|token| token.text == ".") {
             let receiver = self.receiver_type(&tokens, tokens.len() - 1);
             self.member_candidates(scope, receiver, &mut candidates);
             if matches!(
@@ -647,7 +661,7 @@ impl Analysis<'_> {
                     Scope::Blade | Scope::Grip => {
                         matches!(declaration.value_type, Path2 | ClosedPath2 | Number(_))
                     }
-                    Scope::Trail => false,
+                    Scope::Trail | Scope::Adjust => false,
                     Scope::Frame | Scope::Condition => false,
                 };
                 if valid {
@@ -664,6 +678,126 @@ impl Analysis<'_> {
         Completion {
             candidates: candidates.results,
             signature,
+        }
+    }
+
+    fn complete_adjustment(&self, offset: usize) -> Completion {
+        let tokens = self
+            .statement_at(offset)
+            .map_or_else(Vec::new, |statement| {
+                let start = self
+                    .tokens
+                    .partition_point(|token| token.range.start < statement.start);
+                self.tokens[start..]
+                    .iter()
+                    .take_while(|token| token.range.start < statement.end)
+                    .filter(|token| token.kind != TokenKind::Comment)
+                    .collect()
+            });
+        let parameter = tokens.first().is_some_and(|token| token.text == "param")
+            && tokens.get(1).is_some_and(|token| token.text == ".");
+        let key_end = if parameter {
+            2 + usize::from(
+                tokens
+                    .get(2)
+                    .is_some_and(|token| token.kind == TokenKind::Word),
+            )
+        } else {
+            1
+        };
+        let equals = tokens.get(key_end).filter(|token| token.text == "=");
+        if equals.is_some_and(|token| token.range.end <= offset) {
+            let values = &tokens[key_end + 1..];
+            if values.last().is_some_and(|last| {
+                offset > last.range.end
+                    && recover_adjustment_entry(self.source, tokens[0].range.start..last.range.end)
+                        .is_ok()
+            }) {
+                return self.adjustment_keys(offset..offset, "", false);
+            }
+            let edited = values
+                .iter()
+                .find(|token| token.range.start <= offset && offset <= token.range.end);
+            let replacement = edited.map_or(offset..offset, |token| token.range.clone());
+            let mut candidates = Candidates {
+                prefix: &self.source[replacement.start..offset],
+                replacement,
+                results: Vec::new(),
+            };
+            if tokens[0].text == "showTrail" {
+                for value in ["false", "true"] {
+                    candidates.push(value, value, CompletionKind::Value, ValueType::Bool);
+                }
+            } else if parameter
+                && key_end == 3
+                && let Some(token) = edited.filter(|token| token.kind == TokenKind::Number)
+                && let Some(declaration) = self
+                    .declarations
+                    .iter()
+                    .find(|declaration| declaration.parameter && declaration.name == tokens[2].text)
+                && let Number(dimension) = declaration.value_type
+            {
+                candidates.units(token, offset, dimension);
+            }
+            return Completion {
+                candidates: candidates.results,
+                signature: None,
+            };
+        }
+
+        let key_tokens = &tokens[..key_end.min(tokens.len())];
+        if let (Some(first), Some(last)) = (key_tokens.first(), key_tokens.last()) {
+            if offset > last.range.end && !self.source[last.range.end..offset].trim().is_empty() {
+                return self.adjustment_keys(offset..offset, "", false);
+            }
+            let prefix: String = key_tokens
+                .iter()
+                .take_while(|token| token.range.start < offset)
+                .map(|token| &self.source[token.range.start..offset.min(token.range.end)])
+                .collect();
+            self.adjustment_keys(
+                first.range.start..last.range.end.max(offset),
+                &prefix,
+                equals.is_some(),
+            )
+        } else {
+            self.adjustment_keys(offset..offset, "", false)
+        }
+    }
+
+    fn adjustment_keys(
+        &self,
+        replacement: Range<usize>,
+        prefix: &str,
+        has_equals: bool,
+    ) -> Completion {
+        let mut candidates = Candidates {
+            prefix,
+            replacement,
+            results: Vec::new(),
+        };
+        let suffix = if has_equals { "" } else { " = " };
+        for (name, key) in ADJUSTMENT_FIELDS {
+            candidates.push(
+                name,
+                &format!("{name}{suffix}"),
+                CompletionKind::Parameter,
+                key.value_type(),
+            );
+        }
+        for declaration in self.declarations.iter().filter(|binding| binding.parameter) {
+            let name = format!("param.{}", declaration.name);
+            candidates.push(
+                &name,
+                &format!("{name}{suffix}"),
+                CompletionKind::Parameter,
+                declaration.value_type,
+            );
+        }
+        candidates.results.sort_by(|a, b| a.label.cmp(&b.label));
+        Completion {
+            candidates: candidates.results,
+            signature: None,
         }
     }
 
@@ -885,7 +1019,7 @@ fn is_constructor(name: &str, scope: Scope) -> bool {
         Scope::Global => name == "material",
         Scope::Blade | Scope::Grip => name == "path2" || mesh_constructor(name).is_some(),
         Scope::Trail => matches!(name, "plane" | "line"),
-        Scope::Frame | Scope::Condition => false,
+        Scope::Adjust | Scope::Frame | Scope::Condition => false,
     }
 }
 

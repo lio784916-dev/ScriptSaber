@@ -61,7 +61,7 @@ impl<'a> Parser<'a> {
                         return Err(self.error(name_start, format!("duplicate name `{name}`")));
                     }
                     self.punctuation('=')?;
-                    let trail = self.trail_value(name, globals)?;
+                    let mut trail = self.trail_value(name, globals)?;
                     if trail.kind() == TrailKind::Stock && has_stock {
                         return Err(
                             self.error(name_start, "a hand can bind only one `stock` trail")
@@ -73,6 +73,7 @@ impl<'a> Parser<'a> {
                             format!("a saber supports at most {MAX_TRAILS} live trails"),
                         ));
                     }
+                    self.adjust_trail(&mut trail, name_start)?;
                     let value_end = self.offset;
                     self.skip_trivia();
                     if self.consume('.') {
@@ -122,6 +123,39 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn adjust_trail(&self, trail: &mut TrailDefinition, at: usize) -> Result<(), Diagnostic> {
+        let adjust = self.adjustments;
+        trail.visible = adjust.show_trail;
+        if let Some(color) = adjust.trail_color {
+            trail.color = TrailColor::Solid(BladeColor::FixedSrgb(color));
+            trail.has_color_override = true;
+        }
+        if trail.kind != TrailKind::Stock {
+            trail.bottom *= adjust.length;
+            trail.top *= adjust.length;
+            trail.z *= adjust.length;
+            trail.width *= adjust.thickness;
+            trail.duration *= adjust.trail_length;
+            trail.opacity = (trail.opacity * adjust.trail_opacity).min(1.0);
+            if ![
+                trail.bottom,
+                trail.top,
+                trail.z,
+                trail.width,
+                trail.duration,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+                || trail.kind == TrailKind::Plane && trail.bottom >= trail.top
+                || trail.kind == TrailKind::Line && trail.width == 0.0
+                || trail.duration == 0.0
+            {
+                return Err(self.error(at, "adjust makes the trail unrepresentable"));
+            }
+        }
+        Ok(())
+    }
+
     fn trail_value(
         &mut self,
         name: &'a str,
@@ -150,6 +184,8 @@ impl<'a> Parser<'a> {
                 color: TrailColor::Solid(BladeColor::PlayerColor),
                 emission: 1.0,
                 blend: TrailBlend::Additive,
+                visible: true,
+                has_color_override: false,
             });
         }
         let resolve = |name: &str| match globals.get(name) {
@@ -182,6 +218,8 @@ impl<'a> Parser<'a> {
                         .unwrap_or(TrailColor::Solid(BladeColor::PlayerColor)),
                     emission: shared.emission.unwrap_or(1.0),
                     blend: shared.blend.unwrap_or(TrailBlend::Additive),
+                    visible: true,
+                    has_color_override: false,
                 })
             }
             "line" => {
@@ -203,6 +241,8 @@ impl<'a> Parser<'a> {
                         .unwrap_or(TrailColor::Solid(BladeColor::PlayerColor)),
                     emission: shared.emission.unwrap_or(1.0),
                     blend: shared.blend.unwrap_or(TrailBlend::Additive),
+                    visible: true,
+                    has_color_override: false,
                 })
             }
             _ => Err(self.error(start, "expected `stock`, `plane(...)`, or `line(...)`")),

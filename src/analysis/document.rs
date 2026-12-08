@@ -1,6 +1,16 @@
-use std::ops::Range;
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
-use crate::{Diagnostic, metadata::object_prefix, syntax::frame_reserved};
+use crate::{
+    Diagnostic, ParameterDefinition,
+    metadata::object_prefix,
+    syntax::{
+        ADJUSTMENT_FIELDS, ParameterAdjustment, adjusted_parameter_values, frame_reserved,
+        parameter_at, recover_adjustment_entry,
+    },
+};
 
 use super::{
     AnalysisDiagnostic, Block, Declaration, Reference, Scope, ValueType,
@@ -100,6 +110,9 @@ struct Parser<'a, 's> {
     source: &'s str,
     tokens: Vec<&'a Token<'s>>,
     document: Document,
+    parameters: HashMap<&'s str, (Range<usize>, Option<ParameterDefinition>)>,
+    parameter_adjustments: Vec<(Range<usize>, ParameterAdjustment<'s>)>,
+    adjusted_values: HashMap<&'s str, f64>,
 }
 
 pub(super) fn parse<'s>(source: &'s str, tokens: &[Token<'s>]) -> Document {
@@ -110,6 +123,9 @@ pub(super) fn parse<'s>(source: &'s str, tokens: &[Token<'s>]) -> Document {
             .filter(|token| token.kind != TokenKind::Comment)
             .collect(),
         document: Document::default(),
+        parameters: HashMap::new(),
+        parameter_adjustments: Vec::new(),
+        adjusted_values: adjusted_parameter_values(source),
     }
     .parse()
 }
@@ -118,6 +134,7 @@ impl Parser<'_, '_> {
     fn parse(mut self) -> Document {
         let mut start = 0;
         let mut has_metadata = false;
+        let mut has_adjust = false;
         while start < self.tokens.len() {
             if let TokenKind::Metadata { object_at } = self.tokens[start].kind {
                 let range = self.tokens[start].range.clone();
@@ -144,7 +161,19 @@ impl Parser<'_, '_> {
                 continue;
             }
             if let Some((brace, scope)) = self.block_header(start) {
-                start = self.block(brace, scope, self.tokens.len(), None, None);
+                if scope == Scope::Adjust {
+                    if has_adjust {
+                        let keyword = self.tokens[start].range.clone();
+                        self.issue(
+                            keyword.clone(),
+                            Problem::new(keyword, "duplicate `adjust` block"),
+                        );
+                    }
+                    has_adjust = true;
+                    start = self.adjust_block(brace);
+                } else {
+                    start = self.block(brace, scope, self.tokens.len(), None, None);
+                }
                 continue;
             }
             let end = self.statement_end(start, self.tokens.len(), Scope::Global);
@@ -153,6 +182,18 @@ impl Parser<'_, '_> {
             if self.tokens[start].text == "let" {
                 self.declaration(start, end, range, Scope::Global, None);
             } else if self.tokens[start].text == "param" {
+                if let Some(name) = self
+                    .tokens
+                    .get(start + 1)
+                    .filter(|token| start + 1 < end && token.kind == TokenKind::Word)
+                {
+                    self.parameters.entry(name.text).or_insert_with(|| {
+                        (
+                            name.range.clone(),
+                            parameter_at(&self.source[..range.end], range.start).ok(),
+                        )
+                    });
+                }
                 let default_end = (start + 3..end)
                     .find(|&i| self.word(i, "range"))
                     .unwrap_or(end);
@@ -182,7 +223,118 @@ impl Parser<'_, '_> {
             }
             start = end;
         }
+        for (statement, adjustment) in std::mem::take(&mut self.parameter_adjustments) {
+            let parameter = self.parameters.get(adjustment.name);
+            if let Some((range, _)) = parameter {
+                self.document.references.push(Reference {
+                    range: adjustment.name_span.clone(),
+                    declaration: range.clone(),
+                });
+            }
+            let declaration = parameter.and_then(|(_, parameter)| parameter.as_ref());
+            if (parameter.is_none() || declaration.is_some())
+                && let Err(error) = adjustment.resolve(self.source, declaration)
+            {
+                let span = error.explicit_span().expect("adjustment error has a span");
+                self.issue(statement, Problem::new(span, error.message));
+            }
+        }
         self.document
+            .references
+            .sort_by_key(|reference| reference.range.start);
+        self.document
+    }
+
+    fn adjust_block(&mut self, brace: usize) -> usize {
+        let start = brace + 1;
+        let limit = self.tokens.len();
+        let end = (start..limit)
+            .find(|&index| {
+                self.symbol(index, '}')
+                    || self.block_header(index).is_some()
+                    || matches!(self.tokens[index].kind, TokenKind::Metadata { .. })
+                    || self.word(index, "meta") && self.symbol(index + 1, '{')
+                    || (self.word(index, "param") || self.word(index, "let"))
+                        && self.let_header(index, limit)
+            })
+            .unwrap_or(limit);
+        self.document.blocks.push(Block {
+            body: self.tokens[brace].range.end..self.position(end),
+            scope: Some(Scope::Adjust),
+            ambiguous_at: None,
+            parent: None,
+            receiver: None,
+        });
+
+        let mut keys = HashSet::new();
+        let mut cursor = start;
+        while cursor < end {
+            let key_end = self.adjustment_key_end(cursor, end);
+            let next = (key_end..end)
+                .find(|&index| self.starts_adjustment(index, end))
+                .unwrap_or(end);
+            let at = self.position(cursor);
+            let entry = at..self.tokens[next - 1].range.end;
+            let statement = at..self.position(next);
+            self.document.statements.push(statement.clone());
+            let key = self.tokens[cursor].text;
+            let name = (key_end == cursor + 3).then(|| self.tokens[cursor + 2].text);
+            if self.symbol(key_end, '=') && !keys.insert((key, name)) {
+                let span = at..self.tokens[key_end - 1].range.end;
+                self.issue(statement, Problem::new(span, "duplicate adjustment key"));
+            } else {
+                match recover_adjustment_entry(self.source, entry.clone()) {
+                    Ok(Some(parameter)) => self.parameter_adjustments.push((statement, parameter)),
+                    Ok(None) => {}
+                    Err(error) => {
+                        let span = error.explicit_span().unwrap_or_else(|| {
+                            super::token_span(&self.source[..entry.end], error.byte_offset)
+                        });
+                        let mut problem = Problem::new(span, error.message);
+                        problem.incomplete = error.byte_offset == entry.end;
+                        self.issue(statement, problem);
+                    }
+                }
+            }
+            cursor = next;
+        }
+        let closed = self.symbol(end, '}');
+        if !closed {
+            let at = self.position(end);
+            self.issue(at..at, Problem::new(at..at, "expected a closing brace"));
+        }
+        end + usize::from(closed)
+    }
+
+    fn adjustment_key_end(&self, index: usize, end: usize) -> usize {
+        if self.word(index, "param") && index + 1 < end && self.symbol(index + 1, '.') {
+            let after_dot = index + 2;
+            after_dot
+                + usize::from(after_dot < end && self.tokens[after_dot].kind == TokenKind::Word)
+        } else {
+            index + 1
+        }
+    }
+
+    fn starts_adjustment(&self, index: usize, end: usize) -> bool {
+        let token = self.tokens[index];
+        if token.kind != TokenKind::Word || self.symbol(index - 1, '.') {
+            return false;
+        }
+        if self.symbol(self.adjustment_key_end(index, end), '=') {
+            return true;
+        }
+        // A partially typed key can follow a complete value.
+        let previous = self.tokens[index - 1];
+        previous.range.end < token.range.start
+            && (matches!(
+                previous.kind,
+                TokenKind::Number | TokenKind::Color | TokenKind::Symbol(')')
+            ) || matches!(previous.text, "true" | "false"))
+            && ("param".starts_with(token.text)
+                || ADJUSTMENT_FIELDS
+                    .iter()
+                    .any(|(key, _)| key.starts_with(token.text)))
     }
 
     fn block(
@@ -396,6 +548,7 @@ impl Parser<'_, '_> {
             })
         };
         let mut incomplete = false;
+        let parameter = scope == Scope::Global && self.word(start, "param");
         let (value_type, value) = match result {
             Ok(value) => {
                 if value.ty == ValueType::Path2 {
@@ -406,7 +559,15 @@ impl Parser<'_, '_> {
                     problem.incomplete = true;
                     self.issue(statement, problem);
                 }
-                (value.ty, value.number)
+                let number = if parameter {
+                    self.adjusted_values
+                        .get(name.text)
+                        .copied()
+                        .or(value.number)
+                } else {
+                    value.number
+                };
+                (value.ty, number)
             }
             Err(problem) => {
                 incomplete = problem.incomplete;
@@ -423,6 +584,7 @@ impl Parser<'_, '_> {
             deleted_at: None,
             owner,
             value,
+            parameter,
         });
         incomplete
     }
@@ -548,6 +710,7 @@ impl Parser<'_, '_> {
             "blade" => (index + 1, Scope::Blade),
             "grip" => (index + 1, Scope::Grip),
             "trail" => (index + 1, Scope::Trail),
+            "adjust" => (index + 1, Scope::Adjust),
             _ => return None,
         };
         self.symbol(brace, '{').then_some((brace, scope))
@@ -739,6 +902,7 @@ fn check_bound_value(
             _ => false,
         },
         Scope::Trail => value.ty == ValueType::Trail,
+        Scope::Adjust => false,
         Scope::Frame => matches!(
             value.ty,
             ValueType::Number(_) | ValueType::Color | ValueType::Event | ValueType::Bool
