@@ -34,7 +34,6 @@ namespace ScriptSaber
         private GameObject? mount = null;
         private ViewerPanel? soloTab;
         private ViewerFlow? flow;
-        private ViewerPanel? full;
 
         internal ViewerMenu(NativeMethods native, ViewerFiles files, SaberShaders shaders, Logger logger)
         {
@@ -78,27 +77,15 @@ namespace ScriptSaber
                 return;
             if (flow == null)
             {
-                flow = new GameObject("ScriptSaber menu flow").AddComponent<ViewerFlow>();
-                var screen = new GameObject("ScriptSaber full viewer", typeof(RectTransform), typeof(Canvas), typeof(CanvasGroup))
-                { layer = main.gameObject.layer };
-                screen.SetActive(false);
-                var canvas = screen.GetComponent<Canvas>();
-                canvas.renderMode = RenderMode.WorldSpace;
-                var rect = (RectTransform)screen.transform;
-                rect.sizeDelta = new Vector2(118f, 73.75f);
-                var raycaster = screen.AddComponent<ViewerRaycaster>();
-                var view = screen.AddComponent<ViewerView>();
-                var body = new GameObject("ScriptSaber full panel", typeof(RectTransform)) { layer = screen.layer };
-                body.transform.SetParent(screen.transform, false);
-                var bounds = (RectTransform)body.transform;
-                bounds.anchorMin = Vector2.zero;
-                bounds.anchorMax = Vector2.one;
-                bounds.offsetMin = Vector2.zero;
-                bounds.offsetMax = Vector2.zero;
-                full = CreatePanel(body, bounds, screen.GetComponent<CanvasGroup>(), false);
-                raycaster.Panel = full;
-                flow.Initialize(main, view, full);
-                screen.SetActive(true);
+                var root = new GameObject("ScriptSaber menu flow") { layer = main.gameObject.layer };
+                var session = root.AddComponent<ViewerSession>();
+                session.Initialize(native, files, logger, HostKind.Vr);
+                flow = root.AddComponent<ViewerFlow>();
+                var mainPane = CreateView(session, Pane.Main, main.gameObject.layer, 118f);
+                var leftPane = CreateView(session, Pane.Left, main.gameObject.layer, 64f);
+                var rightPane = CreateView(session, Pane.Right, main.gameObject.layer, 85f);
+                session.Attach(mainPane.Panel, leftPane.Panel, rightPane.Panel);
+                flow.Initialize(main, session, mainPane.View, leftPane.View, rightPane.View);
             }
             main.PresentFlowCoordinator(flow, null, ViewController.AnimationDirection.Horizontal, false, false);
         });
@@ -113,7 +100,11 @@ namespace ScriptSaber
             body.SetActive(false);
             body.transform.SetParent(mount.transform, false);
             var group = mount.GetComponentInParent<GameplaySetupViewController>(true).canvasGroup;
-            soloTab = CreatePanel(body, (RectTransform)body.transform, group, true);
+            var session = body.AddComponent<ViewerSession>();
+            session.Initialize(native, files, logger, HostKind.VrSolo);
+            soloTab = body.AddComponent<ViewerPanel>();
+            soloTab.Initialize(session, shaders, (RectTransform)body.transform, group, Pane.Main, isSoloTab: true);
+            session.Attach(soloTab);
             body.AddComponent<ViewerRaycaster>().Panel = soloTab;
             body.SetActive(true);
         }
@@ -121,25 +112,32 @@ namespace ScriptSaber
         private void RemoveCompact()
         {
             if (soloTab == null) return;
-            soloTab.Close();
+            soloTab.GetComponent<ViewerSession>().Close();
+            soloTab.gameObject.SetActive(false);
             Object.Destroy(soloTab.gameObject);
             soloTab = null;
         }
 
-        private ViewerPanel CreatePanel(GameObject root, RectTransform rect, CanvasGroup? menuGroup, bool compactMode)
+        private (ViewerView View, ViewerPanel Panel) CreateView(ViewerSession session, Pane pane, int layer, float width)
         {
-            var panel = root.AddComponent<ViewerPanel>();
-            var session = new RuntimeSession(native);
-            try
-            {
-                panel.Initialize(session, files, shaders, logger, rect, menuGroup, compactMode);
-                return panel;
-            }
-            catch
-            {
-                session.Dispose();
-                throw;
-            }
+            var screen = new GameObject($"ScriptSaber {pane} viewer", typeof(RectTransform), typeof(Canvas), typeof(CanvasGroup))
+                { layer = layer };
+            screen.SetActive(false);
+            screen.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+            ((RectTransform)screen.transform).sizeDelta = new Vector2(width, 73.75f);
+            var raycaster = screen.AddComponent<ViewerRaycaster>();
+            var view = screen.AddComponent<ViewerView>();
+            var body = new GameObject($"ScriptSaber {pane} panel", typeof(RectTransform)) { layer = layer };
+            body.transform.SetParent(screen.transform, false);
+            var bounds = (RectTransform)body.transform;
+            bounds.anchorMin = Vector2.zero;
+            bounds.anchorMax = Vector2.one;
+            bounds.offsetMin = Vector2.zero;
+            bounds.offsetMax = Vector2.zero;
+            var panel = body.AddComponent<ViewerPanel>();
+            panel.Initialize(session, shaders, bounds, screen.GetComponent<CanvasGroup>(), pane, isSoloTab: false);
+            raycaster.Panel = panel;
+            return (view, panel);
         }
 
         private static void ForwardHover(VRPointer __instance, PointerEventData __0)
@@ -149,7 +147,7 @@ namespace ScriptSaber
             {
                 VRController controller = __instance.lastSelectedVrController;
                 if (controller != null && controller.active && panel.CanReceivePointer)
-                    active?.Try(() => panel.Hover(__0, ReadHorizontalStick(controller)));
+                    active?.Try(() => panel.Hover(__0, panel.ReadsStick ? ReadHorizontalStick(controller) : (float?)null));
             }
         }
 
@@ -173,12 +171,11 @@ namespace ScriptSaber
             Try(() => buttons?.UnregisterButton(openButton));
             Try(RemoveCompact);
             Try(() => setup?.RemoveTab(Title));
-            if (full != null)
+            if (flow != null)
             {
-                full.Close();
-                Object.Destroy(full.transform.parent.gameObject);
+                flow.Close();
+                Object.Destroy(flow.gameObject);
             }
-            if (flow != null) Object.Destroy(flow.gameObject);
         }
     }
 
@@ -189,12 +186,15 @@ namespace ScriptSaber
     internal sealed class ViewerFlow : FlowCoordinator
     {
         private MainFlowCoordinator owner = null!;
-        private ViewerView view = null!;
-        private ViewerPanel panel = null!;
+        private ViewerSession session = null!;
+        private ViewerView mainView = null!, leftView = null!, rightView = null!;
 
-        internal void Initialize(MainFlowCoordinator owner, ViewerView view, ViewerPanel panel)
+        internal void Initialize(MainFlowCoordinator owner, ViewerSession session, ViewerView mainView,
+            ViewerView leftView, ViewerView rightView)
         {
-            (this.owner, this.view, this.panel) = (owner, view, panel);
+            this.owner = owner;
+            this.session = session;
+            (this.mainView, this.leftView, this.rightView) = (mainView, leftView, rightView);
             FieldInfo input = AccessTools.Field(typeof(FlowCoordinator), "_baseInputModule");
             input.SetValue(this, input.GetValue(owner));
         }
@@ -206,12 +206,23 @@ namespace ScriptSaber
                 SetTitle("ScriptSaber");
                 showBackButton = true;
             }
-            ProvideInitialViewControllers(view, null, null, null, null);
-            panel.Refresh();
+            ProvideInitialViewControllers(mainView, leftView, rightView, null, null);
+            session.SetPresented(true);
         }
+
+        protected override void DidDeactivate(bool removedFromHierarchy, bool screenSystemDisabling) =>
+            session?.SetPresented(false);
 
         protected override void BackButtonWasPressed(ViewController topViewController) =>
             owner.DismissFlowCoordinator(this, ViewController.AnimationDirection.Horizontal, null, false);
+
+        internal void Close()
+        {
+            session.SetPresented(false);
+            if (mainView != null) Object.Destroy(mainView.gameObject);
+            if (leftView != null) Object.Destroy(leftView.gameObject);
+            if (rightView != null) Object.Destroy(rightView.gameObject);
+        }
     }
 
     internal sealed class ViewerRaycaster : BaseRaycaster

@@ -5,59 +5,51 @@ using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
-using Logger = IPA.Logging.Logger;
 
 namespace ScriptSaber
 {
     internal sealed class ViewerPanel : MonoBehaviour, IPointerDownHandler, IPointerUpHandler,
         IPointerExitHandler, IDragHandler, IInitializePotentialDragHandler, IScrollHandler
     {
-        private sealed class AtlasPage
-        {
-            internal uint Generation;
-            internal Texture2D Texture = null!;
-        }
-
         internal readonly ViewerSurface Surface = new ViewerSurface();
-        private readonly List<AtlasPage> pages = new List<AtlasPage>();
         private readonly List<Material> materials = new List<Material>();
         private readonly List<(SaberPartVisual visual, MeshBuffer source, UnityMeshAdapter writer)> exhibitParts =
             new List<(SaberPartVisual, MeshBuffer, UnityMeshAdapter)>();
         private readonly List<PreviewRibbon> exhibitTrails = new List<PreviewRibbon>();
-        private PlayerDataModel? player;
-        private uint? previewColor;
-        private RuntimeSession runtime = null!;
-        private ViewerFiles files = null!;
+        private ViewerSession session = null!;
         private SaberShaders shaders = null!;
-        private Logger logger = null!;
         private RectTransform bounds = null!;
         private GameObject drawRoot = null!, exhibit = null!;
         private Mesh mesh = null!;
         private MeshRenderer renderer = null!;
         private CanvasGroup? menuGroup;
         private Vector2 logicalSize;
-        private uint meshGeneration, atlasGeneration, sceneGeneration;
-        private bool soloTab, refresh = true, pressed, hovered;
+        private Rect renderedBounds;
+        private uint meshGeneration, sceneGeneration;
+        private bool layoutReady, viewportSet, pressed, hovered;
         private Vector2 last;
         private (int Frame, Vector2 Point, float Axis) stick = (-1, Vector2.zero, 0f);
         private string preedit = "";
 
-        internal bool CanReceivePointer => isActiveAndEnabled && (menuGroup == null || menuGroup.interactable);
-        internal RuntimeSession Runtime => runtime;
+        internal bool IsVisible => isActiveAndEnabled && (menuGroup == null || menuGroup.alpha > 0f);
+        internal bool CanReceivePointer => IsVisible && layoutReady && session.Runtime != null
+            && (menuGroup == null || menuGroup.interactable && menuGroup.blocksRaycasts);
+        internal bool HasRuntime => session.Runtime != null;
+        internal RuntimeSession Runtime => session.Runtime!;
         internal RectTransform Bounds => bounds;
-        internal bool IsSoloTab => soloTab;
+        internal bool IsSoloTab { get; private set; }
+        internal Pane TargetPane { get; private set; }
+        internal bool ReadsStick => TargetPane == Pane.Main && !IsSoloTab;
 
-        internal void Initialize(RuntimeSession session, ViewerFiles store, SaberShaders assets, Logger log,
-            RectTransform viewport, CanvasGroup? group, bool isSoloTab)
+        internal void Initialize(ViewerSession owner, SaberShaders assets, RectTransform viewport, CanvasGroup? group,
+            Pane pane, bool isSoloTab)
         {
-            runtime = session;
-            files = store;
+            session = owner;
             shaders = assets;
-            logger = log;
             bounds = viewport;
             menuGroup = group;
-            soloTab = isSoloTab;
-            logicalSize = soloTab ? new Vector2(840f, 480f) : new Vector2(960f, 600f);
+            TargetPane = pane;
+            IsSoloTab = isSoloTab;
 
             drawRoot = new GameObject("ScriptSaber vector UI") { layer = gameObject.layer };
             drawRoot.transform.SetParent(transform, false);
@@ -67,13 +59,15 @@ namespace ScriptSaber
             renderer = drawRoot.AddComponent<MeshRenderer>();
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
+            drawRoot.SetActive(false);
 
-            exhibit = new GameObject("ScriptSaber world exhibit") { layer = gameObject.layer };
-            exhibit.transform.SetParent(transform, false);
-            exhibit.SetActive(false);
+            if (pane == Pane.Main)
+            {
+                exhibit = new GameObject("ScriptSaber world exhibit") { layer = gameObject.layer };
+                exhibit.transform.SetParent(transform, false);
+                exhibit.SetActive(false);
+            }
         }
-
-        internal void Refresh() => refresh = true;
 
         private readonly HMUI.CurvedCanvasSettingsHelper curvature = new HMUI.CurvedCanvasSettingsHelper();
 
@@ -85,12 +79,8 @@ namespace ScriptSaber
             var size = logicalSize * fit;
             Transform root = canvas.rootCanvas.transform;
             float radius = settings.radius * root.lossyScale.x / mount.lossyScale.x;
-            if (bounds.sizeDelta != size || !Mathf.Approximately(radius, Surface.Radius))
-            {
-                bounds.sizeDelta = size;
-                Surface.Radius = radius;
-                meshGeneration = sceneGeneration = 0;
-            }
+            bounds.sizeDelta = size;
+            SetRadius(radius);
 
             // HMUI bends the entire root canvas. The tab's origin is already partway along that arc.
             Vector3 center = root.InverseTransformPoint(mount.TransformPoint(mount.rect.center));
@@ -101,93 +91,79 @@ namespace ScriptSaber
             return true;
         }
 
-        private void LateUpdate()
+        internal bool PrepareLayout()
         {
-            if (runtime == null) return;
-            try
+            layoutReady = false;
+            if (!IsVisible) return false;
+            Canvas canvas = GetComponentInParent<Canvas>();
+            if (canvas == null) return false;
+            var settings = curvature.GetCurvedCanvasSettings(canvas);
+            Vector2 size = IsSoloTab ? new Vector2(840f, 480f)
+                : TargetPane == Pane.Main ? new Vector2(960f, 600f)
+                : new Vector2(Mathf.Max(1f, Mathf.Round(bounds.rect.width * 8f)), 600f);
+            if (logicalSize != size)
             {
-                if (soloTab)
-                {
-                    var canvas = GetComponentInParent<Canvas>();
-                    if (canvas == null || !AlignTab(canvas, curvature.GetCurvedCanvasSettings(canvas))) return;
-                }
-                if (refresh)
-                {
-                    if (bounds.rect.width <= 0f || bounds.rect.height <= 0f)
-                        return;
-                    refresh = false;
-                    if (!soloTab)
-                    {
-                        var settings = curvature.GetCurvedCanvasSettings(GetComponentInParent<Canvas>());
-                        Surface.Radius = settings != null ? settings.radius : 175f;
-                    }
-                    meshGeneration = sceneGeneration = 0;
-                    runtime.SetViewport(logicalSize.x, logicalSize.y);
-                    files.Refresh(runtime, describeCatalog: true);
-                    player = FindObjectOfType<PlayerDataModel>();
-                }
-
-                Color color = player != null
-                    ? player.playerData?.colorSchemesSettings.GetOverrideColorScheme()?.saberBColor ?? DefaultColor
-                    : DefaultColor;
-                uint srgb = SaberShaders.Rgba(color);
-                if (previewColor != srgb)
-                {
-                    runtime.SetPreviewPlayerColor(srgb);
-                    previewColor = srgb;
-                }
-                if (stick.Frame == Time.frameCount && CanReceivePointer)
-                    Send(InputKind.RotationAxis, stick.Point, stick.Axis);
-                StepInfo step = runtime.Step(Time.unscaledDeltaTime);
-                if (files.Drain(runtime))
-                    step = runtime.Step(0f);
-                if (step.TextFocused != 0)
-                    ForwardText();
-                if (step.AtlasGeneration != atlasGeneration)
-                    DrawAtlas(step);
-                if (step.MeshGeneration != meshGeneration)
-                {
-                    SetMesh();
-                    meshGeneration = step.MeshGeneration;
-                }
-                if (step.SceneGeneration != sceneGeneration)
-                {
-                    SetExhibit(color);
-                    sceneGeneration = step.SceneGeneration;
-                }
+                logicalSize = size;
+                viewportSet = false;
             }
-            catch (Exception error)
+            if (IsSoloTab)
             {
-                logger.Error(error);
-                enabled = false;
+                if (!AlignTab(canvas, settings)) return false;
             }
+            else
+            {
+                SetRadius(settings != null && settings.radius > 0f ? settings.radius : 175f);
+            }
+            Rect rect = bounds.rect;
+            if (rect.width <= 0f || rect.height <= 0f) return false;
+            if (rect != renderedBounds)
+            {
+                renderedBounds = rect;
+                meshGeneration = sceneGeneration = 0;
+            }
+            return layoutReady = true;
         }
 
-        private void DrawAtlas(StepInfo step)
+        private void SetRadius(float radius)
         {
-            for (uint page = 0; page < step.AtlasPages; page++)
+            if (Mathf.Approximately(Surface.Radius, radius)) return;
+            Surface.Radius = radius;
+            meshGeneration = sceneGeneration = 0;
+        }
+
+        internal void PrepareFrame(RuntimeSession runtime, bool textFocused)
+        {
+            if (!viewportSet)
             {
-                if (page == pages.Count) pages.Add(new AtlasPage());
-                AtlasPage entry = pages[(int)page];
-                var data = runtime.Atlas(page, entry.Generation);
-                if (data.Pixels == null) continue;
-                if (entry.Texture == null)
-                    entry.Texture = new Texture2D((int)data.Info.Width, (int)data.Info.Height, TextureFormat.R8, false, true)
-                    {
-                        name = $"ScriptSaber Noto SDF {page}",
-                        filterMode = FilterMode.Bilinear,
-                        wrapMode = TextureWrapMode.Clamp,
-                    };
-                entry.Texture.LoadRawTextureData(data.Pixels);
-                entry.Texture.Apply(false, false);
-                entry.Generation = data.Info.Generation;
+                runtime.SetViewport(TargetPane, logicalSize.x, logicalSize.y);
+                viewportSet = true;
             }
-            atlasGeneration = step.AtlasGeneration;
+            if (ReadsStick && stick.Frame == Time.frameCount && CanReceivePointer)
+                Send(InputKind.RotationAxis, stick.Point, stick.Axis);
+            if (TargetPane == Pane.Right && textFocused && CanReceivePointer)
+                ForwardText();
+        }
+
+        internal void Draw(StepInfo step)
+        {
+            if (!layoutReady) return;
+            uint generation = step.MeshGeneration(TargetPane);
+            if (step.UiChanged(TargetPane) || meshGeneration != generation)
+            {
+                SetMesh();
+                meshGeneration = generation;
+            }
+            drawRoot.SetActive(true);
+            if (TargetPane == Pane.Main && ((step.Flags & StepFlags.Scene) != 0 || sceneGeneration != step.SceneGeneration))
+            {
+                SetExhibit();
+                sceneGeneration = step.SceneGeneration;
+            }
         }
 
         private void SetMesh()
         {
-            var data = runtime.UiMesh();
+            var data = Runtime.UiMesh(TargetPane);
             Surface.Populate(mesh, bounds.rect, logicalSize, data);
             var active = new Material[data.Batches.Length];
             for (int index = 0; index < data.Batches.Length; index++)
@@ -202,16 +178,15 @@ namespace ScriptSaber
 
                 Material configured = materials[index];
                 configured.SetVector("_ClipRect", new Vector4(batch.Left, batch.Top, batch.Right, batch.Bottom));
-                configured.SetTexture("_Atlas", batch.AtlasPage < pages.Count ? pages[(int)batch.AtlasPage].Texture : null);
+                configured.SetTexture("_Atlas", session.AtlasTexture(batch.AtlasPage));
                 active[index] = configured;
             }
             renderer.sharedMaterials = active;
         }
 
-        private static readonly Color DefaultColor = new Color32(45, 127, 255, 255);
-
-        private void SetExhibit(Color playerColor)
+        private void SetExhibit()
         {
+            RuntimeSession runtime = Runtime;
             PreviewScene scene = runtime.Preview();
             while (exhibitParts.Count > scene.MeshCount)
             {
@@ -225,7 +200,7 @@ namespace ScriptSaber
                 exhibitTrails[lastTrail].Dispose();
                 exhibitTrails.RemoveAt(lastTrail);
             }
-            if ((scene.Studio != 0 && scene.Visible == 0) || (scene.MeshCount == 0 && scene.TrailCount == 0))
+            if (scene.Visible == 0 || (scene.MeshCount == 0 && scene.TrailCount == 0))
             {
                 exhibit.SetActive(false);
                 return;
@@ -277,7 +252,7 @@ namespace ScriptSaber
                     Fit(rotation * ((new Vector3(vertex.X, vertex.Y, vertex.Z) - center) * scale));
 
                 MeshMaterial material = runtime.PreviewMaterial((uint)index);
-                Color color = SaberShaders.ResolveColor(material.ColorSource, material.Color, playerColor);
+                Color color = SaberShaders.ColorFromSrgb(material.Color);
                 if (index == exhibitParts.Count)
                 {
                     string name = $"Preview part {index}";
@@ -407,7 +382,7 @@ namespace ScriptSaber
                 Send(InputKind.Move, point);
             hovered = true;
             last = point;
-            if (horizontalStick is float axis && !float.IsNaN(axis) && !float.IsInfinity(axis))
+            if (ReadsStick && horizontalStick is float axis && !float.IsNaN(axis) && !float.IsInfinity(axis))
                 stick = (Time.frameCount, point, axis);
         }
 
@@ -438,7 +413,7 @@ namespace ScriptSaber
         {
             hovered = false;
             stick.Frame = -1;
-            if (!pressed && runtime != null) Send(InputKind.Move, new Vector2(-1f, -1f));
+            if (!pressed) Send(InputKind.Move, new Vector2(-1f, -1f));
         }
 
         public void OnInitializePotentialDrag(PointerEventData data) => data.useDragThreshold = false;
@@ -456,7 +431,7 @@ namespace ScriptSaber
         }
 
         private void Send(InputKind kind, Vector2 point, float value = 0f) =>
-            runtime.Push(new InputEvent { Kind = kind, X = point.x, Y = point.y, Value = value });
+            session?.Runtime?.Push(new InputEvent { Kind = kind, X = point.x, Y = point.y, Value = value, Pane = TargetPane });
 
         private void ForwardText()
         {
@@ -464,16 +439,16 @@ namespace ScriptSaber
             if (preedit != composition)
             {
                 preedit = composition;
-                runtime.Push(new InputEvent { Kind = InputKind.Preedit }, composition);
+                Runtime.Push(new InputEvent { Kind = InputKind.Preedit, Pane = TargetPane }, composition);
             }
             string text = Input.inputString;
             foreach (char character in text)
             {
                 uint key = character == '\b' ? 1u : character == '\n' || character == '\r' ? 7u : 0;
-                if (key != 0) runtime.Push(new InputEvent { Kind = InputKind.Key, Code = key });
+                if (key != 0) SendKey(key);
             }
             string input = new string(Array.FindAll(text.ToCharArray(), character => !char.IsControl(character)));
-            if (input.Length != 0) runtime.Push(new InputEvent { Kind = InputKind.Text }, input);
+            if (input.Length != 0) Runtime.Push(new InputEvent { Kind = InputKind.Text, Pane = TargetPane }, input);
             if (Input.GetKeyDown(KeyCode.Delete)) SendKey(2);
             bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             if (Input.GetKeyDown(KeyCode.LeftArrow)) SendKey(shift ? 19u : 3u);
@@ -496,7 +471,7 @@ namespace ScriptSaber
             }
         }
 
-        private void SendKey(uint code) => runtime.Push(new InputEvent { Kind = InputKind.Key, Code = code });
+        private void SendKey(uint code) => Runtime.Push(new InputEvent { Kind = InputKind.Key, Code = code, Pane = TargetPane });
 
         private void OnApplicationFocus(bool focused)
         {
@@ -505,31 +480,26 @@ namespace ScriptSaber
 
         private void ReleaseFocus()
         {
-            if (runtime == null) return;
             pressed = hovered = false;
             stick.Frame = -1;
             preedit = "";
-            runtime.Push(new InputEvent { Kind = InputKind.FocusLost });
+            Send(InputKind.FocusLost, Vector2.zero);
         }
 
         private void OnDisable()
         {
             ReleaseFocus();
-            refresh = true;
+            ResetSession();
+        }
+
+        internal void ResetSession()
+        {
+            pressed = hovered = layoutReady = viewportSet = false;
+            stick.Frame = -1;
+            preedit = "";
+            meshGeneration = sceneGeneration = 0;
             if (drawRoot != null) drawRoot.SetActive(false);
             if (exhibit != null) exhibit.SetActive(false);
-        }
-
-        private void OnEnable()
-        {
-            if (drawRoot != null) drawRoot.SetActive(true);
-        }
-
-        internal void Close()
-        {
-            enabled = false;
-            runtime?.Dispose();
-            runtime = null!;
         }
 
         private void OnDestroy()
@@ -537,9 +507,7 @@ namespace ScriptSaber
             foreach (var part in exhibitParts) part.visual.Dispose();
             foreach (var ribbon in exhibitTrails) ribbon.Dispose();
             foreach (var material in materials) Destroy(material);
-            foreach (var page in pages) Destroy(page.Texture);
             if (mesh != null) Destroy(mesh);
-            Close();
         }
     }
 }

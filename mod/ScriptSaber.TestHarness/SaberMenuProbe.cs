@@ -133,9 +133,10 @@ namespace ScriptSaber.TestHarness
             do
             {
                 CheckDeadline(deadline, "the dedicated viewer");
-                full = Object.FindObjectsOfType<ViewerPanel>().SingleOrDefault(panel => !panel.IsSoloTab)!;
+                full = Object.FindObjectsOfType<ViewerPanel>()
+                    .SingleOrDefault(panel => !panel.IsSoloTab && panel.TargetPane == Pane.Main)!;
                 yield return null;
-            } while (full == null || full.Runtime.Preview().Right <= 0f);
+            } while (full == null || !full.HasRuntime || full.Runtime.Preview().Right <= 0f);
             var flow = Object.FindObjectOfType<ViewerFlow>();
             while (flow.isInTransition) { CheckDeadline(deadline, "the dedicated viewer transition"); yield return null; }
             yield return null;
@@ -223,7 +224,7 @@ namespace ScriptSaber.TestHarness
                     foreach (object? step in ClickNative(Cell(entry))) yield return step;
                 yield return null;
                 compact = setup.GetComponentsInChildren<ViewerPanel>().Single(panel => panel.IsSoloTab);
-                if (!compact.transform.IsChildOf(entry.transform) || compact.Runtime.Preview().Right <= 0f)
+                if (!compact.transform.IsChildOf(entry.transform) || !compact.HasRuntime || compact.Runtime.Preview().Right <= 0f)
                     throw new InvalidDataException($"The selected tab did not host the compact viewer. Mount={((RectTransform)compact.transform.parent).rect}");
                 if (visit != 0) break;
                 foreach (object? step in Click(compact, 150f, 126f)) yield return step;
@@ -664,14 +665,14 @@ namespace ScriptSaber.TestHarness
             aim = World(panel, x, y);
             yield return null;
             yield return null;
-            var before = panel.Runtime.UiMesh().Vertices;
+            var before = panel.Runtime.UiMesh(panel.TargetPane).Vertices;
             int hitsBefore = hits;
             scroll = -pixels / 40f;
             yield return null;
             scroll = 0f;
             yield return null;
             target = null;
-            var after = panel.Runtime.UiMesh().Vertices;
+            var after = panel.Runtime.UiMesh(panel.TargetPane).Vertices;
             if (before.SequenceEqual(after))
                 throw new InvalidDataException($"The viewer did not scroll through the stock pointer. Hits={hits - hitsBefore}; ray {lastRay}.");
         }

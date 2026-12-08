@@ -16,7 +16,6 @@ namespace ScriptSaber
         private const string ModelObjectName = "ScriptSaber model";
 
         private readonly MeshRenderer[] standardRenderers;
-        private readonly List<StockMesh> stockMeshes = new List<StockMesh>();
         private readonly List<SaberPartVisual> parts = new List<SaberPartVisual>();
         private readonly List<SaberTrailVisual> trails = new List<SaberTrailVisual>();
         private readonly TrailInfo? chosenStockTrail;
@@ -77,10 +76,6 @@ namespace ScriptSaber
                     if (primaryGrip)
                         HandleRenderer = part.Renderer;
                 }
-                if (info.StockBody != 0 && (info.StockLength != 1f || info.StockThickness != 1f))
-                    foreach (var renderer in standardRenderers)
-                        stockMeshes.Add(new StockMesh(renderer.GetComponent<MeshFilter>(), root.transform,
-                            new Vector3(info.StockThickness, info.StockThickness, info.StockLength)));
                 for (uint index = 0; index < info.TrailCount; index++)
                 {
                     var trail = runtime.Trail(HandIndex, index);
@@ -110,7 +105,7 @@ namespace ScriptSaber
         internal MeshRenderer? HandleRenderer { get; }
         internal IReadOnlyList<SaberPartVisual> Parts => parts;
         internal IReadOnlyList<SaberTrailVisual> Trails => trails;
-        internal bool StandardRenderersHidden => shown && info.StockBody == 0
+        internal bool StandardRenderersHidden => shown
             && standardRenderers.All(renderer => renderer == null || renderer.forceRenderingOff);
         internal bool IsAlive => Model != null && root != null && parts.All(part => part.Renderer != null);
         internal FrameSample? AppliedFrame { get; private set; }
@@ -167,15 +162,8 @@ namespace ScriptSaber
             if (shown) return;
             stockTrail = StockTrailAppearance.Apply(Model, Saber, chosenStockTrail);
             shown = true;
-            if (info.StockBody == 0)
-            {
-                foreach (var renderer in standardRenderers)
-                    if (renderer != null) renderer.forceRenderingOff = true;
-            }
-            else
-            {
-                foreach (var stock in stockMeshes) stock.Apply();
-            }
+            foreach (var renderer in standardRenderers)
+                if (renderer != null) renderer.forceRenderingOff = true;
 
             root.SetActive(true);
             foreach (var trail in trails) trail.SetVisible(true);
@@ -190,8 +178,7 @@ namespace ScriptSaber
             if (!shown) return;
 
             foreach (var renderer in standardRenderers)
-                if (info.StockBody == 0 && renderer != null) renderer.forceRenderingOff = false;
-            foreach (var stock in stockMeshes) stock.Restore();
+                if (renderer != null) renderer.forceRenderingOff = false;
             shown = false;
         }
 
@@ -200,46 +187,7 @@ namespace ScriptSaber
             Hide();
             foreach (var part in parts) part.Dispose();
             foreach (var trail in trails) trail.Dispose();
-            foreach (var stock in stockMeshes) stock.Dispose();
             Object.Destroy(root);
-        }
-
-        private sealed class StockMesh : IDisposable
-        {
-            private readonly MeshFilter filter;
-            private readonly Mesh original;
-            private readonly Mesh adjusted;
-
-            internal StockMesh(MeshFilter filter, Transform basis, Vector3 scale)
-            {
-                this.filter = filter;
-                original = filter.sharedMesh;
-                adjusted = Object.Instantiate(original);
-                try
-                {
-                    Vector3[] vertices = adjusted.vertices;
-                    Vector3[] normals = adjusted.normals;
-                    Matrix4x4 toBlade = basis.worldToLocalMatrix * filter.transform.localToWorldMatrix;
-                    Matrix4x4 scaleAroundBlade = toBlade.inverse * Matrix4x4.Scale(scale) * toBlade;
-                    Matrix4x4 normalTransform = scaleAroundBlade.inverse.transpose;
-                    for (int index = 0; index < vertices.Length; index++)
-                        vertices[index] = scaleAroundBlade.MultiplyPoint3x4(vertices[index]);
-                    for (int index = 0; index < normals.Length; index++)
-                        normals[index] = normalTransform.MultiplyVector(normals[index]).normalized;
-                    adjusted.vertices = vertices;
-                    adjusted.normals = normals;
-                    adjusted.RecalculateBounds();
-                }
-                catch
-                {
-                    Object.Destroy(adjusted);
-                    throw;
-                }
-            }
-
-            internal void Apply() { if (filter != null) filter.sharedMesh = adjusted; }
-            internal void Restore() { if (filter != null && filter.sharedMesh == adjusted) filter.sharedMesh = original; }
-            public void Dispose() => Object.Destroy(adjusted);
         }
     }
 

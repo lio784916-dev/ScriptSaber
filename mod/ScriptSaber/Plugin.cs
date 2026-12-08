@@ -37,6 +37,7 @@ namespace ScriptSaber
         private NativeMethods? native;
         private ViewerFiles files = null!;
         private RuntimeSession? gameplay;
+        private bool hasGameplaySaber;
         private readonly Harmony harmony = new Harmony("ScriptSaber");
         private readonly SaberShaders shaders = new SaberShaders();
         private TrailOrderEntry[] trailOrderEntries = Array.Empty<TrailOrderEntry>();
@@ -142,8 +143,8 @@ namespace ScriptSaber
                 if (audio == null)
                     return;
                 plugin.PrepareGame(sceneHandle);
-                if (plugin.gameplay != null)
-                    plugin.gameplayEvents = new GameplayEvents(plugin.gameplay, audio, __instance, ____beatmapObjectManager,
+                if (plugin.hasGameplaySaber)
+                    plugin.gameplayEvents = new GameplayEvents(plugin.gameplay!, audio, __instance, ____beatmapObjectManager,
                         plugin.eventSetup, ____combo);
             }
             catch (Exception error)
@@ -268,13 +269,16 @@ namespace ScriptSaber
 
             ClearSaber();
             gameplaySceneHandle = sceneHandle;
-            gameplay = new RuntimeSession(native!);
+            gameplay = new RuntimeSession(native!, HostKind.Vr);
             try
             {
-                files.Refresh(gameplay, describeCatalog: false,
+                files.Refresh(gameplay);
+                files.Drain(gameplay,
                     onRead: source => GameplaySourceRead?.Invoke(Array.AsReadOnly(source)));
                 SaberInfo left = gameplay.Saber(RuntimeSession.Left);
                 SaberInfo right = gameplay.Saber(RuntimeSession.Right);
+                hasGameplaySaber = left.Enabled != 0 && left.MeshCount != 0 && right.MeshCount != 0;
+                if (!hasGameplaySaber) return;
                 trailOrderEntries = new TrailOrderEntry[checked((int)(left.TrailCount + right.TrailCount))];
             }
             catch
@@ -295,7 +299,7 @@ namespace ScriptSaber
             try
             {
                 PrepareGame(standardGameplay.handle);
-                if (gameplay == null) return;
+                if (!hasGameplaySaber) return;
 
                 bool lostSaberA = DiscardDestroyedVisual(ref saberA);
                 bool lostSaberB = DiscardDestroyedVisual(ref saberB);
@@ -303,7 +307,7 @@ namespace ScriptSaber
                 {
                     saberA?.Hide();
                     saberB?.Hide();
-                    gameplay.ResetTrails();
+                    gameplay!.ResetTrails();
                 }
 
                 var bottom = (Transform)bladeBottom!.GetValue(saber);
@@ -318,10 +322,10 @@ namespace ScriptSaber
                     saberB?.Hide();
                     slot.Dispose();
                     slot = null;
-                    gameplay.ResetTrails();
+                    gameplay!.ResetTrails();
                 }
 
-                slot = new SaberVisual(model, saber, bottom.position, top.position, colors.ColorForSaberType(type), gameplay, shaders);
+                slot = new SaberVisual(model, saber, bottom.position, top.position, colors.ColorForSaberType(type), gameplay!, shaders);
                 if (saberA == null || saberB == null) return;
 
                 saberA.Show();
@@ -355,6 +359,7 @@ namespace ScriptSaber
             saberB = null;
             gameplay?.Dispose();
             gameplay = null;
+            hasGameplaySaber = false;
             trailOrderEntries = Array.Empty<TrailOrderEntry>();
         }
 

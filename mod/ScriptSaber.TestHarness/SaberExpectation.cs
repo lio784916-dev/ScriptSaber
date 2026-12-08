@@ -111,7 +111,7 @@ namespace ScriptSaber.TestHarness
             bool transferred = false;
             try
             {
-                runtime = new RuntimeSession(native);
+                runtime = new RuntimeSession(native, HostKind.Vr);
                 runtime.SyncCatalog(System.Text.Encoding.UTF8.GetBytes("[{\"id\":\"" + Id + "\",\"name\":\"Trial\"}]"));
                 runtime.Select(Id);
                 Status status = runtime.Register(Id, source);

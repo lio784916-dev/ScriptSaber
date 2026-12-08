@@ -12,21 +12,26 @@ namespace ScriptSaber
     internal sealed class ViewerFiles
     {
         private const string StateName = "runtime-state.json";
+        private const string SourceExtension = ".scriptsaber";
         private const int MaxStateBytes = 2 * 1024 * 1024;
         private const int MaxSourceBytes = 65536;
         private readonly string directory;
+        private readonly string adjustedDirectory;
         private readonly Action<string> warn;
         private readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
 
         internal ViewerFiles(string directory, Action<string> warn)
         {
             this.directory = directory;
+            adjustedDirectory = Path.Combine(directory, "adjusted");
             this.warn = warn;
         }
 
-        internal void Refresh(RuntimeSession runtime, bool describeCatalog, Action<byte[]>? onRead = null)
+        internal void Refresh(RuntimeSession runtime, HashSet<string>? registeredAdjusted = null)
         {
             SyncCatalog(runtime);
+            SyncAdjusted(runtime, registeredAdjusted);
+            if (registeredAdjusted != null) DescribeCatalog(runtime);
             string state = Path.Combine(directory, StateName);
             byte[] defaults = Encoding.UTF8.GetBytes("{\"version\":1}");
             try
@@ -38,19 +43,16 @@ namespace ScriptSaber
                 warn($"Could not load ScriptSaber settings. {error.Message}");
                 runtime.LoadState(defaults);
             }
-
-            Drain(runtime, onRead);
-            if (describeCatalog) DescribeCatalog(runtime);
         }
 
         private void SyncCatalog(RuntimeSession runtime)
         {
-            Directory.CreateDirectory(directory);
+            EnsureRegularDirectory(directory);
             paths.Clear();
             foreach (string path in Directory.GetFiles(directory).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
             {
                 if (paths.Count == 4096) break;
-                if (Path.GetExtension(path).Equals(".scriptsaber", StringComparison.OrdinalIgnoreCase)
+                if (Path.GetExtension(path).Equals(SourceExtension, StringComparison.OrdinalIgnoreCase)
                     && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
                     paths.Add(Path.GetFileName(path), path);
             }
@@ -74,9 +76,44 @@ namespace ScriptSaber
             }
         }
 
-        internal bool Drain(RuntimeSession runtime, Action<byte[]>? onRead = null)
+        private bool SyncAdjusted(RuntimeSession runtime, HashSet<string>? registered)
         {
-            bool completed = false;
+            EnsureRegularDirectory(adjustedDirectory);
+            var loaded = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string path in Directory.EnumerateFiles(adjustedDirectory))
+            {
+                if (!Path.GetExtension(path).Equals(SourceExtension, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string id = Path.GetFileNameWithoutExtension(path);
+                if (!ValidParentId(id))
+                    continue;
+                try
+                {
+                    Status status = runtime.RegisterAdjustedSource(id, Read(path, MaxSourceBytes));
+                    if (status == Status.InvalidSource)
+                        warn($"Invalid adjusted ScriptSaber source {id}.");
+                    else
+                    {
+                        RuntimeSession.Check(status);
+                        loaded.Add(id);
+                    }
+                }
+                catch (Exception error) when (IsIoError(error))
+                {
+                    warn($"Could not read adjusted ScriptSaber source {id}. {error.Message}");
+                }
+            }
+
+            if (registered == null) return false;
+            // The ABI can add or replace a derivative, but removing an entry needs a fresh session.
+            bool needsNewSession = !registered.IsSubsetOf(loaded);
+            registered.UnionWith(loaded);
+            return needsNewSession;
+        }
+
+        internal bool Drain(RuntimeSession runtime, HashSet<string>? registeredAdjusted = null, Action<byte[]>? onRead = null)
+        {
+            bool needsNewSession = false;
             while (runtime.TryAction(out ActionInfo action, out byte[] payload))
             {
                 byte[]? response = null;
@@ -87,6 +124,7 @@ namespace ScriptSaber
                     {
                         case ActionKind.ChooseFolder:
                             SyncCatalog(runtime);
+                            needsNewSession |= SyncAdjusted(runtime, registeredAdjusted);
                             DescribeCatalog(runtime);
                             break;
                         case ActionKind.ReadSource:
@@ -108,11 +146,14 @@ namespace ScriptSaber
                             var work = JsonConvert.DeserializeObject<SourceSave>(Encoding.UTF8.GetString(payload));
                             if (work?.Id == null || work.Source == null || work.Id != Path.GetFileName(work.Id)
                                 || work.Id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-                                || !".scriptsaber".Equals(Path.GetExtension(work.Id), StringComparison.OrdinalIgnoreCase))
+                                || !SourceExtension.Equals(Path.GetExtension(work.Id), StringComparison.OrdinalIgnoreCase))
                                 throw new IOException("The work needs a .scriptsaber file name in UserData/ScriptSaber.");
                             string destination = Path.Combine(directory, work.Id);
                             Save(destination, Encoding.UTF8.GetBytes(work.Source));
                             paths[work.Id] = destination;
+                            break;
+                        case ActionKind.SaveAdjusted:
+                            SaveAdjusted(payload, registeredAdjusted);
                             break;
                         default:
                             result = 1;
@@ -144,15 +185,56 @@ namespace ScriptSaber
                         warn($"ScriptSaber source read observer failed. {error.Message}");
                     }
                 }
-                completed = true;
             }
-            return completed;
+            return needsNewSession;
+        }
+
+        private void SaveAdjusted(byte[] payload, HashSet<string>? registered)
+        {
+            var work = JsonConvert.DeserializeObject<AdjustedSave>(Encoding.UTF8.GetString(payload));
+            if (work?.ParentContentId == null || !ValidParentId(work.ParentContentId) || work.Source == null)
+                throw new IOException("An adjusted work needs a 64-digit lowercase hexadecimal parent Content ID and a source.");
+
+            string id = work.ParentContentId;
+            string path = Path.Combine(adjustedDirectory, id + SourceExtension);
+            EnsureRegularDirectory(directory);
+            EnsureRegularDirectory(adjustedDirectory);
+            if (work.Source.Length == 0)
+            {
+                registered?.Remove(id);
+                if (File.Exists(path)) EnsureRegularFile(path);
+                File.Delete(path);
+                return;
+            }
+
+            registered?.Add(id);
+            byte[] source = Encoding.UTF8.GetBytes(work.Source);
+            if (source.Length > MaxSourceBytes)
+                throw new InvalidDataException($"The file exceeds {MaxSourceBytes} bytes.");
+            Save(path, source);
+        }
+
+        private static bool ValidParentId(string id) =>
+            id.Length == 64 && id.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+
+        private static void EnsureRegularDirectory(string path)
+        {
+            Directory.CreateDirectory(path);
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("The ScriptSaber directory must not be a symbolic link or junction.");
+        }
+
+        private static void EnsureRegularFile(string path)
+        {
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                throw new IOException("The ScriptSaber path must refer to a regular file.");
         }
 
         private static byte[] JsonBytes(object value) => Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(value));
 
         private static byte[] Read(string path, int maximum)
         {
+            EnsureRegularFile(path);
             using FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length > maximum)
                 throw new InvalidDataException($"The file exceeds {maximum} bytes.");
@@ -168,8 +250,7 @@ namespace ScriptSaber
                 File.WriteAllBytes(temporary, payload);
                 if (File.Exists(path))
                 {
-                    if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                        throw new IOException("The save destination must be a regular file.");
+                    EnsureRegularFile(path);
                     File.Replace(temporary, path, null);
                 }
                 else
@@ -187,6 +268,12 @@ namespace ScriptSaber
         private sealed class SourceSave
         {
             [JsonProperty("id")] public string? Id { get; set; }
+            [JsonProperty("source")] public string? Source { get; set; }
+        }
+
+        private sealed class AdjustedSave
+        {
+            [JsonProperty("parentContentId")] public string? ParentContentId { get; set; }
             [JsonProperty("source")] public string? Source { get; set; }
         }
     }

@@ -9,16 +9,17 @@ namespace ScriptSaber.Interop
         private uint handle;
         private readonly NativeMethods native;
 
-        internal RuntimeSession(NativeMethods native)
+        internal RuntimeSession(NativeMethods native, HostKind host)
         {
             this.native = native;
-            Check(native.Create(0, out handle));
+            Check(native.Create(host, out handle));
         }
 
-        internal void SetViewport(float width, float height) =>
-            Check(native.SetViewport(handle, width, height, 1f));
+        internal void SetViewport(Pane pane, float width, float height) =>
+            Check(native.SetViewport(handle, pane, width, height, 1f));
 
-        internal void SetPreviewPlayerColor(uint color) => Check(native.SetPreviewPlayerColor(handle, color));
+        internal void SetPreviewPlayerColors(uint left, uint right) =>
+            Check(native.SetPreviewPlayerColors(handle, left, right));
 
         internal void SyncCatalog(byte[] json)
         {
@@ -39,12 +40,17 @@ namespace ScriptSaber.Interop
                 Check(native.SelectSource(handle, data, (uint)bytes.Length));
         }
 
-        internal Status Register(string id, byte[] source)
+        internal Status Register(string id, byte[] source) => RegisterSource(native.RegisterCatalogSource, id, source);
+
+        internal Status RegisterAdjustedSource(string parentContentId, byte[] source) =>
+            RegisterSource(native.RegisterAdjustedSource, parentContentId, source);
+
+        private Status RegisterSource(NativeMethods.RegisterSourceFn register, string id, byte[] source)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(id);
             fixed (byte* name = bytes)
             fixed (byte* data = source)
-                return native.RegisterCatalogSource(handle, name, (uint)bytes.Length, data, (uint)source.Length);
+                return register(handle, name, (uint)bytes.Length, data, (uint)source.Length);
         }
 
         internal void Push(InputEvent input, string? text = null)
@@ -60,16 +66,16 @@ namespace ScriptSaber.Interop
             return info;
         }
 
-        internal (UiBatch[] Batches, UiVertex[] Vertices, uint[] Indices) UiMesh()
+        internal (UiBatch[] Batches, UiVertex[] Vertices, uint[] Indices) UiMesh(Pane pane)
         {
-            CheckSize(native.UiMesh(handle, null, 0, null, 0, null, 0, out UiMeshInfo info));
+            CheckSize(native.UiMesh(handle, pane, null, 0, null, 0, null, 0, out UiMeshInfo info));
             var batches = new UiBatch[info.BatchCount];
             var vertices = new UiVertex[info.VertexCount];
             var indices = new uint[info.IndexCount];
             fixed (UiBatch* batch = batches)
             fixed (UiVertex* vertex = vertices)
             fixed (uint* index = indices)
-                Check(native.UiMesh(handle, batch, info.BatchCount, vertex, info.VertexCount, index, info.IndexCount, out _));
+                Check(native.UiMesh(handle, pane, batch, info.BatchCount, vertex, info.VertexCount, index, info.IndexCount, out _));
             return (batches, vertices, indices);
         }
 

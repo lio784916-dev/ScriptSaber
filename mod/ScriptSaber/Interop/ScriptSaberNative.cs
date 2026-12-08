@@ -6,8 +6,12 @@ using System.Runtime.InteropServices;
 namespace ScriptSaber.Interop
 {
     internal enum Status : uint { Ok, BufferTooSmall, InvalidSource, InvalidState, InvalidArgument, InternalError, NotFound }
+    internal enum HostKind : uint { Vr = 0, VrSolo = 3 }
+    internal enum Pane : uint { Main = 0, Left = 1, Right = 2 }
     internal enum InputKind : uint { Move, Press, Release, Scroll, Key, Text, Preedit, FocusLost, RotationAxis }
-    internal enum ActionKind : uint { ChooseFolder = 1, ReadSource, SaveState, ReadClipboard, WriteClipboard, SaveSource }
+    internal enum ActionKind : uint { ChooseFolder = 1, ReadSource, SaveState, ReadClipboard, WriteClipboard, SaveSource, SaveAdjusted = 7 }
+    [Flags]
+    internal enum StepFlags : uint { MainUi = 1, Scene = 2, LeftUi = 4, RightUi = 8 }
     internal enum MeshKind : uint { Blade, Grip }
     internal enum BladeColorSource : uint { FixedSrgb, PlayerColor }
     internal enum ColorTextureKind : uint { None, Stripes, Noise }
@@ -21,13 +25,29 @@ namespace ScriptSaber.Interop
         internal InputKind Kind;
         internal uint Code;
         internal float X, Y, Value;
-        internal uint Reserved;
+        internal Pane Pane;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct StepInfo
+    internal unsafe struct StepInfo
     {
-        internal uint Flags, MeshGeneration, AtlasGeneration, SceneGeneration, AtlasPages, PendingActions, TextFocused, Reserved;
+        internal StepFlags Flags;
+        internal fixed uint MeshGenerations[3];
+        internal uint AtlasGeneration, SceneGeneration, AtlasPages, PendingActions, TextFocused, Reserved;
+
+        internal uint MeshGeneration(Pane pane) => MeshGenerations[(int)pane];
+
+        internal bool UiChanged(Pane pane)
+        {
+            StepFlags flag = pane switch
+            {
+                Pane.Main => StepFlags.MainUi,
+                Pane.Left => StepFlags.LeftUi,
+                Pane.Right => StepFlags.RightUi,
+                _ => throw new ArgumentOutOfRangeException(nameof(pane)),
+            };
+            return (Flags & flag) != 0;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -149,9 +169,7 @@ namespace ScriptSaber.Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct SaberInfo
     {
-        internal uint MeshCount, TrailCount, StockBody, StockTrail;
-        internal float StockLength, StockThickness;
-        internal uint EventMask, Reserved;
+        internal uint MeshCount, TrailCount, Enabled, StockTrail, EventMask, Reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -254,7 +272,8 @@ namespace ScriptSaber.Interop
                 SyncCatalog = Bind<SyncCatalogFn>("scriptsaber_sync_catalog_v1");
                 LoadState = Bind<LoadStateFn>("scriptsaber_load_state_v1");
                 SelectSource = Bind<SelectSourceFn>("scriptsaber_select_source_v1");
-                RegisterCatalogSource = Bind<RegisterCatalogSourceFn>("scriptsaber_register_catalog_source_v1");
+                RegisterCatalogSource = Bind<RegisterSourceFn>("scriptsaber_register_catalog_source_v1");
+                RegisterAdjustedSource = Bind<RegisterSourceFn>("scriptsaber_register_adjusted_source_v1");
                 CatalogList = Bind<CatalogListFn>("scriptsaber_catalog_list_v1");
                 ViewerState = Bind<ViewerStateFn>("scriptsaber_viewer_state_v1");
                 PollAction = Bind<PollActionFn>("scriptsaber_poll_action_v1");
@@ -263,7 +282,7 @@ namespace ScriptSaber.Interop
                 Step = Bind<StepFn>("scriptsaber_step_v1");
                 UiMesh = Bind<UiMeshFn>("scriptsaber_ui_mesh_v1");
                 UiAtlas = Bind<UiAtlasFn>("scriptsaber_ui_atlas_v1");
-                SetPreviewPlayerColor = Bind<SetPreviewPlayerColorFn>("scriptsaber_set_preview_player_color_v1");
+                SetPreviewPlayerColors = Bind<SetPreviewPlayerColorsFn>("scriptsaber_set_preview_player_colors_v1");
                 PreviewScene = Bind<PreviewSceneFn>("scriptsaber_preview_scene_v1");
                 PreviewMesh = Bind<PreviewMeshFn>("scriptsaber_preview_mesh_v1");
                 PreviewMaterial = Bind<PreviewMaterialFn>("scriptsaber_preview_material_v1");
@@ -316,7 +335,7 @@ namespace ScriptSaber.Interop
         private static extern bool FreeLibrary(IntPtr library);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status CreateFn(uint host, out uint handle);
+        internal delegate Status CreateFn(HostKind host, out uint handle);
         internal readonly CreateFn Create;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -324,7 +343,7 @@ namespace ScriptSaber.Interop
         internal readonly DestroyFn Destroy;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status SetViewportFn(uint handle, float width, float height, float dpi);
+        internal delegate Status SetViewportFn(uint handle, Pane pane, float width, float height, float dpi);
         internal readonly SetViewportFn SetViewport;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -340,8 +359,9 @@ namespace ScriptSaber.Interop
         internal readonly SelectSourceFn SelectSource;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status RegisterCatalogSourceFn(uint handle, byte* id, uint idLength, byte* source, uint length);
-        internal readonly RegisterCatalogSourceFn RegisterCatalogSource;
+        internal delegate Status RegisterSourceFn(uint handle, byte* id, uint idLength, byte* source, uint length);
+        internal readonly RegisterSourceFn RegisterCatalogSource;
+        internal readonly RegisterSourceFn RegisterAdjustedSource;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status CatalogListFn(uint handle, byte* bytes, uint capacity, out uint count);
@@ -368,7 +388,7 @@ namespace ScriptSaber.Interop
         internal readonly StepFn Step;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status UiMeshFn(uint handle, UiBatch* batches, uint batchCapacity, UiVertex* vertices, uint vertexCapacity, uint* indices, uint indexCapacity, out UiMeshInfo info);
+        internal delegate Status UiMeshFn(uint handle, Pane pane, UiBatch* batches, uint batchCapacity, UiVertex* vertices, uint vertexCapacity, uint* indices, uint indexCapacity, out UiMeshInfo info);
         internal readonly UiMeshFn UiMesh;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -376,8 +396,8 @@ namespace ScriptSaber.Interop
         internal readonly UiAtlasFn UiAtlas;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status SetPreviewPlayerColorFn(uint handle, uint color);
-        internal readonly SetPreviewPlayerColorFn SetPreviewPlayerColor;
+        internal delegate Status SetPreviewPlayerColorsFn(uint handle, uint left, uint right);
+        internal readonly SetPreviewPlayerColorsFn SetPreviewPlayerColors;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status PreviewSceneFn(uint handle, out PreviewScene info);
