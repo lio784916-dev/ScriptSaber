@@ -133,7 +133,8 @@ export async function measureScreenshot(page, png, clip, baseline) {
           if (difference >= 3) count.changed++;
           if (r + g + b >= basis.data[px] + basis.data[px + 1] + basis.data[px + 2] + 12) {
             count.brighter++;
-            if (basis.data[px] === 12 && basis.data[px + 1] === 18 && basis.data[px + 2] === 25) count.halo++;
+            // Halo: brightened pixels that were bare preview background (`THEME.palette.preview_bg`).
+            if (basis.data[px] === 0x3a && basis.data[px + 1] === 0x3f && basis.data[px + 2] === 0x46) count.halo++;
           }
         }
       }
