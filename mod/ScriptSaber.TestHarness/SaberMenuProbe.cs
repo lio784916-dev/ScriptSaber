@@ -408,23 +408,22 @@ namespace ScriptSaber.TestHarness
             if ((string?)status["source"] != Encoding.UTF8.GetString(source).TrimStart('\uFEFF') || steps < 1
                 || (int?)status["diagnostics"] != 0)
                 throw new InvalidDataException("Source did not load the applied DSL and its geometry steps.");
-            // Main is 960×600. The step row starts after the modes, group padding and heading.
+            // Main is 960×600. The step row starts after the group padding and heading.
             // Its horizontal inset is 12 + 10 + 6 px, with three 4 px gaps between equal buttons.
-            const float stepY = 12f + 6f + 32f + 4f + 4f + 18f + 4f + 14f;
+            const float stepY = 12f + 6f + 4f + 18f + 4f + 14f;
             foreach (object? step in Click(main, 139.5f, stepY)) yield return step;
             if ((int?)State(main)["source"]?["stop"] != 0)
                 throw new InvalidDataException("The Main step execution button << did not move to stop 0.");
             foreach (object? step in Click(main, 820.5f, stepY)) yield return step;
             if ((int?)State(main)["source"]?["stop"] != steps)
                 throw new InvalidDataException("The Main step execution button >> did not move to the final stop.");
-            // The 32 px segmented bar starts at (22, 18), with 3.92 px insets and 2 px gaps.
-            foreach (object? step in Click(main, 366.23f, 34f)) yield return step;
-            if ((string?)State(main)["source"]?["displayMode"] != "section")
-                throw new InvalidDataException("The Main display switch did not select XY section.");
-            foreach (object? step in Click(main, 138.69f, 34f)) yield return step;
             PreviewScene after = main.Runtime.Preview();
             if ((string?)State(main)["source"]?["displayMode"] != "preview" || after.Top <= before.Top || after.MeshCount == 0)
-                throw new InvalidDataException("The Main controls did not restore the 3D preview below the Source strip.");
+                throw new InvalidDataException("The final line step did not show the 3D preview below the Source strip.");
+            // The mode labels sit in the 24 px band above the 3D clip; 90 px in is the XY section label in both languages.
+            foreach (object? step in Click(main, 22f + 90f, after.Top - 12f)) yield return step;
+            if ((string?)State(main)["source"]?["displayMode"] != "preview")
+                throw new InvalidDataException("Clicking the display mode labels changed the mode.");
             measured.SourceSteps = steps;
             foreach (object? step in Measure(main, main, "source-main.png", write, value => measured.SourceMain = value)) yield return step;
             foreach (object? step in Measure(right, main, "source-right.png", write, value => measured.SourceRight = value)) yield return step;
