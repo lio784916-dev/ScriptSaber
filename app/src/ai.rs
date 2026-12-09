@@ -32,11 +32,20 @@ pub(crate) fn chat_guide(language: Language) -> String {
 
 pub(crate) fn agent_guide(host: &Host) -> String {
     let live = host.live_prefix();
+    let exe = host.exe();
+    let pipe_arg = if host.pipe.is_empty() {
+        String::new()
+    } else {
+        format!(" --pipe {}", host.pipe)
+    };
     guide(&format!(
         "Inspect and edit the running ScriptSaber app with {live} <command>.\n\
          Read the current source with {live} get. Omit --pipe for the default pipe (desktop).\n\
          Send the complete source with {live} write --stdin or {live} write --file <path>.\n\
+         Check diagnostics alone with \"{exe}\" live{pipe_arg} studio diagnostics.\n\
          Save a PNG with {live} capture [options] --out <path.png>.\n\
+         PowerShell UTF-8 JSON example: [Console]::OutputEncoding = [Text.UTF8Encoding]::new(); $res = (& \"{exe}\" live{pipe_arg} ai get) | ConvertFrom-Json\n\
+         If connecting to the running window fails due to sandbox/AppContainer pipe isolation, do NOT start a separate ScriptSaber window (it will not have the user's open draft); ask the user for permission to run the command outside the sandbox.\n\
          After editing, check that diagnostics is empty. Inspect capture PNGs from multiple angles or steps before finishing."
     ))
 }

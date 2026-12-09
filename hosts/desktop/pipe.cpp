@@ -176,7 +176,11 @@ JsonObject send_commands(std::wstring_view name, const JsonArray& commands) {
         if (pipe) break;
         const auto error = GetLastError();
         if ((error != ERROR_PIPE_BUSY && error != ERROR_FILE_NOT_FOUND) || GetTickCount64() >= end) {
-            win_error("Connect to the running ScriptSaber window", error);
+            std::string context = "Connect to the running ScriptSaber window (" + utf8(endpoint.path) + ")";
+            if (error == ERROR_ACCESS_DENIED || error == ERROR_FILE_NOT_FOUND) {
+                context += ". If running inside a sandbox or AppContainer, retry outside the sandbox instead of launching a separate window";
+            }
+            win_error(context, error);
         }
         Sleep(25);
     }
