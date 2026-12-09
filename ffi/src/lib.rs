@@ -311,6 +311,7 @@ unsafe extern "C" fn scriptsaber_poll_action_v1(
         let action = app.next_action().ok_or(Status::NotFound)?;
         out.write(ActionInfo {
             id: action.id,
+            // ActionKind discriminants are shared with ScriptSaberActionKind, including capture.
             kind: action.kind as u32,
             byte_count: action.payload.len() as u32,
         });

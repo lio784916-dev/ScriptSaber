@@ -52,6 +52,22 @@ impl App {
             self.install_studio(studio);
             return Ok(());
         }
+        if command == "ai-guide" && source.is_empty() {
+            return publish(json!({"guide": crate::ai::agent_guide(&self.ai.host)}));
+        }
+        if command == "ai-host" {
+            let host = crate::ai::Host::from_json(source)?;
+            publish(json!({"configured": true}))?;
+            self.ai.host = host;
+            self.ui_dirty = true;
+            return Ok(());
+        }
+        if let Some(command) = command
+            .strip_prefix("ai")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+        {
+            return self.run_ai(command, crate::ai::Origin::Agent(source), publish);
+        }
         if !source.is_empty() {
             return Err("Only the Studio open command takes source text".into());
         }
@@ -91,18 +107,6 @@ impl App {
                 let mut result = studio.session.steps().into_json();
                 result["stop"] = json!(stop);
                 publish(result)?;
-            }
-            [tab @ ("edit" | "share")] => {
-                publish(json!({"sourceSubPage": tab}))?;
-                let page = if *tab == "share" {
-                    super::SourcePage::Share
-                } else {
-                    super::SourcePage::Edit
-                };
-                studio.set_page(page);
-                self.set_page(super::Page::Source);
-                self.update_source_focus();
-                self.ui_dirty = true;
             }
             ["step", requested] => {
                 let next = if *requested == "last" {

@@ -10,60 +10,6 @@ pub struct Replacement {
     pub(crate) text: String,
 }
 
-pub fn parse_replacements(source: &str, input: &str) -> Result<Vec<Replacement>> {
-    let input: Value = serde_json::from_str(input)
-        .map_err(|error| format!("invalid replacement JSON ({error})"))?;
-    let entries = input
-        .as_array()
-        .ok_or("replacements must be a JSON array")?;
-    let mut replacements = Vec::with_capacity(entries.len());
-    for (index, entry) in entries.iter().enumerate() {
-        let replacement = || {
-            let entry = entry.as_object().filter(|entry| entry.len() == 3)?;
-            let start = usize::try_from(entry.get("start")?.as_u64()?).ok()?;
-            let end = usize::try_from(entry.get("end")?.as_u64()?).ok()?;
-            let text = entry.get("text")?.as_str()?;
-            Some((start, end, text))
-        };
-        let (start, end, text) = replacement().ok_or_else(|| {
-            format!("replacement {index} requires integer start and end and a string text")
-        })?;
-        if start > end || end > source.len() {
-            return Err(
-                format!("replacement {index} range {start}..{end} is out of bounds").into(),
-            );
-        }
-        if !source.is_char_boundary(start) || !source.is_char_boundary(end) {
-            return Err(format!(
-                "replacement {index} range {start}..{end} splits a UTF-8 character"
-            )
-            .into());
-        }
-        replacements.push(Replacement {
-            range: start..end,
-            text: text.to_owned(),
-        });
-    }
-    // Insertions at a boundary precede the replacement starting there.
-    replacements.sort_unstable_by_key(|edit| (edit.range.start, edit.range.end));
-    for pair in replacements.windows(2) {
-        let left = &pair[0].range;
-        let right = &pair[1].range;
-        if left.is_empty() && right.is_empty() && left.start == right.start {
-            return Err(format!("multiple insertions at byte {} are ambiguous", left.start).into());
-        }
-        if left.end > right.start {
-            return Err(format!(
-                "replacement ranges {}..{} and {}..{} overlap",
-                left.start, left.end, right.start, right.end,
-            )
-            .into());
-        }
-    }
-    replacements.retain(|edit| source[edit.range.clone()] != edit.text);
-    Ok(replacements)
-}
-
 #[derive(Clone, Copy)]
 enum LengthUnit {
     Millimeter,
@@ -258,74 +204,44 @@ mod tests {
     use scriptsaber_core::{CoordinateReference, EditableCoordinate};
 
     #[test]
-    fn ranges_use_original_utf8_coordinates_and_sort_boundary_insertions() {
+    fn ranges_use_original_utf8_coordinates_across_boundary_insertions() {
         let source = "\u{feff}猫\r\nab";
-        let edits = parse_replacements(
-            source,
-            r#"[
-                {"start": 8, "end": 9, "text": "A"},
-                {"start": 6, "end": 8, "text": "\n"},
-                {"start": 8, "end": 8, "text": "!"},
-                {"start": 3, "end": 6, "text": "犬"}
-            ]"#,
-        )
-        .unwrap();
+        let edits = [
+            Replacement {
+                range: 3..6,
+                text: "犬".into(),
+            },
+            Replacement {
+                range: 6..8,
+                text: "\n".into(),
+            },
+            Replacement {
+                range: 8..8,
+                text: "!".into(),
+            },
+            Replacement {
+                range: 8..9,
+                text: "A".into(),
+            },
+        ];
         let (changed, reverse) = apply(source, &edits);
         assert_eq!(changed, "\u{feff}犬\n!Ab");
         assert_eq!(apply(&changed, &reverse).0, source);
     }
 
     #[test]
-    fn invalid_and_ambiguous_ranges_are_rejected_before_removing_noops() {
-        let source = "\u{feff}猫\r\n";
-        for (input, expected) in [
-            ("{", "invalid replacement JSON"),
-            ("{}", "must be a JSON array"),
-            (
-                r#"[{"start": -1, "end": 3, "text": ""}]"#,
-                "requires integer start and end and a string text",
-            ),
-            (
-                r#"[{"start": 3, "end": 6, "text": 0}]"#,
-                "requires integer start and end and a string text",
-            ),
-            (r#"[{"start": 1, "end": 3, "text": ""}]"#, "UTF-8 character"),
-            (r#"[{"start": 3, "end": 4, "text": ""}]"#, "UTF-8 character"),
-            (r#"[{"start": 8, "end": 9, "text": ""}]"#, "out of bounds"),
-            (r#"[{"start": 6, "end": 3, "text": ""}]"#, "out of bounds"),
-            (
-                r#"[{"start": 6, "end": 8, "text": ""},{"start": 7, "end": 7, "text": "x"}]"#,
-                "overlap",
-            ),
-            (
-                r#"[{"start": 6, "end": 8, "text": ""},{"start": 6, "end": 8, "text": "\r\n"}]"#,
-                "overlap",
-            ),
-            (
-                r#"[{"start": 6, "end": 6, "text": ""},{"start": 6, "end": 6, "text": "x"}]"#,
-                "ambiguous",
-            ),
-        ] {
-            let Err(error) = parse_replacements(source, input) else {
-                panic!("invalid replacement succeeded: {input}");
-            };
-            assert!(error.to_string().contains(expected), "{input}: {error}");
-        }
-        assert!(
-            parse_replacements(source, r#"[{"start": 3, "end": 6, "text": "猫"}]"#)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
     fn reverse_preserves_the_order_of_adjacent_deletions() {
         let source = "\u{feff}猫\r\n";
-        let edits = parse_replacements(
-            source,
-            r#"[{"start": 6, "end": 8, "text": ""},{"start": 3, "end": 6, "text": ""}]"#,
-        )
-        .unwrap();
+        let edits = [
+            Replacement {
+                range: 3..6,
+                text: String::new(),
+            },
+            Replacement {
+                range: 6..8,
+                text: String::new(),
+            },
+        ];
         let (changed, reverse) = apply(source, &edits);
         assert_eq!(changed, "\u{feff}");
         assert_eq!(apply(&changed, &reverse).0, source);

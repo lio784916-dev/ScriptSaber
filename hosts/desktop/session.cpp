@@ -57,7 +57,7 @@ std::optional<std::string> saved_state(const fs::path& folder) {
         if (error == ERROR_FILE_NOT_FOUND) return std::nullopt;
         win_error("Inspect settings file", error);
     }
-    return read_bytes(path, 2 * 1024 * 1024);
+    return read_bytes(path, io_limit);
 }
 
 void ensure_subdirectory(const fs::path& path) {
@@ -120,10 +120,11 @@ std::string read_clipboard(HWND owner) {
     auto text = static_cast<const wchar_t*>(GlobalLock(data));
     if (!text) win_error("Lock clipboard text");
     try {
-        const auto capacity = std::min(GlobalSize(data) / sizeof(wchar_t), size_t{512});
-        auto length = wcsnlen(text, capacity);
-        if (length && text[length - 1] >= 0xd800 && text[length - 1] <= 0xdbff) --length;
+        const auto capacity = std::min(GlobalSize(data) / sizeof(wchar_t), size_t{io_limit + 1});
+        const auto length = wcsnlen(text, capacity);
+        if (length > io_limit) throw std::runtime_error("Clipboard text exceeds 2 MiB");
         auto result = utf8({text, length});
+        if (result.size() > io_limit) throw std::runtime_error("Clipboard text exceeds 2 MiB");
         GlobalUnlock(data);
         return result;
     } catch (...) {
@@ -132,25 +133,71 @@ std::string read_clipboard(HWND owner) {
     }
 }
 
+class ClipboardData {
+public:
+    explicit ClipboardData(size_t size) : data_(GlobalAlloc(GMEM_MOVEABLE, size), GlobalFree) {
+        if (!data_) win_error("Allocate clipboard data");
+    }
+
+    template<class Fill>
+    void fill(Fill copy) {
+        auto bytes = static_cast<uint8_t*>(GlobalLock(data_.get()));
+        if (!bytes) win_error("Lock clipboard data");
+        copy(bytes);
+        GlobalUnlock(data_.get());
+    }
+
+    void publish(UINT format) {
+        if (!SetClipboardData(format, data_.get())) win_error("Write clipboard");
+        data_.release();
+    }
+
+private:
+    std::unique_ptr<void, decltype(&GlobalFree)> data_;
+};
+
 void write_clipboard(HWND owner, const std::string& text) {
-    Clipboard clipboard(owner);
     const auto wide = utf16(text);
     const auto bytes = (wide.size() + 1) * sizeof(wchar_t);
-    auto data = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!data) win_error("Allocate clipboard text");
-    auto destination = GlobalLock(data);
-    if (!destination) {
-        auto error = GetLastError();
-        GlobalFree(data);
-        win_error("Lock clipboard text", error);
-    }
-    memcpy(destination, wide.c_str(), bytes);
-    GlobalUnlock(data);
-    if (!EmptyClipboard() || !SetClipboardData(CF_UNICODETEXT, data)) {
-        auto error = GetLastError();
-        GlobalFree(data);
-        win_error("Write clipboard", error);
-    }
+    ClipboardData data(bytes);
+    data.fill([&](uint8_t* dest) { memcpy(dest, wide.c_str(), bytes); });
+    Clipboard clipboard(owner);
+    if (!EmptyClipboard()) win_error("Empty clipboard");
+    data.publish(CF_UNICODETEXT);
+}
+
+void write_clipboard_image(HWND owner, const std::string& png_bytes, const BgraImage& image) {
+    const auto png_format = RegisterClipboardFormatW(L"PNG");
+    if (!png_format) win_error("Register PNG clipboard format");
+    ClipboardData png(png_bytes.size());
+    png.fill([&](uint8_t* dest) { memcpy(dest, png_bytes.data(), png_bytes.size()); });
+
+    BITMAPINFOHEADER header{};
+    header.biSize = sizeof(header);
+    header.biWidth = static_cast<LONG>(image.width);
+    header.biHeight = static_cast<LONG>(image.height);
+    header.biPlanes = 1;
+    header.biBitCount = 32;
+    header.biCompression = BI_RGB;
+    header.biSizeImage = static_cast<DWORD>(image.pixels.size());
+    ClipboardData dib(sizeof(header) + image.pixels.size());
+    dib.fill([&](uint8_t* dest) {
+        memcpy(dest, &header, sizeof(header));
+        const size_t stride = static_cast<size_t>(image.width) * 4;
+        for (uint32_t y = 0; y < image.height; ++y) {
+            memcpy(dest + sizeof(header) + y * stride,
+                   image.pixels.data() + (image.height - 1 - y) * stride, stride);
+        }
+    });
+    Clipboard clipboard(owner);
+    if (!EmptyClipboard()) win_error("Empty clipboard");
+    png.publish(png_format);
+    dib.publish(CF_DIB);
+}
+
+std::array<double, 4> preview_rect(const JsonArray& rect) {
+    if (rect.Size() != 4) throw std::runtime_error("Expected a four-edge preview rectangle");
+    return {rect.GetNumberAt(0), rect.GetNumberAt(1), rect.GetNumberAt(2), rect.GetNumberAt(3)};
 }
 
 std::wstring arg(const JsonArray& args, uint32_t index) { return std::wstring(args.GetStringAt(index)); }
@@ -225,8 +272,15 @@ fs::path default_game() {
     return {};
 }
 
-Desktop::Desktop(HWND window, uint32_t width, uint32_t height, float dpi, bool visible)
-    : window_(window), visible_(visible), renderer_(window) {
+void configure_ai_host(Runtime& runtime, std::wstring_view pipe) {
+    JsonObject host;
+    field(host, L"exe", pretty(executable_path()));
+    field(host, L"pipe", pipe == L"desktop" ? std::wstring_view{} : pipe);
+    runtime.studio_command("ai-host", utf8(host.Stringify()));
+}
+
+Desktop::Desktop(HWND window, uint32_t width, uint32_t height, float dpi, bool visible, std::wstring_view pipe)
+    : window_(window), visible_(visible), pipe_(pipe), renderer_(window) {
     resize(width, height, dpi);
 }
 
@@ -263,6 +317,7 @@ void Desktop::activate(std::unique_ptr<SourceDirectory> selected, const Action* 
             if (!state) throw;
             runtime.load_state(default_state);
         }
+        configure_ai_host(runtime, pipe_);
     };
     if (directory_ && directory_->path != selected->path) {
         // The ABI owns registered derivatives for the lifetime of the session.
@@ -388,6 +443,19 @@ std::string Desktop::process(const Action& action, uint32_t& result, bool& ackno
         if (!visible_) throw std::runtime_error("Clipboard requires an interactive window");
         write_clipboard(window_, action.payload);
         return {};
+    case SCRIPTSABER_ACTION_CAPTURE_PREVIEW: {
+        if (!visible_) throw std::runtime_error("Clipboard requires an interactive window");
+        const auto rect = preview_rect(JsonObject::Parse(utf16(action.payload)).GetNamedArray(L"rect"));
+        step_ = runtime_.step(0);
+        dirty_ = true;
+        draw_frame();
+        const auto image = renderer_.capture_preview(rect, dpi_);
+        write_clipboard_image(window_, image.png(), image);
+        JsonObject dimensions;
+        field(dimensions, L"width", image.width);
+        field(dimensions, L"height", image.height);
+        return utf8(dimensions.Stringify());
+    }
     default:
         throw std::runtime_error("Unsupported I/O action");
     }
@@ -409,6 +477,11 @@ void Desktop::input(uint32_t kind, uint32_t code, float x, float y, float value,
 
 void Desktop::pointer(uint32_t kind, int x, int y, float value) {
     input(kind, 0, static_cast<float>(x) / width_, static_cast<float>(y) / height_, value);
+}
+
+void Desktop::draw_frame() {
+    renderer_.update(runtime_, step_, {std::max(preview_time_, runtime_.song_time()), preview_speed_, SCRIPTSABER_HAND_RIGHT});
+    renderer_.draw(dpi_);
 }
 
 void Desktop::frame(float dt, bool repaint, bool command) {
@@ -449,8 +522,7 @@ void Desktop::frame(float dt, bool repaint, bool command) {
         dirty_ |= step_.flags != 0;
     }
     if (repaint || dirty_) {
-        renderer_.update(runtime_, step_, {std::max(preview_time_, runtime_.song_time()), preview_speed_, SCRIPTSABER_HAND_RIGHT});
-        renderer_.draw(dpi_);
+        draw_frame();
         if (visible_) renderer_.present();
         dirty_ = false;
     }
@@ -534,10 +606,9 @@ JsonObject Desktop::command(const JsonArray& args, bool& quit) {
         if (operation == L"open") {
             count(args, 3);
             source = read_bytes(arg(args, 2), source_limit);
-        } else if (operation == L"diagnostics" || operation == L"steps" || operation == L"edit" ||
-                   operation == L"share" || operation == L"save" || operation == L"revert") {
+        } else if (operation == L"diagnostics" || operation == L"steps" || operation == L"save" || operation == L"revert") {
             count(args, 2);
-        } else if (operation == L"step" || operation == L"view") {
+        } else if (operation == L"step") {
             count(args, 3);
             command += " " + utf8(arg(args, 2));
         } else {
@@ -545,6 +616,20 @@ JsonObject Desktop::command(const JsonArray& args, bool& quit) {
         }
         field(result, L"operation", operation);
         result.SetNamedValue(L"result", runtime_.studio_command(command, source));
+    } else if (op == L"ai") {
+        count(args, 4);
+        auto reply = runtime_.studio_command("ai " + utf8(arg(args, 1)), utf8(arg(args, 2))).GetObject();
+        const auto output = arg(args, 3);
+        if (!output.empty()) {
+            const auto rect = preview_rect(reply.GetNamedArray(L"capturePreviewRect"));
+            frame(0, true, true);
+            const auto image = renderer_.capture_preview(rect, dpi_);
+            write_bytes(output, image.png());
+            field(reply, L"output", output);
+            field(reply, L"width", image.width);
+            field(reply, L"height", image.height);
+        }
+        result.SetNamedValue(L"result", reply);
     } else if (op == L"click" || op == L"move" || op == L"press" || op == L"release" || op == L"scroll") {
         count(args, op == L"scroll" ? 4 : 3);
         const auto x = static_cast<float>(number(args, 1));

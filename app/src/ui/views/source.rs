@@ -1,4 +1,4 @@
-use super::{DisplayMode, SlotId, SourcePage, StudioAction, UiAction, ViewModel};
+use super::{DisplayMode, SlotId, StudioAction, UiAction, ViewModel};
 use crate::settings::Language;
 use crate::ui::{
     engine::*,
@@ -90,31 +90,20 @@ pub(super) fn body(vm: &ViewModel) -> Node {
         ])
         .gap(s.sm);
     };
-    let modes = segmented([
-        segment(vm.tr("Edit", "編集"), source.page == SourcePage::Edit)
-            .action(UiAction::Studio(Page(SourcePage::Edit)))
-            .disabled(vm.saving),
-        segment(vm.tr("Share", "共有"), source.page == SourcePage::Share)
-            .action(UiAction::Studio(Page(SourcePage::Share)))
-            .disabled(vm.saving),
-    ])
-    .grow(1.8);
     let toolbar = row([
-        modes,
-        spacer().width(6.0),
+        field(SlotId::FileInput)
+            .action(UiAction::Studio(File))
+            .disabled(vm.saving)
+            .grow(2.5),
         action(vm, Save, vm.tr("Save", "保存")).style(ButtonStyle::Primary),
         action(vm, Revert, vm.tr("Revert", "戻す")),
         new,
     ])
     .height(34.0)
     .gap(s.xs);
-    let content = match source.page {
-        SourcePage::Edit => edit(vm),
-        SourcePage::Share => share(vm),
-    };
     column([
         toolbar,
-        content,
+        edit(vm),
         label(&source.status, THEME.text.small, source.status_color)
             .height(26.0)
             .slot(SlotId::StudioStatus),
@@ -166,78 +155,6 @@ fn edit(vm: &ViewModel) -> Node {
         .padding(s.sm)
         .gap(s.xs)
         .slant(THEME.slant.editor)
-}
-
-fn share(vm: &ViewModel) -> Node {
-    use StudioAction::*;
-    let s = &THEME.space;
-    let save_as = group(
-        vm.tr("Save as", "保存するファイル名"),
-        [field(SlotId::FileInput)
-            .action(UiAction::Studio(File))
-            .height(34.0)
-            .disabled(vm.saving)],
-    )
-    .height(64.0);
-    let ai_request = group(
-        vm.tr("AI request", "AI に相談する内容"),
-        [
-            field(SlotId::RequestInput)
-                .action(UiAction::Studio(Request))
-                .height(34.0)
-                .disabled(vm.saving),
-            row([
-                action(
-                    vm,
-                    CopyPrompt,
-                    vm.tr("Copy source prompt", "本文の依頼をコピー"),
-                ),
-                action(
-                    vm,
-                    CopyCommandPrompt,
-                    vm.tr("Copy command prompt", "コマンドの依頼をコピー"),
-                ),
-            ])
-            .gap(s.xs)
-            .height(34.0),
-            row([
-                action(
-                    vm,
-                    PasteSource,
-                    vm.tr("Paste source reply", "本文の回答を貼り付け"),
-                ),
-                action(
-                    vm,
-                    PasteCommands,
-                    vm.tr("Paste command reply", "コマンドの回答を貼り付け"),
-                ),
-            ])
-            .gap(s.xs)
-            .height(34.0),
-        ],
-    )
-    .height(140.0);
-    let session = group(
-        vm.tr("Session sharing", "セッション共有"),
-        [row([
-            action(
-                vm,
-                CopySession,
-                vm.tr("Export session TOML", "セッション TOML を出力"),
-            ),
-            action(
-                vm,
-                ImportSession,
-                vm.tr("Import session TOML", "セッション TOML を読込"),
-            ),
-        ])
-        .gap(s.xs)
-        .height(34.0)],
-    )
-    .height(64.0);
-    column([save_as, ai_request, session])
-        .slot(SlotId::SharePanel)
-        .gap(s.sm)
 }
 
 fn action(vm: &ViewModel, action: StudioAction, text: &str) -> Node {

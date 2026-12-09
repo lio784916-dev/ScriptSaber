@@ -8,7 +8,7 @@
 
 namespace desktop {
 namespace {
-enum class Mode { Gui, Live, Batch, Help };
+enum class Mode { Gui, Live, Batch, AiGuide, Help };
 
 struct Options {
     Mode mode = Mode::Gui;
@@ -26,12 +26,16 @@ struct Options {
 constexpr std::wstring_view usage = LR"(ScriptSaber.exe [gui] [--folder DIR | --beat-saber DIR] [--pipe NAME] [--size WIDTH HEIGHT] [--hidden]
 ScriptSaber.exe live [--pipe NAME] [--json FILE] COMMAND [--then COMMAND ...]
 ScriptSaber.exe batch [--folder DIR | --beat-saber DIR] [--size WIDTH HEIGHT] [--dpi SCALE] [--json FILE] COMMAND [--then COMMAND ...]
+ScriptSaber.exe ai-guide [--pipe NAME]
 
 Commands: list, folder DIR, beat-saber DIR, select ID,
           save NAME.scriptsaber INPUT_FILE, preview-colors LEFT RIGHT, notify EVENT SECONDS HAND_OR_COMBO,
           frame SECONDS SPEED, reset-song,
           studio open FILE, studio diagnostics, studio steps, studio step N|last,
-          studio edit|share|save|revert,
+          studio save|revert,
+          ai get, ai write --stdin|--file FILE, ai complete LINE COL, ai step N|last,
+          ai rotate DEG, ai swing stop|play [BPM] [advance SECONDS], ai event EVENT [left|right],
+          ai combo N, ai capture [angle DEG] [step N|last] [swing BPM SECONDS] --out OUTPUT.png,
           click X Y, move X Y, press X Y, release X Y, scroll X Y DELTA, key KEY, text TEXT,
           text-file FILE, preedit TEXT, advance SECONDS, focus-lost, state, status, capture OUTPUT.png, quit (live only)
 Keys: backspace, delete, left, right, home, end, enter, escape, copy, paste
@@ -44,6 +48,59 @@ uint32_t dimension(std::wstring_view value) {
     return size;
 }
 
+std::string read_stdin() {
+    const auto input = GetStdHandle(STD_INPUT_HANDLE);
+    if (!input || input == INVALID_HANDLE_VALUE) throw std::runtime_error("Standard input is unavailable");
+    std::string text;
+    char buffer[8192];
+    for (;;) {
+        DWORD count = 0;
+        if (!ReadFile(input, buffer, sizeof(buffer), &count, nullptr)) {
+            const auto error = GetLastError();
+            if (error != ERROR_BROKEN_PIPE && error != ERROR_HANDLE_EOF) win_error("Read standard input", error);
+            break;
+        }
+        if (!count) break;
+        if (text.size() + count > io_limit) throw std::runtime_error("Standard input exceeds 2 MiB");
+        text.append(buffer, count);
+    }
+    return text;
+}
+
+JsonArray parse_ai_command(const std::vector<std::wstring>& values) {
+    if (values.empty()) throw std::runtime_error("Expected an AI command");
+    std::wstring command = values.front();
+    if (command.empty() || command.find_first_of(L" \t\r\n\v\f") != std::wstring::npos) {
+        throw std::runtime_error("Expected a single AI subcommand");
+    }
+    std::wstring source;
+    std::wstring output;
+    if (command == L"write") {
+        if (values.size() == 2 && values[1] == L"--stdin") source = utf16(read_stdin());
+        else if (values.size() == 3 && values[1] == L"--file") source = utf16(read_bytes(values[2], io_limit));
+        else throw std::runtime_error("Use ai write --stdin or ai write --file FILE");
+    } else {
+        const bool capture = command == L"capture";
+        for (size_t i = 1; i < values.size(); ++i) {
+            if (capture && values[i] == L"--out") {
+                if (!output.empty() || i + 1 == values.size() || values[i + 1].empty() ||
+                    values[i + 1].starts_with(L"--")) {
+                    throw std::runtime_error("Expected one --out OUTPUT.png");
+                }
+                output = fs::absolute(values[++i]).native();
+            } else {
+                command += L" " + values[i];
+            }
+        }
+        if (capture && output.empty()) throw std::runtime_error("Use ai capture with --out OUTPUT.png");
+    }
+    JsonArray args;
+    for (const auto& value : {std::wstring(L"ai"), command, source, output}) {
+        args.Append(JsonValue::CreateStringValue(value));
+    }
+    return args;
+}
+
 void parse(Options& options) {
     int argc = 0;
     auto raw = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -54,6 +111,7 @@ void parse(Options& options) {
         const std::wstring_view start = raw[index];
         if (start == L"live") options.mode = Mode::Live;
         else if (start == L"batch") options.mode = Mode::Batch;
+        else if (start == L"ai-guide") options.mode = Mode::AiGuide;
         else if (start == L"--help" || start == L"help") options.mode = Mode::Help;
         else if (start != L"gui" && !start.starts_with(L"--")) throw std::runtime_error("Unknown mode; use --help");
         if (start == L"gui" || options.mode != Mode::Gui) ++index;
@@ -64,12 +122,13 @@ void parse(Options& options) {
     };
     while (index < argc && std::wstring_view(raw[index]).starts_with(L"--")) {
         const auto option = next();
-        if (option == L"--folder" && options.mode != Mode::Live) options.folder = next();
-        else if (option == L"--beat-saber" && options.mode != Mode::Live) options.game = next();
+        const bool workspace = options.mode == Mode::Gui || options.mode == Mode::Batch;
+        if (option == L"--folder" && workspace) options.folder = next();
+        else if (option == L"--beat-saber" && workspace) options.game = next();
         else if (option == L"--pipe" && options.mode != Mode::Batch) options.pipe = next();
         else if (option == L"--json" && (options.mode == Mode::Batch || options.mode == Mode::Live)) {
             options.json = fs::absolute(next());
-        } else if (option == L"--size" && options.mode != Mode::Live) {
+        } else if (option == L"--size" && workspace) {
             options.width = dimension(next());
             options.height = dimension(next());
         } else if (option == L"--dpi" && options.mode == Mode::Batch) {
@@ -83,7 +142,7 @@ void parse(Options& options) {
         else throw std::runtime_error("Unknown option for this mode: " + utf8(option));
     }
     if (!options.folder.empty() && !options.game.empty()) throw std::runtime_error("Choose one starting folder");
-    if (options.mode == Mode::Gui || options.mode == Mode::Help) {
+    if (options.mode != Mode::Live && options.mode != Mode::Batch) {
         if (index != argc) throw std::runtime_error("Unexpected command arguments");
         return;
     }
@@ -99,10 +158,14 @@ void parse(Options& options) {
         if (op == L"studio" && values.size() == 2 && values[0] == L"open") {
             values[1] = fs::absolute(values[1]).native();
         }
-        JsonArray command;
-        command.Append(JsonValue::CreateStringValue(op));
-        for (const auto& value : values) command.Append(JsonValue::CreateStringValue(value));
-        options.commands.Append(command);
+        if (op == L"ai") {
+            options.commands.Append(parse_ai_command(values));
+        } else {
+            JsonArray command;
+            command.Append(JsonValue::CreateStringValue(op));
+            for (const auto& value : values) command.Append(JsonValue::CreateStringValue(value));
+            options.commands.Append(command);
+        }
         if (index < argc && ++index == argc) throw std::runtime_error("Expected another command after --then");
     }
 }
@@ -360,7 +423,7 @@ int run_gui(const Options& options, HINSTANCE module) {
     if (!window) win_error("Create ScriptSaber window");
     RECT bounds{};
     if (!GetClientRect(window, &bounds)) win_error("Measure window viewport");
-    Desktop desktop(window, bounds.right, bounds.bottom, GetDpiForWindow(window) / 96.0f, !options.hidden);
+    Desktop desktop(window, bounds.right, bounds.bottom, GetDpiForWindow(window) / 96.0f, !options.hidden, options.pipe);
     initialize(desktop, options);
     PipeServer pipe(options.pipe);
     state.desktop = &desktop;
@@ -408,10 +471,17 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR, int) {
             return 0;
         }
         if (options.mode == Mode::Gui) return run_gui(options, module);
+        if (options.mode == Mode::AiGuide) {
+            Runtime runtime;
+            configure_ai_host(runtime, options.pipe);
+            const auto guide = runtime.studio_command("ai-guide", "").GetObject().GetNamedString(L"guide");
+            if (!emit(std::wstring(guide) + L"\n")) throw std::runtime_error("Write AI guide to standard output");
+            return 0;
+        }
         if (options.mode == Mode::Live) {
             response = send_commands(options.pipe, options.commands);
         } else {
-            Desktop desktop(nullptr, options.width, options.height, options.dpi, false);
+            Desktop desktop(nullptr, options.width, options.height, options.dpi, false, options.pipe);
             initialize(desktop, options);
             bool quit = false;
             response = desktop.execute(options.commands, quit);

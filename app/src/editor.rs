@@ -1,3 +1,5 @@
+pub(crate) mod rows;
+
 use crate::{font::Atlas, ui::Rect};
 
 pub(crate) const LABEL_LIMIT: usize = 512;

@@ -18,7 +18,7 @@ internal static unsafe class Program
         try
         {
             Run();
-            Console.WriteLine("InteropSmoke passed: ABI layout, panes, meshes, colors, SDF, state, adjusted source, Source commands, song events, and trails.");
+            Console.WriteLine("InteropSmoke passed: ABI layout, panes, meshes, colors, SDF, state, adjusted source, Studio and AI commands, song events, and trails.");
             return 0;
         }
         catch (Exception error)
@@ -76,10 +76,17 @@ internal static unsafe class Program
 
             using var opened = SourceCommand(handle, "open", source);
             Require(opened.RootElement.GetProperty("result").GetProperty("steps").GetInt32() > 0, "Source open steps");
-            using var share = SourceCommand(handle, "share");
             using var sourcePage = ReadState(handle);
-            Require(sourcePage.RootElement.GetProperty("page").GetString() == "source"
-                && sourcePage.RootElement.GetProperty("sourceSubPage").GetString() == "share", "Source tab and Share subpage");
+            Require(sourcePage.RootElement.GetProperty("page").GetString() == "source", "Source tab");
+            using var guide = SourceCommand(handle, "ai-guide");
+            string guideText = guide.RootElement.GetProperty("result").GetProperty("guide").GetString()!;
+            Require(guideText.Contains("ScriptSaber v1 DSL reference") && guideText.Contains("live ai"),
+                "AI guide includes the DSL reference and live command");
+            using var get = SourceCommand(handle, "ai get");
+            var current = get.RootElement.GetProperty("result");
+            Require(current.GetProperty("source").GetString() == Encoding.UTF8.GetString(source)
+                && current.GetProperty("diagnostics").GetArrayLength() == 0
+                && current.GetProperty("steps").GetArrayLength() > 0, "AI get returns the draft and steps");
             byte[] outline = Encoding.UTF8.GetBytes(
                 "blade { let outline = path2(0mm, 0mm).lineTo(4mm, 0mm).lineTo(0mm, 4mm).close()\nlet body = box(10mm, 10mm, 700mm) } grip {} trail {}");
             using var outlined = SourceCommand(handle, "open", outline);

@@ -726,9 +726,7 @@ impl ResolvedLayout {
         let (hit_rect, hit_slant) = if matches!(
             node.action,
             Some(UiAction::Studio(
-                super::views::StudioAction::Source
-                    | super::views::StudioAction::File
-                    | super::views::StudioAction::Request
+                super::views::StudioAction::Source | super::views::StudioAction::File
             ))
         ) {
             (rect, THEME.slant.editor)

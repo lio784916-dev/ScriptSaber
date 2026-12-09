@@ -4,6 +4,7 @@
 
 namespace desktop {
 constexpr uint32_t source_limit = 65536;
+constexpr uint32_t io_limit = 2 * 1024 * 1024;
 
 struct SourceDirectory {
     explicit SourceDirectory(const fs::path& path, bool follow_links = true);
@@ -13,7 +14,7 @@ struct SourceDirectory {
 
 class Desktop {
 public:
-    Desktop(HWND window, uint32_t width, uint32_t height, float dpi, bool visible);
+    Desktop(HWND window, uint32_t width, uint32_t height, float dpi, bool visible, std::wstring_view pipe);
     void set_folder(const fs::path& path);
     void set_default_folder();
     void set_game(const fs::path& path);
@@ -33,9 +34,11 @@ private:
     JsonObject command(const JsonArray& args, bool& quit);
     JsonObject snapshot();
     const fs::path& folder() const;
+    void draw_frame();
 
     HWND window_;
     bool visible_;
+    std::wstring pipe_;
     Runtime runtime_;
     Renderer renderer_;
     std::unique_ptr<SourceDirectory> directory_;
@@ -50,5 +53,6 @@ private:
 };
 
 fs::path default_game();
+void configure_ai_host(Runtime& runtime, std::wstring_view pipe);
 JsonObject error_response(std::string_view message);
 }

@@ -15,6 +15,16 @@ export function installProbe() {
           if (kind === 5 || kind === 6) probe.text.push({ kind, size: args[3] });
         }
         if (key === "ui_atlas" && status === 0) probe.bufferSizes.push(args[3]);
+        if (key === "poll_action" && status === 0 && word(args[3] + 4) === 8) {
+          const [id, , size] = new Uint32Array(exports.memory.buffer, args[3], 3);
+          const json = new TextDecoder().decode(new Uint8Array(exports.memory.buffer, args[1], size));
+          probe.previewCapture = { id, rect: JSON.parse(json).rect };
+        }
+        if (key === "complete_io" && args[1] === probe.previewCapture?.id) {
+          const [, , result, ptr, length] = args;
+          const text = new TextDecoder().decode(new Uint8Array(exports.memory.buffer, ptr, length));
+          probe.previewCapture.completion = { result, size: result === 0 ? JSON.parse(text) : null };
+        }
         probe.calls[key] = (probe.calls[key] ?? 0) + 1;
         return status;
       }];

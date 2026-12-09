@@ -2,7 +2,7 @@ use scriptsaber_core::{Dimension, FRAME_EVENT_COMBO, SaberAdjustments};
 
 use super::{
     Interaction, Painter, Rect, ResolvedLayout, UiMesh,
-    views::{self, DisplayMode, Page, SlotId, SourcePage, StudioAction, UiAction},
+    views::{self, DisplayMode, Page, SlotId, StudioAction, UiAction},
 };
 use crate::{
     App, HostKind, Pane,
@@ -30,6 +30,8 @@ pub(crate) struct ViewModel {
     pub trial_combo: Option<u32>,
     pub source: Option<SourceView>,
     pub saving: bool,
+    pub ai_agent: bool,
+    pub ai_has_result: bool,
 }
 
 pub(crate) struct CatalogItem {
@@ -60,7 +62,6 @@ pub(crate) struct EventRow {
 }
 
 pub(crate) struct SourceView {
-    pub page: SourcePage,
     pub display: DisplayMode,
     pub step: String,
     pub status: String,
@@ -83,11 +84,10 @@ impl ViewModel {
         self.language.text(en, ja)
     }
 
-    fn new(app: &App, pane: Pane) -> Self {
+    fn new(app: &App, pane: Pane, page: Page) -> Self {
         let language = app.settings.language;
         let tr = |en, ja| language.text(en, ja);
-        let page = app.page.for_host(app.host);
-        let studio = app.studio.as_ref().filter(|_| page == Page::Source);
+        let studio = app.studio.as_ref().filter(|_| page.uses_studio());
         let entry = app
             .catalog
             .index(&app.settings.selected)
@@ -135,16 +135,25 @@ impl ViewModel {
                 tr("Stop", "停止")
             },
             tempo: Swing::tempo_label(app.swing.bpm().unwrap_or(app.settings.swing_bpm)),
-            file_menu: app.file_menu_open && pane == Pane::Main,
+            file_menu: app.file_menu_open
+                && pane == Pane::Main
+                && page == app.page.for_host(app.host),
             enabled: app.settings.enabled,
             rows_scroll: app.scroll[page as usize],
             catalog: Vec::new(),
             adjustments: Vec::new(),
             events: Vec::new(),
             trial_combo: None,
-            source: studio
-                .map(|studio| studio.view_model(language, app.host, pane == app.catalog_pane())),
+            source: studio.map(|studio| {
+                studio.view_model(
+                    language,
+                    app.host,
+                    page == Page::Source && pane == app.catalog_pane(),
+                )
+            }),
             saving: app.source_is_saving(),
+            ai_agent: app.ai.is_agent(app.host),
+            ai_has_result: app.ai.has_result(),
         };
         if pane == app.catalog_pane() {
             match page {
@@ -254,7 +263,7 @@ impl ViewModel {
                         })
                         .collect();
                 }
-                Page::Source => {}
+                Page::Source | Page::Ai => {}
             }
         }
         model
@@ -274,9 +283,13 @@ fn display_value(value: f64, dimension: Option<Dimension>) -> String {
 
 impl App {
     pub(crate) fn layout(&self, pane: Pane) -> ResolvedLayout {
+        self.layout_for_page(pane, self.page)
+    }
+
+    pub(crate) fn layout_for_page(&self, pane: Pane, page: Page) -> ResolvedLayout {
         let view = self.views[pane as usize];
         let viewport = Rect::new(0.0, 0.0, view.width, view.height);
-        let model = ViewModel::new(self, pane);
+        let model = ViewModel::new(self, pane, page.for_host(self.host));
         let (base, overlay) = match self.host {
             HostKind::Vr => (views::vr_pane_view(&model, pane), None),
             HostKind::VrSolo => (views::vr_solo_view(&model), None),
@@ -343,14 +356,18 @@ impl App {
                 self.row_tip.reset();
             }
         }
-        if layout.page == Page::Source
+        if layout.page.uses_studio()
             && pane != Pane::Left
             && let Some(studio) = &mut self.studio
         {
             studio.draw_slots(&mut painter, layout, self.settings.language);
-            if pane == editor_pane {
+            if layout.page == Page::Source && pane == editor_pane {
                 studio.draw_detail_tip(&mut painter, layout.slot(SlotId::SourcePanel), tip);
             }
+        }
+        if layout.page == Page::Ai {
+            self.ai
+                .draw(&mut painter, layout, self.host, self.settings.language);
         }
         layout.paint_overlay(&mut painter);
         self.meshes[pane as usize] = painter.mesh;

@@ -1,4 +1,4 @@
-use super::{Page, SlotId, UiAction, ViewModel, adjustments, events, sabers, source};
+use super::{Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source};
 use crate::{
     HostKind,
     authoring::TempoChange,
@@ -29,14 +29,23 @@ pub(crate) fn workspace_view(vm: &ViewModel) -> (Node, Option<Node>) {
 
 fn file_menu(vm: &ViewModel) -> Node {
     let s = &THEME.space;
-    let menu = panel([folder(vm), language(vm), reset(vm)])
-        .width(210.0)
-        .height(128.0)
-        .gap(s.xs)
-        .padding_xy(s.lg, s.sm)
-        .slot(SlotId::FileMenu)
-        .action(UiAction::MenuBackground);
-    column([spacer().height(42.0), stack([menu]).height(128.0)]).padding(s.md + 2.0)
+    let menu = panel([
+        folder(vm),
+        language(vm),
+        reset(vm),
+        button(vm.tr("Export session TOML", "セッション TOML を出力"))
+            .action(UiAction::ExportSession),
+        button(vm.tr("Import session TOML", "セッション TOML を読込"))
+            .action(UiAction::ImportSession)
+            .disabled(vm.saving),
+    ])
+    .width(250.0)
+    .height(208.0)
+    .gap(s.xs)
+    .padding_xy(s.lg, s.sm)
+    .slot(SlotId::FileMenu)
+    .action(UiAction::MenuBackground);
+    column([spacer().height(42.0), stack([menu]).height(208.0)]).padding(s.md + 2.0)
 }
 
 pub(super) fn title(vm: &ViewModel) -> Node {
@@ -92,7 +101,7 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
     .height(36.0);
     let mut content = Vec::new();
     let mut field = field(SlotId::Preview).below(SlotId::FileMenu);
-    if vm.page == Page::Source {
+    if vm.page.uses_studio() {
         content.push(source::preview_controls(vm));
         field = field.children([
             source::preview_modes(vm),
@@ -112,7 +121,11 @@ pub(super) fn tabs(vm: &ViewModel, pages: &[Page]) -> Node {
     let s = &THEME.space;
     let tabs = pages.iter().map(|&page| {
         folder_tab(page.caption(vm.language), vm.page == page)
-            .grow(if page == Page::Adjustments { 1.38 } else { 1.0 })
+            .grow(match page {
+                Page::Adjustments => 1.38,
+                Page::Ai => 0.65,
+                _ => 1.0,
+            })
             .action(UiAction::Page(page))
     });
     let content = match vm.page {
@@ -120,6 +133,7 @@ pub(super) fn tabs(vm: &ViewModel, pages: &[Page]) -> Node {
         Page::Adjustments => adjustments::list(vm),
         Page::Events => events::list(vm),
         Page::Source => source::body(vm),
+        Page::Ai => ai::body(vm),
     };
     panel([folder_tabs(tabs, content)])
         .slot(SlotId::TabsPanel)

@@ -155,6 +155,10 @@ namespace ScriptSaber
                         case ActionKind.SaveAdjusted:
                             SaveAdjusted(payload, registeredAdjusted);
                             break;
+                        case ActionKind.CapturePreview:
+                            result = 2;
+                            response = Encoding.UTF8.GetBytes("Preview capture is unsupported in VR");
+                            break;
                         default:
                             result = 1;
                             break;

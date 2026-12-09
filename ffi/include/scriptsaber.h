@@ -84,7 +84,11 @@ enum {
     SCRIPTSABER_ACTION_WRITE_CLIPBOARD = 5,
     SCRIPTSABER_ACTION_SAVE_SOURCE = 6,
     /* UTF-8 JSON: {"parentContentId":"...","source":"..."}; empty source deletes. */
-    SCRIPTSABER_ACTION_SAVE_ADJUSTED = 7
+    SCRIPTSABER_ACTION_SAVE_ADJUSTED = 7,
+    /* UTF-8 {"rect":[left,top,right,bottom]} in logical viewport coordinates.
+       Render the preview, write its cropped PNG to the clipboard, and complete
+       with success and optional UTF-8 {"width":W,"height":H} pixel dimensions. */
+    SCRIPTSABER_ACTION_CAPTURE_PREVIEW = 8
 };
 
 enum {

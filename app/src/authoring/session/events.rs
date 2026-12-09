@@ -123,11 +123,20 @@ impl EventTimeline {
 
 impl Session {
     pub fn shoot(&mut self, notification: FrameNotification) -> Result<()> {
+        self.shoot_with(notification, || Ok(()))
+    }
+
+    pub(crate) fn shoot_with(
+        &mut self,
+        notification: FrameNotification,
+        publish: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         if self.events.samples.len() == MAX_EVENTS {
             return Err("the Studio event timeline is full".into());
         }
         let time = self.preview_time_s;
         let index = self.events.through(time);
+        publish()?;
         self.events
             .samples
             .insert(index, Sample { time, notification });

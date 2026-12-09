@@ -1,6 +1,7 @@
 import { encode, MAX_SOURCE_BYTES, utf8 } from "./abi.js";
 
 const MAX_CATALOG_ENTRIES = 4096;
+const IO_LIMIT = 2 * 1024 * 1024;
 const EMPTY = new Uint8Array();
 const SETTINGS = "";
 const SOURCE_NAME = /^[^/\\\p{Cc}]+\.scriptsaber$/iu;
@@ -62,10 +63,11 @@ function download(name, bytes) {
 }
 
 export class BrowserIo {
-  constructor(runtime, fileInput, report) {
+  constructor(runtime, fileInput, report, capturePreview) {
     this.runtime = runtime;
     this.fileInput = fileInput;
     this.report = report;
+    this.capturePreview = capturePreview;
     this.files = new Map();
     this.busy = false;
   }
@@ -173,7 +175,7 @@ export class BrowserIo {
           : await navigator.clipboard.readText();
         if (!text) return null;
         const data = encode.encode(text);
-        if (data.length > 2 * 1024 * 1024) throw new Error("Clipboard text exceeds 2 MiB");
+        if (data.length > IO_LIMIT) throw new Error("Clipboard text exceeds 2 MiB");
         return data;
       }
       case 5: {
@@ -199,6 +201,20 @@ export class BrowserIo {
         }
         await this.store([[`adjusted/${parentContentId}.scriptsaber`, source ? encode.encode(source) : null]]);
         return EMPTY;
+      }
+      case 8: {
+        if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
+          throw new Error("This browser does not support PNG clipboard writes");
+        }
+        const { rect } = JSON.parse(utf8.decode(bytes));
+        const { blob, width, height } = this.capturePreview(rect);
+        try {
+          // Start the clipboard write before asynchronous PNG encoding finishes.
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        } catch (error) {
+          throw new Error(`Unable to copy the preview PNG (${error.message || String(error)})`);
+        }
+        return encode.encode(JSON.stringify({ width, height }));
       }
       default:
         throw new Error(`Unsupported ScriptSaber action (${kind})`);

@@ -107,7 +107,6 @@ impl Studio {
             )
         };
         SourceView {
-            page: self.page,
             display: self.display_mode(),
             step: self.step_caption(language),
             status: single_line(&status, LABEL_LIMIT),
@@ -166,15 +165,10 @@ impl Studio {
                 self.draw_signature(painter, code, caret);
             }
         }
-        for (slot, action, editor) in [
-            (SlotId::FileInput, StudioAction::File, &self.file),
-            (SlotId::RequestInput, StudioAction::Request, &self.request),
-        ] {
-            let rect = layout.slot(slot);
-            if rect.has_area() {
-                let placeholder = (self.focus != Some(action)).then_some("");
-                painter.edit_field(rect, editor, placeholder, TEXT, ACCENT);
-            }
+        let filename = layout.slot(SlotId::FileInput);
+        if filename.has_area() {
+            let placeholder = (self.focus != Some(StudioAction::File)).then_some("");
+            painter.edit_field(filename, &self.file, placeholder, TEXT, ACCENT);
         }
 
         let stale = self.session.selected_step().2;

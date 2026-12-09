@@ -86,7 +86,7 @@ impl App {
         let lang = self.settings.language;
         let tr = |en, ja| lang.text(en, ja);
         match self.page {
-            Page::Sabers | Page::Source => return Vec::new(),
+            Page::Sabers | Page::Source | Page::Ai => return Vec::new(),
             Page::Events => {
                 let kinds = self.assembly.event_kinds();
                 return [

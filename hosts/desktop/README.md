@@ -12,7 +12,7 @@ $exe = (Resolve-Path target/desktop/ScriptSaber.exe).Path
 Start-Process -FilePath $exe
 ```
 
-画面は論理 960×600 以上を想定し、1280×720 以上を推奨します。左に 3D プレビューとスイング操作、右に **Sabers（作品一覧）**、**Adjustments（調整）**、**Events（イベント）**、**Source（ソース）** の 4 タブを表示します。
+画面は論理 960×600 以上を想定し、1280×720 以上を推奨します。左に 3D プレビューとスイング操作、右に **Sabers（作品一覧）**、**Adjustments（調整）**、**Events（イベント）**、**Source（ソース）**、**AI** の 5 タブを表示します。
 
 プレビューの背景は全表示モードで暗い灰色です。セイバーの 3D 表示では 10 cm 間隔のグリッドと、根元（0）・刃方向 1 m の強調線を寸法の目安にできます。グリッドの 0〜1 m と作品全体が枠内に収まるように自動で調整します。
 
@@ -26,7 +26,7 @@ Start-Process -FilePath $exe
 
 ## ソースを編集する
 
-作品を選び、右側の **Source（ソース）** の **Edit（編集）** を開きます。タブや作品を切り替えても、編集内容はセッション内のドラフトに残ります。**Save（保存）** で作品を保存し、**Revert（戻す）** で保存済みの本文に戻します。長い本文行はエディターの幅で折り返します。本文はマウスのドラッグ、Shift＋方向キー、Ctrl+A で選択できます。診断をクリックすると該当行に移動します。Ctrl+Z と Ctrl+Y で編集を取り消し、やり直せます。
+作品を選び、右側の **Source（ソース）** を開きます。上部の欄で保存ファイル名を変更できます。タブや作品を切り替えても、編集内容はセッション内のドラフトに残ります。**Save（保存）** で作品を保存し、**Revert（戻す）** で保存済みの本文に戻します。長い本文行はエディターの幅で折り返します。本文はマウスのドラッグ、Shift＋方向キー、Ctrl+A で選択できます。診断をクリックすると該当行に移動します。Ctrl+Z と Ctrl+Y で編集を取り消し、やり直せます。
 
 カーソル位置に補完候補があれば自動で表示します。文字入力で候補が出ると 1 番目が選ばれ、上下キーで候補を移動し、Enter または Tab で確定できます。カーソル移動、候補の確定、貼り付け、取り消し・やり直しの直後は、候補をクリックするか、Ctrl+Space でキーボード選択を始めて確定します。キーボード選択中に Esc を押すと、一覧を残したまま本文の操作に戻ります。もう一度 Esc を押すと一覧を閉じます。
 
@@ -42,12 +42,18 @@ Start-Process -FilePath $exe
 
 **Events（イベント）** には選択中のセイバーが参照する組み込みイベントが並びます。表示された種類の有効設定を切り替え、各行の試射ボタンでプレビューを確認できます。`events.combo` を参照する作品では、同じタブで試射用コンボを増減し、`0` で戻せます。組み込みイベントとコンボのどちらも参照しない作品には「このセイバーにはイベントの演出がありません」と表示します。
 
-**Share（共有）** では保存ファイル名を編集し、AI への相談文やセッション TOML をコピーできます。AI の回答は本文またはコマンドとして貼り付けられます。
+## AI とセッション TOML
+
+AI タブの **Chat AI** で **Copy AI guide** を押し、ガイドをチャットの最初に貼ります。返された `scriptsaber-ai` コードブロックをコピーし、**Paste & Run** で実行すると、結果がクリップボードに入ります。`capture` の結果はプレビュー領域の画像です。Windows のクリップボードに PNG と 32 ビット DIB の両形式を登録します。
+
+**Agent AI** では実行中のウィンドウに接続するコマンドを含むプロンプトをコピーできます。エージェントは `ScriptSaber.exe ai-guide [--pipe NAME]` で DSL とコマンドのガイドを取得し、`live ai` で作業中の作品を操作します。ガイドの取得はウィンドウや作品フォルダーを必要としません。カスタムパイプを使う場合は `live --pipe NAME ai` を指定します。最後に実行した AI コマンドは Agent AI の履歴に表示されます。
+
+**File（ファイル）** → **Export session TOML** でデバッグ用のセッションをクリップボードにコピーします。TOML をクリップボードに入れ、**Import session TOML** を押すと、ドラフトとプレビューの停止位置などを復元します。
 
 
 ## バッチ描画
 
-検証スクリプトは派生の保存・再読込・初期化とソースコマンドを確認し、960×600 と 1280×720 の英語・日本語で各タブとファイルメニューを GPU から撮影します。PNG とコマンド結果は `target/desktop/runs/<runId>/` に出力します。バッチだけを実行する場合は `-BatchOnly` を付けます。
+検証スクリプトは派生の保存・再読込・初期化、ソースコマンド、AI ガイドとコマンド、プレビュー PNG の寸法を確認し、960×600 と 1280×720 の英語・日本語で 5 タブとファイルメニューを GPU から撮影します。PNG とコマンド結果は `target/desktop/runs/<runId>/` に出力します。バッチだけを実行する場合は `-BatchOnly` を付けます。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Test.ps1
@@ -101,7 +107,12 @@ try {
 | `studio open FILE` | UTF-8 の本文をソースタブで開き、末尾ステップを表示する。結果は診断件数 `diagnostics`、ステップ数 `steps`、選択位置 `stop`。 |
 | `studio diagnostics` | 現在の診断を配列で返す。行と列は 1 始まり、範囲は UTF-8 の半開バイト範囲。 |
 | `studio steps` / `studio step N\|last` | ステップ一覧 `steps` と選択位置 `stop` を取得するか、ステップを選択する。番号は先頭の操作前が 0、最初の操作が 1。選択時は操作に応じて表示モードを切り替える。 |
-| `studio edit\|share\|save\|revert` | ソースタブで編集・共有を切り替えるか、本文を保存・破棄する。 |
+| `studio save` / `studio revert` | ソースタブの本文を保存するか、保存済みの本文に戻す。 |
+| `ai get` / `ai write --file FILE` / `ai write --stdin` | 本文・診断・ステップ・プレビューの状態を取得するか、UTF-8 の本文全体をドラフトに適用する。入力は CLI クライアントから読む。 |
+| `ai complete LINE COL` / `ai step N\|last` | 1 始まりの行番号と文字位置で補完を取得するか、ステップを選択する。 |
+| `ai rotate DEG` / `ai swing stop\|play [BPM] [advance SECONDS]` | 長軸角度を設定するか、スイングと試射時計を操作する。 |
+| `ai event EVENT [left\|right]` / `ai combo N` | 組み込みイベントを試射するか、試射用のコンボ数を指定する。 |
+| `ai capture [angle DEG] [step N\|last] [swing BPM SECONDS] --out OUTPUT.png` | プレビュー領域を PNG に保存する。`--out` の位置は撮影オプションの前後どちらでもよい。結果に絶対パス `output` と物理画素寸法 `width`・`height` が入る。 |
 | `click X Y` / `move X Y` / `press X Y` / `release X Y` | 左上 `(0,0)`、右下 `(1,1)` のウィンドウ座標でポインター入力を送る。 |
 | `scroll X Y DELTA` | 指定位置で論理画素単位のスクロールを送る。正の値が下方向。 |
 | `key KEY` / `text TEXT` / `text-file FILE` / `preedit TEXT` / `focus-lost` | キー操作、確定文字列、UTF-8 ファイルの本文、IME の未確定文字列、フォーカス喪失を送る。Studio では `select-all`、`select-left` などの選択、`undo`、`redo`、`complete` も使える。 |
@@ -120,4 +131,4 @@ $process = Start-Process -FilePath target/desktop/ScriptSaber.exe -ArgumentList 
 ) -WindowStyle Hidden -Wait -PassThru
 ```
 
-ソースコマンドの応答は各コマンドの `result` に入ります。`status.viewer.source` で本文・診断件数・表示ステップ・表示モードを確認できます。`studio open` で読み込んだ本文の保存名には `saber-edit.scriptsaber` をもとにした空き名が入ります。
+ソースと AI コマンドの応答は各コマンドの `result` に入ります。`status.viewer.source` で本文・診断件数・表示ステップ・表示モードを確認できます。`studio open` で読み込んだ本文の保存名には `saber-edit.scriptsaber` をもとにした空き名が入ります。`batch` も同じ AI コマンドを扱います。

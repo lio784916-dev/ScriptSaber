@@ -16,7 +16,7 @@ pub(crate) fn vr_pane_view(vm: &ViewModel, pane: Pane) -> Node {
         ])
         .gap(s.sm),
         Pane::Main => preview(vm),
-        Pane::Right => tabs(vm, &Page::ALL),
+        Pane::Right => tabs(vm, &Page::ALL[..4]),
     };
     column([content]).padding(s.md + 2.0)
 }

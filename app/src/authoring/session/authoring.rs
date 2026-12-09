@@ -3,17 +3,11 @@ use scriptsaber_core::analysis::{
 };
 use serde_json::{Value, json};
 
-use crate::authoring::{Result, editing::parse_replacements, geometry::span};
+use crate::authoring::geometry::span;
 
 use super::Session;
 
 impl Session {
-    pub fn replace_text(&mut self, base: u64, input: &str) -> Result<Value> {
-        self.require_revision(base)?;
-        let edits = parse_replacements(self.current(), input)?;
-        self.apply_ranges(base, edits)
-    }
-
     pub fn diagnostics(&self) -> Value {
         let (source, revision) = self.editing_text();
         let analysis = analyze(source);

@@ -18,7 +18,7 @@ function report(message, timeout = 8000) {
 
 async function main() {
   const runtime = await Runtime.open(new URL("../scriptsaber.wasm", import.meta.url));
-  const io = new BrowserIo(runtime, picker, report);
+  const io = new BrowserIo(runtime, picker, report, capturePreview);
   let renderer = new Renderer(canvas);
   let restoreMessage = "";
   try {
@@ -50,6 +50,34 @@ async function main() {
   }
 
   const focus = connectInput(canvas, textarea, runtime, io, advance, report);
+
+  function capturePreview(rect) {
+    if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) {
+      throw new Error("Invalid preview rectangle");
+    }
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+    const [left, top, right, bottom] = rect.map(edge => edge * dpi);
+    const sx = clamp(Math.floor(left), 0, canvas.width - 1);
+    const sy = clamp(Math.floor(top), 0, canvas.height - 1);
+    const sw = clamp(Math.ceil(right), sx + 1, canvas.width) - sx;
+    const sh = clamp(Math.ceil(bottom), sy + 1, canvas.height) - sy;
+    const image = document.createElement("canvas");
+    image.width = sw;
+    image.height = sh;
+    const ctx = image.getContext("2d");
+    if (!ctx) throw new Error("Unable to allocate a preview image");
+
+    // WebGL may discard the drawing buffer at the end of this turn.
+    const s = runtime.step(0);
+    renderer.update(runtime, s);
+    renderer.draw(width, height);
+    invalidated = true;
+    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    const blob = new Promise((resolve, reject) => {
+      image.toBlob(data => data ? resolve(data) : reject(new Error("Unable to encode the preview PNG")), "image/png");
+    });
+    return { blob, width: sw, height: sh };
+  }
 
   function advance(clipboard) {
     if (stopped) return;

@@ -12,6 +12,7 @@ pub enum ActionKind {
     WriteClipboard = 5,
     SaveSource = 6,
     SaveAdjusted = 7,
+    CapturePreview = 8,
 }
 
 pub struct Action {

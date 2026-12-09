@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use scriptsaber_core::{GeometryChange, GeometryScene, SceneHandle, SceneMaterial, TextureValue};
+use scriptsaber_core::{
+    GeometryChange, GeometryScene, PartialGeometry, SceneHandle, SceneMaterial, TextureValue,
+};
 use serde_json::{Value as Json, json};
 
 use crate::authoring::{
@@ -14,7 +16,6 @@ mod events;
 mod examples;
 mod preview;
 mod scene;
-mod sharing;
 mod snapshot;
 
 pub(crate) use authoring::diagnostic_value;
@@ -53,16 +54,6 @@ enum HistoryEdit {
         column: usize,
     },
     Ranges(Vec<Replacement>),
-    Group(Vec<HistoryEdit>),
-}
-
-impl HistoryEdit {
-    fn revisions(&self) -> u64 {
-        match self {
-            Self::Group(edits) => edits.iter().map(Self::revisions).sum(),
-            _ => 1,
-        }
-    }
 }
 
 struct Drag {
@@ -191,48 +182,57 @@ impl Session {
     }
 
     pub fn move_cursor(&mut self, line: i64, column: i64) -> Result<()> {
-        let current_line = usize::try_from(line)
-            .ok()
-            .and_then(|line| line.checked_sub(1))
-            .and_then(|index| document_lines(&self.current).nth(index))
-            .ok_or_else(|| {
-                format!(
-                    "cursor line must be an integer from 1 through {}",
-                    document_lines(&self.current).count()
-                )
-            })?;
-        let current_line = if line == 1 {
-            current_line
-                .strip_prefix('\u{feff}')
-                .unwrap_or(current_line)
-        } else {
-            current_line
-        };
-        let last_column = current_line.chars().count() + 1;
-        let column = usize::try_from(column)
-            .ok()
-            .filter(|column| (1..=last_column).contains(column))
-            .ok_or_else(|| {
-                format!("cursor column must be an integer from 1 through {last_column}")
-            })?;
-        self.line = line as usize;
+        let (line, column) = checked_cursor(&self.current, line, column)?;
+        self.line = line;
         self.column = column;
         Ok(())
     }
 
+    pub(crate) fn byte_at(&self, line: i64, column: i64) -> Result<usize> {
+        let (line, column) = checked_cursor(&self.current, line, column)?;
+        Ok(cursor_offset(&self.current, line, column))
+    }
+
     pub fn replace(&mut self, text: impl Into<Arc<str>>) -> Result<()> {
+        self.replace_with(text, false, |_| Ok(()))
+    }
+
+    pub(crate) fn replace_with(
+        &mut self,
+        text: impl Into<Arc<str>>,
+        show_last: bool,
+        publish: impl FnOnce(&PartialGeometry) -> Result<()>,
+    ) -> Result<()> {
         let text = text.into();
         validate_source(&text)?;
-        if text != self.current {
-            self.record_edit(HistoryEdit::Whole {
-                text,
-                line: 1,
-                column: 1,
-            })?;
+        if text == self.current {
+            publish(&self.active_preview().displayed.geometry)?;
+            self.line = 1;
+            self.column = 1;
+            return Ok(());
         }
-        self.line = 1;
-        self.column = 1;
+        let revision = self.next_revision()?;
+        let base = self
+            .drag
+            .as_ref()
+            .and_then(|drag| drag.selection.as_ref())
+            .unwrap_or(&self.preview);
+        let mut preview = self.whole_preview(base, &text, revision);
+        if show_last && preview.current.geometry.halt.is_none() {
+            preview = preview.select_current(preview.current.geometry.steps.len());
+        }
+        publish(&preview.displayed.geometry)?;
+        let reverse = self.apply_whole(text, 1, 1, preview);
+        self.drag = None;
+        self.revision = revision;
+        self.last_revision = revision;
+        self.undo.push(reverse);
+        self.redo.clear();
         Ok(())
+    }
+
+    pub(crate) fn saved_source(&self) -> Arc<str> {
+        self.saved.clone()
     }
 
     pub(super) fn apply_ranges(&mut self, base: u64, edits: Vec<Replacement>) -> Result<Json> {
@@ -326,6 +326,31 @@ impl Session {
         requested: Option<usize>,
         publish: impl FnOnce(Json) -> Result<()>,
     ) -> Result<()> {
+        self.select_preview(requested, |selected, revision| {
+            let mut view = geometry::view(
+                &selected.displayed.geometry.steps,
+                selected.displayed.stop(),
+            );
+            append_fields(&mut view, selected.view_metadata(revision));
+            publish(view)
+        })
+    }
+
+    pub(crate) fn step_with(
+        &mut self,
+        requested: Option<usize>,
+        publish: impl FnOnce(&PartialGeometry) -> Result<()>,
+    ) -> Result<()> {
+        self.select_preview(requested, |selected, _| {
+            publish(&selected.displayed.geometry)
+        })
+    }
+
+    fn select_preview(
+        &mut self,
+        requested: Option<usize>,
+        publish: impl FnOnce(&Preview, u64) -> Result<()>,
+    ) -> Result<()> {
         let visible = self.active_preview();
         let selected = visible.navigate(requested)?;
         let cancel = self.drag.as_ref().is_some_and(|drag| {
@@ -337,12 +362,7 @@ impl Session {
         } else {
             selected
         };
-        let mut view = geometry::view(
-            &selected.displayed.geometry.steps,
-            selected.displayed.stop(),
-        );
-        append_fields(&mut view, selected.view_metadata(self.revision));
-        publish(view)?;
+        publish(&selected, self.revision)?;
         if cancel {
             self.drag = None;
         }
@@ -542,8 +562,10 @@ impl Session {
 
     pub fn undo(&mut self, base_revision: u64) -> Result<Json> {
         self.require_revision(base_revision)?;
-        let revisions = self.undo.last().ok_or("no edit to undo")?.revisions();
-        let revision = self.allocate_revisions(revisions)?;
+        if self.undo.is_empty() {
+            return Err("no edit to undo".into());
+        }
+        let revision = self.allocate_revision()?;
         let edit = self.undo.pop().expect("undo history was checked");
         let reverse = self.apply_edit(edit, revision);
         self.redo.push(reverse);
@@ -552,8 +574,10 @@ impl Session {
 
     pub fn redo(&mut self, base_revision: u64) -> Result<Json> {
         self.require_revision(base_revision)?;
-        let revisions = self.redo.last().ok_or("no edit to redo")?.revisions();
-        let revision = self.allocate_revisions(revisions)?;
+        if self.redo.is_empty() {
+            return Err("no edit to redo".into());
+        }
+        let revision = self.allocate_revision()?;
         let edit = self.redo.pop().expect("redo history was checked");
         let reverse = self.apply_edit(edit, revision);
         self.undo.push(reverse);
@@ -572,26 +596,13 @@ impl Session {
         self.redo.clear();
     }
 
-    fn group_history_since(&mut self, start: usize) {
-        if self.undo.len().saturating_sub(start) > 1 {
-            let edits = self.undo.split_off(start);
-            self.undo.push(HistoryEdit::Group(edits));
-        }
-    }
-
     fn apply_edit(&mut self, edit: HistoryEdit, revision: u64) -> HistoryEdit {
         self.cancel_drag();
         self.revision = revision;
         match edit {
             HistoryEdit::Whole { text, line, column } => {
-                let old_text = self.current.clone();
-                let (forward, inverse) = whole_replace(&old_text, &text);
-                self.replace_current(text, revision, &forward, &inverse);
-                HistoryEdit::Whole {
-                    text: old_text,
-                    line: std::mem::replace(&mut self.line, line),
-                    column: std::mem::replace(&mut self.column, column),
-                }
+                let preview = self.whole_preview(&self.preview, &text, revision);
+                self.apply_whole(text, line, column, preview)
             }
             HistoryEdit::Ranges(edits) => {
                 let cursor = cursor_offset(&self.current, self.line, self.column);
@@ -601,18 +612,34 @@ impl Session {
                 self.replace_current(text.into(), revision, &edits, &reverse);
                 HistoryEdit::Ranges(reverse)
             }
-            HistoryEdit::Group(edits) => {
-                let mut offset = 0;
-                let mut reverse = Vec::with_capacity(edits.len());
-                for edit in edits.into_iter().rev() {
-                    // Every intermediate source has a distinct revision so that
-                    // a retained preview can still identify the text it came from.
-                    let count = edit.revisions();
-                    reverse.push(self.apply_edit(edit, revision + offset));
-                    offset += count;
-                }
-                HistoryEdit::Group(reverse)
-            }
+        }
+    }
+
+    fn whole_preview(&self, base: &Preview, text: &Arc<str>, revision: u64) -> Preview {
+        let (forward, inverse) = whole_replace(&self.current, text);
+        base.changed(
+            text.clone(),
+            revision,
+            Changes {
+                forward: &forward,
+                inverse: &inverse,
+            },
+            &base.displayed,
+        )
+    }
+
+    fn apply_whole(
+        &mut self,
+        text: Arc<str>,
+        line: usize,
+        column: usize,
+        preview: Preview,
+    ) -> HistoryEdit {
+        self.preview = preview;
+        HistoryEdit::Whole {
+            text: std::mem::replace(&mut self.current, text),
+            line: std::mem::replace(&mut self.line, line),
+            column: std::mem::replace(&mut self.column, column),
         }
     }
 
@@ -669,16 +696,9 @@ impl Session {
     }
 
     fn allocate_revision(&mut self) -> Result<u64> {
-        self.allocate_revisions(1)
-    }
-
-    fn allocate_revisions(&mut self, count: u64) -> Result<u64> {
-        let first = self.next_revision()?;
-        self.last_revision = self
-            .last_revision
-            .checked_add(count)
-            .ok_or("source revisions exhausted")?;
-        Ok(first)
+        let next = self.next_revision()?;
+        self.last_revision = next;
+        Ok(next)
     }
 
     fn draft(&self) -> Option<&Draft> {
@@ -817,6 +837,32 @@ pub(crate) fn document_lines(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+fn checked_cursor(text: &str, line: i64, column: i64) -> Result<(usize, usize)> {
+    let current_line = usize::try_from(line)
+        .ok()
+        .and_then(|line| line.checked_sub(1))
+        .and_then(|index| document_lines(text).nth(index))
+        .ok_or_else(|| {
+            format!(
+                "cursor line must be an integer from 1 through {}",
+                document_lines(text).count()
+            )
+        })?;
+    let current_line = if line == 1 {
+        current_line
+            .strip_prefix('\u{feff}')
+            .unwrap_or(current_line)
+    } else {
+        current_line
+    };
+    let last_column = current_line.chars().count() + 1;
+    let column = usize::try_from(column)
+        .ok()
+        .filter(|column| (1..=last_column).contains(column))
+        .ok_or_else(|| format!("cursor column must be an integer from 1 through {last_column}"))?;
+    Ok((line as usize, column))
+}
+
 fn cursor_offset(text: &str, line: usize, column: usize) -> usize {
     let mut start = 0;
     for previous in document_lines(text).take(line - 1) {
@@ -886,8 +932,11 @@ mod tests {
                 .is_err()
         );
         assert!(session.replace(oversized.as_str()).is_err());
-        let edit = serde_json::json!([{ "start": valid.len(), "end": valid.len(), "text": " " }]);
-        assert!(session.replace_text(1, &edit.to_string()).is_err());
+        assert!(
+            session
+                .replace_range(valid.len()..valid.len(), " ".into())
+                .is_err()
+        );
         assert_eq!(session.snapshot().unwrap(), before);
         let header = before.split_once("[sources]\n").unwrap().0;
         let state = format!(
@@ -1034,8 +1083,15 @@ mod tests {
         session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
         session.step(Some(19), |_| Ok(())).unwrap();
         let offset = ETCHED.find("40mm").unwrap();
-        let broken = json!([{"start": offset,"end": offset + 4,"text": "0mm"}]);
-        let edit = session.replace_text(1, &broken.to_string()).unwrap();
+        let edit = session
+            .apply_ranges(
+                1,
+                vec![Replacement {
+                    range: offset..offset + 4,
+                    text: "0mm".into(),
+                }],
+            )
+            .unwrap();
         assert_eq!(edit["currentRevision"], 4);
         assert_eq!(edit["revision"], 1);
         assert_eq!(edit["stop"], 19);
@@ -1059,12 +1115,12 @@ mod tests {
         session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
         let controls = session.controls().unwrap();
 
-        let overlap = json!([
-            {"start": 1, "end": 5, "text": "!"},
-            {"start": 4, "end": 6, "text": "?"},
-        ]);
-        assert!(session.replace_text(1, &overlap.to_string()).is_err());
-        assert!(session.replace_text(2, "[]").is_err());
+        assert!(
+            session
+                .replace_range(text.len()..text.len() + 1, "!".into())
+                .is_err()
+        );
+        assert!(session.apply_ranges(2, Vec::new()).is_err());
         let error = session
             .preview_drag(1, 2, [Some(-11.0), Some(8.0)])
             .unwrap_err();
@@ -1179,14 +1235,28 @@ mod tests {
         session.step(Some(16), |_| Ok(())).unwrap();
         let name = "move(z = 350mm)";
         let start = ETCHED.find(name).unwrap();
-        let removed = json!([{"start": start, "end": start + name.len(), "text": ""}]);
-        let result = session.replace_text(1, &removed.to_string()).unwrap();
+        let result = session
+            .apply_ranges(
+                1,
+                vec![Replacement {
+                    range: start..start + name.len(),
+                    text: String::new(),
+                }],
+            )
+            .unwrap();
         assert_eq!(result["stop"], 15);
         assert_eq!(result["requestedStop"], 16);
         assert!(result["stopResetReason"].is_null());
 
-        let repaired = json!([{"start": start, "end": start, "text": "move(z = 351mm)"}]);
-        let result = session.replace_text(2, &repaired.to_string()).unwrap();
+        let result = session
+            .apply_ranges(
+                2,
+                vec![Replacement {
+                    range: start..start,
+                    text: "move(z = 351mm)".into(),
+                }],
+            )
+            .unwrap();
         assert_eq!(result, json!({"revision": 3, "stop": 16}));
     }
 
@@ -1198,12 +1268,21 @@ mod tests {
         let declaration = ETCHED.find("let section").unwrap() + "let ".len();
         let use_site = ETCHED.find("section.extrude").unwrap();
         let control = ETCHED.find("-15mm").unwrap();
-        let changes = json!([
-            {"start": declaration, "end": declaration + "section".len(), "text": "profile"},
-            {"start": use_site, "end": use_site + "section".len(), "text": "profile"},
-            {"start": control, "end": control + "-15".len(), "text": "-13.5"},
-        ]);
-        let result = session.replace_text(1, &changes.to_string()).unwrap();
+        let changes = vec![
+            Replacement {
+                range: declaration..declaration + "section".len(),
+                text: "profile".into(),
+            },
+            Replacement {
+                range: control..control + "-15".len(),
+                text: "-13.5".into(),
+            },
+            Replacement {
+                range: use_site..use_site + "section".len(),
+                text: "profile".into(),
+            },
+        ];
+        let result = session.apply_ranges(1, changes).unwrap();
         assert_eq!(result, json!({"revision": 2, "stop": 18}));
         let step = &session.preview.displayed.geometry.steps[17];
         assert_eq!(
@@ -1253,8 +1332,7 @@ mod tests {
         let text = format!("// abcd\r\n{ETCHED}");
         let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
         session.move_cursor(1, 5).unwrap();
-        let replaced = json!([{"start": 3, "end": 7, "text": "刀c"}]);
-        session.replace_text(1, &replaced.to_string()).unwrap();
+        session.replace_range(3..7, "刀c".into()).unwrap();
         assert_eq!(session.status()["cursor"], json!({"line": 1, "column": 4}));
         assert!(session.current().starts_with("// 刀c\r\n"));
     }

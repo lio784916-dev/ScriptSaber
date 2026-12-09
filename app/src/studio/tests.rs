@@ -3,9 +3,7 @@ use crate::{
     FrameEvent, FrameNotification, HostKind, Viewport,
     editor::{FONT_SIZE, TEXT_ROW},
     settings::Language,
-    tests::{
-        assert_resolved_ui, assert_slanted_hit, click_on_pane, pane_control, tip_bounds, vr_app,
-    },
+    tests::{assert_resolved_ui, click_on_pane, pane_control, tip_bounds, vr_app},
     ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction},
     ui::{Rect, UI_SOLID, rgba},
 };
@@ -32,8 +30,8 @@ fn normal_texture_highlight_uses_the_full_rgb_range() {
     assert!(colors.eq([[128; 3]; 2]));
 }
 
-fn source_layout(app: &App, page: SourcePage) -> ResolvedLayout {
-    assert_eq!(app.studio.as_ref().unwrap().page, page);
+fn source_layout(app: &App) -> ResolvedLayout {
+    assert_eq!(app.page, Page::Source);
     app.layout(Pane::Main)
 }
 
@@ -42,12 +40,17 @@ fn workspace_hit(app: &mut App, which: WorkspaceAction) {
     click(app, rect);
 }
 
+fn file_menu(app: &mut App, action: UiAction) {
+    workspace_hit(app, UiAction::FileMenu);
+    workspace_hit(app, action);
+}
+
 fn open_source(app: &mut App) {
     workspace_hit(app, WorkspaceAction::Page(WorkspacePage::Source));
 }
 
 fn hit(app: &mut App, which: StudioAction) {
-    let layout = source_layout(app, app.studio.as_ref().unwrap().page);
+    let layout = source_layout(app);
     let rect = layout.action_rect(UiAction::Studio(which)).unwrap();
     click(app, rect);
 }
@@ -88,7 +91,7 @@ fn complete(app: &mut App, expect: ActionKind, result: IoResult, bytes: &[u8]) -
 }
 
 #[test]
-fn source_controls_fit_both_subpages_at_supported_sizes() {
+fn source_editor_and_filename_fit_at_supported_sizes() {
     for host in [HostKind::Desktop, HostKind::Web] {
         let mut app = App::new().unwrap();
         app.set_host(host);
@@ -105,49 +108,26 @@ fn source_controls_fit_both_subpages_at_supported_sizes() {
             for language in [Language::En, Language::Ja] {
                 app.settings.language = language;
                 open_source(&mut app);
-                for page in [SourcePage::Edit, SourcePage::Share] {
-                    hit(&mut app, StudioAction::Page(page));
-                    let layout = source_layout(&app, page);
-                    assert_resolved_ui(&app, &layout);
-                    assert_slanted_hit(&layout, UiAction::Studio(StudioAction::Page(page)));
-                    let controls = layout.slot(SlotId::SourcePreviewControls);
-                    for caption in [
-                        language.text("Step execution", "ステップ実行"),
-                        "<<",
-                        "<",
-                        ">",
-                        ">>",
-                    ] {
-                        assert!(layout.labels().any(|(text, rect, ..)| {
-                            text == caption && rect.intersect(controls) == rect
-                        }));
-                    }
-                    if page == SourcePage::Edit {
-                        assert!(layout.slot(SlotId::CodeEditor).height() >= TEXT_ROW * 8.0);
-                    } else {
-                        assert!(layout.slot(SlotId::FileInput).has_area());
-                        assert!(layout.slot(SlotId::RequestInput).has_area());
-                        let form = layout.slot(SlotId::SharePanel);
-                        for caption in [
-                            language.text("Save as", "保存するファイル名"),
-                            language.text("AI request", "AI に相談する内容"),
-                            language.text("Session sharing", "セッション共有"),
-                        ] {
-                            assert!(layout.labels().any(|(text, rect, ..)| {
-                                text == caption && rect.intersect(form) == rect
-                            }));
-                        }
-                    }
-                    assert!(
-                        layout.slot(SlotId::Preview).width() >= 400.0
-                            && layout.slot(SlotId::Preview).height() >= 300.0
-                    );
-                    assert_eq!(
-                        app.preview_scene().clip_rect,
-                        layout.slot(SlotId::SourcePreviewContent).0
-                    );
-                    assert_eq!(app.preview_scene().mesh_count, 2);
+                let layout = source_layout(&app);
+                assert_resolved_ui(&app, &layout);
+                assert!(layout.slot(SlotId::FileInput).width() >= 120.0);
+                assert!(layout.slot(SlotId::CodeEditor).height() >= TEXT_ROW * 8.0);
+                let controls = layout.slot(SlotId::SourcePreviewControls);
+                assert!(controls.has_area());
+                for action in [
+                    StudioAction::StepStart,
+                    StudioAction::StepBack,
+                    StudioAction::StepNext,
+                    StudioAction::StepEnd,
+                ] {
+                    let rect = layout.action_rect(UiAction::Studio(action)).unwrap();
+                    assert_eq!(rect.intersect(controls), rect);
                 }
+                assert_eq!(
+                    app.preview_scene().clip_rect,
+                    layout.slot(SlotId::SourcePreviewContent).0
+                );
+                assert_eq!(app.preview_scene().mesh_count, 2);
                 workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));
             }
         }
@@ -155,7 +135,7 @@ fn source_controls_fit_both_subpages_at_supported_sizes() {
 }
 
 #[test]
-fn vr_source_controls_fit_both_subpages_and_use_pane_local_input() {
+fn vr_source_controls_fit_and_use_pane_local_input() {
     let mut app = vr_app();
     let tab = |app: &mut App, page| {
         let rect = pane_control(app, Pane::Right, WorkspaceAction::Page(page));
@@ -187,43 +167,40 @@ fn vr_source_controls_fit_both_subpages_and_use_pane_local_input() {
     app.set_viewport(Pane::Right, right).unwrap();
     for language in [Language::En, Language::Ja] {
         app.settings.language = language;
-        for subpage in [SourcePage::Edit, SourcePage::Share] {
-            studio_click(&mut app, Pane::Right, StudioAction::Page(subpage));
-            for pane in [Pane::Main, Pane::Right] {
-                let layout = studio_layout(&app, pane);
-                assert_resolved_ui(&app, &layout);
-                let mut studio_controls = 0;
-                for region in &layout.hits {
-                    let UiAction::Studio(action) = region.action else {
-                        continue;
-                    };
-                    studio_controls += 1;
-                    assert_eq!(
-                        matches!(
-                            action,
-                            StudioAction::StepStart
-                                | StudioAction::StepBack
-                                | StudioAction::StepNext
-                                | StudioAction::StepEnd
-                                | StudioAction::StepSource
-                        ),
-                        pane == Pane::Main
-                    );
-                }
-                if pane == Pane::Main {
-                    assert_eq!(studio_controls, 5);
-                    assert_eq!(
-                        app.preview_scene().clip_rect,
-                        layout.slot(SlotId::SourcePreviewContent).0
-                    );
-                } else if subpage == SourcePage::Edit {
-                    assert!(layout.slot(SlotId::CodeEditor).height() >= 6.0 * TEXT_ROW);
-                }
+        for pane in [Pane::Main, Pane::Right] {
+            let layout = studio_layout(&app, pane);
+            assert_resolved_ui(&app, &layout);
+            let mut studio_controls = 0;
+            for region in &layout.hits {
+                let UiAction::Studio(action) = region.action else {
+                    continue;
+                };
+                studio_controls += 1;
+                assert_eq!(
+                    matches!(
+                        action,
+                        StudioAction::StepStart
+                            | StudioAction::StepBack
+                            | StudioAction::StepNext
+                            | StudioAction::StepEnd
+                            | StudioAction::StepSource
+                    ),
+                    pane == Pane::Main
+                );
+            }
+            if pane == Pane::Main {
+                assert_eq!(studio_controls, 5);
+                assert_eq!(
+                    app.preview_scene().clip_rect,
+                    layout.slot(SlotId::SourcePreviewContent).0
+                );
+            } else {
+                assert!(layout.slot(SlotId::FileInput).width() >= 120.0);
+                assert!(layout.slot(SlotId::CodeEditor).height() >= 6.0 * TEXT_ROW);
             }
         }
     }
 
-    studio_click(&mut app, Pane::Right, StudioAction::Page(SourcePage::Edit));
     let (_, steps, _) = session(&app).selected_step();
     for (control, expected) in [
         (StudioAction::StepStart, 0),
@@ -321,14 +298,14 @@ fn vr_source_controls_fit_both_subpages_and_use_pane_local_input() {
     assert_eq!(session(&app).current(), original);
     assert!(!app.studio.as_ref().unwrap().dirty());
 
-    studio_click(&mut app, Pane::Right, StudioAction::Page(SourcePage::Share));
     studio_click(&mut app, Pane::Right, StudioAction::File);
     let filename = format!("vr-{}", app.studio.as_ref().unwrap().file.text);
     right_input(
         &mut app,
         vec![Input::Key(Key::Home), Input::Text("vr-".into())],
     );
-    studio_click(&mut app, Pane::Right, StudioAction::Page(SourcePage::Edit));
+    let editor = app.layout(Pane::Right).slot(SlotId::CodeEditor);
+    click_on_pane(&mut app, Pane::Right, editor);
     right_input(
         &mut app,
         vec![Input::Key(Key::SelectAll), Input::Text(edited.clone())],
@@ -537,7 +514,7 @@ fn source_and_diagnostics_share_painted_positions_with_pointer_input() {
         for language in [crate::settings::Language::En, crate::settings::Language::Ja] {
             app.settings.language = language;
             open_source(&mut app);
-            let layout = source_layout(&app, SourcePage::Edit);
+            let layout = source_layout(&app);
             let point = |x, y| [x / width, y / height];
             let row_y = layout.slot(SlotId::CodeEditor).top() + TEXT_ROW * 0.5;
             let line = "// 日A本\n";
@@ -661,7 +638,7 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
     };
     app.set_viewport(Pane::Main, viewport).unwrap();
     open_source(&mut app);
-    let layout = source_layout(&app, SourcePage::Edit);
+    let layout = source_layout(&app);
     let text = "\u{feff}// 日本語\nblade {\n    let shape = path2(0mm, 0mm).lineTo(10mm, 0mm).czzz\n}\ngrip {}\ntrail {}\n";
     let caret = text.find("czzz").unwrap();
     let x = source::text_left(layout.slot(SlotId::CodeEditor));
@@ -904,7 +881,7 @@ fn shortcut_strip_leaves_source_hit_testing_and_reveal_in_the_code_rect() {
         )
         .unwrap();
         open_source(&mut app);
-        let layout = source_layout(&app, SourcePage::Edit);
+        let layout = source_layout(&app);
         assert!(layout.slot(SlotId::CodeEditor).height() >= min_rows * TEXT_ROW);
         assert_eq!(
             layout.slot(SlotId::Shortcuts).top(),
@@ -1013,7 +990,7 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
     };
     app.set_viewport(Pane::Main, viewport).unwrap();
     open_source(&mut app);
-    let layout = source_layout(&app, SourcePage::Edit);
+    let layout = source_layout(&app);
     let line = format!("    // 日本語 ABC {}", "長い名前Abc".repeat(15));
     let source = format!("\u{feff}{line}\r\n\r\n// 末尾\r\n");
     let x = source::text_left(layout.slot(SlotId::CodeEditor));
@@ -1109,7 +1086,7 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
         },
     )
     .unwrap();
-    let layout = source_layout(&app, SourcePage::Edit);
+    let layout = source_layout(&app);
     let position = [
         layout.slot(SlotId::CodeEditor).left() / app.views[Pane::Main as usize].width + 0.01,
         layout.slot(SlotId::CodeEditor).top() / app.views[Pane::Main as usize].height + 0.01,
@@ -1152,7 +1129,7 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
         [Input::Key(Key::SelectAll), Input::Text(text.clone())],
     );
 
-    let assert_operation = |app: &App, name: &str, section: bool, scope: SourcePage| {
+    let assert_operation = |app: &App, name: &str, section: bool| {
         let studio = app.studio.as_ref().unwrap();
         let operation = studio.session.selected_operation().unwrap();
         assert_eq!(operation.operation, name, "{}", studio.session.status());
@@ -1162,13 +1139,12 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
             DisplayMode::Preview
         };
         assert_eq!(studio.display_mode(), mode);
-        assert_eq!(studio.page, scope);
-        let layout = source_layout(app, scope);
+        let layout = source_layout(app);
         assert_eq!(
             app.preview_scene().visible,
             u32::from(!section && layout.slot(SlotId::Preview).height() > 0.0)
         );
-        if scope == SourcePage::Edit {
+        {
             let index = studio
                 .source
                 .display
@@ -1184,7 +1160,7 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
     let studio = app.studio.as_ref().unwrap();
     assert_eq!(studio.source.scroll, 0.0);
     assert_eq!(studio.display_mode(), DisplayMode::Preview);
-    let code = source_layout(&app, SourcePage::Edit).slot(SlotId::CodeEditor);
+    let code = source_layout(&app).slot(SlotId::CodeEditor);
     let point = [
         source::text_left(code) / app.views[Pane::Main as usize].width,
         (code.top() + 8.0) / app.views[Pane::Main as usize].height,
@@ -1200,7 +1176,7 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
     let selected = app.studio.as_ref().unwrap().source.range(session(&app));
 
     hit(&mut app, StudioAction::StepNext);
-    assert_operation(&app, "path2", true, SourcePage::Edit);
+    assert_operation(&app, "path2", true);
     let studio = app.studio.as_ref().unwrap();
     let (stop, steps, _) = studio.session.selected_step();
     let operation = studio.session.selected_operation().unwrap();
@@ -1222,10 +1198,10 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
         Some(StudioAction::Source)
     );
     hit(&mut app, StudioAction::StepNext);
-    assert_operation(&app, "lineTo", true, SourcePage::Edit);
+    assert_operation(&app, "lineTo", true);
 
     hit(&mut app, StudioAction::StepEnd);
-    assert_operation(&app, "let", false, SourcePage::Edit);
+    assert_operation(&app, "let", false);
     let scroll = app.studio.as_ref().unwrap().source.scroll;
     hit(&mut app, StudioAction::StepEnd);
     assert_eq!(app.studio.as_ref().unwrap().source.scroll, scroll);
@@ -1237,7 +1213,7 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
         ("close", true),
     ] {
         hit(&mut app, StudioAction::StepBack);
-        assert_operation(&app, name, section, SourcePage::Edit);
+        assert_operation(&app, name, section);
     }
     let invalid = format!("blade {{\n    delete missing\n}}\n{gap}");
     input(&mut app, [Input::Key(Key::SelectAll), Input::Text(invalid)]);
@@ -1251,14 +1227,12 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
     );
 
     input(&mut app, [Input::Key(Key::SelectAll), Input::Text(text)]);
-    hit(&mut app, StudioAction::Page(SourcePage::Share));
     hit(&mut app, StudioAction::StepStart);
     hit(&mut app, StudioAction::StepNext);
-    assert_operation(&app, "path2", true, SourcePage::Share);
+    assert_operation(&app, "path2", true);
     hit(&mut app, StudioAction::StepEnd);
-    assert_operation(&app, "let", false, SourcePage::Share);
     hit(&mut app, StudioAction::StepSource);
-    assert_operation(&app, "let", false, SourcePage::Edit);
+    assert_operation(&app, "let", false);
 }
 
 #[test]
@@ -1308,7 +1282,7 @@ grip {{}} trail {{}}
     );
     assert_eq!(session(&app).status()["cursor"]["line"], 30);
 
-    let code = source_layout(&app, SourcePage::Edit).slot(SlotId::CodeEditor);
+    let code = source_layout(&app).slot(SlotId::CodeEditor);
     let point = [
         (source::text_left(code) + 4.0) / app.views[Pane::Main as usize].width,
         (code.bottom() - TEXT_ROW * 0.5) / app.views[Pane::Main as usize].height,
@@ -1361,15 +1335,12 @@ fn importing_a_playing_session_saves_its_tempo() {
     workspace_hit(&mut app, WorkspaceAction::Tempo(Faster));
     workspace_hit(&mut app, WorkspaceAction::Tempo(Faster));
     complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
-    hit(&mut app, StudioAction::Page(SourcePage::Share));
-    hit(&mut app, StudioAction::CopySession);
+    file_menu(&mut app, UiAction::ExportSession);
     let snapshot = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
-    hit(&mut app, StudioAction::Page(SourcePage::Edit));
     workspace_hit(&mut app, WorkspaceAction::Tempo(Slower));
     complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
     workspace_hit(&mut app, WorkspaceAction::Tempo(Slower));
-    hit(&mut app, StudioAction::Page(SourcePage::Share));
-    hit(&mut app, StudioAction::ImportSession);
+    file_menu(&mut app, UiAction::ImportSession);
     complete(
         &mut app,
         ActionKind::ReadClipboard,
@@ -1433,12 +1404,11 @@ trail { let ribbon = plane(bottom = 0mm, top = 1m, duration = 100ms) }
     assert_eq!(color(&app), glow);
     let pose = right_pose(&app);
     assert_eq!(app.preview_scene().trail_count, 0);
-    hit(&mut app, StudioAction::Page(SourcePage::Share));
-    hit(&mut app, StudioAction::CopySession);
+    file_menu(&mut app, UiAction::ExportSession);
     let snapshot = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
     app.step(0.5).unwrap();
     assert_eq!(color(&app), base);
-    hit(&mut app, StudioAction::ImportSession);
+    file_menu(&mut app, UiAction::ImportSession);
     complete(
         &mut app,
         ActionKind::ReadClipboard,
@@ -1454,7 +1424,6 @@ trail { let ribbon = plane(bottom = 0mm, top = 1m, duration = 100ms) }
     assert_eq!(color(&app), base);
     assert_eq!(right_pose(&app), pose);
     assert_eq!(app.preview_scene().trail_count, 0);
-    hit(&mut app, StudioAction::Page(SourcePage::Edit));
     workspace_hit(&mut app, WorkspaceAction::Tempo(Faster));
     app.step(0.5).unwrap();
     assert_eq!(color(&app), base);
@@ -1472,7 +1441,7 @@ fn section_drag_edits_only_its_literal_axis_and_undo_restores_the_source() {
     hit(&mut app, StudioAction::StepStart);
     hit(&mut app, StudioAction::StepNext);
     let studio = app.studio.as_ref().unwrap();
-    let layout = source_layout(&app, studio.page);
+    let layout = source_layout(&app);
     let section = studio.session.scene().section.as_ref().unwrap();
     let [x, y] = Plane::new(layout.slot(SlotId::SourcePreviewContent), section)
         .screen(section.handles[0].position_m);
@@ -1514,15 +1483,9 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
         &mut app,
         [Input::Key(Key::SelectAll), Input::Text(source.clone())],
     );
-    hit(&mut app, StudioAction::Page(SourcePage::Share));
-    hit(&mut app, StudioAction::CopyCommandPrompt);
-    let prompt = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
-    let prompt = std::str::from_utf8(&prompt).unwrap();
-    assert!(prompt.contains(".onFrame { self.color("));
-    assert!(prompt.contains(&format!("Source byte length is {}", source.len())));
-    hit(&mut app, StudioAction::CopySession);
+    file_menu(&mut app, UiAction::ExportSession);
     let snapshot = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
-    hit(&mut app, StudioAction::ImportSession);
+    file_menu(&mut app, UiAction::ImportSession);
     complete(
         &mut app,
         ActionKind::ReadClipboard,
@@ -1530,15 +1493,12 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
         b"invalid TOML",
     );
     assert_eq!(app.studio.as_ref().unwrap().session.current(), source);
-    hit(&mut app, StudioAction::PasteSource);
-    complete(
+    input(
         &mut app,
-        ActionKind::ReadClipboard,
-        IoResult::Success,
-        SECTION.as_bytes(),
+        [Input::Key(Key::SelectAll), Input::Text(SECTION.into())],
     );
-    hit(&mut app, StudioAction::Page(SourcePage::Share));
-    hit(&mut app, StudioAction::ImportSession);
+    workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Ai));
+    file_menu(&mut app, UiAction::ImportSession);
     complete(
         &mut app,
         ActionKind::ReadClipboard,
@@ -1549,8 +1509,6 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
     hit(&mut app, StudioAction::Save);
     let saving = app.layout(Pane::Main);
     for action in [
-        StudioAction::Page(SourcePage::Edit),
-        StudioAction::Page(SourcePage::Share),
         StudioAction::StepStart,
         StudioAction::StepNext,
         StudioAction::StepBack,
@@ -1662,7 +1620,7 @@ fn clicking_a_path_line_in_section_mode_selects_its_operation() {
     app.step(0.0).unwrap();
     hit(&mut app, StudioAction::StepStart);
     hit(&mut app, StudioAction::StepNext);
-    let code = source_layout(&app, SourcePage::Edit).slot(SlotId::CodeEditor);
+    let code = source_layout(&app).slot(SlotId::CodeEditor);
     let studio = app.studio.as_ref().unwrap();
     let (index, _) = studio
         .source
@@ -1814,4 +1772,362 @@ fn source_highlighting_keeps_utf8_ranges_and_ignores_comment_markers_in_strings(
     ] {
         assert!(tokens.contains(&(token, color)), "{token:?}");
     }
+}
+
+fn reply(app: &mut App, command: &str, source: &str) -> Value {
+    let mut value = Value::Null;
+    app.studio_command(command, source, |reply| {
+        value = reply;
+        true
+    });
+    value
+}
+
+fn paste_ai(app: &mut App, text: &str) {
+    use crate::ui::views::AiAction;
+    workspace_hit(app, UiAction::Ai(AiAction::PasteRun));
+    complete(
+        app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        text.as_bytes(),
+    );
+}
+
+fn chat_result(app: &mut App, command: &str) -> Value {
+    paste_ai(app, command);
+    let copied = complete(app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+    serde_json::from_slice(&copied).unwrap()
+}
+
+#[test]
+fn chat_and_agent_share_the_dsl_and_command_reference() {
+    use crate::ui::views::AiAction;
+    let mut app = App::new().unwrap();
+    workspace_hit(&mut app, UiAction::Page(Page::Ai));
+    workspace_hit(&mut app, UiAction::Ai(AiAction::CopyGuide));
+    let chat = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+    let chat = std::str::from_utf8(&chat).unwrap();
+    assert!(chat.contains("one scriptsaber-ai fenced command block"));
+    assert!(!chat.contains(session(&app).current()));
+
+    let agent = reply(&mut app, "ai-guide", "");
+    let guide = agent["result"]["guide"].as_str().unwrap();
+    assert!(guide.contains(r#""ScriptSaber.exe" live ai write --stdin"#));
+    assert!(guide.contains(r#""ScriptSaber.exe" live ai write --file <path>"#));
+    assert!(guide.contains("capture [options] --out <path.png>"));
+    assert_eq!(
+        chat.split_once("\nAI commands").unwrap().1,
+        guide.split_once("\nAI commands").unwrap().1,
+    );
+    assert!(guide.ends_with(include_str!("../authoring/session/dsl-reference.txt")));
+}
+
+#[test]
+fn ai_write_preserves_exact_source_and_is_one_undoable_edit_with_live_diagnostics() {
+    let mut app = App::new().unwrap();
+    workspace_hit(&mut app, UiAction::Page(Page::Ai));
+    let original = session(&app).current().to_owned();
+    let tick = "\x60".repeat(3);
+    let original_state = chat_result(
+        &mut app,
+        &format!("Run this first.\n{tick}scriptsaber-ai\nget\n{tick}\nThen send the result."),
+    );
+    assert_eq!(original_state["source"], original);
+    assert_eq!(original_state["dirty"], false);
+    assert_eq!(original_state["diagnostics"], json!([]));
+    assert!(
+        original_state["file"]
+            .as_str()
+            .unwrap()
+            .ends_with(".scriptsaber")
+    );
+    assert_eq!(original_state["steps"][0]["index"], 1);
+    assert!(original_state["steps"][0]["line"].is_number());
+    assert!(original_state["steps"][0]["kind"].is_string());
+    assert!(original_state["steps"][0]["name"].is_string());
+
+    let source = format!("\u{feff}// 日本語\r\n{}", SECTION.replace('\n', "\r\n"));
+    let result = chat_result(
+        &mut app,
+        &format!(
+            "Use the following:\r\n{tick}ai\r\nwrite\r\n{tick}scriptsaber\r\n{source}{tick}\r\n{tick}\r\nDone."
+        ),
+    );
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["diagnostics"], json!([]), "{result}");
+    assert_eq!(result["stop"], result["steps"]);
+    assert_eq!(session(&app).current(), source);
+    assert_eq!(app.page, Page::Ai);
+    assert_eq!(app.preview_scene().studio, 1);
+    assert_eq!(app.preview_scene().mesh_count, 2);
+
+    let (line, column) = (4, 25);
+    let offset = session(&app).byte_at(line, column).unwrap();
+    let expected = scriptsaber_core::analysis::analyze(&source).complete(offset);
+    assert!(expected.signature.is_some());
+    let result = chat_result(
+        &mut app,
+        &format!("{tick}\ncomplete {line} {column}\n{tick}"),
+    );
+    assert_eq!(
+        result["signature"]["operation"],
+        expected.signature.unwrap().operation
+    );
+    assert_eq!(
+        result["candidates"].as_array().unwrap().len(),
+        expected.candidates.len()
+    );
+    let result = chat_result(
+        &mut app,
+        "Please run the command below.\ncomplete 2 7\nPaste the output back.",
+    );
+    assert!(result["candidates"].is_array(), "{result}");
+
+    let invalid = chat_result(&mut app, "write\nblade {\n");
+    assert!(!invalid["diagnostics"].as_array().unwrap().is_empty());
+    assert_eq!(
+        app.studio.as_ref().unwrap().source.diagnostics.len(),
+        invalid["diagnostics"].as_array().unwrap().len()
+    );
+    assert_eq!(chat_result(&mut app, "get")["source"], "blade {\n");
+
+    open_source(&mut app);
+    hit(&mut app, StudioAction::Undo);
+    assert_eq!(session(&app).current(), source);
+    hit(&mut app, StudioAction::Undo);
+    assert_eq!(session(&app).current(), original);
+    hit(&mut app, StudioAction::Redo);
+    assert_eq!(session(&app).current(), source);
+}
+
+#[test]
+fn ai_trials_step_rotate_and_capture_the_live_preview() {
+    use crate::ui::views::AiAction;
+    const TRIAL: &str = r#"blade {
+        let part = box(10mm, 20mm, 800mm).move(z = 400mm).onFrame {
+            self.color(if events.combo >= 42 { #00FF00 } else {
+                if events.noteCut.elapsed < 100ms { #FF0000 } else { #112233 }
+            })
+        }
+    }
+    grip {}
+    trail {}
+    "#;
+
+    let mut app = App::new().unwrap();
+    workspace_hit(&mut app, UiAction::Page(Page::Ai));
+    assert_eq!(
+        chat_result(&mut app, &format!("write\n{TRIAL}"))["diagnostics"],
+        json!([])
+    );
+    let position_before = app.preview_mesh(1).unwrap().vertices[0].position;
+    assert_eq!(chat_result(&mut app, "rotate -45")["angleDeg"], -45.0);
+    assert_ne!(
+        app.preview_mesh(1).unwrap().vertices[0].position,
+        position_before
+    );
+    assert_eq!(chat_result(&mut app, "event note-cut")["hand"], "right");
+    assert_eq!(
+        app.preview_mesh(1).unwrap().info.color,
+        crate::render_data::rgb([255, 0, 0])
+    );
+    let swing = chat_result(&mut app, "swing play 120 advance 0.125");
+    assert_eq!(swing["swing"], json!({"bpm":120.0,"phase":0.5}));
+    assert_eq!(swing["previewTime"], 0.125);
+    assert_eq!(
+        app.preview_mesh(1).unwrap().info.color,
+        crate::render_data::rgb([17, 34, 51])
+    );
+    assert_eq!(chat_result(&mut app, "combo 42")["combo"], 42);
+    assert_eq!(
+        app.preview_mesh(1).unwrap().info.color,
+        crate::render_data::rgb([0, 255, 0])
+    );
+    assert_eq!(
+        chat_result(&mut app, "event full-combo")["event"],
+        "fullCombo"
+    );
+    assert_eq!(
+        chat_result(&mut app, "event wrong-hand left")["hand"],
+        "left"
+    );
+    assert_eq!(
+        chat_result(&mut app, "swing stop advance 0.125"),
+        json!({"swing":null,"previewTime":0.25})
+    );
+
+    let source = include_str!("../../../examples/etched-saber.scriptsaber");
+    assert_eq!(
+        chat_result(&mut app, &format!("write\n{source}"))["diagnostics"],
+        json!([])
+    );
+    let steps = chat_result(&mut app, "get")["steps"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let step = |name| {
+        steps.iter().find(|step| step["name"] == name).unwrap()["index"]
+            .as_u64()
+            .unwrap()
+    };
+    for (name, mode) in [
+        ("noise", "texture"),
+        ("normalMap", "material"),
+        ("path2", "section"),
+    ] {
+        let result = chat_result(&mut app, &format!("step {}", step(name)));
+        assert_eq!(result["displayMode"], mode);
+        assert_eq!(result["operation"]["name"], name);
+    }
+    let before = session(&app).selected_step();
+    for invalid in [
+        "rotate NaN",
+        "swing play -30",
+        "swing stop advance -1",
+        "combo 4294967296",
+        "event full-combo right",
+        "capture angle 40 step 999999",
+        "capture angle 0 angle 1",
+        "get\nget",
+    ] {
+        let error = chat_result(&mut app, invalid);
+        assert!(error["error"].is_string(), "{invalid}: {error}");
+    }
+    assert_eq!(session(&app).selected_step(), before);
+    assert_eq!(chat_result(&mut app, "get")["angleDeg"], -45.0);
+
+    paste_ai(&mut app, "capture angle 90 swing 60 0.25 step last");
+    let layout = app.layout(Pane::Main);
+    assert_eq!(
+        app.preview_scene().clip_rect,
+        layout.slot(SlotId::SourcePreviewContent).0
+    );
+    let rect = layout.slot(SlotId::Preview).0;
+    assert_eq!(app.preview_scene().studio, 1);
+    assert_eq!(session(&app).selected_step().0, steps.len());
+    assert_eq!(session(&app).preview_time_s(), 0.5);
+    let payload = complete(
+        &mut app,
+        ActionKind::CapturePreview,
+        IoResult::Success,
+        br#"{"width":431,"height":317}"#,
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&payload).unwrap(),
+        json!({"rect": rect})
+    );
+    let result = layout.slot(SlotId::AiResult);
+    for digit in ['4', '3', '1', '7'] {
+        assert!(crate::tests::pane_has_glyph(
+            &mut app,
+            Pane::Main,
+            result,
+            digit,
+            FONT_SIZE
+        ));
+    }
+    assert!(app.next_action().is_none());
+    workspace_hit(&mut app, UiAction::Ai(AiAction::CopyResult));
+    assert_eq!(
+        complete(&mut app, ActionKind::CapturePreview, IoResult::Success, b""),
+        payload
+    );
+    assert_eq!(session(&app).preview_time_s(), 0.5);
+
+    paste_ai(&mut app, "capture");
+    complete(
+        &mut app,
+        ActionKind::CapturePreview,
+        IoResult::Failed,
+        b"render failed",
+    );
+    assert_eq!(
+        complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]),
+        b"render failed"
+    );
+    workspace_hit(&mut app, UiAction::Ai(AiAction::CopyResult));
+    assert_eq!(
+        complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]),
+        b"render failed"
+    );
+}
+
+#[test]
+fn agent_prompt_uses_host_hints_and_activity_keeps_the_twenty_latest_commands() {
+    use crate::ui::views::AiAction;
+
+    let mut app = App::new().unwrap();
+    workspace_hit(&mut app, UiAction::Page(Page::Ai));
+    workspace_hit(&mut app, UiAction::Ai(AiAction::Agent));
+    workspace_hit(&mut app, UiAction::Ai(AiAction::Request));
+    input(&mut app, [Input::Text("刃の色を変更".into())]);
+    let hints = r#"{"exe":"C:\\Program Files\\ScriptSaber.exe","pipe":"editing-test"}"#;
+    assert_eq!(reply(&mut app, "ai-host", hints)["ok"], true);
+    workspace_hit(&mut app, UiAction::Ai(AiAction::CopyPrompt));
+    let prompt = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+    let prompt = std::str::from_utf8(&prompt).unwrap();
+    assert_eq!(prompt.lines().count(), 6);
+    assert!(prompt.contains(r#""C:\Program Files\ScriptSaber.exe" ai-guide"#));
+    assert!(prompt.contains("live --pipe editing-test ai <command>"));
+    assert!(prompt.contains("diagnostics is empty"));
+    assert!(prompt.contains("visually inspect PNGs"));
+    assert!(prompt.ends_with("Request: 刃の色を変更"));
+    assert!(!prompt.contains(".scriptsaber"));
+    let prompt_area = app.layout(Pane::Main).slot(SlotId::AiPrompt);
+    assert!(crate::tests::pane_has_glyph(
+        &mut app,
+        Pane::Main,
+        prompt_area,
+        'P',
+        FONT_SIZE
+    ));
+
+    assert_eq!(
+        reply(&mut app, "ai write", SECTION)["result"]["diagnostics"],
+        json!([])
+    );
+    for number in 0..20 {
+        assert_eq!(
+            reply(&mut app, &format!("ai combo {number}"), "")["ok"],
+            true
+        );
+    }
+    let image = reply(&mut app, "ai capture step 1", "");
+    assert_eq!(image["result"]["displayMode"], "section");
+    assert_eq!(
+        image["result"]["capturePreviewRect"],
+        json!(app.layout(Pane::Main).slot(SlotId::Preview).0)
+    );
+    assert!(app.next_action().is_none());
+    assert_eq!(app.ai.activity_for_test().len(), 20);
+    assert_eq!(
+        app.ai.activity_for_test().front().unwrap(),
+        "#3 combo -> ok"
+    );
+    assert_eq!(
+        app.ai.activity_for_test().back().unwrap(),
+        "#22 capture -> preview"
+    );
+}
+
+#[test]
+fn file_menu_exports_the_current_saber_before_a_studio_tab_is_open() {
+    let mut app = App::new().unwrap();
+    assert!(app.studio.is_none());
+    file_menu(&mut app, UiAction::ExportSession);
+    let bytes = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+    let exported = Session::restore(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert_eq!(app.page, Page::Sabers);
+    assert_eq!(exported.current(), session(&app).current());
+    file_menu(&mut app, UiAction::ImportSession);
+    complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        &bytes,
+    );
+    assert_eq!(app.page, Page::Source);
+    assert_eq!(exported.selected_step(), session(&app).selected_step());
+    assert_eq!(exported.current(), session(&app).current());
 }

@@ -1,6 +1,7 @@
 //! 各画面の構造。表示データをノードに並べ、操作にアクションを割り当てる。
 
 mod adjustments;
+mod ai;
 mod events;
 mod sabers;
 mod source;
@@ -20,17 +21,28 @@ pub(crate) enum Page {
     Adjustments,
     Events,
     Source,
+    Ai,
 }
 
 impl Page {
-    pub const ALL: [Self; 4] = [Self::Sabers, Self::Adjustments, Self::Events, Self::Source];
+    pub const ALL: [Self; 5] = [
+        Self::Sabers,
+        Self::Adjustments,
+        Self::Events,
+        Self::Source,
+        Self::Ai,
+    ];
 
     pub fn for_host(self, host: HostKind) -> Self {
-        if host == HostKind::VrSolo && self == Self::Source {
-            Self::Sabers
-        } else {
-            self
+        match (host, self) {
+            (HostKind::Vr, Self::Ai) => Self::Source,
+            (HostKind::VrSolo, Self::Source | Self::Ai) => Self::Sabers,
+            _ => self,
         }
+    }
+
+    pub fn uses_studio(self) -> bool {
+        matches!(self, Self::Source | Self::Ai)
     }
 
     pub fn key(self) -> &'static str {
@@ -39,6 +51,7 @@ impl Page {
             Self::Adjustments => "adjustments",
             Self::Events => "events",
             Self::Source => "source",
+            Self::Ai => "ai",
         }
     }
 
@@ -47,16 +60,10 @@ impl Page {
             Self::Sabers => lang.text("Sabers", "作品一覧"),
             Self::Adjustments => lang.text("Adjustments", "調整"),
             Self::Events => lang.text("Events", "イベント"),
+            Self::Ai => "AI",
             Self::Source => lang.text("Source", "ソース"),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
-pub(crate) enum SourcePage {
-    #[default]
-    Edit,
-    Share,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -70,7 +77,6 @@ pub(crate) enum DisplayMode {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum StudioAction {
-    Page(SourcePage),
     Revert,
     Save,
     Source,
@@ -84,13 +90,6 @@ pub(crate) enum StudioAction {
     StepEnd,
     StepSource,
     File,
-    Request,
-    CopyPrompt,
-    CopyCommandPrompt,
-    PasteSource,
-    PasteCommands,
-    CopySession,
-    ImportSession,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +100,9 @@ pub(crate) enum UiAction {
     Reset,
     ResetRow(usize),
     FileMenu,
+    ExportSession,
+    ImportSession,
+    Ai(AiAction),
     MenuBackground,
     NewSource,
     SwingPlayback,
@@ -132,7 +134,24 @@ pub(crate) enum SlotId {
     DetailsPanel,
     DetailList,
     FileInput,
-    RequestInput,
-    SharePanel,
+    AiCommand,
+    AiResult,
+    AiRequest,
+    AiPrompt,
+    AiActivity,
     StudioStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AiAction {
+    Chat,
+    Agent,
+    Command,
+    Request,
+    CopyGuide,
+    PasteRun,
+    Run,
+    Clear,
+    CopyResult,
+    CopyPrompt,
 }

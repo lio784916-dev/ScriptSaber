@@ -11,10 +11,15 @@ $sample = 'sample.scriptsaber'
 $original = 'examples/compact-prism-core.scriptsaber'
 
 function Invoke-Desktop {
-    param([string]$Arguments, [string]$Name, [string]$Commands)
+    param([string]$Arguments, [string]$Name, [string]$Commands, [string]$InputPath)
     $path = "$output/$Name.json"
+    $redirect = @{}
+    if ($InputPath) {
+        $redirect.RedirectStandardInput = $InputPath
+        $redirect.RedirectStandardOutput = "$output/$Name.stdout.txt"
+    }
     $process = Start-Process -FilePath $exe -ArgumentList "$Arguments --json $path $Commands" `
-        -WindowStyle Hidden -Wait -PassThru
+        -WindowStyle Hidden -Wait -PassThru @redirect
     $reply = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($process.ExitCode -ne 0 -or !$reply.ok) { throw "$Name failed. $($reply.error)" }
     $reply.results
@@ -29,20 +34,34 @@ function Click {
 function Tab-Centers {
     param([int]$Width)
     $left = 38 + ($Width - 36) * 0.48
-    $unit = (($Width - 36) * 0.52 - 40) / 4.38
+    # Workspace, panel and strip insets leave four 4 px gaps between the five tabs.
+    $unit = (($Width - 36) * 0.52 - 44) / 5.03
     @(
         ($left + $unit / 2),
         ($left + 4 + $unit * 1.69),
         ($left + 8 + $unit * 2.88),
-        ($left + 12 + $unit * 3.88)
+        ($left + 12 + $unit * 3.88),
+        ($left + 16 + $unit * 4.705)
     )
+}
+
+function Read-PngSize {
+    param([string]$Path)
+    $png = [IO.File]::ReadAllBytes($Path)
+    if ($png.Length -lt 24 -or [BitConverter]::ToString($png, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') {
+        throw "Expected a PNG at $Path"
+    }
+    [pscustomobject]@{
+        Width = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 16))
+        Height = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 20))
+    }
 }
 
 function Capture-Layout {
     param([string]$HostOptions, [int]$Width, [int]$Height, [string]$Language, [string]$Mode)
     $label = "$Mode-${Width}x${Height}-$Language"
     $centers = Tab-Centers $Width
-    $tabs = 'sabers', 'adjustments', 'events', 'source'
+    $tabs = 'sabers', 'adjustments', 'events', 'source', 'ai'
     $sequence = for ($index = 0; $index -lt $tabs.Count; $index++) {
         Click $centers[$index] 36 $Width $Height
         "capture $output/$label-$($tabs[$index]).png"
@@ -51,39 +70,95 @@ function Capture-Layout {
         (Click $centers[2] 36 $Width $Height),
         (Click 64 30 $Width $Height),
         "capture $output/$label-file.png",
-        (Click 240 28 $Width $Height),
-        (Click $centers[3] 36 $Width $Height),
-        'studio share',
-        "capture $output/$label-share.png",
-        'studio edit'
+        (Click 240 28 $Width $Height)
     )
     $captures = @(Invoke-Desktop $HostOptions $label ($sequence -join ' --then ') | Where-Object command -eq 'capture')
-    $expectedTabs = $tabs + @('events', 'source')
+    $expectedTabs = $tabs + 'events'
     if ($captures.Count -ne $expectedTabs.Count) { throw "Expected six captures for $label" }
     for ($index = 0; $index -lt $captures.Count; $index++) {
         $status = $captures[$index].status
-        $png = [IO.File]::ReadAllBytes($captures[$index].path)
-        $pngWidth = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 16))
-        $pngHeight = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 20))
+        $png = Read-PngSize $captures[$index].path
         if ($status.viewer.page -ne $expectedTabs[$index] -or $status.viewer.settings.language -ne $Language -or
             $status.previewClip[2] -ge ($Width / 2) -or $status.previewClip[2] -le $status.previewClip[0] -or
-            $status.previewMeshes.Count -lt 2 -or $pngWidth -ne $Width -or $pngHeight -ne $Height) {
+            $status.previewMeshes.Count -lt 2 -or $png.Width -ne $Width -or $png.Height -ne $Height) {
             throw "Unexpected layout in $($captures[$index].path)"
         }
     }
-    if ($captures[4].status.previewClip[1] -le $captures[2].status.previewClip[1]) {
+    if ($captures[5].status.previewClip[1] -le $captures[2].status.previewClip[1]) {
         throw "The File menu did not make space above the preview in $label"
     }
-    if ($captures[5].status.viewer.sourceSubPage -ne 'share') {
-        throw "Share did not open in $label"
-    }
-    foreach ($index in @(3, 5)) {
+    foreach ($index in @(3, 4)) {
         $clip = $captures[$index].status.previewClip
         if (($clip[2] - $clip[0]) -lt 400 -or ($clip[3] - $clip[1]) -lt 300) {
-            throw "The Source preview is smaller than 400x300 in $($captures[$index].path)"
+            throw "The preview is smaller than 400x300 in $($captures[$index].path)"
         }
     }
     Write-Output "$label`: 6 PNG"
+}
+
+function Test-AiGuide {
+    param([string]$Pipe)
+    $arguments = 'ai-guide'
+    $live = 'live ai'
+    if ($Pipe) {
+        $arguments += " --pipe $Pipe"
+        $live = "live --pipe $Pipe ai"
+    }
+    $path = "$output/guide-$Pipe.txt"
+    $process = Start-Process -FilePath $exe -ArgumentList $arguments -RedirectStandardOutput $path -WindowStyle Hidden -Wait -PassThru
+    $guide = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    if ($process.ExitCode -ne 0 -or !$guide.Contains('ScriptSaber v1 DSL reference') -or
+        !$guide.Contains([string][char]0x2014) -or !$guide.Contains('"' + $exe + '" ' + $live + ' get')) {
+        throw "AI guide failed for pipe '$Pipe'"
+    }
+}
+
+function Test-AiCommands {
+    param([string]$HostOptions, [string]$Label)
+    $captureOptions = 'angle 35 step last swing 60 0.25'
+    $destination = "--out $output/$Label-preview.png"
+    $captureArgs = if ($Label -eq 'batch-ai') { "$destination $captureOptions" } else { "$captureOptions $destination" }
+    $commands = @(
+        'ai get',
+        'ai write --file examples/etched-saber.scriptsaber',
+        'ai complete 1 1',
+        'ai step 1',
+        'ai rotate 25',
+        'ai swing play 60 advance 0.25',
+        'ai event note-cut left',
+        'ai combo 12',
+        "ai capture $captureArgs",
+        'ai write --stdin',
+        'ai get'
+    ) -join ' --then '
+    # Keep standard input separate from the library so redirection cannot lock a catalog file.
+    $inputPath = Join-Path $repo $original
+    $reply = @(Invoke-Desktop $HostOptions $Label $commands $inputPath)
+    $capture = $reply[8].result
+    if ($reply.Count -ne 11 -or !$reply[0].result.source -or $reply[0].result.file -ne $sample -or
+        $reply[1].result.diagnostics.Count -ne 0 -or $reply[1].status.viewer.source.source -notmatch 'bodyRest' -or
+        $null -eq $reply[2].result.candidates -or $reply[3].result.displayMode -ne 'texture' -or
+        $reply[4].result.angleDeg -ne 25 -or $reply[5].result.swing.bpm -ne 60 -or
+        $reply[5].result.previewTime -ne 0.25 -or $reply[6].result.event -ne 'noteCut' -or
+        $reply[6].result.hand -ne 'left' -or $reply[7].result.combo -ne 12 -or
+        $capture.angleDeg -ne 35 -or $capture.stop -ne $capture.steps -or $capture.displayMode -ne 'preview' -or
+        $reply[8].status.viewer.page -ne 'ai' -or ![IO.Path]::IsPathRooted($capture.output) -or
+        $reply[9].result.diagnostics.Count -ne 0 -or $reply[10].result.source -cne [IO.File]::ReadAllText($inputPath)) {
+        throw "Unexpected AI reply for $Label"
+    }
+    $rect = $capture.capturePreviewRect
+    $status = $reply[8].status
+    $dpi = $status.dpiScale
+    $x = [Math]::Max(0, [Math]::Min($status.width - 1, [Math]::Floor($rect[0] * $dpi)))
+    $y = [Math]::Max(0, [Math]::Min($status.height - 1, [Math]::Floor($rect[1] * $dpi)))
+    $width = [Math]::Max($x + 1, [Math]::Min($status.width, [Math]::Ceiling($rect[2] * $dpi))) - $x
+    $height = [Math]::Max($y + 1, [Math]::Min($status.height, [Math]::Ceiling($rect[3] * $dpi))) - $y
+    $png = Read-PngSize $capture.output
+    if ($rect.Count -ne 4 -or $width -ge $status.width -or $height -ge $status.height -or
+        $capture.width -ne $width -or $capture.height -ne $height -or $png.Width -ne $width -or $png.Height -ne $height) {
+        throw "Unexpected cropped PNG size for $Label"
+    }
+    Write-Output "$Label PNG: $width x $height"
 }
 
 Push-Location $repo
@@ -96,6 +171,8 @@ try {
     $batch = "batch --folder $fixture"
     $initial = [ordered]@{ version = 1; enabled = $false; language = 'en'; selected = $sample; events = @($true) * 5; swing_bpm = 15 }
     $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$fixture/runtime-state.json" -Encoding Ascii
+    Test-AiGuide
+    Test-AiGuide 'custom-test'
     $centers = Tab-Centers 960
     $commands = @(
         'status',
@@ -138,15 +215,16 @@ try {
     }
     $commands = 'studio open examples/etched-saber.scriptsaber --then studio diagnostics --then studio steps ' +
         '--then studio step 1 --then studio step 2 --then studio step 17 --then studio step last ' +
-        "--then capture $output/source-preview.png --then studio share --then studio edit"
+        "--then capture $output/source-preview.png"
     $source = @(Invoke-Desktop $batch 'source' $commands)
     if ($source[0].status.viewer.page -ne 'source' -or $source[0].result.diagnostics -ne 0 -or
         $source[3].status.viewer.source.displayMode -ne 'texture' -or $source[3].status.previewVisible -or
         $source[4].status.viewer.source.displayMode -ne 'material' -or !$source[4].status.previewVisible -or
         $source[5].status.viewer.source.displayMode -ne 'section' -or $source[5].status.previewVisible -or
-        $source[6].status.viewer.source.displayMode -ne 'preview' -or !$source[6].status.previewVisible -or
-        $source[8].status.viewer.sourceSubPage -ne 'share' -or
-        $source[9].status.viewer.sourceSubPage -ne 'edit') { throw 'Source commands failed' }
+        $source[6].status.viewer.source.displayMode -ne 'preview' -or !$source[6].status.previewVisible) {
+        throw 'Source commands failed'
+    }
+    Test-AiCommands "$batch --size 1280 720 --dpi 1.25" 'batch-ai'
     $colors = Invoke-Desktop $batch 'preview-colors' 'preview-colors 010203 040506'
     if ($colors.status.previewMeshes[0].color -ne 4278387201 -or
         $colors.status.previewMeshes[1].color -ne 4278584580) { throw 'Preview player colors failed' }
@@ -173,6 +251,9 @@ try {
                 -WindowStyle Hidden -PassThru
             try {
                 Capture-Layout "live --pipe $pipe" $width $height $language 'live'
+                if ($width -eq 960 -and $language -eq 'en') {
+                    Test-AiCommands "live --pipe $pipe" 'live-ai'
+                }
             } finally {
                 if (!$window.HasExited) {
                     $quit = Start-Process -FilePath $exe -ArgumentList "live --pipe $pipe quit" `

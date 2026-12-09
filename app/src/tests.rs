@@ -98,7 +98,13 @@ fn has_glyph(app: &mut App, rect: ui::Rect, character: char, size: f32) -> bool 
     pane_has_glyph(app, Pane::Main, rect, character, size)
 }
 
-fn pane_has_glyph(app: &mut App, pane: Pane, rect: ui::Rect, character: char, size: f32) -> bool {
+pub(crate) fn pane_has_glyph(
+    app: &mut App,
+    pane: Pane,
+    rect: ui::Rect,
+    character: char,
+    size: f32,
+) -> bool {
     let glyph = app.atlas.image(character).unwrap();
     let width = (glyph.bounds[2] - glyph.bounds[0]) * size;
     app.ui_mesh(pane)
@@ -207,14 +213,14 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
                     );
                     assert_eq!(
                         layout.slot(SlotId::SourcePreviewControls).has_area(),
-                        page == Page::Source
+                        page.uses_studio()
                     );
                     assert_eq!(
                         app.preview_scene().mesh_count,
                         2 * app.active_saber(FrameHand::Right).mesh_count
                     );
                     assert_eq!(app.preview_scene().visible, 1);
-                    let content = if page == Page::Source {
+                    let content = if page.uses_studio() {
                         layout.slot(SlotId::SourcePreviewContent)
                     } else {
                         preview
@@ -227,7 +233,13 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
                     app.set_file_menu(true);
                     let menu = app.layout(Pane::Main);
                     assert_resolved_ui(&app, &menu);
-                    for action in [UiAction::OpenFolder, UiAction::Language, UiAction::Reset] {
+                    for action in [
+                        UiAction::OpenFolder,
+                        UiAction::Language,
+                        UiAction::Reset,
+                        UiAction::ExportSession,
+                        UiAction::ImportSession,
+                    ] {
                         let item = menu.action_rect(action).unwrap();
                         assert_eq!(item.intersect(menu.slot(SlotId::FileMenu)), item);
                     }
@@ -402,13 +414,13 @@ fn vr_layout_fits_both_languages_and_publishes_each_pane_separately() {
         }
         assert_eq!(app.step(0.0).unwrap().flags, 0);
 
-        for page in Page::ALL {
+        for &page in &Page::ALL[..4] {
             click_pane_control(&mut app, Pane::Right, UiAction::Page(page));
             assert_eq!(app.page, page);
             for pane in Pane::ALL {
                 assert_vr_layout_labels(&app, pane);
                 if pane == Pane::Right {
-                    assert_folder_tabs(&app.layout(pane), &Page::ALL);
+                    assert_folder_tabs(&app.layout(pane), &Page::ALL[..4]);
                     assert_widget_rows(&mut app, pane);
                 }
             }
@@ -560,7 +572,7 @@ fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
             );
             assert!(layout.hits.iter().all(|hit| !matches!(
                 hit.action,
-                UiAction::Page(Page::Source) | UiAction::NewSource
+                UiAction::Page(Page::Source | Page::Ai) | UiAction::NewSource
             )));
             assert_eq!(
                 layout.slot(SlotId::SourcePreviewControls),
@@ -2222,4 +2234,115 @@ fn unselected_invalid_catalog_source_does_not_overwrite_global_status() {
         Err(AppError::InvalidSource)
     );
     assert!(!app.status.is_empty());
+}
+
+#[test]
+fn ai_modes_fit_the_workspace_and_follow_host_visibility() {
+    use crate::ui::views::AiAction;
+
+    let mut app = App::new().unwrap();
+    for (width, height) in WORKSPACE_SIZES {
+        app.set_viewport(
+            Pane::Main,
+            Viewport {
+                width,
+                height,
+                dpi_scale: 1.0,
+            },
+        )
+        .unwrap();
+        for language in [Language::En, Language::Ja] {
+            app.settings.language = language;
+            app.set_host(HostKind::Desktop);
+            click_control(&mut app, UiAction::Page(Page::Ai));
+            click_control(&mut app, UiAction::Ai(AiAction::Chat));
+            let chat = app.layout(Pane::Main);
+            assert_resolved_ui(&app, &chat);
+            assert_folder_tabs(&chat, &Page::ALL);
+            assert!(chat.slot(SlotId::AiCommand).height() >= 3.0 * editor::TEXT_ROW);
+            assert!(chat.slot(SlotId::AiResult).height() >= 3.0 * editor::TEXT_ROW);
+            assert!(chat.slot(SlotId::AiCommand).bottom() < chat.slot(SlotId::AiResult).top());
+
+            click_control(&mut app, UiAction::Ai(AiAction::Agent));
+            let agent = app.layout(Pane::Main);
+            assert_resolved_ui(&app, &agent);
+            for slot in [SlotId::AiRequest, SlotId::AiPrompt, SlotId::AiActivity] {
+                assert!(agent.slot(slot).height() >= editor::TEXT_ROW);
+            }
+            assert!(!agent.slot(SlotId::AiCommand).has_area());
+
+            app.set_host(HostKind::Web);
+            let web = app.layout(Pane::Main);
+            assert_eq!(web.page, Page::Ai);
+            assert!(web.slot(SlotId::AiCommand).has_area());
+            for action in [AiAction::Chat, AiAction::Agent] {
+                assert!(web.action_rect(UiAction::Ai(action)).is_none());
+            }
+            assert_resolved_ui(&app, &web);
+        }
+    }
+    app.set_host(HostKind::Vr);
+    assert_eq!(app.page, Page::Source);
+    let vr = app.layout(Pane::Right);
+    assert_eq!(
+        vr.hits
+            .iter()
+            .filter(|hit| matches!(hit.action, UiAction::Page(_)))
+            .count(),
+        4
+    );
+    assert!(vr.action_rect(UiAction::Page(Page::Ai)).is_none());
+    app.set_host(HostKind::VrSolo);
+    app.set_page(Page::Ai);
+    assert_eq!(app.page, Page::Sabers);
+}
+
+#[test]
+fn chat_input_accepts_ime_selection_navigation_and_clipboard_paste() {
+    use crate::ui::views::AiAction;
+
+    let mut app = App::new().unwrap();
+    app.set_host(HostKind::Web);
+    click_control(&mut app, UiAction::Page(Page::Ai));
+    let input = viewer_control(&app, UiAction::Ai(AiAction::Command));
+    assert!(click_on_pane(&mut app, Pane::Main, input).text_focused);
+    for event in [
+        Input::Preedit("にほん".into()),
+        Input::Text("日本語\n".into()),
+        Input::Text("gex".into()),
+        Input::Key(Key::Left),
+        Input::Key(Key::Delete),
+        Input::Text("tt".into()),
+        Input::Key(Key::Backspace),
+        Input::Key(Key::Up),
+        Input::Key(Key::Down),
+        Input::Key(Key::SelectAll),
+        Input::Key(Key::Copy),
+    ] {
+        app.push_input(Pane::Main, event).unwrap();
+    }
+    app.step(0.0).unwrap();
+    let copied = app.next_action().unwrap();
+    assert_eq!(copied.kind, ActionKind::WriteClipboard);
+    assert_eq!(copied.payload, "日本語\nget".as_bytes());
+    let id = copied.id;
+    app.take_action();
+    app.complete_io(id, IoResult::Success, &[]).unwrap();
+
+    app.push_input(Pane::Main, Input::Key(Key::Paste)).unwrap();
+    app.step(0.0).unwrap();
+    let read = app.next_action().unwrap();
+    assert_eq!(read.kind, ActionKind::ReadClipboard);
+    let id = read.id;
+    app.take_action();
+    app.complete_io(id, IoResult::Success, b"combo 17").unwrap();
+    assert!(app.next_action().is_none());
+    click_control(&mut app, UiAction::Ai(AiAction::Run));
+    assert_eq!(
+        complete_action(&mut app, ActionKind::WriteClipboard)["combo"],
+        17
+    );
+    click_control(&mut app, UiAction::Ai(AiAction::Clear));
+    click_control(&mut app, UiAction::Ai(AiAction::Run));
+    assert!(complete_action(&mut app, ActionKind::WriteClipboard)["error"].is_string());
 }

@@ -1,3 +1,4 @@
+mod ai;
 mod command;
 mod draw;
 mod preview;
@@ -8,7 +9,7 @@ mod texture;
 
 use std::sync::Arc;
 
-use scriptsaber_core::MAX_SOURCE_BYTES;
+use scriptsaber_core::{GeometryChange, GeometryStep, MAX_SOURCE_BYTES};
 use serde_json::{Value, json};
 
 use crate::{
@@ -21,7 +22,7 @@ use crate::{
     runtime::viewer_pose,
     ui::{
         Rect, ResolvedLayout, TextTip,
-        views::{DisplayMode, Page, SlotId, SourcePage, StudioAction, UiAction},
+        views::{DisplayMode, Page, SlotId, StudioAction, UiAction},
     },
 };
 
@@ -41,11 +42,18 @@ impl DisplayMode {
     }
 
     fn for_step(session: &Session) -> Self {
-        if session.step_texture().is_some() {
+        Self::for_operation(
+            session.selected_operation(),
+            session.scene().section.is_some(),
+        )
+    }
+
+    fn for_operation(operation: Option<&GeometryStep>, section: bool) -> Self {
+        if operation.is_some_and(|step| matches!(step.change, GeometryChange::Texture(_))) {
             Self::Texture
-        } else if session.step_material().is_some() {
+        } else if operation.is_some_and(|step| step.material.is_some()) {
             Self::Material
-        } else if session.scene().section.is_some() {
+        } else if section {
             Self::Section
         } else {
             Self::Preview
@@ -60,16 +68,14 @@ impl DisplayMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Paste {
     Source,
-    AiSource,
-    AiCommands,
-    Session,
-    Field(StudioAction),
+    File,
 }
 
 enum Intent {
     None,
     Revert,
     Save,
+    ShowSource,
     Copy(String),
     ReadClipboard(Paste),
 }
@@ -90,10 +96,8 @@ pub(crate) struct Studio {
     origin: String,
     saved: Draft,
     file: Editor,
-    request: Editor,
     source: SourceEditor,
     step_scroll_pending: bool,
-    page: SourcePage,
     preview: Preview,
     texture: TexturePreview,
     refresh_preview: bool,
@@ -133,10 +137,8 @@ impl Studio {
                 file,
             },
             file: editor,
-            request: Editor::default(),
             source,
             step_scroll_pending: false,
-            page: SourcePage::Edit,
             preview: Preview::default(),
             texture: TexturePreview::default(),
             refresh_preview: true,
@@ -170,14 +172,6 @@ impl Studio {
 
     pub(crate) fn status_text(&self) -> &str {
         &self.status
-    }
-
-    pub(crate) fn sub_page(&self) -> &'static str {
-        if self.page == SourcePage::Share {
-            "share"
-        } else {
-            "edit"
-        }
     }
 
     pub(crate) fn status(&self) -> Value {
@@ -279,7 +273,6 @@ impl Studio {
         }
         self.source.composing.clear();
         self.file.preedit.clear();
-        self.request.preedit.clear();
     }
 
     fn update_analysis(&mut self, select_completion: bool) {
@@ -356,15 +349,13 @@ impl Studio {
                                     self.follow_section_line(layout, atlas)?;
                                 }
                             }
-                            Some(field @ (StudioAction::File | StudioAction::Request)) => {
-                                let rect = layout.slot(if field == StudioAction::File {
-                                    SlotId::FileInput
-                                } else {
-                                    SlotId::RequestInput
-                                });
-                                let focused = self.focus == control;
-                                self.field(field)
-                                    .focus_pointer(rect, point[0], focused, atlas);
+                            Some(StudioAction::File) => {
+                                self.file.focus_pointer(
+                                    layout.slot(SlotId::FileInput),
+                                    point[0],
+                                    self.focus == control,
+                                    atlas,
+                                );
                                 self.change_focus(control);
                             }
                             _ => {}
@@ -447,9 +438,7 @@ impl Studio {
                     self.source.insert(&mut self.session, text)?;
                     self.source_changed(layout, atlas);
                 }
-                Some(field @ (StudioAction::File | StudioAction::Request)) => {
-                    self.field(field).insert(&text)
-                }
+                Some(StudioAction::File) => self.file.insert(&text),
                 _ => {}
             },
             Input::Preedit(text) => match self.focus {
@@ -459,8 +448,8 @@ impl Studio {
                     self.source
                         .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
                 }
-                Some(field @ (StudioAction::File | StudioAction::Request)) => {
-                    self.field(field).preedit = single_line(&text, LABEL_LIMIT);
+                Some(StudioAction::File) => {
+                    self.file.preedit = single_line(&text, LABEL_LIMIT);
                 }
                 _ => {}
             },
@@ -482,14 +471,6 @@ impl Studio {
             Input::Select(_) | Input::RotationAxis { .. } => {}
         }
         Ok(Intent::None)
-    }
-
-    fn field(&mut self, field: StudioAction) -> &mut Editor {
-        if field == StudioAction::File {
-            &mut self.file
-        } else {
-            &mut self.request
-        }
     }
 
     fn hit(&self, layout: &ResolvedLayout, point: [f32; 2]) -> Option<StudioAction> {
@@ -531,8 +512,8 @@ impl Studio {
             }
             return Ok(Intent::None);
         }
-        if let Some(field @ (StudioAction::File | StudioAction::Request)) = self.focus {
-            let editor = self.field(field);
+        if let Some(StudioAction::File) = self.focus {
+            let editor = &mut self.file;
             match key {
                 Key::Home => editor.caret = 0,
                 Key::End => editor.caret = editor.text.len(),
@@ -542,7 +523,7 @@ impl Studio {
                 Key::Delete => editor.delete(),
                 Key::Enter => self.change_focus(None),
                 Key::Copy => return Ok(Intent::Copy(editor.text.clone())),
-                Key::Paste => return Ok(Intent::ReadClipboard(Paste::Field(field))),
+                Key::Paste => return Ok(Intent::ReadClipboard(Paste::File)),
                 _ => {}
             }
             return Ok(Intent::None);
@@ -671,7 +652,6 @@ impl Studio {
         atlas: &Atlas,
     ) {
         self.step_scroll_pending = false;
-        self.page = SourcePage::Edit;
         self.change_focus(Some(StudioAction::Source));
         self.source.select(&mut self.session, range.start, false);
         self.source.select(&mut self.session, range.end, true);
@@ -703,7 +683,6 @@ impl Studio {
         let revision = self.session.revision();
         let (stop, count, stale) = self.session.selected_step();
         match control {
-            Page(page) => self.set_page(page),
             Revert => return Ok(Intent::Revert),
             Save => return Ok(Intent::Save),
             Undo => self.history(true, revision, layout, atlas)?,
@@ -730,27 +709,14 @@ impl Studio {
                 if let Some(operation) = self.session.selected_operation() {
                     self.reveal_range(operation.call_span.clone(), layout, atlas);
                     self.step_scroll_pending = layout.slot(SlotId::CodeEditor).height() < TEXT_ROW;
+                    if layout.page == Page::Ai {
+                        return Ok(Intent::ShowSource);
+                    }
                 }
             }
-            CopyPrompt | CopyCommandPrompt => {
-                return Ok(Intent::Copy(
-                    self.session
-                        .ai_prompt(&self.request.text, control == CopyCommandPrompt)?,
-                ));
-            }
-            CopySession => return Ok(Intent::Copy(self.session.snapshot()?)),
-            PasteSource => return Ok(Intent::ReadClipboard(Paste::AiSource)),
-            PasteCommands => return Ok(Intent::ReadClipboard(Paste::AiCommands)),
-            ImportSession => return Ok(Intent::ReadClipboard(Paste::Session)),
-            Source | File | Request | StepSource => {}
+            Source | File | StepSource => {}
         }
         Ok(Intent::None)
-    }
-
-    fn set_page(&mut self, page: SourcePage) {
-        self.page = page;
-        self.change_focus((page == SourcePage::Edit).then_some(StudioAction::Source));
-        self.texture.pointer = None;
     }
 
     fn select_step(
@@ -761,11 +727,15 @@ impl Studio {
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
         self.session.step(Some(stop), publish)?;
+        self.step_changed(layout, atlas);
+        Ok(())
+    }
+
+    fn step_changed(&mut self, layout: &ResolvedLayout, atlas: &Atlas) {
         self.refresh_preview = true;
         self.step_scroll_pending = true;
         self.reveal_step(layout.slot(SlotId::CodeEditor), atlas);
         self.status.clear();
-        Ok(())
     }
 
     fn follow_section_line(&mut self, layout: &ResolvedLayout, atlas: &Atlas) -> Result<()> {
@@ -829,39 +799,13 @@ impl Studio {
     ) -> Result<()> {
         match kind {
             Paste::Source => self.source.insert(&mut self.session, text.to_owned())?,
-            Paste::Field(field) => {
-                self.field(field).insert(text);
+            Paste::File => {
+                self.file.insert(text);
                 return Ok(());
-            }
-            Paste::AiSource | Paste::AiCommands => {
-                let result = if kind == Paste::AiSource {
-                    self.session.paste_source(self.session.revision(), text)
-                } else {
-                    self.session.paste_command_reply(text)
-                };
-                self.source.anchor = None;
-                self.show_source(layout, atlas);
-                result?;
-            }
-            Paste::Session => {
-                let mut session = Session::restore(text)?;
-                let mut view = *session.view_settings();
-                view.left.visible = true;
-                view.right.visible = true;
-                session.set_view_settings(view)?;
-                self.session = session;
-                self.source = SourceEditor::default();
-                self.show_source(layout, atlas);
             }
         }
         self.source_changed(layout, atlas);
         Ok(())
-    }
-
-    fn show_source(&mut self, layout: &ResolvedLayout, atlas: &Atlas) {
-        self.page = SourcePage::Edit;
-        self.change_focus(Some(StudioAction::Source));
-        self.source_changed(layout, atlas);
     }
 }
 
@@ -880,26 +824,31 @@ impl App {
             studio.cancel_pointer();
             studio.pending_clipboard = None;
             if page == Page::Source {
-                studio.set_page(studio.page);
-                studio.invalidate_preview();
+                studio.change_focus(Some(StudioAction::Source));
             } else {
                 studio.change_focus(None);
             }
+            studio.invalidate_preview();
         }
+        self.ai.blur();
         self.update_source_focus();
         self.scene_dirty = true;
         self.ui_dirty = true;
     }
 
     pub(crate) fn ensure_source_workspace(&mut self) {
-        if self.page != Page::Source || self.studio.is_some() {
-            return;
+        if self.page.uses_studio()
+            && self.studio.is_none()
+            && let Ok(studio) = self.current_studio()
+        {
+            self.attach_studio(studio);
         }
+    }
+
+    fn current_studio(&self) -> Result<Studio> {
         let id = self.settings.selected.clone();
         let (entry, source) = self.studio_saved_source(&id);
-        let Some(source) = source else {
-            return;
-        };
+        let source = source.ok_or("No source loaded")?;
         let name = entry.map_or("saber.scriptsaber", |entry| entry.name.as_str());
         let name = if entry.is_some_and(|entry| !entry.builtin) {
             id.clone()
@@ -907,10 +856,7 @@ impl App {
             self.studio_copy_name(name)
         };
         let draft = self.drafts.get(&id);
-        match Studio::new(id, name, source, draft) {
-            Ok(studio) => self.install_studio(studio),
-            Err(error) => self.set_status(&error.to_string()),
-        }
+        Studio::new(id, name, source, draft)
     }
 
     pub(crate) fn new_source(&mut self) -> Result<()> {
@@ -940,12 +886,15 @@ impl App {
         }
     }
 
-    fn update_source_focus(&mut self) {
-        self.text_focused = self.page == Page::Source
-            && self
+    pub(crate) fn update_source_focus(&mut self) {
+        self.text_focused = match self.page {
+            Page::Source => self
                 .studio
                 .as_ref()
-                .is_some_and(|studio| studio.focus.is_some());
+                .is_some_and(|studio| studio.focus.is_some()),
+            Page::Ai => self.ai.is_focused(),
+            _ => false,
+        };
     }
 
     fn studio_saved_source(&self, id: &str) -> (Option<&Entry>, Option<Arc<str>>) {
@@ -964,6 +913,11 @@ impl App {
     fn install_studio(&mut self, studio: Studio) {
         self.archive_source_workspace();
         self.set_page(Page::Source);
+        self.attach_studio(studio);
+    }
+
+    fn attach_studio(&mut self, mut studio: Studio) {
+        studio.change_focus((self.page == Page::Source).then_some(StudioAction::Source));
         self.studio = Some(studio);
         self.update_source_focus();
         self.scene_dirty = true;
@@ -1009,7 +963,7 @@ impl App {
                     self.drafts.remove(&studio.origin);
                 }
             }
-            self.text_focused = false;
+            self.update_source_focus();
             self.ui_dirty = true;
             self.scene_dirty = true;
         }
@@ -1039,7 +993,6 @@ impl App {
             source,
             None,
         )?;
-        clean.set_page(studio.page);
         clean.status = self
             .settings
             .language
@@ -1097,6 +1050,7 @@ impl App {
                     self.studio.as_mut().unwrap().status = error.to_string();
                 }
             }
+            Ok(Intent::ShowSource) => self.set_page(Page::Source),
             Ok(Intent::Copy(text)) => {
                 let result = self.request(ActionKind::WriteClipboard, text.into_bytes());
                 let studio = self.studio.as_mut().unwrap();
@@ -1125,7 +1079,7 @@ impl App {
     }
 
     pub(crate) fn advance_source_preview(&mut self, dt: f32) {
-        if self.page == Page::Source
+        if self.page.uses_studio()
             && let Some(studio) = &mut self.studio
         {
             let changed = studio.session.advance_preview(f64::from(dt), self.swing);
@@ -1135,7 +1089,7 @@ impl App {
 
     pub(crate) fn step_source_preview(&mut self) {
         let clip = self.layout(Pane::Main).slot(SlotId::SourcePreviewContent);
-        if self.page == Page::Source
+        if self.page.uses_studio()
             && let Some(studio) = &mut self.studio
             && (std::mem::take(&mut studio.refresh_preview) || self.scene_dirty)
         {
@@ -1160,7 +1114,7 @@ impl App {
         }
         let id = studio.file.text.trim();
         if !source_filename(id) {
-            return Err("Set a valid .scriptsaber filename in Share.".into());
+            return Err("Set a valid .scriptsaber filename in the filename field.".into());
         }
         let id = self
             .catalog
@@ -1174,7 +1128,9 @@ impl App {
             .index(&id)
             .is_some_and(|index| self.catalog.entries[index].builtin || id != studio.origin)
         {
-            return Err("That file already exists. Choose another filename in Share.".into());
+            return Err(
+                "That file already exists. Choose another filename in the filename field.".into(),
+            );
         }
         let work = Work::read(studio.session.current().as_bytes())?;
         self.actions
@@ -1237,6 +1193,76 @@ impl App {
         Ok(())
     }
 
+    pub(crate) fn export_session(&mut self) {
+        let outcome = (|| {
+            if self.studio.is_none() {
+                let studio = self.current_studio()?;
+                self.attach_studio(studio);
+            }
+            self.studio.as_ref().unwrap().session.snapshot()
+        })();
+        match outcome {
+            Ok(snapshot) => {
+                self.request(ActionKind::WriteClipboard, snapshot.into_bytes());
+            }
+            Err(error) => self.set_status(&error.to_string()),
+        }
+    }
+
+    pub(crate) fn complete_session_import(
+        &mut self,
+        id: u32,
+        result: IoResult,
+        bytes: &[u8],
+    ) -> bool {
+        if self.pending_session_import != Some(id) {
+            return false;
+        }
+        self.pending_session_import = None;
+        let outcome = (|| -> Result<()> {
+            match result {
+                IoResult::Success => {}
+                IoResult::Canceled => return Err("Session import canceled".into()),
+                IoResult::Failed => {
+                    return Err("Could not read the session TOML from the clipboard".into());
+                }
+            }
+            if self.host.uses_world_preview() || self.source_is_saving() {
+                return Err(
+                    "Cannot import a session while saving or outside the desktop or web workspace"
+                        .into(),
+                );
+            }
+            let mut session = Session::restore(std::str::from_utf8(bytes)?)?;
+            let mut view = *session.view_settings();
+            view.left.visible = true;
+            view.right.visible = true;
+            session.set_view_settings(view)?;
+            let file = session.name().to_owned();
+            let saved = session.saved_source();
+            let origin = self
+                .studio
+                .as_ref()
+                .filter(|studio| studio.saved.file == file && studio.saved.source == saved)
+                .map_or_else(String::new, |studio| studio.origin.clone());
+            let mut studio = Studio::new(origin, file, saved, None)?;
+            studio.session = session;
+            studio.source = SourceEditor::default();
+            studio.update_analysis(false);
+            self.swing = view.swing;
+            if let Some(bpm) = self.swing.bpm() {
+                self.remember_swing_bpm(bpm);
+            }
+            self.install_studio(studio);
+            self.message("Session imported", "セッションを読み込みました");
+            Ok(())
+        })();
+        if let Err(error) = outcome {
+            self.set_status(&error.to_string());
+        }
+        true
+    }
+
     pub(crate) fn complete_studio_io(
         &mut self,
         id: u32,
@@ -1255,7 +1281,6 @@ impl App {
                 .unwrap_or("I/O canceled or failed")
                 .to_owned()
         };
-        let mut imported_bpm = None;
         if studio
             .pending_save
             .as_ref()
@@ -1279,14 +1304,7 @@ impl App {
                 let outcome = if result == IoResult::Success {
                     std::str::from_utf8(bytes)
                         .map_err(Box::<dyn std::error::Error>::from)
-                        .and_then(|text| {
-                            studio.paste(paste, text, &workspace, &self.atlas)?;
-                            if paste == Paste::Session {
-                                self.swing = studio.session.view_settings().swing;
-                                imported_bpm = self.swing.bpm();
-                            }
-                            Ok(())
-                        })
+                        .and_then(|text| studio.paste(paste, text, &workspace, &self.atlas))
                 } else {
                     Err(error(bytes).into())
                 };
@@ -1306,9 +1324,6 @@ impl App {
             };
         } else {
             return Ok(false);
-        }
-        if let Some(bpm) = imported_bpm {
-            self.remember_swing_bpm(bpm);
         }
         self.update_source_focus();
         self.ui_dirty = true;

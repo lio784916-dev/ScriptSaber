@@ -410,6 +410,15 @@ impl AxialDrag {
         self.radians = (self.radians + turns * full).rem_euclid(full);
     }
 
+    pub fn set_angle(&mut self, degrees: f32) {
+        self.radians = f64::from(degrees).to_radians();
+        self.cancel();
+    }
+
+    pub fn angle(&self) -> f64 {
+        self.radians.to_degrees()
+    }
+
     pub fn cancel(&mut self) {
         self.previous_x = None;
     }

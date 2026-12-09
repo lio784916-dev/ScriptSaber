@@ -30,7 +30,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 ## I/O とコマンド操作
 
-`scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` でソースタブを操作できます。`command` は UTF-8 の `open`、`diagnostics`、`steps`、`step N`、`step last`、`edit`、`share`、`save`、`revert` のいずれかです。`open` にはホストが読んだ UTF-8 の本文を `source` で渡します。応答を受領するとワークスペースを作成し、ソースタブの編集を表示します。その他の操作では `source_length=0` です。`save` は `SaveSource` を要求し、実際の保存結果は I/O 応答で確定します。
+`scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` でソースと AI を操作できます。コマンドとペイロードは UTF-8 です。ソース操作は `open`、`diagnostics`、`steps`、`step N`、`step last`、`save`、`revert` です。`open` は `source` の本文でワークスペースを作成し、ソースタブを表示します。`save` は `SaveSource` を要求し、保存結果は I/O 応答で確定します。
 
 応答は成功時に `{"ok":true,"result":…}`、本文が読み込まれていない場合などのコマンドエラー時に `{"ok":false,"error":"…"}` です。`count` は UTF-8 応答のバイト数です。`BufferTooSmall` ではソースワークスペースの状態を変えず、`count` をもとに同じコマンドを再度呼び出せます。成功後は `scriptsaber_step_v1` で描画データを更新します。
 
@@ -40,6 +40,14 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 | `diagnostics` | `line`、`column`、`severity`、`message`、UTF-8 バイト範囲の `start`・`end` を含む配列。行と列は 1 始まり。 |
 | `steps` | 選択位置 `stop` と、番号 `stop`、操作名 `operation`、対象 `target` などを持つ `steps` 配列。 |
 | `step` | 選択後の `stop`。 |
+| `ai-guide` | DSL リファレンスと CLI 操作を含む `guide`。 |
+| `ai-host` | `{"exe":"…","pipe":"…"}` を `source` で受け取り、ガイドと Agent AI のプロンプトに使うホスト情報を設定する。 |
+| `ai get` | ファイル名、本文、診断、ステップ一覧、プレビューの状態。 |
+| `ai write` | `source` の全文を編集として適用し、診断とステップの状態を返す。 |
+| `ai complete` / `ai step` / `ai rotate` / `ai swing` / `ai event` / `ai combo` | 補完候補とシグネチャ、またはプレビュー操作の結果。 |
+| `ai capture` | `capturePreviewRect: [left,top,right,bottom]` と表示状態。ホストは再描画後にこの矩形を使って PNG を保存する。 |
+
+`source_length` は `open`、`ai-host`、`ai write` で指定し、その他の操作では 0 にします。上限は 65,536 バイトです。Desktop の `ScriptSaber.exe ai-guide` は `ai-guide`、`live ai` と `batch ai` は `ai <コマンド>` に対応します。Chat AI は同じコマンドを画面から実行し、テキスト結果には `WriteClipboard`、撮影には `CapturePreview` を要求します。
 
 `scriptsaber_sync_catalog_v1` に UTF-8 JSON 配列 `[{"id":"saber.scriptsaber","name":"日本語の剣"}]` を渡します。`id` はホストが割り当てる一意の識別子で、最大 4096 バイトです。`name` は一覧表示で使用し、最大 512 バイトの 1 行に整えます。登録順で表示し、先頭に内蔵作例 5 本が入ります。`builtin/` で始まる ID は本体が管理します。外部作品は最大 4096 件、入力 JSON は最大 2 MiB です。
 
@@ -63,7 +71,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 調整操作は元作品を保ったまま、`meta.adjustedFrom` と `adjust` を持つ派生本文を `SaveAdjusted` でホストへ渡します。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を一つだけ残した UTF-8 の SHA-256 を小文字 16 進 64 桁で表した値です。起動やカタログ更新時に、ホストは保存済みの派生本文と親 Content ID を `scriptsaber_register_adjusted_source_v1` に渡します。登録時には `meta.adjustedFrom` と親 Content ID の一致が必要です。対応する派生版があれば選択時に適用します。ファイルホストは `adjusted/<親 Content ID>.scriptsaber`、Web は IndexedDB の同名キーを使います。Reset は派生版を外して元作品に戻し、イベントをすべて有効にして長軸回転を初期化します。
 
-`scriptsaber_viewer_state_v1` は `settings`、適用中の `contentId`、派生版を適用中かを示す `adjusted`、`page`（`sabers`・`adjustments`・`events`・`source`）、`sourceSubPage`（`edit`・`share`）、リストの `scroll`（論理画素）、`status` と `swingPlayback` を返します。`swingPlayback` は停止時に `null`、再生中は `{"bpm":15.0,"phase":0.25}` のように BPM と周期内の位相（0 以上 1 未満）を返します。ソースワークスペースを読み込み済みなら、選択中のタブにかかわらず `source` にファイル名、`dirty`、本文、診断件数、表示ステップ、試射時刻 `previewTime` などが入ります。
+`scriptsaber_viewer_state_v1` は `settings`、適用中の `contentId`、派生版を適用中かを示す `adjusted`、`page`、リストの `scroll`（論理画素）、`status` と `swingPlayback` を返します。Desktop と Web の `page` は `sabers`・`adjustments`・`events`・`source`・`ai` のいずれかです。VR 専用画面は `source` まで、VR Solo は `events` までを使います。`swingPlayback` は停止時に `null`、再生中は `{"bpm":15.0,"phase":0.25}` のように BPM と周期内の位相（0 以上 1 未満）を返します。ソースワークスペースを読み込み済みなら、選択中のタブにかかわらず `source` にファイル名、`dirty`、本文、診断件数、表示ステップ、試射時刻 `previewTime` などが入ります。
 
 | `ActionInfo.kind` | 要求のペイロード | 成功時に返すデータ |
 | --- | --- | --- |
@@ -74,6 +82,9 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 | `5` `WriteClipboard` | UTF-8 テキスト | 空 |
 | `6` `SaveSource` | `{"id":"…","source":"…"}` の UTF-8 JSON | 空 |
 | `7` `SaveAdjusted` | `{"parentContentId":"…","source":"…"}` の UTF-8 JSON。本文が空なら派生ファイルを削除する。 | 空 |
+| `8` `CapturePreview` | `{"rect":[left,top,right,bottom]}` の UTF-8 JSON。座標は論理ビューポート上の左上原点。 | 空または物理画素寸法を示す UTF-8 JSON `{"width":W,"height":H}` |
+
+`CapturePreview` を受け取ったホストは最新のフレームを描画し、DPI を反映して矩形を切り出します。Desktop は PNG と `CF_DIB`、Web は `image/png` をクリップボードへ書き込みます。撮影や書き込みに失敗した場合、または VR で受け取った場合は `Failed` で完了します。クリップボードのテキストは UTF-8 換算で最大 2 MiB です。
 
 `poll_action` は FIFO で `id`、`kind`、`byte_count` を返します。`Ok` の時点でキューから取り出し、同じ要求 ID を 1 回だけ完了できます。空のペイロードは容量 `0` の呼び出しで受領できます。キューが空なら `NotFound` です。完了コードは `Success=0`、`Canceled=1`、`Failed=2` です。失敗時は任意で UTF-8 の詳細を返せます。キューと取り出し済みの未完了要求を合わせた上限は 128 件です。
 
@@ -134,7 +145,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 自動フィットの正規化座標では、視点距離 `|eye|` は展示境界の X 半寸法に `2 × near` を加えた値です。PC Mod はこの境界を使ってグリッドをセイバーとトレイルの最大奥行きより後方に置きます。
 
-ソースタブの「保存」は `SaveSource` の成功後に保存した作品を選び、同じタブで編集を続けられます。選択が変更された場合は `SaveState` を要求します。未保存の本文は作品 ID ごとのセッション内ドラフトとして保持し、「戻す」で保存済みの本文を読み直します。保存に失敗した場合は再試行できます。AI プロンプト、回答、セッション TOML はクリップボード要求を使います。編集中の本文とプレビューの試射はゲーム側の履歴やアクティブ形状から独立しています。
+ソースタブ上部で保存ファイル名を編集できます。「保存」は `SaveSource` の成功後に保存した作品を選び、同じタブで編集を続けられます。選択が変更された場合は `SaveState` を要求します。未保存の本文は作品 ID ごとのセッション内ドラフトとして保持し、「戻す」で保存済みの本文を読み直します。保存に失敗した場合は再試行できます。AI タブと File メニューのセッション TOML はクリップボード要求を使います。編集中の本文とプレビューの試射はゲーム側の履歴やアクティブ形状から独立しています。
 
 ## 曲内通知とフレーム評価
 

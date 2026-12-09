@@ -98,7 +98,7 @@ try {
   };
 
   // Logical CSS pixels from app/src/ui/views/ and app/src/ui/engine.rs, independent of DPR.
-  const pages = ["sabers", "adjustments", "events", "source"];
+  const pages = ["sabers", "adjustments", "events", "source", "ai"];
   const previewWidth = () => (page.viewportSize().width - 36) * 0.48;
   const workArea = () => {
     const { width } = page.viewportSize();
@@ -115,23 +115,14 @@ try {
   };
   const tab = async name => {
     const { left, right } = workArea();
-    await page.mouse.click(cell([1, 1.38, 1, 1], pages.indexOf(name), left - 2, right - left + 4), 36);
+    await page.mouse.click(cell([1, 1.38, 1, 1, 0.65], pages.indexOf(name), left - 2, right - left + 4), 36);
     await wait(name => scriptSaberTest.read().viewer.page === name, name);
-  };
-  const segmentCenter = (left, width, height, index, count) => {
-    const inset = 2 + height * 0.12 / 2;
-    const segment = (width - 2 * inset - 2 * (count - 1)) / count;
-    return left + inset + index * (segment + 2) + segment / 2;
   };
   const sourceButton = index => {
     const { left, right } = workArea();
-    const height = 34;
-    const unit = (right - left - 4 * 4 - 6 - 78) / 3.8;
-    const modesWidth = 1.8 * unit;
-    const save = left + modesWidth + 4 + 6 + 4 + unit / 2;
-    const x = [segmentCenter(left, modesWidth, height, 0, 2), segmentCenter(left, modesWidth, height, 1, 2),
-      save, save + unit + 4, right - 78 / 2][index];
-    return page.mouse.click(x, bodyTop + height / 2);
+    // Filename, Save and Revert share the width left of the fixed-width New button.
+    const x = cell([2.5, 1, 1], index, left, right - left - 78 - 4);
+    return page.mouse.click(x, bodyTop + 17);
   };
   const workClick = (fraction, y) => {
     const { left, right } = workArea();
@@ -298,10 +289,6 @@ try {
   stage = "source";
   await tab("source");
   await wait(() => scriptSaberTest.read().viewer.source?.diagnostics === 0);
-  await sourceButton(1);
-  await wait(() => scriptSaberTest.read().viewer.sourceSubPage === "share");
-  await sourceButton(0);
-  await wait(() => scriptSaberTest.read().viewer.sourceSubPage === "edit");
   // Toolbar, gap, editor panel padding, history buttons, gap, then the first 32 px display row.
   const clickEditor = () => workClick(0.35, bodyTop + 34 + 4 + 6 + 34 + 4 + 16);
   const edit = async suffix => {
@@ -326,7 +313,7 @@ try {
   await tab("source");
   check("source-draft-survives-work-switch", { dirty: (await state()).viewer.source?.dirty },
     (await state()).viewer.source?.source === edited.source);
-  await sourceButton(3);
+  await sourceButton(2);
   await wait(() => !scriptSaberTest.read().viewer.source?.dirty);
   check("source-revert-restores-original", { bytes: (await state()).viewer.source.source.length },
     (await state()).viewer.source.source === fixture && downloads.length === 0);
@@ -351,12 +338,12 @@ try {
       throw new DOMException("Storage blocked during this test", "QuotaExceededError");
     };
   });
-  await sourceButton(2);
+  await sourceButton(1);
   await wait(() => scriptSaberTest.read().viewer.source?.status.includes("Storage blocked"));
   assert.equal((await state()).viewer.source.source, edited.source);
   assert.equal(downloads.length, 0);
   const downloaded = page.waitForEvent("download", { timeout: 6000 });
-  await sourceButton(2);
+  await sourceButton(1);
   const file = await downloaded;
   const exported = await readFile(await file.path());
   await file.saveAs(fileURLToPath(new URL("downloaded.scriptsaber", output)));
@@ -378,6 +365,87 @@ try {
   }
   await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "section");
   check("source-section-hides-3d", (await state()).scene, !(await state()).scene[1]);
+
+  stage = "chat-ai";
+  await tab("ai");
+  const clipboardText = () => page.evaluate(() => navigator.clipboard.readText());
+  const copyGuideY = bodyTop + 4 + 18 + 4 + 16;
+  await workClick(0.5, copyGuideY);
+  await wait(async () => (await navigator.clipboard.readText()).includes("ScriptSaber v1 DSL reference"));
+  const guide = await clipboardText();
+  check("chat-ai-guide", { bytes: Buffer.byteLength(guide) },
+    guide.includes("scriptsaber-ai fenced command block") && guide.includes("capture [angle"));
+
+  const runChat = async (command, source) => {
+    const fenced = ["```scriptsaber-ai", command, ...(source === undefined ? [] : [source]), "```"].join("\n");
+    await page.evaluate(text => navigator.clipboard.writeText(text), fenced);
+    const { left, right } = workArea();
+    // Below the 92 px guide group, two equal-height groups fill the remaining tab body.
+    const groupHeight = (page.viewportSize().height - 24 - bodyTop - 92 - 12) / 2;
+    const pasteY = bodyTop + 92 + 6 + groupHeight - 4 - 17;
+    await page.mouse.click(cell([1.9, 1, 1], 0, left + 6, right - left - 12), pasteY);
+    return fenced;
+  };
+  const chatReply = async (command, source) => {
+    const fenced = await runChat(command, source);
+    await wait(async input => {
+      const text = await navigator.clipboard.readText();
+      return text && text !== input;
+    }, fenced);
+    const reply = JSON.parse(await clipboardText());
+    assert.ok(!reply.error, reply.error);
+    return reply;
+  };
+  const read = await chatReply("get");
+  check("chat-ai-get", { file: read.file, stop: read.stop, steps: read.steps.length },
+    read.file === fixtureName && read.source === edited.source && read.diagnostics.length === 0);
+  const draftSource = edited.source + "\r\n// Chat AI clipboard round trip\r\n" + ("// long source line\r\n".repeat(40));
+  const write = await chatReply("write", draftSource);
+  const aiDraft = (await state()).viewer.source;
+  check("chat-ai-write", { bytes: Buffer.byteLength(aiDraft.source), diagnostics: write.diagnostics },
+    write.ok && write.diagnostics.length === 0 && aiDraft.dirty
+    && aiDraft.source.trimEnd() === draftSource.trimEnd());
+
+  await runChat("capture angle 25 step last");
+  await wait(() => scriptSaberTest.previewCapture?.completion);
+  const { rect, completion } = await page.evaluate(() => scriptSaberTest.previewCapture);
+  assert.equal(completion.result, 0, JSON.stringify(completion));
+  const png = Buffer.from(await page.evaluate(async () => {
+    const items = await navigator.clipboard.read();
+    const png = await items.find(item => item.types.includes("image/png"))?.getType("image/png");
+    if (!png) throw new Error("No image/png on the clipboard");
+    return [...new Uint8Array(await png.arrayBuffer())];
+  }));
+  const dims = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+  const dpr = 1.25;
+  const expected = {
+    width: Math.ceil(rect[2] * dpr) - Math.floor(rect[0] * dpr),
+    height: Math.ceil(rect[3] * dpr) - Math.floor(rect[1] * dpr),
+  };
+  check("chat-ai-preview-clipboard", { rect, dims, completion, expected },
+    png.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+    && dims.width === expected.width && dims.height === expected.height
+    && completion.size.width === dims.width && completion.size.height === dims.height
+    && dims.width < page.viewportSize().width * dpr && dims.height < page.viewportSize().height * dpr);
+  await writeFile(new URL("chat-ai-preview.png", output), png);
+  result.screenshots.push("chat-ai-preview.png");
+
+  stage = "session-toml";
+  await fileMenu();
+  await page.mouse.click(117, 198);
+  await wait(async () => (await navigator.clipboard.readText()).startsWith('format = "scriptsaber-studio-state"'));
+  const session = await clipboardText();
+  const exportedStop = (await state()).viewer.source.stop;
+  await chatReply("step 0");
+  assert.equal((await state()).viewer.source.stop, 0);
+  await page.evaluate(text => navigator.clipboard.writeText(text), session);
+  await fileMenu();
+  await page.mouse.click(117, 238);
+  await wait(() => scriptSaberTest.read().viewer.status === "Session imported");
+  const imported = (await state()).viewer;
+  check("file-menu-session-toml-round-trip", { bytes: Buffer.byteLength(session), stop: imported.source.stop },
+    session.length > 512 && imported.page === "source" && imported.source.dirty
+    && imported.source.source === aiDraft.source && imported.source.stop === exportedStop && exportedStop > 0);
 
   stage = "viewer-motion";
   await tab("sabers");

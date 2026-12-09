@@ -10,7 +10,7 @@ internal static unsafe class Native
     internal enum Status : uint { Ok, BufferTooSmall, InvalidSource, InvalidState, InvalidArgument, InternalError, NotFound }
     internal enum HostKind : uint { Vr, Desktop, Web, VrSolo }
     internal enum Pane : uint { Main, Left, Right }
-    internal enum ActionKind : uint { ChooseFolder = 1, ReadSource, SaveState, ReadClipboard, WriteClipboard, SaveSource, SaveAdjusted }
+    internal enum ActionKind : uint { ChooseFolder = 1, ReadSource, SaveState, ReadClipboard, WriteClipboard, SaveSource, SaveAdjusted, CapturePreview = 8 }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct InputEvent

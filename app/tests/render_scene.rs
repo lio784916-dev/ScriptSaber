@@ -297,11 +297,7 @@ fn restores_three_distinct_sources_and_resumes_the_current_source_after_repair()
     let displayed = ETCHED.replacen("-15mm", "-12mm", 1);
     assert_eq!(original.current(), displayed);
     let current = displayed.replacen("box(40mm", "box(0mm", 1);
-    let start = displayed.find("40mm").unwrap();
-    let edit = |text: &str, end| json!([{ "start": start, "end": end, "text": text }]).to_string();
-    original
-        .replace_text(3, &edit("0mm", start + "40mm".len()))
-        .unwrap();
+    original.replace(current.as_str()).unwrap();
     original.move_cursor(1, 7).unwrap();
     let status_before = original.status();
     let before = original.render_scene().to_json();
@@ -374,9 +370,7 @@ fn restores_three_distinct_sources_and_resumes_the_current_source_after_repair()
     }
     assert_eq!(restored.scene(), original.scene());
 
-    restored
-        .replace_text(1, &edit("40mm", start + "0mm".len()))
-        .unwrap();
+    restored.replace(displayed.as_str()).unwrap();
     let repaired = restored.displayed_stop();
     assert_ne!(repaired["revision"], old);
     assert_ne!(repaired["revision"], 1);

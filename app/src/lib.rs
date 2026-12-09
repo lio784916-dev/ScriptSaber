@@ -1,5 +1,6 @@
 mod actions;
 mod adjusted;
+mod ai;
 pub mod authoring;
 mod catalog;
 mod editor;
@@ -190,6 +191,8 @@ pub struct App {
     meshes: [UiMesh; 3],
     assembly: Assembly,
     studio: Option<studio::Studio>,
+    ai: ai::State,
+    pending_session_import: Option<u32>,
 }
 
 impl App {
@@ -238,6 +241,8 @@ impl App {
             meshes: std::array::from_fn(|_| UiMesh::default()),
             assembly,
             studio: None,
+            ai: ai::State::default(),
+            pending_session_import: None,
         };
         app.refresh_viewer_preview();
         Ok(app)
@@ -251,7 +256,9 @@ impl App {
             }
             self.inputs.clear();
             self.clear_pointer();
+            self.ai.blur();
             self.set_page(self.page);
+            self.update_source_focus();
             self.refit_source(self.catalog_pane());
             self.ui_dirty = true;
             self.scene_dirty = true;
@@ -388,7 +395,6 @@ impl App {
             "contentId": self.assembly.work.as_ref().map(|work| &work.content_id),
             "adjusted": self.parent.as_ref().is_some_and(|work| self.adjusted.contains_key(&work.content_id)),
             "page": self.page.key(),
-            "sourceSubPage": source.map_or("edit", studio::Studio::sub_page),
             "scroll": self.scroll[self.page as usize],
             "status": self.status,
             "swingPlayback": self.swing.json(),
@@ -617,8 +623,9 @@ impl App {
         if dt > 0.0 {
             self.scene_dirty |= self.swing.advance(f64::from(dt));
             let trial_changed = self.assembly.advance_trials(f64::from(dt));
-            self.scene_dirty |= trial_changed && self.page != Page::Source;
+            self.scene_dirty |= trial_changed && !self.page.uses_studio();
         }
+        self.advance_source_preview(dt);
         let mut rotation_axis = None;
         while let Some((pane, input)) = self.inputs.pop_front() {
             if let Input::RotationAxis { position, axis } = input {
@@ -635,11 +642,14 @@ impl App {
                 continue;
             }
             self.handle_input(&input, &layout, pane);
-            if layout.page == Page::Source
-                && self.page == Page::Source
+            if self.page == Page::Ai && layout.page == Page::Ai && !self.file_menu_open {
+                self.ai_input(&input, &layout);
+            }
+            if layout.page.uses_studio()
+                && self.page == layout.page
                 && !self.file_menu_open
                 && self.studio.is_some()
-                && (pane == self.catalog_pane()
+                && ((layout.page == Page::Source && pane == self.catalog_pane())
                     || (pane == Pane::Main
                         && matches!(
                             input,
@@ -659,7 +669,7 @@ impl App {
         {
             self.scene_dirty |= self.axial_drag.axis(axis, dt);
         }
-        self.advance_source_preview(dt);
+        self.advance_source_preview(0.0);
         if self.active_source().is_some() {
             self.step_source_preview();
         } else if self.scene_dirty {
@@ -722,7 +732,7 @@ impl App {
     fn active_source(&self) -> Option<&studio::Studio> {
         self.studio
             .as_ref()
-            .filter(|_| self.page.for_host(self.host) == Page::Source)
+            .filter(|_| self.page.for_host(self.host).uses_studio())
     }
 
     pub fn preview_scene(&self) -> PreviewScene {
@@ -761,7 +771,7 @@ impl App {
 
     fn refresh_viewer_preview(&mut self) {
         let layout = self.layout(Pane::Main);
-        let clip = layout.slot(if layout.page == Page::Source {
+        let clip = layout.slot(if layout.page.uses_studio() {
             SlotId::SourcePreviewContent
         } else {
             SlotId::Preview
@@ -881,6 +891,11 @@ impl App {
             return Err(AppError::InvalidArgument);
         }
         let kind = self.actions.complete(id)?;
+        if self.complete_ai_io(id, kind, result, bytes)
+            || self.complete_session_import(id, result, bytes)
+        {
+            return Ok(());
+        }
         if self.complete_studio_io(id, kind, result, bytes)? {
             return Ok(());
         }
@@ -1172,6 +1187,11 @@ impl App {
                 }
             }
             UiAction::FileMenu => self.set_file_menu(true),
+            UiAction::ExportSession => self.export_session(),
+            UiAction::ImportSession => {
+                self.pending_session_import = self.request(ActionKind::ReadClipboard, Vec::new());
+            }
+            UiAction::Ai(action) => self.activate_ai(action),
             UiAction::NewSource => {
                 if let Err(error) = self.new_source() {
                     self.set_status(&error.to_string());

@@ -333,14 +333,16 @@ D3D11_RECT scissor(const float (&rect)[4], float dpi, LONG width, LONG height) {
     return {edge(rect[0], width), edge(rect[1], height), edge(rect[2], width), edge(rect[3], height)};
 }
 
-std::string png(const D3D11_MAPPED_SUBRESOURCE& pixels, UINT width, UINT height) {
+}
+
+std::string BgraImage::png() const {
     winrt::com_ptr<IWICImagingFactory> factory;
     check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(factory.put())), "Create WIC imaging factory");
     winrt::com_ptr<IWICBitmap> bitmap;
-    check_hresult(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppRGBA, pixels.RowPitch,
-                                                   pixels.RowPitch * height, static_cast<BYTE*>(pixels.pData),
-                                                   bitmap.put()), "Read RGBA pixels for PNG");
+    check_hresult(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppBGRA, width * 4,
+                                                   static_cast<UINT>(pixels.size()), const_cast<BYTE*>(pixels.data()),
+                                                   bitmap.put()), "Read BGRA pixels for PNG");
     winrt::com_ptr<IStream> stream;
     check_hresult(CreateStreamOnHGlobal(nullptr, TRUE, stream.put()), "Create PNG stream");
     winrt::com_ptr<IWICBitmapEncoder> encoder;
@@ -367,7 +369,6 @@ std::string png(const D3D11_MAPPED_SUBRESOURCE& pixels, UINT width, UINT height)
     check_hresult(stream->Read(result.data(), info.cbSize.LowPart, &size), "Read PNG stream");
     if (size != result.size()) throw std::runtime_error("Incomplete PNG stream");
     return result;
-}
 }
 
 Renderer::Renderer(HWND window) {
@@ -702,23 +703,44 @@ void Renderer::present() {
 }
 
 void Renderer::capture(const fs::path& path) {
-    auto description = texture_desc(width_, height_, color_format, 0);
+    write_bytes(path, readback({0, 0, 0, width_, height_, 1}).png());
+}
+
+BgraImage Renderer::capture_preview(const std::array<double, 4>& rect, float dpi) {
+    auto edge = [dpi](double logical, UINT min, UINT max, bool upper) {
+        if (!std::isfinite(logical)) throw std::runtime_error("Invalid preview rectangle");
+        const auto pixel = logical * dpi;
+        return static_cast<UINT>(std::clamp(upper ? std::ceil(pixel) : std::floor(pixel),
+                                           static_cast<double>(min), static_cast<double>(max)));
+    };
+    const auto left = edge(rect[0], 0, width_ - 1, false);
+    const auto top = edge(rect[1], 0, height_ - 1, false);
+    const auto right = edge(rect[2], left + 1, width_, true);
+    const auto bottom = edge(rect[3], top + 1, height_, true);
+    return readback({left, top, 0, right, bottom, 1});
+}
+
+BgraImage Renderer::readback(const D3D11_BOX& region) {
+    const auto width = region.right - region.left;
+    const auto height = region.bottom - region.top;
+    const size_t stride = static_cast<size_t>(width) * 4;
+    BgraImage image{width, height, std::vector<uint8_t>(stride * height)};
+    auto description = texture_desc(width, height, color_format, 0);
     description.Usage = D3D11_USAGE_STAGING;
     description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     winrt::com_ptr<ID3D11Texture2D> staging;
     check_hresult(device_->CreateTexture2D(&description, nullptr, staging.put()), "Create GPU readback texture");
-    context_->CopyResource(staging.get(), color_.get());
+    context_->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, color_.get(), 0, &region);
     D3D11_MAPPED_SUBRESOURCE pixels{};
     check_hresult(context_->Map(staging.get(), 0, D3D11_MAP_READ, 0, &pixels), "Read GPU frame");
-    std::string encoded;
-    try {
-        encoded = png(pixels, width_, height_);
-    } catch (...) {
-        context_->Unmap(staging.get(), 0);
-        throw;
+    for (UINT y = 0; y < height; ++y) {
+        const auto source = static_cast<const uint8_t*>(pixels.pData) + static_cast<size_t>(y) * pixels.RowPitch;
+        auto row = image.pixels.data() + y * stride;
+        memcpy(row, source, stride);
+        for (size_t x = 0; x < stride; x += 4) std::swap(row[x], row[x + 2]);
     }
     context_->Unmap(staging.get(), 0);
-    write_bytes(path, encoded);
+    return image;
 }
 
 JsonObject Renderer::snapshot() const {

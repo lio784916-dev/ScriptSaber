@@ -585,27 +585,17 @@ fn studio_commands_drive_the_source_tab_and_commit_only_when_the_reply_fits() {
             )
         };
         let mut reply = [0; 4096];
-        assert_eq!(
-            command("share", &mut [], &mut count),
-            Status::BufferTooSmall
-        );
-        assert_eq!(
-            session(handle, |app| {
-                let state = app.viewer_json()?;
-                assert!(
-                    std::str::from_utf8(&state)
-                        .unwrap()
-                        .contains(r#""sourceSubPage":"edit""#)
-                );
-                Ok(())
-            }),
-            Status::Ok
-        );
+        for name in ["edit", "share"] {
+            assert_eq!(command(name, &mut reply, &mut count), Status::Ok);
+            assert!(
+                std::str::from_utf8(&reply[..count as usize])
+                    .unwrap()
+                    .contains(r#""ok":false"#)
+            );
+        }
         for (name, expected) in [
-            ("share", r#""sourceSubPage":"share""#),
             ("step 0", r#""stop":0"#),
             ("revert", r#""file":"saber-edit.scriptsaber""#),
-            ("edit", r#""sourceSubPage":"edit""#),
         ] {
             assert_eq!(command(name, &mut reply, &mut count), Status::Ok);
             let json = std::str::from_utf8(&reply[..count as usize]).unwrap();
@@ -750,13 +740,11 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
         step(0.25);
         assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
 
-        click(892.0, 36.0);
+        click(819.0, 36.0);
         let source = state();
         assert!(source.contains(r#""source":{"#));
         assert!(source.contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
-        assert!(
-            source.contains(r#""page":"source""#) && source.contains(r#""sourceSubPage":"edit""#)
-        );
+        assert!(source.contains(r#""page":"source""#));
 
         click(176.0, 561.0);
         assert!(state().contains(r#""swingPlayback":null"#));
@@ -768,6 +756,149 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
         let mut scene = PreviewScene::default();
         assert_eq!(scriptsaber_preview_scene_v1(handle, &mut scene), Status::Ok);
         assert_eq!((scene.speed_mps, scene.trail_count), (0.0, 0));
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+}
+
+#[test]
+fn ai_command_and_capture_actions_round_trip_through_the_c_abi() {
+    assert_eq!(scriptsaber_app::ActionKind::CapturePreview as u32, 8);
+    assert!(
+        include_str!("../include/scriptsaber.h").contains("SCRIPTSABER_ACTION_CAPTURE_PREVIEW = 8")
+    );
+    let mut handle = 0;
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
+        assert_eq!(
+            scriptsaber_set_viewport_v1(handle, 0, 960.0, 600.0, 1.0),
+            Status::Ok
+        );
+        let command = |name: &str, source: &str, output: &mut [u8], count: &mut u32| {
+            scriptsaber_studio_command_v1(
+                handle,
+                name.as_ptr(),
+                name.len() as u32,
+                source.as_ptr(),
+                source.len() as u32,
+                output.as_mut_ptr(),
+                output.len() as u32,
+                count,
+            )
+        };
+        let request = |name: &str, source: &str| -> String {
+            let mut count = 0;
+            assert_eq!(
+                command(name, source, &mut [], &mut count),
+                Status::BufferTooSmall
+            );
+            let mut output = vec![0; count as usize];
+            assert_eq!(command(name, source, &mut output, &mut count), Status::Ok);
+            output.truncate(count as usize);
+            String::from_utf8(output).unwrap()
+        };
+        let hints = r#"{"exe":"C:\\Apps\\ScriptSaber.exe","pipe":"cli-test"}"#;
+        assert!(request("ai-host", hints).contains(r#""configured":true"#));
+        let guide = request("ai-guide", "");
+        assert!(
+            guide.contains(r#"C:\\Apps\\ScriptSaber.exe\" live --pipe cli-test ai write --stdin"#)
+        );
+        assert!(guide.contains("ScriptSaber v1 DSL reference"));
+        assert!(guide.contains("capture [options] --out <path.png>"));
+
+        let source = "blade { let probe = box(12mm, 18mm, 750mm) } grip {} trail {}";
+        let mut count = 0;
+        assert_eq!(
+            command("ai write", source, &mut [], &mut count),
+            Status::BufferTooSmall
+        );
+        assert_eq!(
+            session(handle, |app| {
+                assert!(
+                    std::str::from_utf8(&app.viewer_json()?)
+                        .unwrap()
+                        .contains(r#""source":null"#)
+                );
+                Ok(())
+            }),
+            Status::Ok
+        );
+        assert!(request("ai write", source).contains(r#""diagnostics":[]"#));
+        assert!(request("ai get", "").contains(source));
+        assert_eq!(
+            command("ai combo 19", "", &mut [], &mut count),
+            Status::BufferTooSmall
+        );
+        assert!(request("ai get", "").contains(r#""combo":0"#));
+        assert!(request("ai combo 19", "").contains(r#""combo":19"#));
+        assert_eq!(
+            command("ai capture angle 90 step 0", "", &mut [], &mut count),
+            Status::BufferTooSmall
+        );
+        let view = request("ai get", "");
+        assert!(view.contains(r#""angleDeg":0.0"#) && !view.contains(r#""stop":0"#));
+        let agent = request("ai capture angle 90 step last", "");
+        let (_, tail) = agent.split_once(r#""capturePreviewRect":"#).unwrap();
+        let (rect, _) = tail.split_once(']').unwrap();
+        assert!(agent.contains(r#""angleDeg":90.0"#));
+        assert!(agent.contains(r#""diagnostics":[]"#));
+
+        let mut step = StepInfo::default();
+        assert_eq!(scriptsaber_step_v1(handle, 0.0, &mut step), Status::Ok);
+        for kind in [1, 2] {
+            let event = InputEvent {
+                kind,
+                x: 570.0 / 960.0,
+                y: 361.0 / 600.0,
+                ..InputEvent::default()
+            };
+            assert_eq!(
+                scriptsaber_push_input_v1(handle, &event, ptr::null(), 0),
+                Status::Ok
+            );
+        }
+        assert_eq!(scriptsaber_step_v1(handle, 0.0, &mut step), Status::Ok);
+        let mut action = ActionInfo::default();
+        let mut output = [0; 256];
+        assert_eq!(
+            scriptsaber_poll_action_v1(
+                handle,
+                output.as_mut_ptr(),
+                output.len() as u32,
+                &mut action
+            ),
+            Status::Ok
+        );
+        assert_eq!((action.kind, action.byte_count), (4, 0));
+        let capture = b"capture";
+        assert_eq!(
+            scriptsaber_complete_io_v1(
+                handle,
+                action.id,
+                0,
+                capture.as_ptr(),
+                capture.len() as u32
+            ),
+            Status::Ok
+        );
+        assert_eq!(
+            scriptsaber_poll_action_v1(
+                handle,
+                output.as_mut_ptr(),
+                output.len() as u32,
+                &mut action
+            ),
+            Status::Ok
+        );
+        assert_eq!(action.kind, 8);
+        let payload = std::str::from_utf8(&output[..action.byte_count as usize]).unwrap();
+        assert_eq!(payload, format!(r#"{{"rect":{rect}]}}"#));
+        let size = br#"{"width":418,"height":325}"#;
+        assert_eq!(
+            scriptsaber_complete_io_v1(handle, action.id, 0, size.as_ptr(), size.len() as u32),
+            Status::Ok
+        );
+        assert_eq!(scriptsaber_step_v1(handle, 0.0, &mut step), Status::Ok);
+        assert_eq!(step.pending_actions, 0);
         assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
     }
 }

@@ -4,11 +4,15 @@
 
 ScriptSaber は、Beat Saber のカスタムセイバーを **自己完結した単一のプレーンテキストファイル（`.scriptsaber`）** として記述・配布・利用するための、オープンな記述言語と PC 版 Beat Saber 向け Mod を開発するプロジェクトです。
 
-PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイです。Web、Windows デスクトップ、PC Mod は、作品選択・調整・ソース編集を共通の Rust ランタイムで動かします。**Source（ソース）** では補完・診断・断面編集を使い、AI への相談文や制作セッションの TOML をコピーできます。**Events（イベント）** では選択中のセイバーが参照する組み込みイベントを試射できます。言語の正式仕様は今後確定します。[Web 版](hosts/web/README.md) · [Windows 版](hosts/desktop/README.md)
+PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイです。Web、Windows デスクトップ、PC Mod は、作品選択・調整・ソース編集を共通の Rust ランタイムで動かします。Desktop と Web の作業タブは **Sabers（作品一覧）**、**Adjustments（調整）**、**Events（イベント）**、**Source（ソース）**、**AI** の 5 つです。PC Mod の専用画面は Source までの 4 タブ、Solo は Events までの 3 タブです。[Web 版](hosts/web/README.md) · [Windows 版](hosts/desktop/README.md) · [PC Mod](docs/pc-mod.md)
+
+**Source** でファイル名と本文を編集でき、補完・診断・断面編集を使えます。**Events** では選択中のセイバーが参照する組み込みイベントを試射できます。**AI** の Chat AI では統一コマンドを貼り付けて実行し、結果やプレビュー PNG をクリップボードで受け取ります。Desktop の Agent AI は `ScriptSaber.exe ai-guide` と `live ai` で作業中の作品を操作します。Desktop と Web の **File（ファイル）** メニューから、デバッグ用のセッション TOML をクリップボードで出力・読込できます。[AI とセッション TOML](hosts/desktop/README.md#ai-とセッション-toml)
+
+言語の正式仕様は今後確定します。
 
 ## 初めてのセイバーをゲームで使う
 
-1. Web または Windows で **Etched Saber** を選び、右側の **Source（ソース）** を開きます。**Edit（編集）** で `bodyRest` を `#36DF5F` に変え、静止した刃が緑になることを確かめます。**Save（保存）** を押すと、Web ではブラウザー内に保存してダウンロードし、Windows では選択中のフォルダーへ保存します。[Web 版の起動](hosts/web/README.md#ビルド) · [ソースの編集操作](hosts/desktop/README.md#ソースを編集する)
+1. Web または Windows で **Etched Saber** を選び、右側の **Source（ソース）** を開きます。本文の `bodyRest` を `#36DF5F` に変え、静止した刃が緑になることを確かめます。**Save（保存）** を押すと、Web ではブラウザー内に保存してダウンロードし、Windows では選択中のフォルダーへ保存します。[Web 版の起動](hosts/web/README.md#ビルド) · [ソースの編集操作](hosts/desktop/README.md#ソースを編集する)
 2. Windows 版 Beat Saber **1.40.8** に BSIPA、BeatSaberMarkupLanguage（BSML）、ScriptSaber を導入し、保存した `.scriptsaber` をゲームの `UserData/ScriptSaber/` へ置きます。[PC Mod の導入](docs/pc-mod.md)
 3. メインメニュー左の Mod 一覧または **Solo** 選曲画面左の **Mods** タブから **ScriptSaber** を開きます。**Sabers（作品一覧）** でファイルを選び、Mod が有効になっていることを確認して曲を始めます。選択は自動保存されます。**Adjustments（調整）** で値を変えると、元作品を保ったまま `adjust` ブロックを含む派生ファイルが保存されます。スライダー左端の **←** で、その項目だけを初期値に戻せます。[ゲーム内の選択と調整](docs/pc-mod.md#ゲーム内でセイバーを選ぶ)
 

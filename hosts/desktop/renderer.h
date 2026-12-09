@@ -5,7 +5,16 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 
+#include <array>
+
 namespace desktop {
+struct BgraImage {
+    uint32_t width;
+    uint32_t height;
+    std::vector<uint8_t> pixels;
+    std::string png() const;
+};
+
 class Renderer {
 public:
     explicit Renderer(HWND window);
@@ -15,6 +24,7 @@ public:
     void draw(float dpi);
     void present();
     void capture(const fs::path& path);
+    BgraImage capture_preview(const std::array<double, 4>& rect, float dpi);
     JsonObject snapshot() const;
 
 private:
@@ -42,6 +52,7 @@ private:
     void draw_geometry(const Geometry& geometry, uint32_t stride, uint32_t offset, uint32_t count);
     void draw_ui(float dpi);
     void draw_preview(float dpi);
+    BgraImage readback(const D3D11_BOX& region);
 
     winrt::com_ptr<ID3D11Device> device_;
     winrt::com_ptr<ID3D11DeviceContext> context_;
