@@ -620,12 +620,18 @@ impl App {
         }
         self.set_page(self.page);
         self.ensure_source_workspace();
+        // Keep the requested pose and trial clock until the host copies the preview.
+        let preview_dt = if self.page.uses_studio() && self.ai.capturing_preview() {
+            0.0
+        } else {
+            dt
+        };
         if dt > 0.0 {
-            self.scene_dirty |= self.swing.advance(f64::from(dt));
+            self.scene_dirty |= self.swing.advance(f64::from(preview_dt));
             let trial_changed = self.assembly.advance_trials(f64::from(dt));
             self.scene_dirty |= trial_changed && !self.page.uses_studio();
         }
-        self.advance_source_preview(dt);
+        self.advance_source_preview(preview_dt);
         let mut rotation_axis = None;
         while let Some((pane, input)) = self.inputs.pop_front() {
             if let Input::RotationAxis { position, axis } = input {

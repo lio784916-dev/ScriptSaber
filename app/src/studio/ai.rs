@@ -1,16 +1,20 @@
+use std::collections::BTreeSet;
+
 use scriptsaber_core::{
     GeometryChange, GeometryStep, PartialGeometry,
     analysis::{Analysis, analyze, completion::CompletionKind},
+    evaluate_geometry,
 };
 use serde_json::{Value, json};
 
 use crate::{
     FrameNotification,
-    ai::{self, Capture, Command, Origin},
-    authoring::{Swing, diagnostic_value},
+    ai::{self, Capture, Command, Focus, Origin, Stop},
+    authoring::{Swing, diagnostic_value, millimeters},
+    scene::{Bounds, PreviewCamera},
 };
 
-use super::*;
+use super::{preview::CaptureView, *};
 
 impl App {
     pub(crate) fn run_ai(
@@ -26,8 +30,21 @@ impl App {
         }
         let name = command.name();
         let capture = matches!(command, Command::Capture(_));
-        let changes_preview = !matches!(command, Command::Get | Command::Complete(..));
-        let page = if capture && !self.page.uses_studio() {
+        let changes_preview = !matches!(
+            command,
+            Command::Get(_) | Command::Diagnostics | Command::Bounds(_) | Command::Complete(..)
+        );
+        if changes_preview
+            && self
+                .studio
+                .as_ref()
+                .is_some_and(|studio| studio.is_saving() || studio.drag.is_some())
+        {
+            return Err(
+                "Finish the active source edit or save before running an AI command".into(),
+            );
+        }
+        let page = if (capture || matches!(command, Command::New(_))) && !self.page.uses_studio() {
             Page::Ai
         } else {
             self.page
@@ -38,19 +55,8 @@ impl App {
             swing: self.swing,
             default_bpm: self.settings.swing_bpm,
         };
-        let mut new_studio = if self.studio.is_none() {
-            Some(self.current_studio()?)
-        } else {
-            None
-        };
-        let studio = self.studio.as_mut().or(new_studio.as_mut()).unwrap();
-        if changes_preview && (studio.is_saving() || studio.drag.is_some()) {
-            return Err(
-                "Finish the active source edit or save before running an AI command".into(),
-            );
-        }
         let mut detail = String::new();
-        studio.run_ai(command, &layout, &self.atlas, &mut controls, |reply| {
+        let publish = |reply: Value| {
             if agent {
                 detail = if capture {
                     "preview".to_owned()
@@ -61,10 +67,59 @@ impl App {
                 };
             }
             publish(reply)
-        })?;
+        };
 
-        if let Some(studio) = new_studio {
+        if let Command::New(requested) = command {
+            let file = requested.map_or_else(
+                || Ok(self.studio_copy_name("saber.scriptsaber")),
+                ai_filename,
+            )?;
+            let studio = Studio::new(String::new(), file, STARTER.into(), None)?;
+            let mut reply = json!({"file": studio.file.text, "created": true});
+            if self
+                .studio
+                .as_ref()
+                .is_some_and(|previous| previous.origin.is_empty())
+            {
+                reply["replacedUnsavedNew"] = json!(true);
+            }
+            publish(reply)?;
+            self.archive_source_workspace();
             self.attach_studio(studio);
+            controls.angle = 0.0;
+            controls.swing = Swing::Stopped;
+        } else {
+            let mut new_studio = if self.studio.is_none() {
+                Some(self.current_studio()?)
+            } else {
+                None
+            };
+            if let Command::Save(requested) = command {
+                let studio = self.studio.as_ref().or(new_studio.as_ref()).unwrap();
+                let requested = requested.map(ai_filename).transpose()?;
+                let (id, work) = self.source_for_save_as(
+                    studio,
+                    requested
+                        .as_deref()
+                        .unwrap_or_else(|| studio.file.text.trim()),
+                )?;
+                // Chat queues a clipboard reply along with the save.
+                self.actions
+                    .reserve(if agent { 1 } else { 2 })
+                    .map_err(|_| "Too many pending requests")?;
+                publish(json!({"file": id, "saved": true}))?;
+                if let Some(studio) = new_studio {
+                    self.attach_studio(studio);
+                }
+                self.studio.as_mut().unwrap().file.replace(id.clone());
+                self.queue_source_save(id, work)?;
+            } else {
+                let studio = self.studio.as_mut().or(new_studio.as_mut()).unwrap();
+                studio.run_ai(command, &layout, &self.atlas, &mut controls, publish)?;
+                if let Some(studio) = new_studio {
+                    self.attach_studio(studio);
+                }
+            }
         }
         self.set_page(page);
         if controls.angle != self.axial_drag.angle() as f32 {
@@ -82,6 +137,23 @@ impl App {
     }
 }
 
+const STARTER: &str =
+    "blade {\n    let body = box(20mm, 20mm, 1m).move(z = 500mm)\n}\ngrip {}\ntrail {}\n";
+
+fn ai_filename(name: &str) -> Result<String> {
+    let mut filename = name.to_owned();
+    if !filename
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("scriptsaber"))
+    {
+        filename.push_str(".scriptsaber");
+    }
+    if filename.contains("..") || !source_filename(&filename) {
+        return Err("Expected a safe single .scriptsaber filename".into());
+    }
+    Ok(filename)
+}
+
 struct Controls {
     angle: f32,
     swing: Swing,
@@ -97,37 +169,30 @@ impl Studio {
         controls: &mut Controls,
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
-        let (stop, count, _) = self.session.selected_step();
         match command {
-            Command::Get => {
-                let steps: Vec<_> = self
-                    .session
-                    .steps()
-                    .steps
-                    .iter()
-                    .enumerate()
-                    .map(|(index, step)| operation(index + 1, step))
-                    .collect();
-                publish(json!({
-                    "file": self.file.text,
-                    "dirty": self.dirty(),
-                    "diagnostics": diagnostics(&analyze(self.session.current())),
-                    "stop": stop,
-                    "steps": steps,
-                    "displayMode": self.display_mode().key(),
-                    "angleDeg": controls.angle,
-                    "swing": controls.swing.json(),
-                    "previewTime": self.session.preview_time_s(),
-                    "combo": self.session.combo(),
-                    "source": self.session.current(),
-                }))?;
+            Command::Get(fields) => publish(self.ai_fields(
+                if fields.is_empty() {
+                    ai::GET_FIELDS
+                } else {
+                    &fields
+                },
+                controls,
+            ))?,
+            Command::Diagnostics => {
+                publish(self.ai_fields(&["file", "dirty", "diagnostics"], controls))?
             }
+            Command::Bounds(target) => publish(self.bounds(&target)?)?,
+            Command::New(_) | Command::Save(_) => unreachable!("handled by App"),
             Command::Write(source) => {
                 let diagnostics = diagnostics(&analyze(source));
+                let dirty = self.dirty();
                 self.session.replace_with(source, true, |geometry| {
                     let mut reply = step_reply(geometry);
                     reply["ok"] = json!(true);
                     reply["diagnostics"] = json!(diagnostics);
+                    if dirty {
+                        reply["overwroteUnsavedDraft"] = json!(true);
+                    }
                     publish(reply)
                 })?;
                 self.source.anchor = None;
@@ -163,14 +228,14 @@ impl Studio {
                 publish(json!({"candidates": candidates, "signature": signature}))?;
             }
             Command::Step(stop) => {
-                self.session
-                    .step_with(Some(stop.resolve(count)), |geometry| {
-                        let mut reply = step_reply(geometry);
-                        reply["operation"] = json!(
-                            selected(geometry).map(|step| operation(geometry.displayed_stop, step))
-                        );
-                        publish(reply)
-                    })?;
+                let stop = resolve_stop(stop, self.session.steps().steps)?;
+                self.session.step_with(Some(stop), |geometry| {
+                    let mut reply = step_reply(geometry);
+                    reply["operation"] = json!(
+                        selected(geometry).map(|step| operation(geometry.displayed_stop, step))
+                    );
+                    publish(reply)
+                })?;
                 self.step_changed(layout, atlas);
             }
             Command::Rotate(angle) => {
@@ -223,6 +288,80 @@ impl Studio {
         Ok(())
     }
 
+    fn ai_fields(&self, fields: &[&str], controls: &Controls) -> Value {
+        let (stop, count, _) = self.session.selected_step();
+        let capture = self.preview.capture.as_ref();
+        let camera = capture.map_or_else(PreviewCamera::default, |view| view.camera);
+        Value::Object(
+            fields
+                .iter()
+                .map(|&field| {
+                    let value = match field {
+                        "file" => json!(self.file.text),
+                        "dirty" => json!(self.dirty()),
+                        "diagnostics" => json!(
+                            self.source
+                                .diagnostics
+                                .iter()
+                                .map(diagnostic_value)
+                                .collect::<Vec<_>>()
+                        ),
+                        "stop" => json!(stop),
+                        "stepCount" => json!(count),
+                        "steps" => Value::Array(
+                            self.session
+                                .steps()
+                                .steps
+                                .iter()
+                                .enumerate()
+                                .map(|(index, step)| operation(index + 1, step))
+                                .collect(),
+                        ),
+                        "displayMode" => json!(self.display_mode().key()),
+                        "angleDeg" => json!(controls.angle),
+                        "pitchDeg" => json!(camera.pitch),
+                        "focus" => json!(capture.map_or("all", |view| view.focus.name())),
+                        "zoom" => json!(camera.zoom),
+                        "swing" => controls.swing.json(),
+                        "previewTime" => json!(self.session.preview_time_s()),
+                        "combo" => json!(self.session.combo()),
+                        "source" => json!(self.session.current()),
+                        _ => unreachable!("validated get field"),
+                    };
+                    (field.to_owned(), value)
+                })
+                .collect(),
+        )
+    }
+
+    fn bounds(&self, focus: &Focus) -> Result<Value> {
+        let geometry = evaluate_geometry(self.session.current().as_bytes(), usize::MAX)?;
+        let mut aggregate = Bounds::default();
+        let mut parts = Vec::new();
+        for mesh in geometry
+            .scene
+            .meshes
+            .iter()
+            .filter(|mesh| focus.matches(&mesh.name))
+        {
+            let mut part = Bounds::default();
+            for point in &mesh.positions_m {
+                part.include_point(point.map(f64::from));
+            }
+            if let Some(extents) = part.extents() {
+                for point in extents {
+                    aggregate.include_point(point);
+                }
+                let mut bounds = bounds_mm(extents);
+                bounds["name"] = json!(mesh.name);
+                parts.push(bounds);
+            }
+        }
+        let mut reply = bounds_mm(aggregate.extents().ok_or_else(|| no_meshes(focus))?);
+        reply["parts"] = json!(parts);
+        Ok(reply)
+    }
+
     fn advanced_time(&self, seconds: f64) -> Result<f64> {
         let time = self.session.preview_time_s() + seconds;
         if !time.is_finite() {
@@ -233,7 +372,7 @@ impl Studio {
 
     fn capture_ai(
         &mut self,
-        options: Capture,
+        options: Capture<'_>,
         layout: &ResolvedLayout,
         atlas: &Atlas,
         controls: &mut Controls,
@@ -243,36 +382,130 @@ impl Studio {
         if !rect.has_area() {
             return Err("The preview is not visible at the current viewport size".into());
         }
-        let angle = options.angle.unwrap_or(controls.angle);
-        let diagnostics = diagnostics(&analyze(self.session.current()));
-        let (stop, count, _) = self.session.selected_step();
-        if let Some((_, seconds)) = options.swing {
-            self.advanced_time(seconds)?;
-        }
-        let reply = |mut view: Value| {
-            view["capturePreviewRect"] = json!(rect.0);
-            view["angleDeg"] = json!(angle);
-            view["diagnostics"] = json!(diagnostics);
-            publish(view)
-        };
-        if let Some(stop) = options.stop {
-            self.session
-                .step_with(Some(stop.resolve(count)), |geometry| {
-                    reply(step_reply(geometry))
-                })?;
-            self.step_changed(layout, atlas);
+        let steps = self.session.current_steps();
+        let mode = options
+            .mode
+            .or(options.stop.is_none().then_some(DisplayMode::Preview));
+        let stop = if let Some(stop) = options.stop {
+            resolve_stop(stop, steps)?
         } else {
-            reply(json!({"stop": stop, "steps": count, "displayMode": self.display_mode().key()}))?;
-        }
-        if let Some((mut swing, seconds)) = options.swing {
-            swing.advance(seconds);
-            self.session.advance_preview(seconds, swing);
-            controls.swing = swing;
-        }
+            match mode.expect("mode defaults to 3D without a step") {
+                DisplayMode::Preview => steps.len(),
+                mode => steps
+                    .iter()
+                    .rposition(|step| {
+                        has_mode_data(
+                            mode,
+                            Some(step),
+                            matches!(step.change, GeometryChange::Section { .. }),
+                        )
+                    })
+                    .map(|index| index + 1)
+                    .ok_or_else(|| no_mode_data(mode))?,
+            }
+        };
+        let angle = options.angle.unwrap_or_default();
+        let camera = PreviewCamera {
+            pitch: options.pitch.unwrap_or_default(),
+            zoom: options.zoom.unwrap_or(1.0),
+        };
+        let focus = options.focus.unwrap_or_default();
+        let (mut swing, seconds) = options.swing.unwrap_or((Swing::Stopped, 0.0));
+        let time = self.advanced_time(seconds)?;
+        swing.advance(seconds);
+        let diagnostics = self
+            .source
+            .diagnostics
+            .iter()
+            .map(diagnostic_value)
+            .collect::<Vec<_>>();
+        let mut preview_mode = DisplayMode::Preview;
+        self.session.step_current_with(stop, |geometry| {
+            let step = selected(geometry);
+            let section = geometry.scene.section.is_some();
+            preview_mode = mode.unwrap_or_else(|| DisplayMode::for_operation(step, section));
+            if !has_mode_data(preview_mode, step, section) {
+                return Err(no_mode_data(preview_mode).into());
+            }
+            if preview_mode == DisplayMode::Preview
+                && focus != Focus::All
+                && !geometry
+                    .scene
+                    .meshes
+                    .iter()
+                    .any(|mesh| focus.matches(&mesh.name))
+            {
+                return Err(no_meshes(&focus).into());
+            }
+            let mut reply = step_reply(geometry);
+            reply["displayMode"] = json!(preview_mode.key());
+            reply["capturePreviewRect"] = json!(rect.0);
+            reply["angleDeg"] = json!(angle);
+            reply["pitchDeg"] = json!(camera.pitch);
+            reply["zoom"] = json!(camera.zoom);
+            reply["focus"] = json!(focus.name());
+            reply["swing"] = swing.json();
+            reply["previewTime"] = json!(time);
+            reply["highlight"] = json!(options.highlight);
+            reply["diagnostics"] = json!(diagnostics);
+            publish(reply)
+        })?;
+        self.step_changed(layout, atlas);
+        self.preview.capture = Some(CaptureView {
+            mode: preview_mode,
+            focus,
+            camera,
+        });
+        self.preview.highlight = options.highlight;
+        self.session.advance_preview(seconds, swing);
+        controls.swing = swing;
         controls.angle = angle;
-        self.refresh_preview = true;
         Ok(())
     }
+}
+
+fn resolve_stop(stop: Stop<'_>, steps: &[GeometryStep]) -> Result<usize> {
+    match stop {
+        Stop::Index(index) => Ok(index),
+        Stop::Last => Ok(steps.len()),
+        Stop::Target(target) => steps
+            .iter()
+            .rposition(|step| step.target.as_ref() == target)
+            .map(|index| index + 1)
+            .ok_or_else(|| {
+                let targets = steps
+                    .iter()
+                    .map(|step| step.target.as_ref())
+                    .collect::<BTreeSet<_>>();
+                let names = targets.into_iter().collect::<Vec<_>>().join(", ");
+                let available = if names.is_empty() { "(none)" } else { &names };
+                format!("Unknown step target {target:?}. Available targets: {available}").into()
+            }),
+    }
+}
+
+fn no_meshes(focus: &Focus) -> String {
+    format!("No live meshes match {:?}", focus.name())
+}
+
+fn bounds_mm(bounds: [[f64; 3]; 2]) -> Value {
+    let ([min, max], size) = millimeters(bounds.map(|point| point.map(|meters| meters as f32)));
+    json!({"minMm": min, "maxMm": max, "sizeMm": size})
+}
+
+fn has_mode_data(mode: DisplayMode, step: Option<&GeometryStep>, section: bool) -> bool {
+    match mode {
+        DisplayMode::Preview => true,
+        DisplayMode::Section => section,
+        DisplayMode::Texture => {
+            step.is_some_and(|step| matches!(step.change, GeometryChange::Texture(_)))
+        }
+        DisplayMode::Material => step.is_some_and(|step| step.material.is_some()),
+    }
+}
+
+fn no_mode_data(mode: DisplayMode) -> String {
+    format!("No {} data at the requested capture step", mode.key())
 }
 
 fn diagnostics(analysis: &Analysis<'_>) -> Vec<Value> {

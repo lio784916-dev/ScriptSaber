@@ -668,6 +668,7 @@ JsonObject Desktop::command(const JsonArray& args, bool& quit) {
     } else {
         throw std::runtime_error("Unknown desktop command: " + utf8(op));
     }
+    // Drain host I/O before returning each reply, including SaveSource queued by ai save.
     frame(dt, false, true);
     result.SetNamedValue(L"status", snapshot());
     return result;

@@ -86,7 +86,11 @@ internal static unsafe class Program
             var current = get.RootElement.GetProperty("result");
             Require(current.GetProperty("source").GetString() == Encoding.UTF8.GetString(source)
                 && current.GetProperty("diagnostics").GetArrayLength() == 0
-                && current.GetProperty("steps").GetArrayLength() > 0, "AI get returns the draft and steps");
+                && current.GetProperty("stepCount").GetInt32() > 0
+                && !current.TryGetProperty("steps", out _), "AI get returns the draft and step count");
+            using var aiSteps = SourceCommand(handle, "ai get --fields steps");
+            Require(aiSteps.RootElement.GetProperty("result").GetProperty("steps").GetArrayLength()
+                == current.GetProperty("stepCount").GetInt32(), "AI get explicitly returns step details");
             byte[] outline = Encoding.UTF8.GetBytes(
                 "blade { let outline = path2(0mm, 0mm).lineTo(4mm, 0mm).lineTo(0mm, 4mm).close()\nlet body = box(10mm, 10mm, 700mm) } grip {} trail {}");
             using var outlined = SourceCommand(handle, "open", outline);

@@ -109,11 +109,11 @@ impl PreviewScene {
             let [x, y] = projection.project_centered(normalized)?;
             Some([clip.left() + clip.width() * 0.5 + x, clip.center_y() - y])
         };
-        let [right, bottom] = screen(min_y, 0)?;
-        let [left, top] = screen(max_y, GRID_TOP)?;
+        let [a, bottom] = screen(min_y, 0)?;
+        let [b, top] = screen(max_y, GRID_TOP)?;
         Some(ProjectedGrid {
             clip,
-            area: Rect::new(left, top, right, bottom),
+            area: Rect::new(a.min(b), top, a.max(b), bottom),
             columns: max_y - min_y,
         })
     }
@@ -246,6 +246,17 @@ impl Bounds {
         }
     }
 
+    pub fn include_point(&mut self, point: [f64; 3]) {
+        for (axis, value) in point.into_iter().enumerate() {
+            self.low[axis] = self.low[axis].min(value);
+            self.high[axis] = self.high[axis].max(value);
+        }
+    }
+
+    pub fn extents(self) -> Option<[[f64; 3]; 2]> {
+        self.low[0].is_finite().then_some([self.low, self.high])
+    }
+
     pub fn include_trail(&mut self, saber: SaberView, settings: TrailSettings, width: f32) {
         if settings.kind == TrailKind::Line as u32 {
             self.include_sweep(saber, [f64::from(settings.z); 2], f64::from(width) * 0.5);
@@ -291,7 +302,7 @@ impl Bounds {
         }
     }
 
-    fn fit(self, clip: Rect) -> PreviewScene {
+    fn fit(self, clip: Rect, camera: Option<PreviewCamera>) -> PreviewScene {
         const INNER_FRACTION: f64 = 0.84;
         let fov = 38.0_f64.to_radians();
         let tangent = (fov * 0.5).tan() * INNER_FRACTION;
@@ -305,7 +316,16 @@ impl Bounds {
             ([0.0; 3], [0.0; 3])
         };
         let extent = half_spans.into_iter().fold(1e-6_f64, f64::max);
-        let [depth, width, height] = half_spans.map(|half| half / extent);
+        let [x, width, z] = half_spans.map(|half| half / extent);
+        let (back, up, zoom) = match camera {
+            Some(camera) => {
+                let (sin, cos) = f64::from(camera.pitch).to_radians().sin_cos();
+                ([-cos, 0.0, sin], [sin, 0.0, cos], f64::from(camera.zoom))
+            }
+            None => ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0),
+        };
+        let depth = x * back[0].abs() + z * back[2].abs();
+        let height = x * up[0].abs() + z * up[2].abs();
         let clearance = if aspect > 0.0 && aspect.is_finite() {
             (width / aspect).max(height).max(1e-6) / tangent
         } else {
@@ -314,11 +334,11 @@ impl Bounds {
         let distance = depth + clearance;
         PreviewScene {
             clip_rect: clip.0,
-            eye: [-(distance as f32), 0.0, 0.0],
-            up: [0.0, 0.0, 1.0],
+            eye: back.map(|component| (component * distance) as f32),
+            up: up.map(|component| component as f32),
             center_m: center.map(|value| value as f32),
             scale_from_meters: (1.0 / extent) as f32,
-            fov_y_radians: fov as f32,
+            fov_y_radians: (2.0 * ((fov * 0.5).tan() / zoom).atan()) as f32,
             near: (clearance * 0.5) as f32,
             far: (distance + depth + 1.0) as f32,
             grid_y_ticks: if clip.has_area() {
@@ -331,17 +351,42 @@ impl Bounds {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PreviewCamera {
+    pub pitch: f32,
+    pub zoom: f32,
+}
+
+impl Default for PreviewCamera {
+    fn default() -> Self {
+        Self {
+            pitch: 0.0,
+            zoom: 1.0,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct PreviewFit {
-    key: Option<(Bounds, Rect)>,
+    key: Option<(Bounds, Rect, Option<PreviewCamera>)>,
     view: PreviewScene,
 }
 
 impl PreviewFit {
     pub fn view(&mut self, bounds: Bounds, clip: Rect) -> PreviewScene {
-        if self.key != Some((bounds, clip)) {
-            self.key = Some((bounds, clip));
-            self.view = bounds.fit(clip);
+        self.view_from(bounds, clip, None)
+    }
+
+    pub fn view_from(
+        &mut self,
+        bounds: Bounds,
+        clip: Rect,
+        camera: Option<PreviewCamera>,
+    ) -> PreviewScene {
+        let key = Some((bounds, clip, camera));
+        if self.key != key {
+            self.key = key;
+            self.view = bounds.fit(clip, camera);
         }
         self.view
     }

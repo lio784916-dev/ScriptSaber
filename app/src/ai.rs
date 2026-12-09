@@ -6,21 +6,27 @@ use crate::{
     FrameEvent, FrameHand,
     authoring::{Result, Swing},
     settings::Language,
+    ui::views::DisplayMode,
 };
 
 pub(crate) use interface::State;
 
 const REFERENCE: &str = include_str!("authoring/session/dsl-reference.txt");
 const COMMANDS: &str = "\
-get — Read the file name, complete current source, diagnostics, steps, and preview state.
-write — Replace the complete .scriptsaber source as a single undoable edit. Inspect the returned diagnostics.
+get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,swing,previewTime,combo,source,steps. Request steps explicitly to get the operation list.
+diagnostics — Read only the file, dirty state, and diagnostics.
+new [name] — Open a 1 m starter with an optional .scriptsaber filename. Retains the draft of a catalog work. A replaced unsaved new workspace is reported separately.
+save [name] — Save to the workspace file or save as the supplied .scriptsaber filename.
+write — Replace the complete .scriptsaber source as a single undoable edit. Check diagnostics and the optional overwroteUnsavedDraft warning.
 complete <line> <col> — Get completion candidates and a signature hint at a 1-based line and Unicode character column.
-step <N|last> — Select geometry stop N (0 is the start) or the final stop. The operation sets the 3D, XY section, texture, or material view.
+step <N|last|part.name> — Select geometry stop N (0 is the start), the final stop, or the last operation with the exact target name. The operation sets the preview mode.
+bounds [all|blade|grip|part.name] — Get the final right-hand mesh bounds in millimeters, including per-part bounds.
 rotate <deg> — Set the preview's axial angle in finite degrees.
 swing <stop|play [bpm]> [advance <seconds>] — Stop or start at the requested tempo (default: the app's tempo, minimum: 15 BPM). Optionally advance the preview clock by nonnegative seconds.
 event <note-cut|wrong-direction|wrong-hand|bomb-cut|full-combo> [left|right] — Fire an event at the current preview time. Cut events default to right; full-combo takes no hand.
 combo <N> — Set the trial combo (unsigned 32-bit integer) at the current preview time.
-capture [angle <deg>] [step <N|last>] [swing <bpm> <seconds>] — Capture the current preview image after applying the supplied options. Swing starts at its upright pose and advances by the given seconds.";
+capture [focus <all|blade|grip|part.name>] [zoom <0.25..16>] [pitch <-90..90>] [view <front|side|top|bottom|iso>] [angle <deg>] [mode <3d|section|texture|material>] [step <N|last|part.name>] [swing <bpm> <seconds>] [highlight]
+    Defaults to completed 3D with both hands, an upright stopped pose, and regular materials. With step alone, the operation sets the mode. With a non-3D mode alone, capture the latest step with that data. Focus fits the right-hand target while showing its surrounding parts. Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 90), bottom (0, -90), iso (35, 30). Explicit angle and pitch override the preset. Swing starts upright and advances by the given seconds.";
 
 pub(crate) fn chat_guide(language: Language) -> String {
     let intro = language.text(
@@ -42,7 +48,7 @@ pub(crate) fn agent_guide(host: &Host) -> String {
         "Inspect and edit the running ScriptSaber app with {live} <command>.\n\
          Read the current source with {live} get. Omit --pipe for the default pipe (desktop).\n\
          Send the complete source with {live} write --stdin or {live} write --file <path>.\n\
-         Check diagnostics alone with \"{exe}\" live{pipe_arg} studio diagnostics.\n\
+         Check diagnostics alone with {live} diagnostics.\n\
          Save a PNG with {live} capture [options] --out <path.png>.\n\
          PowerShell UTF-8 JSON example: [Console]::OutputEncoding = [Text.UTF8Encoding]::new(); $res = (& \"{exe}\" live{pipe_arg} ai get) | ConvertFrom-Json\n\
          If connecting to the running window fails due to sandbox/AppContainer pipe isolation, do NOT start a separate ScriptSaber window (it will not have the user's open draft); ask the user for permission to run the command outside the sandbox.\n\
@@ -113,33 +119,88 @@ impl Host {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Stop {
+pub(crate) enum Stop<'a> {
     Index(usize),
     Last,
+    Target(&'a str),
 }
 
-impl Stop {
-    pub fn resolve(self, count: usize) -> usize {
+#[derive(Clone, Default, PartialEq)]
+pub(crate) enum Focus {
+    #[default]
+    All,
+    Blade,
+    Grip,
+    Part(String),
+}
+
+impl Focus {
+    fn parse(text: &str) -> Self {
+        match text {
+            "all" => Self::All,
+            "blade" => Self::Blade,
+            "grip" => Self::Grip,
+            name => Self::Part(name.to_owned()),
+        }
+    }
+
+    pub fn name(&self) -> &str {
         match self {
-            Self::Index(index) => index,
-            Self::Last => count,
+            Self::All => "all",
+            Self::Blade => "blade",
+            Self::Grip => "grip",
+            Self::Part(name) => name,
+        }
+    }
+
+    pub fn matches(&self, name: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Blade => name.starts_with("blade."),
+            Self::Grip => name.starts_with("grip."),
+            Self::Part(target) => target == name,
         }
     }
 }
 
+pub(crate) const GET_FIELDS: &[&str] = &[
+    "file",
+    "dirty",
+    "diagnostics",
+    "stop",
+    "stepCount",
+    "displayMode",
+    "angleDeg",
+    "pitchDeg",
+    "focus",
+    "zoom",
+    "swing",
+    "previewTime",
+    "combo",
+    "source",
+];
+
 #[derive(Default)]
-pub(crate) struct Capture {
+pub(crate) struct Capture<'a> {
     pub angle: Option<f32>,
-    pub stop: Option<Stop>,
+    pub pitch: Option<f32>,
+    pub zoom: Option<f32>,
+    pub focus: Option<Focus>,
+    pub mode: Option<DisplayMode>,
+    pub stop: Option<Stop<'a>>,
     pub swing: Option<(Swing, f64)>,
+    pub highlight: bool,
 }
 
 pub(crate) enum Command<'a> {
-    Get,
+    Get(Vec<&'a str>),
+    Diagnostics,
+    Bounds(Focus),
+    New(Option<&'a str>),
+    Save(Option<&'a str>),
     Write(&'a str),
     Complete(i64, i64),
-    Step(Stop),
+    Step(Stop<'a>),
     Rotate(f32),
     Swing {
         playing: bool,
@@ -148,13 +209,17 @@ pub(crate) enum Command<'a> {
     },
     Event(FrameEvent, Option<FrameHand>),
     Combo(u32),
-    Capture(Capture),
+    Capture(Capture<'a>),
 }
 
 impl Command<'_> {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Get => "get",
+            Self::Get(_) => "get",
+            Self::Diagnostics => "diagnostics",
+            Self::Bounds(_) => "bounds",
+            Self::New(_) => "new",
+            Self::Save(_) => "save",
             Self::Write(_) => "write",
             Self::Complete(..) => "complete",
             Self::Step(_) => "step",
@@ -177,11 +242,11 @@ pub(crate) fn parse<'a>(input: &'a str, origin: Origin<'a>) -> Result<Command<'a
         Origin::Chat => {
             let block = command_block(input)?;
             let (line, rest) = split_line(block);
-            (line.trim(), rest)
+            (line.trim_matches(' '), rest)
         }
-        Origin::Agent(source) => (input.trim(), Some(source)),
+        Origin::Agent(source) => (input.trim_matches(' '), Some(source)),
     };
-    if line == "write" {
+    if line.trim() == "write" {
         let source = payload.ok_or("Put the full source on the lines after write")?;
         return Ok(Command::Write(match origin {
             Origin::Chat => source_block(source)?,
@@ -191,9 +256,35 @@ pub(crate) fn parse<'a>(input: &'a str, origin: Origin<'a>) -> Result<Command<'a
     if payload.is_some_and(|text| !text.trim().is_empty()) {
         return Err("Only write takes a multiline source payload".into());
     }
+    let line = line.trim_start();
+    let (verb, arguments) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let arguments = arguments.trim_matches(' ');
+    let filename = (!arguments.is_empty()).then_some(arguments);
+    match verb {
+        "new" => return Ok(Command::New(filename)),
+        "save" => return Ok(Command::Save(filename)),
+        _ => {}
+    }
     let fields: Vec<_> = line.split_ascii_whitespace().collect();
     Ok(match fields.as_slice() {
-        ["get"] => Command::Get,
+        ["get"] => Command::Get(Vec::new()),
+        ["get", "--fields" | "fields", _, ..] => {
+            let (_, csv) = arguments
+                .trim_start()
+                .split_once(char::is_whitespace)
+                .unwrap();
+            let requested = csv.split(',').map(str::trim).collect::<Vec<_>>();
+            if let Some(field) = requested
+                .iter()
+                .find(|field| **field != "steps" && !GET_FIELDS.contains(field))
+            {
+                return Err(format!("Unknown get field: {field:?}").into());
+            }
+            Command::Get(requested)
+        }
+        ["diagnostics"] => Command::Diagnostics,
+        ["bounds"] => Command::Bounds(Focus::All),
+        ["bounds", target] => Command::Bounds(Focus::parse(target)),
         ["complete", line, col] => Command::Complete(
             line.parse()
                 .map_err(|_| "complete requires a 1-based line and column")?,
@@ -233,13 +324,15 @@ pub(crate) fn parse<'a>(input: &'a str, origin: Origin<'a>) -> Result<Command<'a
     })
 }
 
-fn parse_stop(text: &str) -> Result<Stop> {
+fn parse_stop(text: &str) -> Result<Stop<'_>> {
     if text == "last" {
         Ok(Stop::Last)
-    } else {
+    } else if text.starts_with(['-', '+']) || text.bytes().all(|byte| byte.is_ascii_digit()) {
         Ok(Stop::Index(text.parse().map_err(
-            |_| "step requires a nonnegative integer or last",
+            |_| "step requires a nonnegative integer, last, or a target name",
         )?))
+    } else {
+        Ok(Stop::Target(text))
     }
 }
 
@@ -283,12 +376,57 @@ fn parse_swing(mode: &str, args: &[&str]) -> Result<Command<'static>> {
     })
 }
 
-fn parse_capture(mut fields: &[&str]) -> Result<Capture> {
+fn parse_capture<'a>(mut fields: &[&'a str]) -> Result<Capture<'a>> {
     let mut capture = Capture::default();
+    let mut preset = None;
     while !fields.is_empty() {
         fields = match fields {
             ["angle", angle, rest @ ..] if capture.angle.is_none() => {
                 capture.angle = Some(parse_angle(angle)?);
+                rest
+            }
+            ["pitch", pitch, rest @ ..] if capture.pitch.is_none() => {
+                capture.pitch = Some(
+                    pitch
+                        .parse()
+                        .ok()
+                        .filter(|value| (-90.0..=90.0).contains(value))
+                        .ok_or("pitch must be between -90 and 90 degrees")?,
+                );
+                rest
+            }
+            ["zoom", zoom, rest @ ..] if capture.zoom.is_none() => {
+                capture.zoom = Some(
+                    zoom.parse()
+                        .ok()
+                        .filter(|value| (0.25..=16.0).contains(value))
+                        .ok_or("zoom must be between 0.25 and 16")?,
+                );
+                rest
+            }
+            ["focus", focus, rest @ ..] if capture.focus.is_none() => {
+                capture.focus = Some(Focus::parse(focus));
+                rest
+            }
+            ["view", view, rest @ ..] if preset.is_none() => {
+                preset = Some(match *view {
+                    "front" => (0.0, 0.0),
+                    "side" => (90.0, 0.0),
+                    "top" => (0.0, 90.0),
+                    "bottom" => (0.0, -90.0),
+                    "iso" => (35.0, 30.0),
+                    _ => return Err("view must be front, side, top, bottom, or iso".into()),
+                });
+                rest
+            }
+            ["mode", mode, rest @ ..] if capture.mode.is_none() => {
+                capture.mode = Some(match *mode {
+                    "3d" => DisplayMode::Preview,
+                    "section" => DisplayMode::Section,
+                    "texture" => DisplayMode::Texture,
+                    "material" => DisplayMode::Material,
+                    _ => return Err("mode must be 3d, section, texture, or material".into()),
+                });
                 rest
             }
             ["step", stop, rest @ ..] if capture.stop.is_none() => {
@@ -299,8 +437,20 @@ fn parse_capture(mut fields: &[&str]) -> Result<Capture> {
                 capture.swing = Some((Swing::upright(parse_bpm(bpm)?), parse_seconds(seconds)?));
                 rest
             }
-            _ => return Err("Use capture [angle <deg>] [step <N|last>] [swing <bpm> <seconds>], once per option".into()),
+            ["highlight", rest @ ..] if !capture.highlight => {
+                capture.highlight = true;
+                rest
+            }
+            _ => {
+                return Err(
+                    "Unknown, incomplete, or repeated capture option. See the AI guide.".into(),
+                );
+            }
         };
+    }
+    if let Some((angle, pitch)) = preset {
+        capture.angle.get_or_insert(angle);
+        capture.pitch.get_or_insert(pitch);
     }
     Ok(capture)
 }
@@ -373,6 +523,10 @@ fn is_command_line(line: &str) -> bool {
         line.split_ascii_whitespace().next(),
         Some(
             "get"
+                | "diagnostics"
+                | "bounds"
+                | "new"
+                | "save"
                 | "write"
                 | "complete"
                 | "step"

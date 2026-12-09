@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <windowsx.h>
 
+#include <algorithm>
 #include <chrono>
 
 namespace desktop {
@@ -33,9 +34,12 @@ Commands: list, folder DIR, beat-saber DIR, select ID,
           frame SECONDS SPEED, reset-song,
           studio open FILE, studio diagnostics, studio steps, studio step N|last,
           studio save|revert,
-          ai get, ai write --stdin|--file FILE, ai complete LINE COL, ai step N|last,
+          ai get [--fields CSV], ai diagnostics, ai bounds [all|blade|grip|PART],
+          ai new [NAME], ai save [NAME], ai write --stdin|--file FILE, ai complete LINE COL, ai step N|last|PART,
           ai rotate DEG, ai swing stop|play [BPM] [advance SECONDS], ai event EVENT [left|right],
-          ai combo N, ai capture [angle DEG] [step N|last] [swing BPM SECONDS] --out OUTPUT.png,
+          ai combo N, ai capture [focus all|blade|grip|PART] [zoom FACTOR] [pitch DEG]
+          [view front|side|top|bottom|iso] [angle DEG] [mode 3d|section|texture|material]
+          [step N|last|PART] [swing BPM SECONDS] [highlight] --out OUTPUT.png,
           click X Y, move X Y, press X Y, release X Y, scroll X Y DELTA, key KEY, text TEXT,
           text-file FILE, preedit TEXT, advance SECONDS, focus-lost, state, status, capture OUTPUT.png, quit (live only)
 Keys: backspace, delete, left, right, home, end, enter, escape, copy, paste
@@ -79,6 +83,16 @@ JsonArray parse_ai_command(const std::vector<std::wstring>& values) {
         if (values.size() == 2 && values[1] == L"--stdin") source = utf16(read_stdin());
         else if (values.size() == 3 && values[1] == L"--file") source = utf16(read_bytes(values[2], io_limit));
         else throw std::runtime_error("Use ai write --stdin or ai write --file FILE");
+    } else if (command == L"new" || command == L"save") {
+        if (values.size() > 2) throw std::runtime_error("Expected at most one filename");
+        if (values.size() == 2) {
+            const auto& filename = values[1];
+            if (filename.empty() || filename.front() == L' ' || filename.back() == L' ' ||
+                std::ranges::any_of(filename, [](wchar_t c) { return c < 32 || c == 127; })) {
+                throw std::runtime_error("Expected a single .scriptsaber filename");
+            }
+            command += L" " + filename;
+        }
     } else {
         const bool capture = command == L"capture";
         for (size_t i = 1; i < values.size(); ++i) {

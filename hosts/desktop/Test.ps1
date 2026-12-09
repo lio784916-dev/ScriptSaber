@@ -1,9 +1,9 @@
 [CmdletBinding()]
-param([switch]$BatchOnly)
+param([switch]$BatchOnly, [string]$Executable)
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$exe = Join-Path $repo 'target/desktop/ScriptSaber.exe'
+$exe = if ($Executable) { (Resolve-Path -LiteralPath $Executable).Path } else { Join-Path $repo 'target/desktop/ScriptSaber.exe' }
 $runId = [guid]::NewGuid().ToString('N')
 $output = "target/desktop/runs/$runId"
 $fixture = "$output/library"
@@ -115,35 +115,57 @@ function Test-AiGuide {
 
 function Test-AiCommands {
     param([string]$HostOptions, [string]$Label)
-    $captureOptions = 'angle 35 step last swing 60 0.25'
+    $captureOptions = 'view iso focus grip.handle zoom 1.5 mode 3d step last swing 60 0.25 highlight'
     $destination = "--out $output/$Label-preview.png"
     $captureArgs = if ($Label -eq 'batch-ai') { "$destination $captureOptions" } else { "$captureOptions $destination" }
     $commands = @(
         'ai get',
         'ai write --file examples/etched-saber.scriptsaber',
         'ai complete 1 1',
-        'ai step 1',
+        'ai step grain',
         'ai rotate 25',
         'ai swing play 60 advance 0.25',
         'ai event note-cut left',
         'ai combo 12',
         "ai capture $captureArgs",
         'ai write --stdin',
-        'ai get'
+        'ai get --fields source,diagnostics',
+        'ai diagnostics',
+        'ai get fields steps',
+        'ai bounds blade.body',
+        "ai capture --out $output/$Label-default.png",
+        "ai new $Label",
+        "ai save `"$Label Saved`"",
+        'ai diagnostics',
+        "select $sample"
     ) -join ' --then '
     # Keep standard input separate from the library so redirection cannot lock a catalog file.
     $inputPath = Join-Path $repo $original
     $reply = @(Invoke-Desktop $HostOptions $Label $commands $inputPath)
     $capture = $reply[8].result
-    if ($reply.Count -ne 11 -or !$reply[0].result.source -or $reply[0].result.file -ne $sample -or
+    if ($reply.Count -ne 19 -or !$reply[0].result.source -or $reply[0].result.file -ne $sample -or
+        'steps' -in $reply[0].result.PSObject.Properties.Name -or $reply[0].result.stepCount -le 0 -or
         $reply[1].result.diagnostics.Count -ne 0 -or $reply[1].status.viewer.source.source -notmatch 'bodyRest' -or
         $null -eq $reply[2].result.candidates -or $reply[3].result.displayMode -ne 'texture' -or
         $reply[4].result.angleDeg -ne 25 -or $reply[5].result.swing.bpm -ne 60 -or
         $reply[5].result.previewTime -ne 0.25 -or $reply[6].result.event -ne 'noteCut' -or
         $reply[6].result.hand -ne 'left' -or $reply[7].result.combo -ne 12 -or
-        $capture.angleDeg -ne 35 -or $capture.stop -ne $capture.steps -or $capture.displayMode -ne 'preview' -or
+        $capture.angleDeg -ne 35 -or $capture.pitchDeg -ne 30 -or $capture.focus -ne 'grip.handle' -or
+        $capture.zoom -ne 1.5 -or !$capture.highlight -or
+        $capture.stop -ne $capture.steps -or $capture.displayMode -ne 'preview' -or
         $reply[8].status.viewer.page -ne 'ai' -or ![IO.Path]::IsPathRooted($capture.output) -or
-        $reply[9].result.diagnostics.Count -ne 0 -or $reply[10].result.source -cne [IO.File]::ReadAllText($inputPath)) {
+        $reply[9].result.diagnostics.Count -ne 0 -or !$reply[9].result.overwroteUnsavedDraft -or
+        $reply[10].result.source -cne [IO.File]::ReadAllText($inputPath) -or
+        $reply[10].result.PSObject.Properties.Name.Count -ne 2 -or
+        $reply[11].result.PSObject.Properties.Name.Count -ne 3 -or !$reply[11].result.dirty -or
+        $reply[12].result.steps.Count -le 0 -or $reply[13].result.parts[0].name -ne 'blade.body' -or
+        $reply[14].result.focus -ne 'all' -or $reply[14].result.pitchDeg -ne 0 -or
+        $null -ne $reply[14].result.swing -or $reply[14].result.highlight -or
+        $reply[14].result.stop -ne $reply[14].result.steps -or
+        !$reply[15].result.created -or $reply[15].result.file -ne "$Label.scriptsaber" -or
+        !$reply[16].result.saved -or $reply[16].result.file -ne "$Label Saved.scriptsaber" -or
+        $reply[17].result.dirty -or !(Test-Path -LiteralPath "$fixture/$Label Saved.scriptsaber") -or
+        [IO.File]::ReadAllText("$fixture/$Label Saved.scriptsaber") -notmatch 'box\(20mm, 20mm, 1m\)') {
         throw "Unexpected AI reply for $Label"
     }
     $rect = $capture.capturePreviewRect

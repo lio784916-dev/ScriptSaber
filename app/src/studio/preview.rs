@@ -5,10 +5,11 @@ use scriptsaber_core::{BladeColor, Mesh, MeshKind, PartialGeometry, SceneMateria
 use super::DisplayMode;
 use crate::{
     MeshInfo, MeshVertex, PreviewMesh, PreviewScene, PreviewTrail,
+    ai::Focus,
     authoring::{SaberView, Session, Swing, blade_length, preview_trail_settings},
     render_data::rgb,
-    scene::{AxialDrag, Bounds, PreviewFit, PreviewGrid},
-    ui::Rect,
+    scene::{AxialDrag, Bounds, PreviewCamera, PreviewFit, PreviewGrid},
+    ui::{Rect, theme::THEME},
 };
 
 #[derive(Default)]
@@ -17,11 +18,19 @@ pub(super) struct Preview {
     pub meshes: Vec<PreviewMesh>,
     pub trails: Vec<PreviewTrail>,
     pub frame_error: Option<String>,
+    pub capture: Option<CaptureView>,
+    pub highlight: bool,
     geometry: Weak<PartialGeometry>,
     poses: Option<[SaberView; 2]>,
     fit_trails: bool,
     bounds: Bounds,
     fit: PreviewFit,
+}
+
+pub(super) struct CaptureView {
+    pub mode: DisplayMode,
+    pub focus: Focus,
+    pub camera: PreviewCamera,
 }
 
 impl Preview {
@@ -40,15 +49,59 @@ impl Preview {
             self.rebuild_material(material, clip, axial_drag, player_colors[1]);
             return;
         }
-        self.update_bounds(session, fit_stopped_trails);
-        let mut view = self.fit.view(self.bounds, clip);
         let scene = session.render_scene_with_player_colors(player_colors);
+        let framing = self
+            .capture
+            .as_ref()
+            .filter(|view| view.mode == DisplayMode::Preview);
+        let focus = framing.map_or(&Focus::All, |view| &view.focus);
+        let camera = framing.map(|view| view.camera);
+        let focused = *focus != Focus::All;
+        let show_hand = |index| !focused || index == 1;
+        let mut bounds = if focused {
+            let right = &scene.hands[1];
+            let rotation = axial_drag.rotation(right.pose);
+            let mut bounds = Bounds::default();
+            for item in right
+                .meshes
+                .iter()
+                .filter(|item| focus.matches(&item.mesh.name))
+            {
+                for point in &item.mesh.positions_m {
+                    let point = rotation.apply(point.map(f64::from));
+                    bounds.include_point(std::array::from_fn(|axis| {
+                        point[axis] + right.pose.position_m[axis]
+                    }));
+                }
+            }
+            bounds
+        } else {
+            self.update_bounds(session, fit_stopped_trails);
+            self.bounds
+        };
+        if !focused && camera.is_none_or(|camera| camera == PreviewCamera::default()) {
+            let settings = session.view_settings();
+            bounds = bounds.with_grid(PreviewGrid::for_hands([settings.left, settings.right]));
+        }
+        let mut view = self.fit.view_from(bounds, clip, camera);
         let eye = view.eye.map(f64::from);
         let up = view.up.map(f64::from);
         self.meshes.clear();
         self.trails.clear();
         self.frame_error = None;
-        for hand in scene.hands.iter().filter(|hand| hand.pose.visible) {
+        let highlight = scene
+            .highlight
+            .filter(|_| self.highlight)
+            .map(|operation| operation.step.target.as_ref());
+        let hands = || {
+            scene
+                .hands
+                .iter()
+                .enumerate()
+                .filter(|(index, hand)| show_hand(*index) && hand.pose.visible)
+                .map(|(_, hand)| hand)
+        };
+        for hand in hands() {
             let rotation = axial_drag.rotation(hand.pose);
             for item in &hand.meshes {
                 let mesh = item.mesh;
@@ -75,7 +128,11 @@ impl Preview {
                 } else {
                     MeshKind::Grip
                 };
-                let color = item.color_srgb();
+                let mut color = item.color_srgb();
+                if highlight == Some(mesh.name.as_str()) {
+                    let accent = THEME.palette.accent.to_le_bytes();
+                    color = std::array::from_fn(|axis| u8::midpoint(color[axis], accent[axis]));
+                }
                 let mut material = mesh.material;
                 material.color = BladeColor::FixedSrgb(color);
                 self.meshes.push(PreviewMesh {
@@ -95,12 +152,7 @@ impl Preview {
                 self.frame_error = Some(error.to_string());
             }
         }
-        let mut ribbons: Vec<_> = scene
-            .hands
-            .iter()
-            .filter(|hand| hand.pose.visible)
-            .flat_map(|hand| &hand.trails)
-            .collect();
+        let mut ribbons: Vec<_> = hands().flat_map(|hand| &hand.trails).collect();
         ribbons.sort_by_key(|trail| trail.order);
         self.trails.extend(
             ribbons
@@ -191,7 +243,7 @@ impl Preview {
             return;
         }
 
-        let mut bounds = Bounds::default().with_grid(PreviewGrid::for_hands(poses));
+        let mut bounds = Bounds::default();
         let scene = &geometry.scene;
         let length = blade_length(scene);
         for pose in poses.into_iter().filter(|pose| pose.visible) {

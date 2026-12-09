@@ -108,11 +108,14 @@ try {
 | `studio diagnostics` | 現在の診断を配列で返す。行と列は 1 始まり、範囲は UTF-8 の半開バイト範囲。 |
 | `studio steps` / `studio step N\|last` | ステップ一覧 `steps` と選択位置 `stop` を取得するか、ステップを選択する。番号は先頭の操作前が 0、最初の操作が 1。選択時は操作に応じて表示モードを切り替える。 |
 | `studio save` / `studio revert` | ソースタブの本文を保存するか、保存済みの本文に戻す。 |
-| `ai get` / `ai write --file FILE` / `ai write --stdin` | 本文・診断・ステップ・プレビューの状態を取得するか、UTF-8 の本文全体をドラフトに適用する。入力は CLI クライアントから読む。 |
-| `ai complete LINE COL` / `ai step N\|last` | 1 始まりの行番号と文字位置で補完を取得するか、ステップを選択する。 |
+| `ai get [--fields CSV]` / `ai diagnostics` | 本文とプレビューの状態を取得する。操作一覧が必要なときは `--fields steps`、診断だけを確認するときは `ai diagnostics` を使う。 |
+| `ai write --file FILE` / `ai write --stdin` | UTF-8 の本文全体をドラフトに適用する。既存の未保存編集を置き換えた場合は `overwroteUnsavedDraft` を返す。 |
+| `ai new [NAME]` / `ai save [NAME]` | 1 m のスターターを開くか、作業中のソースを保存する。保存に名前を付けると別名保存になり、CLI はディスクへの書き込み完了後に結果を返す。 |
+| `ai complete LINE COL` / `ai step N\|last\|PART` | 1 始まりの行番号と文字位置で補完を取得するか、ステップを選択する。対象名を指定すると、完全一致する最後の操作を選ぶ。 |
+| `ai bounds [all\|blade\|grip\|PART]` | 最終ステップで生存する右手メッシュの境界とサイズを、全体とパーツごとに mm 単位で返す。 |
 | `ai rotate DEG` / `ai swing stop\|play [BPM] [advance SECONDS]` | 長軸角度を設定するか、スイングと試射時計を操作する。 |
 | `ai event EVENT [left\|right]` / `ai combo N` | 組み込みイベントを試射するか、試射用のコンボ数を指定する。 |
-| `ai capture [angle DEG] [step N\|last] [swing BPM SECONDS] --out OUTPUT.png` | プレビュー領域を PNG に保存する。`--out` の位置は撮影オプションの前後どちらでもよい。結果に絶対パス `output` と物理画素寸法 `width`・`height` が入る。 |
+| `ai capture [OPTIONS] --out OUTPUT.png` | プレビュー領域を PNG に保存する。`--out` の位置は撮影オプションの前後どちらでもよい。結果に絶対パス `output` と物理画素寸法 `width`・`height` が入る。 |
 | `click X Y` / `move X Y` / `press X Y` / `release X Y` | 左上 `(0,0)`、右下 `(1,1)` のウィンドウ座標でポインター入力を送る。 |
 | `scroll X Y DELTA` | 指定位置で論理画素単位のスクロールを送る。正の値が下方向。 |
 | `key KEY` / `text TEXT` / `text-file FILE` / `preedit TEXT` / `focus-lost` | キー操作、確定文字列、UTF-8 ファイルの本文、IME の未確定文字列、フォーカス喪失を送る。Studio では `select-all`、`select-left` などの選択、`undo`、`redo`、`complete` も使える。 |
@@ -122,6 +125,10 @@ try {
 | `quit` | ライブ操作の対象ウィンドウを閉じる。 |
 
 `status` には UI・アトラス・プレビューの更新番号、入力フォーカス、現在の設定、直近の I/O 要求の結果が入ります。`batch` と `live` では、座標を使わずにソースタブを操作できます。
+
+`ai capture` は既定で最終ステップを直立停止の 3D で撮影します。`step N|last|PART` で選んだ操作の表示を使い、`mode 3d|section|texture|material` で表示を指定できます。`highlight` を付けると選択箇所を着色し、`swing BPM SECONDS` は直立姿勢から指定秒数だけ進めます。
+
+`focus all|blade|grip|PART`、`zoom 0.25..16`、`pitch -90..90` で 3D の構図を変えられます。`view front|side|top|bottom|iso` は定型の構図です。`top` は刃先側、`bottom` は柄の底側から見ます。`angle DEG` と `pitch DEG` を明示すると、定型の対応する角度を上書きします。たとえば `ai capture view top focus blade zoom 2 --out blade.png` で、右手の刃を刃先側から撮影します。
 
 ```powershell
 $process = Start-Process -FilePath target/desktop/ScriptSaber.exe -ArgumentList (

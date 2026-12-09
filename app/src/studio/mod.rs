@@ -209,7 +209,10 @@ impl Studio {
     }
 
     fn display_mode(&self) -> DisplayMode {
-        DisplayMode::for_step(&self.session)
+        self.preview.capture.as_ref().map_or_else(
+            || DisplayMode::for_step(&self.session),
+            |capture| capture.mode,
+        )
     }
 
     pub(crate) fn rotation_clip(&self, layout: &ResolvedLayout) -> Rect {
@@ -636,6 +639,8 @@ impl Studio {
     }
 
     fn source_changed(&mut self, layout: &ResolvedLayout, atlas: &Atlas) {
+        self.preview.capture = None;
+        self.preview.highlight = false;
         self.refresh_preview = true;
         self.step_scroll_pending = false;
         self.diagnostic_focus = None;
@@ -732,6 +737,8 @@ impl Studio {
     }
 
     fn step_changed(&mut self, layout: &ResolvedLayout, atlas: &Atlas) {
+        self.preview.capture = None;
+        self.preview.highlight = true;
         self.refresh_preview = true;
         self.step_scroll_pending = true;
         self.reveal_step(layout.slot(SlotId::CodeEditor), atlas);
@@ -752,6 +759,8 @@ impl Studio {
             .rposition(|step| step.line == line + 1)
         {
             self.session.step(Some(index + 1), |_| Ok(()))?;
+            self.preview.capture = None;
+            self.preview.highlight = true;
             self.refresh_preview = true;
             self.source
                 .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
@@ -1109,10 +1118,13 @@ impl App {
 
     fn source_for_save(&self) -> Result<(String, Arc<Work>)> {
         let studio = self.studio.as_ref().ok_or("No source loaded")?;
+        self.source_for_save_as(studio, studio.file.text.trim())
+    }
+
+    fn source_for_save_as(&self, studio: &Studio, id: &str) -> Result<(String, Arc<Work>)> {
         if studio.is_saving() {
             return Err("Wait for the source save to complete".into());
         }
-        let id = studio.file.text.trim();
         if !source_filename(id) {
             return Err("Set a valid .scriptsaber filename in the filename field.".into());
         }
@@ -1343,7 +1355,10 @@ fn source_filename(name: &str) -> bool {
         .to_ascii_uppercase();
     extension.eq_ignore_ascii_case("scriptsaber")
         && !stem.is_empty()
-        && !matches!(root.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !matches!(
+            root.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
         && !root
             .strip_prefix("COM")
             .or_else(|| root.strip_prefix("LPT"))

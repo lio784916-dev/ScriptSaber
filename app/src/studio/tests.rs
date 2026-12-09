@@ -1842,10 +1842,17 @@ fn ai_write_preserves_exact_source_and_is_one_undoable_edit_with_live_diagnostic
             .unwrap()
             .ends_with(".scriptsaber")
     );
-    assert_eq!(original_state["steps"][0]["index"], 1);
-    assert!(original_state["steps"][0]["line"].is_number());
-    assert!(original_state["steps"][0]["kind"].is_string());
-    assert!(original_state["steps"][0]["name"].is_string());
+    assert!(original_state.get("steps").is_none());
+    let step_state = chat_result(&mut app, "get --fields steps");
+    assert_eq!(step_state.as_object().unwrap().len(), 1);
+    assert_eq!(
+        step_state["steps"].as_array().unwrap().len(),
+        original_state["stepCount"]
+    );
+    assert_eq!(step_state["steps"][0]["index"], 1);
+    assert!(step_state["steps"][0]["line"].is_number());
+    assert!(step_state["steps"][0]["kind"].is_string());
+    assert!(step_state["steps"][0]["name"].is_string());
 
     let source = format!("\u{feff}// 日本語\r\n{}", SECTION.replace('\n', "\r\n"));
     let result = chat_result(
@@ -1885,6 +1892,7 @@ fn ai_write_preserves_exact_source_and_is_one_undoable_edit_with_live_diagnostic
     assert!(result["candidates"].is_array(), "{result}");
 
     let invalid = chat_result(&mut app, "write\nblade {\n");
+    assert_eq!(invalid["overwroteUnsavedDraft"], true);
     assert!(!invalid["diagnostics"].as_array().unwrap().is_empty());
     assert_eq!(
         app.studio.as_ref().unwrap().source.diagnostics.len(),
@@ -1899,6 +1907,156 @@ fn ai_write_preserves_exact_source_and_is_one_undoable_edit_with_live_diagnostic
     assert_eq!(session(&app).current(), original);
     hit(&mut app, StudioAction::Redo);
     assert_eq!(session(&app).current(), source);
+}
+
+#[test]
+fn ai_capture_selects_the_requested_mode_and_only_highlights_on_request() {
+    const MATERIAL: &str = "let paint = material().color(#112233)\n\
+        blade { let body = box(40mm, 20mm, 1m).move(z = 500mm).material(paint) }\ngrip {}\ntrail {}";
+    let mut app = App::new().unwrap();
+    let write = reply(&mut app, "ai write", MATERIAL);
+    assert_eq!(write["result"]["diagnostics"], json!([]), "{write}");
+    assert_eq!(write["result"]["displayMode"], "material");
+    assert_eq!(
+        reply(&mut app, "ai step blade.body", "")["result"]["operation"]["name"],
+        "material"
+    );
+    let missing = reply(&mut app, "ai step blade.Body", "");
+    assert!(missing["error"].as_str().unwrap().contains("blade.body"));
+    assert_eq!(
+        reply(&mut app, "ai capture step blade.body", "")["result"]["displayMode"],
+        "material"
+    );
+    assert_eq!(
+        reply(&mut app, "ai capture mode material", "")["result"]["displayMode"],
+        "material"
+    );
+    for mode in ["texture", "section"] {
+        let failed = reply(&mut app, &format!("ai capture mode {mode}"), "");
+        assert!(failed["error"].as_str().unwrap().contains(mode), "{failed}");
+    }
+    reply(&mut app, "ai swing play 120 advance 0.125", "");
+    let default = reply(&mut app, "ai capture", "");
+    let result = &default["result"];
+    assert_eq!(result["stop"], result["steps"]);
+    assert_eq!(result["displayMode"], "preview");
+    assert_eq!(result["swing"], Value::Null);
+    assert_eq!(result["previewTime"], 0.125);
+    assert_eq!(result["highlight"], false);
+    assert_eq!(app.preview_scene().speed_mps, 0.0);
+    let right = app.preview_mesh(1).unwrap();
+    assert_eq!(
+        right.info.color,
+        crate::render_data::rgb([0x11, 0x22, 0x33])
+    );
+    let upright = right.vertices[0].position;
+    let highlighted = reply(&mut app, "ai capture mode 3d step blade.body highlight", "");
+    assert_eq!(highlighted["result"]["highlight"], true);
+    assert_ne!(
+        app.preview_mesh(1).unwrap().info.color,
+        crate::render_data::rgb([0x11, 0x22, 0x33])
+    );
+    assert_eq!(app.preview_mesh(1).unwrap().vertices[0].position, upright);
+
+    open_source(&mut app);
+    hit(&mut app, StudioAction::StepBack);
+    assert!(app.studio.as_ref().unwrap().preview.highlight);
+    assert_eq!(
+        app.studio.as_ref().unwrap().display_mode(),
+        DisplayMode::Preview
+    );
+    assert_ne!(
+        app.preview_mesh(1).unwrap().info.color,
+        crate::render_data::rgb(crate::runtime::VIEWER_PLAYER_COLORS[1])
+    );
+}
+
+#[test]
+fn ai_draft_save_and_bounds_use_the_workspace_source() {
+    const SOURCE: &str = "blade { let body = box(20mm, 40mm, 1m).move(z = 500mm) }\n\
+        grip { let body = box(40mm, 60mm, 150mm).move(z = -75mm) }\ntrail {}";
+    let mut app = App::new().unwrap();
+    let origin = app.settings.selected.clone();
+    assert_eq!(
+        reply(&mut app, "ai write", SOURCE)["result"]["diagnostics"],
+        json!([])
+    );
+    reply(&mut app, "ai step 0", "");
+    let all = reply(&mut app, "ai bounds", "");
+    assert_eq!(all["result"]["minMm"], json!([-20.0, -30.0, -150.0]));
+    assert_eq!(all["result"]["maxMm"], json!([20.0, 30.0, 1000.0]));
+    assert_eq!(all["result"]["sizeMm"], json!([40.0, 60.0, 1150.0]));
+    let grip = reply(&mut app, "ai bounds grip", "");
+    assert_eq!(grip["result"]["minMm"][2], -150.0);
+    let named = reply(&mut app, "ai bounds grip.body", "");
+    assert_eq!(grip, named);
+    assert_eq!(named["result"]["parts"][0]["name"], "grip.body");
+    assert_eq!(
+        reply(&mut app, "ai bounds blade", "")["result"]["maxMm"][2],
+        1000.0
+    );
+    assert_eq!(reply(&mut app, "ai bounds blade.missing", "")["ok"], false);
+    assert_eq!(
+        reply(&mut app, "ai diagnostics", "")["result"]
+            .as_object()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        reply(&mut app, "ai get --fields source,diagnostics", "")["result"],
+        json!({"source":SOURCE,"diagnostics":[]})
+    );
+    assert_eq!(
+        reply(&mut app, "ai get --fields source,bogus", "")["ok"],
+        false
+    );
+
+    for name in [
+        "../slash",
+        "CON",
+        "LPT²",
+        "CONOUT$",
+        "double..dot",
+        "a\u{7}b",
+    ] {
+        assert_eq!(
+            reply(&mut app, &format!("ai new {name}"), "")["ok"],
+            false,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        reply(&mut app, "ai new Moon Flower", "")["result"],
+        json!({"file":"Moon Flower.scriptsaber","created":true})
+    );
+    assert_eq!(app.drafts[&origin].source.as_ref(), SOURCE);
+    assert_eq!(
+        reply(&mut app, "ai bounds", "")["result"]["maxMm"][2],
+        1000.0
+    );
+    assert_eq!(
+        reply(&mut app, "ai new Other.scriptsaber", "")["result"]["replacedUnsavedNew"],
+        true
+    );
+    assert_eq!(reply(&mut app, "ai save ../bad", "")["ok"], false);
+    assert_eq!(
+        reply(&mut app, "ai save Renamed", "")["result"],
+        json!({"file":"Renamed.scriptsaber","saved":true})
+    );
+    assert_eq!(
+        app.studio.as_ref().unwrap().file.text,
+        "Renamed.scriptsaber"
+    );
+    let saved = complete(&mut app, ActionKind::SaveSource, IoResult::Success, &[]);
+    let saved: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(saved["id"], "Renamed.scriptsaber");
+    assert_eq!(app.settings.selected, "Renamed.scriptsaber");
+    app.select_source(&origin).unwrap();
+    assert_eq!(
+        reply(&mut app, "ai get --fields source", "")["result"]["source"],
+        SOURCE
+    );
 }
 
 #[test]
@@ -1962,7 +2120,7 @@ fn ai_trials_step_rotate_and_capture_the_live_preview() {
         chat_result(&mut app, &format!("write\n{source}"))["diagnostics"],
         json!([])
     );
-    let steps = chat_result(&mut app, "get")["steps"]
+    let steps = chat_result(&mut app, "get fields steps")["steps"]
         .as_array()
         .unwrap()
         .clone();
@@ -2006,6 +2164,7 @@ fn ai_trials_step_rotate_and_capture_the_live_preview() {
     let rect = layout.slot(SlotId::Preview).0;
     assert_eq!(app.preview_scene().studio, 1);
     assert_eq!(session(&app).selected_step().0, steps.len());
+    app.step(1.0).unwrap();
     assert_eq!(session(&app).preview_time_s(), 0.5);
     let payload = complete(
         &mut app,

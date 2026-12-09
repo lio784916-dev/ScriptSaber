@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use scriptsaber_core::{
-    GeometryChange, GeometryScene, PartialGeometry, SceneHandle, SceneMaterial, TextureValue,
+    GeometryChange, GeometryScene, GeometryStep, PartialGeometry, SceneHandle, SceneMaterial,
+    TextureValue,
 };
 use serde_json::{Value as Json, json};
 
@@ -344,6 +345,25 @@ impl Session {
         self.select_preview(requested, |selected, _| {
             publish(&selected.displayed.geometry)
         })
+    }
+
+    pub(crate) fn current_steps(&self) -> &[GeometryStep] {
+        &self.active_preview().current.geometry.steps
+    }
+
+    pub(crate) fn step_current_with(
+        &mut self,
+        stop: usize,
+        publish: impl FnOnce(&PartialGeometry) -> Result<()>,
+    ) -> Result<()> {
+        let count = self.current_steps().len();
+        if stop > count {
+            return Err(format!("geometry stop must be from 0 through {count}").into());
+        }
+        let selected = self.preview.select_current(stop);
+        publish(&selected.displayed.geometry)?;
+        self.preview = selected;
+        Ok(())
     }
 
     fn select_preview(

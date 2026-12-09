@@ -2237,6 +2237,78 @@ fn unselected_invalid_catalog_source_does_not_overwrite_global_status() {
 }
 
 #[test]
+fn ai_camera_fits_the_right_hand_target_and_handles_pole_views() {
+    let mut app = App::new().unwrap();
+    let run = |app: &mut App, command: &str, source: &str| {
+        let mut reply = serde_json::Value::Null;
+        app.studio_command(command, source, |value| {
+            reply = value;
+            true
+        });
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["result"].take()
+    };
+    run(
+        &mut app,
+        "ai write",
+        include_str!("../../examples/blade-and-grip.scriptsaber"),
+    );
+    run(&mut app, "ai capture focus all", "");
+    let all = app.preview_scene();
+    assert_eq!(all.mesh_count, 4);
+    assert_ne!(all.grid_y_ticks, [0; 2]);
+    assert!(all.eye[0] < 0.0);
+    run(&mut app, "ai capture focus blade", "");
+    let blade = app.preview_scene();
+    assert_eq!(blade.mesh_count, 2);
+    assert!((blade.center_m[2] - 0.35).abs() < 1e-6);
+    assert_eq!(blade.grid_y_ticks, [0; 2]);
+    let grip = run(&mut app, "ai capture focus grip", "");
+    assert_eq!(grip["focus"], "grip");
+    let grip = app.preview_scene();
+    assert!((grip.center_m[2] + 0.075).abs() < 1e-6);
+    assert!((grip.center_m[1] + 0.12).abs() < 1e-6);
+    assert!(grip.scale_from_meters > blade.scale_from_meters);
+    run(&mut app, "ai capture focus grip.body zoom 2", "");
+    let zoomed = app.preview_scene();
+    assert_eq!(zoomed.center_m, grip.center_m);
+    assert!(zoomed.fov_y_radians < grip.fov_y_radians);
+
+    for (preset, sign) in [("top", 1.0_f32), ("bottom", -1.0)] {
+        let result = run(&mut app, &format!("ai capture view {preset}"), "");
+        assert_eq!(result["pitchDeg"], 90.0 * sign);
+        let scene = app.preview_scene();
+        assert!(scene.eye.into_iter().chain(scene.up).all(f32::is_finite));
+        assert!(scene.eye[0].abs() < 1e-6 && scene.eye[2] * sign > 0.0);
+        assert!((scene.up[0] - sign).abs() < 1e-6);
+        assert_eq!(scene.grid_y_ticks, [0; 2]);
+    }
+    let side = run(&mut app, "ai capture view side", "");
+    assert_eq!(side["angleDeg"], 90.0);
+    assert_eq!(side["pitchDeg"], 0.0);
+    let iso = run(&mut app, "ai capture view iso", "");
+    assert_eq!(iso["angleDeg"], 35.0);
+    assert_eq!(iso["pitchDeg"], 30.0);
+    let explicit = run(&mut app, "ai capture angle 10 view iso pitch -25", "");
+    assert_eq!(explicit["angleDeg"], 10.0);
+    assert_eq!(explicit["pitchDeg"], -25.0);
+    for invalid in [
+        "zoom 0",
+        "zoom inf",
+        "pitch 91",
+        "pitch NaN",
+        "focus grip.missing",
+    ] {
+        app.studio_command(&format!("ai capture {invalid}"), "", |reply| {
+            assert_eq!(reply["ok"], false, "{invalid}: {reply}");
+            true
+        });
+    }
+    run(&mut app, "ai capture", "");
+    assert_eq!(app.preview_scene(), all);
+}
+
+#[test]
 fn ai_modes_fit_the_workspace_and_follow_host_visibility() {
     use crate::ui::views::AiAction;
 

@@ -69,6 +69,10 @@ impl State {
         self.focus.is_some()
     }
 
+    pub fn capturing_preview(&self) -> bool {
+        self.pending_capture.is_some()
+    }
+
     pub fn blur(&mut self) {
         self.focus = None;
         self.command.preedit.clear();
@@ -267,7 +271,12 @@ impl App {
                 self.ai.pending_read = None;
                 self.ai.command.replace(String::new());
             }
-            CopyResult if self.ai.result_kind == ResultKind::Image => self.run_chat("capture"),
+            CopyResult if self.ai.result_kind == ResultKind::Image => {
+                let rect = self.layout(Pane::Main).slot(SlotId::Preview);
+                if rect.has_area() {
+                    self.copy_ai_preview(json!(rect.0));
+                }
+            }
             CopyResult if self.ai.has_result() => self.copy_ai_text(self.ai.result.text.clone()),
             CopyResult | Command | Request => {}
         }
@@ -304,15 +313,7 @@ impl App {
             Ok(()) => {
                 let reply = response.expect("AI command returned a result");
                 if let Some(rect) = reply.get("capturePreviewRect") {
-                    let text = self
-                        .settings
-                        .language
-                        .text("Capturing preview…", "プレビューを撮影中…");
-                    self.ai.result(text.to_owned(), ResultKind::Capturing);
-                    self.ai.pending_capture = self.request(
-                        ActionKind::CapturePreview,
-                        json!({"rect": rect}).to_string().into_bytes(),
-                    );
+                    self.copy_ai_preview(rect.clone());
                 } else {
                     let text = serde_json::to_string_pretty(&reply).expect("AI result serializes");
                     self.ai.result(text.clone(), ResultKind::Text);
@@ -327,6 +328,20 @@ impl App {
             }
         }
         self.ui_dirty = true;
+    }
+
+    fn copy_ai_preview(&mut self, rect: serde_json::Value) {
+        if let Some(id) = self.request(
+            ActionKind::CapturePreview,
+            json!({"rect": rect}).to_string().into_bytes(),
+        ) {
+            let text = self
+                .settings
+                .language
+                .text("Capturing preview…", "プレビューを撮影中…");
+            self.ai.result(text.to_owned(), ResultKind::Capturing);
+            self.ai.pending_capture = Some(id);
+        }
     }
 
     pub(crate) fn complete_ai_io(

@@ -147,7 +147,7 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
     })
 }
 
-fn millimeters<const N: usize>(bounds_m: [[f32; N]; 2]) -> ([[f64; N]; 2], [f64; N]) {
+pub(crate) fn millimeters<const N: usize>(bounds_m: [[f32; N]; 2]) -> ([[f64; N]; 2], [f64; N]) {
     let size = std::array::from_fn(|axis| {
         let extent = f64::from(bounds_m[1][axis]) - f64::from(bounds_m[0][axis]);
         significant_digits(extent * 1000.0, 6)

@@ -42,8 +42,11 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 | `step` | 選択後の `stop`。 |
 | `ai-guide` | DSL リファレンスと CLI 操作を含む `guide`。 |
 | `ai-host` | `{"exe":"…","pipe":"…"}` を `source` で受け取り、ガイドと Agent AI のプロンプトに使うホスト情報を設定する。 |
-| `ai get` | ファイル名、本文、診断、ステップ一覧、プレビューの状態。 |
-| `ai write` | `source` の全文を編集として適用し、診断とステップの状態を返す。 |
+| `ai get [--fields CSV]` | ファイル名、本文、診断、ステップ数、プレビューの状態。ステップ一覧は `--fields steps` で取得する。 |
+| `ai diagnostics` | `file`、`dirty`、`diagnostics`。 |
+| `ai bounds [TARGET]` | 最終ステップの右手メッシュの `minMm`、`maxMm`、`sizeMm` とパーツ別の `parts`。 |
+| `ai new [NAME]` / `ai save [NAME]` | 新規ワークスペースを作成するか、`SaveSource` を要求する。どちらも `file` を返す。 |
+| `ai write` | `source` の全文を編集として適用し、診断とステップの状態を返す。未保存の編集を置き換える場合は `overwroteUnsavedDraft` が入る。 |
 | `ai complete` / `ai step` / `ai rotate` / `ai swing` / `ai event` / `ai combo` | 補完候補とシグネチャ、またはプレビュー操作の結果。 |
 | `ai capture` | `capturePreviewRect: [left,top,right,bottom]` と表示状態。ホストは再描画後にこの矩形を使って PNG を保存する。 |
 

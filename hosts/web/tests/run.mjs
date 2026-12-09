@@ -374,7 +374,7 @@ try {
   await wait(async () => (await navigator.clipboard.readText()).includes("ScriptSaber v1 DSL reference"));
   const guide = await clipboardText();
   check("chat-ai-guide", { bytes: Buffer.byteLength(guide) },
-    guide.includes("scriptsaber-ai fenced command block") && guide.includes("capture [angle"));
+    guide.includes("scriptsaber-ai fenced command block") && guide.includes("capture [focus"));
 
   const runChat = async (command, source) => {
     const fenced = ["```scriptsaber-ai", command, ...(source === undefined ? [] : [source]), "```"].join("\n");
@@ -397,8 +397,15 @@ try {
     return reply;
   };
   const read = await chatReply("get");
-  check("chat-ai-get", { file: read.file, stop: read.stop, steps: read.steps.length },
-    read.file === fixtureName && read.source === edited.source && read.diagnostics.length === 0);
+  const fields = await chatReply("get --fields source,diagnostics");
+  const steps = (await chatReply("get fields steps")).steps;
+  const diagnostics = await chatReply("diagnostics");
+  check("chat-ai-get", { file: read.file, stop: read.stop, stepCount: read.stepCount },
+    read.file === fixtureName && read.source === edited.source && !("steps" in read)
+    && read.stepCount === steps.length && fields.source === read.source
+    && Object.keys(fields).sort().join(",") === "diagnostics,source"
+    && diagnostics.file === fixtureName && diagnostics.diagnostics.length === 0
+    && Object.keys(diagnostics).sort().join(",") === "diagnostics,dirty,file");
   const draftSource = edited.source + "\r\n// Chat AI clipboard round trip\r\n" + ("// long source line\r\n".repeat(40));
   const write = await chatReply("write", draftSource);
   const aiDraft = (await state()).viewer.source;
@@ -406,7 +413,12 @@ try {
     write.ok && write.diagnostics.length === 0 && aiDraft.dirty
     && aiDraft.source.trimEnd() === draftSource.trimEnd());
 
-  await runChat("capture angle 25 step last");
+  const bounds = await chatReply("bounds blade");
+  assert.ok(bounds.parts.length && bounds.maxMm[2] > 0);
+  const target = bounds.parts[0].name;
+  const named = await chatReply(`step ${target}`);
+  assert.equal(named.operation.target, target);
+  await runChat(`capture view top focus ${target} zoom 1.5 mode 3d`);
   await wait(() => scriptSaberTest.previewCapture?.completion);
   const { rect, completion } = await page.evaluate(() => scriptSaberTest.previewCapture);
   assert.equal(completion.result, 0, JSON.stringify(completion));

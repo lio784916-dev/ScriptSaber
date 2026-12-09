@@ -823,7 +823,13 @@ fn ai_command_and_capture_actions_round_trip_through_the_c_abi() {
             Status::Ok
         );
         assert!(request("ai write", source).contains(r#""diagnostics":[]"#));
-        assert!(request("ai get", "").contains(source));
+        let get = request("ai get", "");
+        assert!(get.contains(source) && get.contains(r#""stepCount":"#));
+        assert!(!get.contains(r#""steps":"#));
+        assert!(request("ai get --fields steps", "").contains(r#""target":"blade.probe""#));
+        let diagnostics = request("ai diagnostics", "");
+        assert!(diagnostics.contains(r#""diagnostics":[]"#) && !diagnostics.contains(source));
+        assert!(request("ai bounds blade.probe", "").contains(r#""sizeMm":[12.0,18.0,750.0]"#));
         assert_eq!(
             command("ai combo 19", "", &mut [], &mut count),
             Status::BufferTooSmall
@@ -836,10 +842,15 @@ fn ai_command_and_capture_actions_round_trip_through_the_c_abi() {
         );
         let view = request("ai get", "");
         assert!(view.contains(r#""angleDeg":0.0"#) && !view.contains(r#""stop":0"#));
-        let agent = request("ai capture angle 90 step last", "");
+        let agent = request(
+            "ai capture focus blade.probe view top angle 90 step blade.probe",
+            "",
+        );
         let (_, tail) = agent.split_once(r#""capturePreviewRect":"#).unwrap();
         let (rect, _) = tail.split_once(']').unwrap();
         assert!(agent.contains(r#""angleDeg":90.0"#));
+        assert!(agent.contains(r#""pitchDeg":90.0"#));
+        assert!(agent.contains(r#""focus":"blade.probe""#));
         assert!(agent.contains(r#""diagnostics":[]"#));
 
         let mut step = StepInfo::default();

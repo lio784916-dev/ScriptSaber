@@ -16,6 +16,10 @@ WebGL2 に対応したブラウザーで開きます。論理 960×600 以上を
 
 **AI** タブの **Copy AI guide** でガイドをコピーし、チャットの最初に貼ります。返信の `scriptsaber-ai` コードブロックを **Paste & Run** で実行すると、`get` や `write` の結果を自動でコピーします。`capture` はプレビュー領域の `image/png` をコピーします。Agent AI と `live ai` は Desktop で使えます。[Desktop の AI 操作](../desktop/README.md#ai-とセッション-toml)
 
+`diagnostics` は診断とファイル名・編集状態を返し、`get --fields source,diagnostics` のように取得項目を絞れます。`step blade.body` は完全一致する最後の操作を選び、`bounds blade.body` は最終形状の境界を mm 単位で返します。`new` で 1 m のスターターを開き、`save [NAME]` でワークスペースを保存します。
+
+`capture` の既定は最終ステップの 3D、直立停止、ステップ強調なしです。`capture view top focus grip zoom 2` は右手の柄を刃先側から拡大します。断面・テクスチャ・材質の撮影には `step` または `mode`、選択箇所の着色には `highlight` を使います。
+
 **File（ファイル）** の **Export session TOML** と **Import session TOML** で、デバッグ用のセッションをクリップボード経由で出力・復元できます。AI とセッション TOML の操作は、HTTPS または localhost でブラウザーのクリップボードを許可して使用します。
 
 ## ビルド
