@@ -2196,3 +2196,30 @@ fn slanted_buttons_hit_the_visible_overhang_and_sliders_hold_capture() {
         2.0
     );
 }
+
+#[test]
+fn unselected_invalid_catalog_source_does_not_overwrite_global_status() {
+    let mut app = App::new().unwrap();
+    let valid = include_bytes!("../../examples/blade-and-grip.scriptsaber");
+    app.sync_catalog(br#"[{"id":"valid","name":"Valid"},{"id":"broken","name":"Broken"}]"#)
+        .unwrap();
+    app.register_catalog_source("valid", valid).unwrap();
+    app.select_source("valid").unwrap();
+    complete_action(&mut app, ActionKind::SaveState);
+    let (read, _) = action(&mut app, ActionKind::ReadSource);
+    app.complete_io(read, IoResult::Success, valid).unwrap();
+    assert!(app.status.is_empty());
+
+    assert_eq!(
+        app.register_catalog_source("broken", b"on frame {}"),
+        Err(AppError::InvalidSource)
+    );
+    assert!(app.status.is_empty());
+
+    app.select_source("broken").unwrap();
+    assert_eq!(
+        app.register_catalog_source("broken", b"on frame {}"),
+        Err(AppError::InvalidSource)
+    );
+    assert!(!app.status.is_empty());
+}

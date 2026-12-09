@@ -335,7 +335,9 @@ impl App {
             .ok_or(AppError::NotFound)?;
         let work = Work::read(bytes).map_err(|error| {
             self.remember_invalid(index, bytes);
-            self.set_status(&error.to_string());
+            if self.settings.selected == id {
+                self.set_status(&error.to_string());
+            }
             AppError::InvalidSource
         })?;
         if self.settings.selected == id {
