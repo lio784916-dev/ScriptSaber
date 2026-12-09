@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
 using UnityEngine;
@@ -14,13 +16,20 @@ namespace ScriptSaber
         internal const string BladeObjectName = "ScriptSaber blade";
         internal const string HandleObjectName = "ScriptSaber handle";
         private const string ModelObjectName = "ScriptSaber model";
+        private static readonly FieldInfo? TrailColorField = AccessTools.DeclaredField(typeof(SaberTrail), "_color");
 
         private readonly MeshRenderer[] standardRenderers;
         private readonly List<SaberPartVisual> parts = new List<SaberPartVisual>();
         private readonly List<SaberTrailVisual> trails = new List<SaberTrailVisual>();
         private readonly TrailInfo? chosenStockTrail;
         private readonly SaberInfo info;
-        private readonly Color playerColor;
+        private readonly ColorManager colorManager;
+        private readonly TubeBloomPrePassLight? saberLight;
+        private readonly SaberTrail? saberTrail;
+        private Color playerColor;
+        private Color schemeColor;
+        private Color? lightColor;
+        private Color? trailColor;
         private readonly GameObject root;
         private readonly Color[] frameColors;
         private readonly Color[] appliedColors;
@@ -28,13 +37,20 @@ namespace ScriptSaber
         private StockTrailAppearance? stockTrail;
         private bool shown;
 
-        internal SaberVisual(SaberModelController model, Saber saber, Vector3 bottom, Vector3 top, Color playerColor,
+        internal SaberVisual(SaberModelController model, Saber saber, Vector3 bottom, Vector3 top,
+            ColorManager colorManager, TubeBloomPrePassLight? saberLight, SaberTrail? saberTrail,
             RuntimeSession runtime, SaberShaders shaders)
         {
             Model = model;
             Saber = saber;
             Runtime = runtime;
-            this.playerColor = playerColor;
+            this.colorManager = colorManager;
+            this.saberLight = saberLight;
+            this.saberTrail = saberTrail;
+            schemeColor = colorManager.ColorForSaberType(saber.saberType);
+            lightColor = saberLight != null ? (Color?)saberLight.color : null;
+            trailColor = ReadTrailColor(saberTrail);
+            playerColor = schemeColor;
             HandIndex = saber.saberType == SaberType.SaberA ? RuntimeSession.Left : RuntimeSession.Right;
             info = runtime.Saber(HandIndex);
             frameColors = new Color[info.MeshCount];
@@ -101,6 +117,7 @@ namespace ScriptSaber
         internal SaberModelController Model { get; }
         internal Saber Saber { get; }
         internal uint HandIndex { get; }
+        internal Color PlayerColor => playerColor;
         internal MeshRenderer? Renderer { get; }
         internal MeshRenderer? HandleRenderer { get; }
         internal IReadOnlyList<SaberPartVisual> Parts => parts;
@@ -112,11 +129,89 @@ namespace ScriptSaber
 
         internal static bool IsReplacementRenderer(MeshRenderer renderer) => renderer.transform.parent?.name == ModelObjectName;
 
+        internal void OnModelColorInitialized(Color color)
+        {
+            schemeColor = color;
+            lightColor = saberLight != null ? (Color?)saberLight.color : null;
+            trailColor = ReadTrailColor(saberTrail);
+            ApplyPlayerColor(color);
+        }
+
+        internal void OnExternalColorSet(Color color)
+        {
+            schemeColor = colorManager.ColorForSaberType(Saber.saberType);
+            lightColor = saberLight != null ? (Color?)saberLight.color : null;
+            trailColor = ReadTrailColor(saberTrail);
+            ApplyPlayerColor(new Color(color.r, color.g, color.b, 1f));
+        }
+
+        internal void OnColorManagerChanged(ColorManager changed)
+        {
+            if (ReferenceEquals(changed, colorManager))
+                SyncPlayerColor();
+        }
+
+        internal void SyncPlayerColor()
+        {
+            Color currentScheme = colorManager.ColorForSaberType(Saber.saberType);
+            Color? currentLight = saberLight != null ? (Color?)saberLight.color : null;
+            Color? currentTrail = ReadTrailColor(saberTrail);
+            if (currentLight.HasValue && lightColor.HasValue && currentLight.Value != lightColor.Value)
+            {
+                lightColor = currentLight;
+                trailColor = currentTrail;
+                schemeColor = currentScheme;
+                ApplyPlayerColor(new Color(currentLight.Value.r, currentLight.Value.g, currentLight.Value.b, 1f));
+                return;
+            }
+            if (currentTrail.HasValue && trailColor.HasValue && currentTrail.Value != trailColor.Value)
+            {
+                trailColor = currentTrail;
+                lightColor = currentLight;
+                schemeColor = currentScheme;
+                ApplyPlayerColor(new Color(currentTrail.Value.r, currentTrail.Value.g, currentTrail.Value.b, 1f));
+                return;
+            }
+            if (currentScheme != schemeColor)
+            {
+                schemeColor = currentScheme;
+                lightColor = currentLight;
+                trailColor = currentTrail;
+                ApplyPlayerColor(currentScheme);
+            }
+        }
+
+        private static Color? ReadTrailColor(SaberTrail? trail)
+        {
+            if (trail == null || TrailColorField == null)
+                return null;
+            Color value = (Color)TrailColorField.GetValue(trail);
+            return new Color(value.r, value.g, value.b, 1f);
+        }
+
+        private void ApplyPlayerColor(Color color)
+        {
+            if (playerColor == color) return;
+            playerColor = color;
+            foreach (var trail in trails)
+                trail.SetPlayerColor(color);
+            stockTrail?.SyncColor(color);
+            for (int index = 0; index < parts.Count; index++)
+            {
+                var material = parts[index].Settings;
+                if (material.ColorSource != BladeColorSource.PlayerColor) continue;
+                if (appliedColors[index] == color) continue;
+                SaberShaders.SetBaseColor(parts[index].Material, color);
+                appliedColors[index] = color;
+            }
+        }
+
         internal void Update(FrameSample frame, float trailTime)
         {
             if (!shown || !root.activeInHierarchy)
                 return;
 
+            SyncPlayerColor();
             int count = Runtime.Evaluate(frame, ref paints);
             for (int index = 0; index < parts.Count; index++)
             {
@@ -160,7 +255,9 @@ namespace ScriptSaber
         internal void Show()
         {
             if (shown) return;
+            SyncPlayerColor();
             stockTrail = StockTrailAppearance.Apply(Model, Saber, chosenStockTrail);
+            stockTrail?.SyncColor(playerColor);
             shown = true;
             foreach (var renderer in standardRenderers)
                 if (renderer != null) renderer.forceRenderingOff = true;

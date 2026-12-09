@@ -8,6 +8,7 @@ param(
     [int] $CaseTimeoutSeconds = 60,
     [string[]] $RequirePixels = @(),
     [switch] $MeasureSurface,
+    [switch] $ColorOverride,
     [ValidateSet('Save', 'Restore', 'Hide', 'Reset')]
     [string] $MenuCheck,
     [ValidateSet('Cuts', 'FullCombo')]
@@ -46,8 +47,8 @@ try {
         throw 'MeasureSurface requires one or more named parts and a motion case.'
     }
     if ($EventCheck) {
-        if ($MenuCheck -or $InputPath -or $RequirePixels.Count -ne 0) {
-            throw 'The gameplay events check uses its dedicated input and cannot be combined with InputPath, MenuCheck, or RequirePixels.'
+        if ($MenuCheck -or $InputPath -or $RequirePixels.Count -ne 0 -or $ColorOverride) {
+            throw 'The gameplay events check uses its dedicated input and cannot be combined with InputPath, MenuCheck, RequirePixels, or ColorOverride.'
         }
         if ($EventCheck -eq 'FullCombo' -and $CaseTimeoutSeconds -lt 120) {
             throw 'FullCombo checks natural song completion. Specify -CaseTimeoutSeconds 120 or greater.'
@@ -130,9 +131,10 @@ try {
     }
     if ($EventCheck) { $request.eventCheck = $EventCheck }
     if ($MeasureSurface) { $request.measureSurface = $true }
+    if ($ColorOverride) { $request.colorOverride = $true }
     Write-JsonFile (Join-Path $runDirectory 'request.json') $request
 
-    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck $EventCheck ([bool]$MeasureSurface)
+    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck $EventCheck ([bool]$MeasureSurface) ([bool]$ColorOverride)
     $exitCode = $case.exitCode
     $message = $case.message
 } catch {

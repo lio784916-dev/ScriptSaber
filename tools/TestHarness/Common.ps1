@@ -434,7 +434,7 @@ function Assert-MotionFrames($Frames, $Observed) {
 }
 
 function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $ProcessId, [string[]] $RequirePixels,
-    [string] $EventCheck, [bool] $MeasureSurface = $false) {
+    [string] $EventCheck, [bool] $MeasureSurface = $false, [bool] $ColorOverride = $false) {
     if (@('passed', 'failed') -cnotcontains $Result.outcome -or $Done.outcome -cne $Result.outcome) {
         throw 'result.json and done.json have inconsistent outcomes.'
     }
@@ -457,6 +457,7 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
         }
     }
     if ($MeasureSurface) { $gates += @('surfacePixelsMeasured', 'surfaceBackFaceCulled') }
+    if ($ColorOverride) { $gates += @('colorOverrideApplied', 'dynamicSaberColorTracked') }
     $keys = @($Result.assertions.PSObject.Properties.Name)
     if (Compare-Object -CaseSensitive ($keys | Sort-Object) ($gates | Sort-Object)) {
         throw 'result.json does not contain exactly the expected assertions.'
@@ -824,7 +825,8 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
     }
     if ($Check -ceq 'Save') {
         $off = $Result.observed.modOff
-        if ($menu.soloOffVerified -cne $true -or $menu.soloOnVerified -cne $true -or
+        if ($menu.previewColorOverrideVerified -cne $true -or
+            $menu.soloOffVerified -cne $true -or $menu.soloOnVerified -cne $true -or
             -not (Test-Integer $off.gameplaySceneHandle) -or $off.gameplaySceneHandle -eq $Result.observed.gameplaySceneHandle -or
             $off.difficulty -cne 'Hard' -or $off.note.hand -cne 'SaberA' -or $off.note.allOK -cne $true -or
             -not (Test-FiniteNumber $off.note.songTime) -or [Math]::Abs($off.note.songTime - 4.0) -gt 0.25 -or
@@ -839,13 +841,13 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
 }
 
 function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $RequirePixels, [ref] $Phase,
-    [string] $MenuCheck, [string] $EventCheck, [bool] $MeasureSurface = $false) {
+    [string] $MenuCheck, [string] $EventCheck, [bool] $MeasureSurface = $false, [bool] $ColorOverride = $false) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $Phase.Value = 'result'
     $result = Wait-Signal $Run 'result' $Run.caseId $timer $TimeoutSeconds
     $Phase.Value = 'done'
     $done = Wait-Signal $Run 'done' $Run.caseId $timer $TimeoutSeconds
-    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels $EventCheck $MeasureSurface)
+    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels $EventCheck $MeasureSurface $ColorOverride)
     $expectedArtifacts = @('result.json', 'harness.log')
     if ($MenuCheck) {
         if ($failed.Count -eq 0) {

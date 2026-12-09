@@ -43,6 +43,8 @@ namespace ScriptSaber
         private TrailOrderEntry[] trailOrderEntries = Array.Empty<TrailOrderEntry>();
         private FieldInfo? bladeBottom;
         private FieldInfo? bladeTop;
+        private FieldInfo? saberLight;
+        private FieldInfo? saberTrail;
         private int? gameplaySceneHandle;
         private bool standardLevelIsSolo;
         private StandardLevelScenesTransitionSetupDataSO? eventSetup;
@@ -69,9 +71,19 @@ namespace ScriptSaber
                     ?? throw new MissingFieldException(nameof(Saber), "_saberBladeBottomTransform");
                 bladeTop = AccessTools.DeclaredField(typeof(Saber), "_saberBladeTopTransform")
                     ?? throw new MissingFieldException(nameof(Saber), "_saberBladeTopTransform");
+                saberLight = AccessTools.DeclaredField(typeof(SaberModelController), "_saberLight")
+                    ?? throw new MissingFieldException(nameof(SaberModelController), "_saberLight");
+                saberTrail = AccessTools.DeclaredField(typeof(SaberModelController), "_saberTrail")
+                    ?? throw new MissingFieldException(nameof(SaberModelController), "_saberTrail");
                 var init = AccessTools.DeclaredMethod(typeof(SaberModelController), nameof(SaberModelController.Init),
                     new[] { typeof(Transform), typeof(Saber), typeof(Color) })
                     ?? throw new MissingMethodException(nameof(SaberModelController), nameof(SaberModelController.Init));
+                var initColor = AccessTools.DeclaredMethod(typeof(SaberModelController), nameof(SaberModelController.InitColor),
+                    new[] { typeof(SaberType) })
+                    ?? throw new MissingMethodException(nameof(SaberModelController), nameof(SaberModelController.InitColor));
+                var setColorScheme = AccessTools.DeclaredMethod(typeof(ColorManager), nameof(ColorManager.SetColorScheme),
+                    new[] { typeof(ColorScheme) })
+                    ?? throw new MissingMethodException(nameof(ColorManager), nameof(ColorManager.SetColorScheme));
                 var setup = AccessTools.DeclaredMethod(typeof(LevelScenesTransitionSetupDataSO),
                     nameof(LevelScenesTransitionSetupDataSO.BeforeScenesWillBeActivatedAsync), Type.EmptyTypes)
                     ?? throw new MissingMethodException(nameof(LevelScenesTransitionSetupDataSO),
@@ -86,6 +98,12 @@ namespace ScriptSaber
 
                 harmony.Patch(setup, postfix: new HarmonyMethod(typeof(Plugin), nameof(RecordLevelMode)));
                 harmony.Patch(init, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterModelInitialized)));
+                harmony.Patch(initColor, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterModelColorInitialized)));
+                harmony.Patch(setColorScheme, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterColorSchemeChanged)));
+                var siraSetColor = AccessTools.Method("SiraUtil.Extras.SaberExtensions:SetColor",
+                    new[] { typeof(SaberModelController), typeof(Color) });
+                if (siraSetColor != null)
+                    harmony.Patch(siraSetColor, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterExternalColorSet)));
                 harmony.Patch(update, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterSaberUpdated)));
                 harmony.Patch(startCombo, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterComboStarted)));
                 harmony.Patch(seek, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterSeek)));
@@ -165,6 +183,35 @@ namespace ScriptSaber
         private static void AfterModelInitialized(SaberModelController __instance, Saber __1, ColorManager ____colorManager)
         {
             activePlugin?.PrepareVisual(__instance, __1, ____colorManager);
+        }
+
+        private static void AfterModelColorInitialized(SaberModelController __instance, SaberType __0, ColorManager ____colorManager)
+        {
+            if (!(activePlugin is Plugin plugin) || ____colorManager == null)
+                return;
+            Color color = ____colorManager.ColorForSaberType(__0);
+            if (plugin.saberA?.Model == __instance)
+                plugin.saberA.OnModelColorInitialized(color);
+            if (plugin.saberB?.Model == __instance)
+                plugin.saberB.OnModelColorInitialized(color);
+        }
+
+        private static void AfterColorSchemeChanged(ColorManager __instance)
+        {
+            if (!(activePlugin is Plugin plugin))
+                return;
+            plugin.saberA?.OnColorManagerChanged(__instance);
+            plugin.saberB?.OnColorManagerChanged(__instance);
+        }
+
+        private static void AfterExternalColorSet(SaberModelController __0, Color __1)
+        {
+            if (!(activePlugin is Plugin plugin) || __0 == null)
+                return;
+            if (plugin.saberA?.Model == __0)
+                plugin.saberA.OnExternalColorSet(__1);
+            if (plugin.saberB?.Model == __0)
+                plugin.saberB.OnExternalColorSet(__1);
         }
 
         private static void AfterSaberUpdated(Saber __instance)
@@ -325,12 +372,15 @@ namespace ScriptSaber
                     gameplay!.ResetTrails();
                 }
 
-                slot = new SaberVisual(model, saber, bottom.position, top.position, colors.ColorForSaberType(type), gameplay!, shaders);
+                var light = saberLight?.GetValue(model) as TubeBloomPrePassLight;
+                var trail = saberTrail?.GetValue(model) as SaberTrail;
+                slot = new SaberVisual(model, saber, bottom.position, top.position, colors, light, trail, gameplay!, shaders);
                 if (saberA == null || saberB == null) return;
 
                 saberA.Show();
                 saberB.Show();
-                logger.Info($"ScriptSaber applied {saberA.Parts.Count} left and {saberB.Parts.Count} right meshes.");
+                logger.Info(
+                    $"ScriptSaber applied {saberA.Parts.Count} left ({SaberShaders.FormatRgb(saberA.PlayerColor)}) and {saberB.Parts.Count} right ({SaberShaders.FormatRgb(saberB.PlayerColor)}) meshes.");
             }
             catch (Exception error)
             {

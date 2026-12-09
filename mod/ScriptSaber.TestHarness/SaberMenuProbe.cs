@@ -60,6 +60,7 @@ namespace ScriptSaber.TestHarness
             public string? AdjustedContentId { get; set; }
             public JObject? Adjustments { get; set; }
             public bool LeftToggleVerified { get; set; }
+            public bool PreviewColorOverrideVerified { get; set; }
             public bool SoloOffVerified { get; set; }
             public bool SoloOnVerified { get; set; }
             public bool SoloTabsVerified { get; set; }
@@ -167,6 +168,7 @@ namespace ScriptSaber.TestHarness
             {
                 if (File.Exists(derivative))
                     throw new InvalidDataException("Save requires a clean adjusted directory.");
+                foreach (object? step in VerifyPreviewColorOverride(main, measured)) yield return step;
                 foreach (object? step in Click(left, 0.5f * Width(left), 30f + 3f * (36f + 6f))) yield return step;
                 JArray catalog = JArray.Parse(Encoding.UTF8.GetString(right.Runtime.Catalog()));
                 int index = catalog.ToList().FindIndex(item => (string?)item["id"] == Source);
@@ -980,6 +982,56 @@ namespace ScriptSaber.TestHarness
                 if (pointer is Component component) laser = component.transform;
             }
             active.laserPreserved &= laser != null && laser.gameObject.activeInHierarchy;
+        }
+
+        private static IEnumerable VerifyPreviewColorOverride(ViewerPanel main, Measurements measured)
+        {
+            var playerModel = Object.FindObjectOfType<PlayerDataModel>()
+                ?? throw new InvalidDataException("PlayerDataModel was unavailable for preview color verification.");
+            ColorSchemesSettings settings = playerModel.playerData.colorSchemesSettings;
+            var session = (ViewerSession)AccessTools.Field(typeof(ViewerPanel), "session").GetValue(main);
+            var colorsField = AccessTools.Field(typeof(ViewerSession), "colors");
+            uint defaultLeft = (uint)AccessTools.Field(typeof(ViewerSession), "DefaultLeft").GetValue(null);
+            uint defaultRight = (uint)AccessTools.Field(typeof(ViewerSession), "DefaultRight").GetValue(null);
+
+            bool originalOverride = settings.overrideDefaultColors;
+            string originalId = settings.selectedColorSchemeId;
+            ColorScheme originalScheme = settings.GetSelectedColorScheme();
+            Color pink = new Color32(0xFF, 0x32, 0xB4, 0xFF);
+            Color green = new Color32(0x11, 0xFF, 0x24, 0xFF);
+            ColorScheme custom = new ColorScheme(originalScheme, true, pink, green, false,
+                originalScheme.environmentColor0, originalScheme.environmentColor1, originalScheme.environmentColorW,
+                originalScheme.supportsEnvironmentColorBoost, originalScheme.environmentColor0Boost,
+                originalScheme.environmentColor1Boost, originalScheme.environmentColorWBoost, originalScheme.obstaclesColor);
+            try
+            {
+                settings.SetColorSchemeForId(custom);
+                settings.overrideDefaultColors = false;
+                yield return null;
+                yield return null;
+                var offColors = ((uint Left, uint Right)?)colorsField.GetValue(session);
+                bool offUsesDefault = offColors.HasValue && offColors.Value.Left == defaultLeft
+                    && offColors.Value.Right == defaultRight;
+
+                settings.overrideDefaultColors = true;
+                yield return null;
+                yield return null;
+                var onColors = ((uint Left, uint Right)?)colorsField.GetValue(session);
+                bool onUsesOverride = onColors.HasValue
+                    && onColors.Value.Left == SaberShaders.Rgba(pink)
+                    && onColors.Value.Right == SaberShaders.Rgba(green);
+
+                measured.PreviewColorOverrideVerified = offUsesDefault && onUsesOverride;
+                if (!measured.PreviewColorOverrideVerified)
+                    throw new InvalidDataException($"Preview player color override mismatch: off={offColors}, on={onColors}");
+            }
+            finally
+            {
+                settings.SetColorSchemeForId(originalScheme);
+                settings.selectedColorSchemeId = originalId;
+                settings.overrideDefaultColors = originalOverride;
+            }
+            yield return null;
         }
 
         private static void CheckDeadline(float deadline, string step)

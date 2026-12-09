@@ -13,7 +13,7 @@ namespace ScriptSaber
 
         private readonly RuntimeSession runtime;
         private readonly uint hand;
-        private readonly uint playerColor;
+        private uint playerColor;
         private readonly bool alphaBlend;
         private float[] ages = new float[96];
         private TrailColorSample[] samples = new TrailColorSample[96];
@@ -104,6 +104,8 @@ namespace ScriptSaber
         }
 
         internal void SetPaint(PaintInfo value) => paint = value;
+
+        internal void SetPlayerColor(Color color) => playerColor = SaberShaders.Rgba(color);
 
         internal void SetVisible(bool visible)
         {

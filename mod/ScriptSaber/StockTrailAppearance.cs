@@ -23,7 +23,9 @@ namespace ScriptSaber
 
         private readonly SaberTrail original;
         private readonly bool wasEnabled;
+        private bool hasColorOverride;
         private GameObject? root;
+        private SaberTrail? adjusted;
         private SaberTrailRenderer? renderer;
 
         private StockTrailAppearance(SaberTrail original)
@@ -55,17 +57,18 @@ namespace ScriptSaber
 
         private void Create(Saber saber, TrailInfo appearance)
         {
+            hasColorOverride = appearance.HasColorOverride != 0;
             root = new GameObject("ScriptSaber adjusted stock trail") { layer = original.gameObject.layer };
             root.SetActive(false);
-            SaberTrail adjusted = root.AddComponent<SaberTrail>();
+            adjusted = root.AddComponent<SaberTrail>();
             RendererPrefab.SetValue(adjusted, RendererPrefab.GetValue(original));
             Duration.SetValue(adjusted, (float)Duration.GetValue(original) * appearance.DurationScale);
             Frequency.SetValue(adjusted, Frequency.GetValue(original));
             Granularity.SetValue(adjusted, Granularity.GetValue(original));
-            WhiteDuration.SetValue(adjusted, appearance.HasColorOverride != 0 ? 0f : WhiteDuration.GetValue(original));
+            WhiteDuration.SetValue(adjusted, hasColorOverride ? 0f : WhiteDuration.GetValue(original));
 
             Color color = (Color)BaseColor.GetValue(original);
-            if (appearance.HasColorOverride != 0)
+            if (hasColorOverride)
             {
                 float alpha = color.a;
                 color = SaberShaders.ColorFromSrgb(appearance.Paint.First.Color).linear;
@@ -82,6 +85,15 @@ namespace ScriptSaber
             if (renderer == null) throw new InvalidOperationException("The stock trail renderer was not created.");
             if (appearance.OpacityScale != 1f)
                 Opacities.Add(renderer, appearance.OpacityScale);
+        }
+
+        internal void SyncColor(Color srgbPlayerColor)
+        {
+            if (hasColorOverride || adjusted == null) return;
+            Color current = (Color)BaseColor.GetValue(adjusted);
+            Color updated = srgbPlayerColor.linear;
+            updated.a = current.a;
+            BaseColor.SetValue(adjusted, updated);
         }
 
         internal static void Patch(Harmony harmony)
@@ -111,6 +123,7 @@ namespace ScriptSaber
                 Object.Destroy(root);
                 root = null;
             }
+            adjusted = null;
             renderer = null;
             if (original != null) original.enabled = wasEnabled;
         }

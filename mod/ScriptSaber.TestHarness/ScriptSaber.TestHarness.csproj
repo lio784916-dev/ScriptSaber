@@ -25,6 +25,7 @@
     <Reference Include="GameplayCore" HintPath="$(ManagedDir)/GameplayCore.dll" Private="false" />
     <Reference Include="SaberTrail" HintPath="$(ManagedDir)/SaberTrail.dll" Private="false" />
     <Reference Include="HMLib" HintPath="$(ManagedDir)/HMLib.dll" Private="false" />
+    <Reference Include="HMRendering" HintPath="$(ManagedDir)/HMRendering.dll" Private="false" />
     <Reference Include="HMUI" HintPath="$(ManagedDir)/HMUI.dll" Private="false" />
     <Reference Include="IPA.Loader" HintPath="$(ManagedDir)/IPA.Loader.dll" Private="false" />
     <Reference Include="Main" HintPath="$(ManagedDir)/Main.dll" Private="false" />

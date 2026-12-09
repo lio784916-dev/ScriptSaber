@@ -16,4 +16,3 @@
 - 統合ランタイム版の Mod ZIP と Windows 版の exe・DLL を現行手順で生成し、対象版に配置して確認する。GitHub Releases・Pages の公開と公開先での確認は本人の明示指示を待つ。[配布手順](commands.md#配布ファイルを作る)
 - VR ヘッドセットでは、3 ペインの視認性（文字の読みやすさと左右の見渡しやすさ）、立体視でのパネルと正面展示の奥行き、スティックとコントローラーの操作感（正面での回転方向・デッドゾーン・速度、曲面端のレーザー操作）を手動確認する。
 - Windows の通常ウィンドウでの手操作と IME 候補ウィンドウの表示は自動検証の範囲外だった。
-- v1 造形 DSL 刷新後の Beat Saber FPFC 最終確認は、Steam 起動後に `tools/TestHarness/Run.ps1 -MenuCheck Save` を実行する（Steam 未起動環境では `SteamAPI_Init()` で終了）。

@@ -123,6 +123,12 @@ namespace ScriptSaber
         internal static uint Rgba(Color32 color) =>
             (uint)color.r | ((uint)color.g << 8) | ((uint)color.b << 16) | ((uint)color.a << 24);
 
+        internal static string FormatRgb(Color srgb)
+        {
+            Color32 bytes = srgb;
+            return $"#{bytes.r:X2}{bytes.g:X2}{bytes.b:X2}";
+        }
+
         private static Vector4 LinearRgb(Color srgb) =>
             new Vector4(LinearChannel(srgb.r), LinearChannel(srgb.g), LinearChannel(srgb.b), 0f);
 

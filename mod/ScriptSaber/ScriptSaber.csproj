@@ -21,6 +21,7 @@
     <Reference Include="Colors" HintPath="$(ManagedDir)/Colors.dll" Private="false" />
     <Reference Include="DataModels" HintPath="$(ManagedDir)/DataModels.dll" Private="false" />
     <Reference Include="HMLib" HintPath="$(ManagedDir)/HMLib.dll" Private="false" />
+    <Reference Include="HMRendering" HintPath="$(ManagedDir)/HMRendering.dll" Private="false" />
     <Reference Include="BeatSaber.ViewSystem" HintPath="$(ManagedDir)/BeatSaber.ViewSystem.dll" Private="false" />
     <Reference Include="HMUI" HintPath="$(ManagedDir)/HMUI.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(ManagedDir)/Newtonsoft.Json.dll" Private="false" />

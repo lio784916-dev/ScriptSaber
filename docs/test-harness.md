@@ -89,7 +89,7 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Righ
 
 ## 判定（ゲート）
 
-通常のモーションケースでは、結果 JSON の `assertions` に次の 22 個のゲートが Boolean で入る。該当する部品がない判定（縞のある部品がないなど）は `true` とする。メニューケースでは `menuStockTrailRestored`、`Save` ではさらに `modOffPreservesStandard` と `modOnRestoresCustom` を加える。
+通常のモーションケースでは、結果 JSON の `assertions` に次の 22 個のゲートが Boolean で入る。該当する部品がない判定（縞のある部品がないなど）は `true` とする。メニューケースでは `menuStockTrailRestored`、`Save` ではさらに `modOffPreservesStandard`・`modOnRestoresCustom` とプレビューの `overrideDefaultColors` 連動（`previewColorOverrideVerified`）を加える。`-ColorOverride` を付けたモーションケースでは、カスタム上書き色での起動（`colorOverrideApplied`）と曲中 `SetColorScheme`・`InitColor`・`SaberTrail._color` 更新への追従（`dynamicSaberColorTracked`）も検証する。
 
 | ゲート | 内容 |
 | --- | --- |

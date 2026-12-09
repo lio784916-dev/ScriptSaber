@@ -90,7 +90,7 @@ namespace ScriptSaber
         private void UpdatePlayerColors(RuntimeSession session)
         {
             if (player == null) player = FindObjectOfType<PlayerDataModel>();
-            ColorScheme? scheme = player?.playerData?.colorSchemesSettings?.GetSelectedColorScheme();
+            ColorScheme? scheme = player?.playerData?.colorSchemesSettings?.GetOverrideColorScheme();
             var current = scheme == null
                 ? (DefaultLeft, DefaultRight)
                 : (SaberShaders.Rgba(scheme.saberAColor), SaberShaders.Rgba(scheme.saberBColor));

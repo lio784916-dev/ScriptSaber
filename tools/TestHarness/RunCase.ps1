@@ -5,7 +5,8 @@ param(
     [ValidateRange(1, 3600)]
     [int] $CaseTimeoutSeconds = 60,
     [string[]] $RequirePixels = @(),
-    [switch] $MeasureSurface
+    [switch] $MeasureSurface,
+    [switch] $ColorOverride
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,7 +23,7 @@ try {
     $session = Get-ResidentSession $SessionId
     $instanceLock = Open-InstanceLock $session.instance.lockPath $CaseTimeoutSeconds
     $process = Open-ResidentProcess $session
-    $summary = Invoke-ResidentCase $session $process (Get-HarnessInputPath $InputPath) $null $RequirePixels $CaseTimeoutSeconds ([bool]$MeasureSurface)
+    $summary = Invoke-ResidentCase $session $process (Get-HarnessInputPath $InputPath) $null $RequirePixels $CaseTimeoutSeconds ([bool]$MeasureSurface) ([bool]$ColorOverride)
 } catch {
     $summary = [ordered]@{
         ok = $false
