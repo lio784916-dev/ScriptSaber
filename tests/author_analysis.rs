@@ -175,6 +175,40 @@ fn exposes_open_paths_dimensions_and_live_meshes_at_the_cursor() {
 }
 
 #[test]
+fn recognizes_lathe_and_deformations_after_a_recovered_statement() {
+    let valid = "let sweep = 9deg
+blade {
+    let profile = path2(3mm, -10mm).lineTo(4mm, 30mm)
+    let body = profile.lathe(segments = 4).bend(sweep * 2, axis = y).twist(sweep).flat()
+}
+grip {}
+trail {}";
+    let analysis = analyze(valid);
+    assert!(
+        analysis.diagnostics().is_empty(),
+        "{:?}",
+        analysis.diagnostics()
+    );
+    let broken = valid.replace("let body", "let incomplete = box(1mm,\n    let body");
+    let analysis = analyze(&broken);
+    assert_eq!(
+        analysis.diagnostics().len(),
+        1,
+        "{:?}",
+        analysis.diagnostics()
+    );
+    assert_eq!(
+        analysis
+            .declarations()
+            .iter()
+            .find(|binding| binding.name == "body")
+            .unwrap()
+            .value_type,
+        ValueType::Mesh
+    );
+}
+
+#[test]
 fn checks_recovered_bindings_against_production_semantics() {
     let source = r#"
 let broken = unknown

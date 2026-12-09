@@ -23,8 +23,8 @@ mod trail;
 use frame::FrameSource;
 pub use geometry_scene::{
     CoordinateProvenance, CoordinateReference, EditableCoordinate, GeometryHalt, GeometryScene,
-    PartialGeometry, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, evaluate_geometry,
-    geometry_scene,
+    PartialGeometry, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, SectionPlane,
+    evaluate_geometry, geometry_scene,
 };
 use geometry_scene::{SceneCapture, ScenePoint};
 use geometry_steps::{Bounds, GeometryTrace};
@@ -34,7 +34,7 @@ pub use geometry_steps::{
 };
 use number::ResolveNumber;
 pub(crate) use parameter::parameter_at;
-use static_scene::{GlobalValue, MeshBudget};
+use static_scene::{GlobalValue, LocalValue, MeshBudget};
 
 /// The first error found when reading a definition.
 #[derive(Debug, PartialEq, Eq)]
@@ -341,7 +341,8 @@ impl<'a> Parser<'a> {
         target: (MeshKind, &'a str),
         meshes: &[MeshDefinition],
         resolve: &ResolveNumber<'_>,
-    ) -> Result<Section, Diagnostic> {
+    ) -> Result<LocalValue, Diagnostic> {
+        let first_step = self.next_scene_step();
         let mut handles = Vec::new();
         let point = self.section_point(resolve)?;
         let mut section = vec![SectionPoint {
@@ -359,7 +360,11 @@ impl<'a> Parser<'a> {
         loop {
             self.skip_trivia();
             if !self.consume('.') {
-                return Err(self.error(self.offset, "expected `.lineTo`, `.cubicTo`, or `.close`"));
+                self.mark_scene_open_path(first_step);
+                return Ok(LocalValue::OpenPath {
+                    points: section,
+                    handles,
+                });
             }
             let (method, start) = self.operation_method(Some(target))?;
             let previous_points = section.len();
@@ -433,7 +438,7 @@ impl<'a> Parser<'a> {
                             bounds.section(section.points.len(), true),
                         );
                     }
-                    return Ok(section);
+                    return Ok(LocalValue::ClosedPath(section));
                 }
                 "lineTo" => {
                     return Err(self.error(

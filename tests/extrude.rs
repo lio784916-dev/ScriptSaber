@@ -135,7 +135,7 @@ fn resolves_named_values_in_source_order() {
         ),
         (
             SAMPLE.replace(".close()", ""),
-            "expected `.lineTo`, `.cubicTo`, or `.close`",
+            "extrude requires a closed path2",
         ),
     ] {
         let error = open(source.as_bytes()).unwrap_err();

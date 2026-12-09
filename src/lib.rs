@@ -16,6 +16,7 @@ pub mod analysis;
 mod extrusion;
 mod frame;
 mod frame_events;
+mod lathe;
 mod mesh;
 mod metadata;
 mod surface;
@@ -39,7 +40,7 @@ pub use syntax::{
     CoordinateProvenance, CoordinateReference, Diagnostic, EditableCoordinate, GeometryChange,
     GeometryHalt, GeometryOperation, GeometryScene, GeometryStep, MaterialReference,
     PartialGeometry, SceneFrameProgram, SceneHandle, SceneMaterial, SceneMesh, SceneSection,
-    TextureReference, evaluate_geometry, geometry_scene, geometry_steps, open,
+    SectionPlane, TextureReference, evaluate_geometry, geometry_scene, geometry_steps, open,
     open_with_parameters,
 };
 /// Maximum UTF-8 source size in bytes, including a leading BOM.

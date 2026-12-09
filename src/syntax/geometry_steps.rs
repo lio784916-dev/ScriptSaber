@@ -32,7 +32,7 @@ pub enum GeometryChange {
         /// Sampled outline point count. Closed sections use the validated perimeter.
         points: usize,
         closed: bool,
-        /// Minimum and maximum XY coordinates, in meters.
+        /// Minimum and maximum path coordinates, in meters.
         bounds_m: [[f32; 2]; 2],
     },
     Mesh {

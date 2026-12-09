@@ -551,14 +551,6 @@ impl Parser<'_, '_> {
         let parameter = scope == Scope::Global && self.word(start, "param");
         let (value_type, value) = match result {
             Ok(value) => {
-                if value.ty == ValueType::Path2 {
-                    let mut problem = Problem::new(
-                        expression.end..expression.end,
-                        "expected .lineTo, .cubicTo, or .close",
-                    );
-                    problem.incomplete = true;
-                    self.issue(statement, problem);
-                }
                 let number = if parameter {
                     self.adjusted_values
                         .get(name.text)
@@ -798,7 +790,7 @@ impl Parser<'_, '_> {
                         || super::completion::mesh_constructor(head.text).is_some()
                 }) && self.symbol(index + 4, '('))
                     || (self.symbol(index + 4, '.')
-                        && self.word(index + 5, "extrude")
+                        && (self.word(index + 5, "extrude") || self.word(index + 5, "lathe"))
                         && self.symbol(index + 6, '(')))
     }
 
@@ -851,8 +843,9 @@ impl Parser<'_, '_> {
             let local_call = first.is_some_and(|token| {
                 token.text == "path2" || super::completion::mesh_constructor(token.text).is_some()
             }) && self.symbol(index + 4, '(');
-            let extrusion = self.symbol(index + 4, '.') && self.word(index + 5, "extrude");
-            return !local_call && !extrusion;
+            let path_mesh = self.symbol(index + 4, '.')
+                && (self.word(index + 5, "extrude") || self.word(index + 5, "lathe"));
+            return !local_call && !path_mesh;
         }
         first.is_some_and(|first| first.kind == TokenKind::Color)
             || self.word(index + 3, "material") && self.symbol(index + 4, '(')
@@ -897,7 +890,9 @@ fn check_bound_value(
                     && head(0)
                         .and_then(super::completion::mesh_constructor)
                         .is_some())
-                    || (head(1) == Some(".") && head(2) == Some("extrude") && head(3) == Some("("))
+                    || (head(1) == Some(".")
+                        && matches!(head(2), Some("extrude" | "lathe"))
+                        && head(3) == Some("("))
             }
             _ => false,
         },

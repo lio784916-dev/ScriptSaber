@@ -60,6 +60,7 @@ enum HistoryEdit {
 struct Drag {
     id: u64,
     handle_index: usize,
+    axes: [char; 2],
     draft: Option<Draft>,
     selection: Option<Preview>,
 }
@@ -447,7 +448,7 @@ impl Session {
         if displayed_revision != self.revision || stop != self.preview.displayed.stop() {
             return Err("displayed revision or stop is stale".into());
         }
-        let (handle_index, handle) = self
+        let (handle_index, handle, axes) = self
             .preview
             .displayed
             .geometry
@@ -460,10 +461,11 @@ impl Session {
                     .iter()
                     .enumerate()
                     .find(|(_, handle)| is_control(handle, step, role))
+                    .map(|(index, handle)| (index, handle, section.plane.axes()))
             })
             .ok_or("control is unavailable at the displayed stop")?;
         if handle.coordinates.iter().all(Option::is_none) {
-            return Err(editing::readonly_control_details(handle).into());
+            return Err(editing::readonly_control_details(handle, axes).into());
         }
         let id = self
             .last_edit_id
@@ -473,6 +475,7 @@ impl Session {
         self.drag = Some(Drag {
             id,
             handle_index,
+            axes,
             draft: None,
             selection: None,
         });
@@ -494,7 +497,8 @@ impl Session {
             return Err("preview sequence must be newer than the latest accepted preview".into());
         }
         let handle = self.drag_handle(drag);
-        let replacements = editing::drag_replacements(&self.current, handle, position_mm)?;
+        let replacements =
+            editing::drag_replacements(&self.current, handle, position_mm, drag.axes)?;
         let (text, inverse) = editing::apply(&self.current, &replacements);
         validate_source(&text)?;
         let changes = Changes {

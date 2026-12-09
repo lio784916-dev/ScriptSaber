@@ -145,7 +145,8 @@ impl Session {
         let section_target = geometry
             .section
             .as_ref()
-            .and_then(|_| highlight.map(|op| &op.step.target));
+            .and_then(|section| section.handles.first())
+            .map(|handle| &steps[handle.step - 1].target);
         for (index, step) in steps.iter().enumerate() {
             let target = step.target.as_ref();
             if let Some((creation_stop, operations)) = mesh_operations.get_mut(target)
@@ -595,7 +596,8 @@ impl RenderScene<'_> {
             "swingPlayback": self.swing.json(),
             "frameProgramAvailable": self.frame_program_available,
             "section": self.section.map(|section| json!({
-                "name": self.highlight.map(|op| op.step.target.as_ref()),
+                "name": self.section_provenance.first().map(|op| op.step.target.as_ref()),
+                "axes": section.plane.axes(),
                 "pointsM": section.points_m,
                 "closed": section.closed,
                 "controls": section.handles.iter().map(|handle| control_json(handle, source)).collect::<Vec<_>>(),

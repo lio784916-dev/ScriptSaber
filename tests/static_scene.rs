@@ -413,6 +413,313 @@ fn assert_closed_outward_faces(mesh: &Mesh) {
     assert!(edges.values().all(|counts| *counts == [1, 1]));
 }
 
+fn build_source(source: &str) -> Mesh {
+    let full = format!("{source} grip {{}} trail {{}}");
+    build(&open(full.as_bytes()).unwrap_or_else(|error| panic!("{source}: {error}")))
+}
+
+#[test]
+fn lathe_closes_stepped_profiles_in_either_direction_with_hard_shoulders() {
+    let forward = "path2(5mm, -30mm).lineTo(5mm, -10mm).lineTo(10mm, -10mm).lineTo(10mm, 10mm)";
+    let backward = "path2(10mm, 10mm).lineTo(10mm, -10mm).lineTo(5mm, -10mm).lineTo(5mm, -30mm)";
+    for (profile, v) in [(forward, 20.0 / 45.0), (backward, 25.0 / 45.0)] {
+        let mesh = build_source(&format!(
+            "blade {{ let profile = {profile} let body = profile.lathe() }}"
+        ));
+        assert_closed_outward_faces(&mesh);
+        assert_eq!(mesh.positions.len(), 8 * 33);
+        let corners: Vec<_> = mesh
+            .positions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, position)| (*position == [0.005, 0.0, -0.01]).then_some(i))
+            .collect();
+        assert_eq!(corners.len(), 4);
+        for normal in [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0]] {
+            for u in [0.0, 1.0] {
+                assert!(corners.iter().any(|&i| mesh.normals[i] == normal
+                    && mesh.uvs[i][0] == u
+                    && (mesh.uvs[i][1] - v).abs() < 1e-6));
+            }
+        }
+        for (r, z, sign) in [(0.005, -0.03, -1.0), (0.01, 0.01, 1.0)] {
+            for (position, uv) in [([0.0, 0.0, z], [0.5, 0.5]), ([r, 0.0, z], [1.0, 0.5])] {
+                assert!(mesh.positions.iter().enumerate().any(|(i, p)| {
+                    *p == position && mesh.normals[i] == [0.0, 0.0, sign] && mesh.uvs[i] == uv
+                }));
+            }
+        }
+    }
+}
+
+#[test]
+fn lathe_builds_pole_fans_and_shares_smoothed_cubic_rings() {
+    let diamond = build_source(
+        "blade {
+        let profile = path2(0mm, 0mm).lineTo(10mm, 20mm).lineTo(0mm, 60mm)
+        let tip = profile.lathe(segments = 2 * 2)
+    }",
+    );
+    assert_closed_outward_faces(&diamond);
+    assert_eq!(diamond.positions.len(), 18);
+    assert_eq!(diamond.indices.len(), 24);
+    for [x, y, z] in diamond.positions {
+        assert!((x == 0.0 || y == 0.0) && (x.abs() + y.abs() == 0.01 || z != 0.02));
+    }
+
+    let source = "blade {
+        let profile = path2(8mm, 0mm)
+            .cubicTo(control1 = (8mm, 8mm), control2 = (14mm, 12mm), end = (14mm, 20mm), segments = 4)
+        let body = profile.lathe(segments = 8)
+    }";
+    let mesh = build_source(source);
+    assert_closed_outward_faces(&mesh);
+    assert_eq!(mesh.positions.len(), 7 * 9);
+    let full = format!("{source} grip {{}} trail {{}}");
+    let scene = scriptsaber_core::geometry_scene(full.as_bytes(), 3).unwrap();
+    let profile = scene.section.unwrap().points_m;
+    for pair in profile.windows(3) {
+        let edge_normal = |a: [f32; 2], b: [f32; 2]| {
+            let [dr, dz] = [b[0] - a[0], b[1] - a[1]];
+            let length = dr.hypot(dz);
+            [dz / length, -dr / length]
+        };
+        let [a, b] = [edge_normal(pair[0], pair[1]), edge_normal(pair[1], pair[2])];
+        let [r, z] = [a[0] + b[0], a[1] + b[1]];
+        let length = r.hypot(z);
+        let matches: Vec<_> = mesh
+            .positions
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| **p == [pair[1][0], 0.0, pair[1][1]] && mesh.uvs[*i][0] == 0.0)
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert_vector_close(mesh.normals[matches[0].0], [r / length, 0.0, z / length]);
+    }
+}
+
+#[test]
+fn lathe_reports_profile_and_subdivision_errors_and_shares_the_vertex_budget() {
+    for (profile, call, message) in [
+        ("path2(1mm, 0mm)", "lathe()", "at least two"),
+        (
+            "path2(-1mm, 0mm).lineTo(1mm, 2mm)",
+            "lathe()",
+            "nonnegative",
+        ),
+        (
+            "path2(0mm, 0mm).lineTo(0mm, 2mm)",
+            "lathe()",
+            "nonzero radius",
+        ),
+        (
+            "path2(1mm, 0mm).lineTo(1mm, 0mm)",
+            "lathe()",
+            "identical points",
+        ),
+        (
+            "path2(1mm, 0mm).lineTo(2mm, 0mm)",
+            "lathe()",
+            "nonzero area",
+        ),
+        (
+            "path2(1mm, 0mm).lineTo(1mm, 2mm).lineTo(0mm, 2mm).close()",
+            "lathe()",
+            "open path2",
+        ),
+        (
+            "path2(1mm, 0mm).lineTo(1mm, 2mm)",
+            "extrude(10mm)",
+            "closed path2",
+        ),
+        (
+            "path2(1mm, 0mm).lineTo(1mm, 2mm)",
+            "lathe(segments = 2)",
+            "3..=64",
+        ),
+        (
+            "path2(1mm, 0mm).lineTo(1mm, 2mm)",
+            "lathe(segments = 4.5)",
+            "integer",
+        ),
+        ("path2(1mm, 0mm).lineTo(1mm, 2mm)", "lathe(4)", "segments"),
+    ] {
+        let source = format!("blade {{ let profile = {profile} let body = profile.{call} }}");
+        let error = open(source.as_bytes()).unwrap_err();
+        assert!(error.message.contains(message), "{source}: {error}");
+    }
+    let mut source = String::from("blade { let profile = path2(1mm, 0mm)");
+    for i in 1..153 {
+        write!(source, ".lineTo(1mm, {i}mm)").unwrap();
+    }
+    source.push_str(" let body = profile.lathe(segments = 64) }");
+    assert_eq!(build_source(&source).positions.len(), 19_890);
+    let over = source.replacen(" let body", ".lineTo(1mm, 153mm) let body", 1);
+    let result = scriptsaber_core::evaluate_geometry(over.as_bytes(), usize::MAX).unwrap();
+    let halt = result.halt.unwrap();
+    assert!(halt.diagnostic.message.contains("20000 live vertices"));
+    assert_eq!(halt.operation.as_ref().unwrap().name, "lathe");
+    assert!(halt.can_depend_on_path("blade.profile"));
+    assert!(result.scene.meshes.is_empty());
+}
+
+fn assert_vector_close(actual: [f32; 3], expected: [f32; 3]) {
+    for (a, b) in actual.into_iter().zip(expected) {
+        assert!((a - b).abs() < 1e-6, "{actual:?} != {expected:?}");
+    }
+}
+
+fn unit(normal: [f32; 3]) -> [f32; 3] {
+    let length = dot(normal, normal).sqrt();
+    normal.map(|value| value / length)
+}
+
+#[test]
+fn bend_uses_the_current_z_span_and_inverse_transpose_for_both_axes() {
+    let blade = "blade {
+        let profile = path2(-10mm, -5mm).lineTo(11mm, -4mm).lineTo(2mm, 5mm).close()
+        let body = profile.extrude(600mm, endScale = 0.6, segments = 16).move(z = 30mm)";
+    let original = build_source(&format!("{blade} }}"));
+    let default = build_source(&format!("{blade}.bend(18deg) }}"));
+    assert_eq!(
+        default,
+        build_source(&format!("{blade}.bend(18deg, axis = x) }}"))
+    );
+    for (axis, angle, mesh) in [
+        (0, 18.0_f32, default),
+        (
+            1,
+            -18.0_f32,
+            build_source(&format!("{blade}.bend(-18deg, axis = y) }}")),
+        ),
+    ] {
+        assert_closed_outward_faces(&mesh);
+        assert_eq!(mesh.uvs, original.uvs);
+        assert_eq!(mesh.indices, original.indices);
+        let k = angle.to_radians() / 0.6;
+        let radius = 1.0 / k;
+        for i in 0..mesh.positions.len() {
+            let mut p = original.positions[i];
+            let mut n = original.normals[i];
+            let (sin, cos) = (k * (p[2] - 0.03)).sin_cos();
+            let d = 1.0 - k * p[axis];
+            p[2] = 0.03 + (radius - p[axis]) * sin;
+            p[axis] = radius - (radius - p[axis]) * cos;
+            (n[axis], n[2]) = (
+                n[axis] * cos + n[2] / d * sin,
+                -n[axis] * sin + n[2] / d * cos,
+            );
+            assert_vector_close(mesh.positions[i], p);
+            assert_vector_close(mesh.normals[i], unit(n));
+        }
+    }
+}
+
+#[test]
+fn twist_rotates_a_subdivided_prism_and_adjusts_the_axial_normal_component() {
+    let prism = "blade { let body = box(10mm, 20mm, 200mm, segments = 16).move(x = 2mm, z = 50mm)";
+    let original = build_source(&format!("{prism} }}"));
+    let mesh = build_source(&format!("{prism}.twist(180deg) }}"));
+    assert_closed_outward_faces(&mesh);
+    assert_eq!(mesh.uvs, original.uvs);
+    assert_eq!(mesh.indices, original.indices);
+    let w = std::f32::consts::PI / 0.2;
+    for i in 0..mesh.positions.len() {
+        let [x, y, z] = original.positions[i];
+        let [nx, ny, nz] = original.normals[i];
+        let (sin, cos) = (w * (z + 0.05)).sin_cos();
+        assert_vector_close(mesh.positions[i], [x * cos - y * sin, x * sin + y * cos, z]);
+        assert_vector_close(
+            mesh.normals[i],
+            unit([
+                nx * cos - ny * sin,
+                nx * sin + ny * cos,
+                nz - w * (x * ny - y * nx),
+            ]),
+        );
+    }
+    assert_eq!(
+        original,
+        build_source(&format!("{prism}.bend(0deg).twist(0deg) }}"))
+    );
+}
+
+#[test]
+fn deformations_reject_tight_bends_invalid_arguments_and_collapsed_faces() {
+    for (operation, message) in [
+        (
+            "bend(90deg)",
+            "bend angle is too tight for the mesh thickness",
+        ),
+        (
+            "bend(-90deg, axis = y)",
+            "bend angle is too tight for the mesh thickness",
+        ),
+        ("bend(181deg)", "between -180deg and 180deg"),
+        ("bend(1mm)", "finite angle"),
+        ("bend(10deg, axis = z)", "bend axis x or y"),
+        ("twist(-3601deg)", "between -3600deg and 3600deg"),
+        ("twist(1)", "finite angle"),
+        ("flat(1)", "takes no arguments"),
+    ] {
+        let source = format!("blade {{ let part = box(20mm, 20mm, 10mm).{operation} }}");
+        let error = open(source.as_bytes()).unwrap_err();
+        assert!(error.message.contains(message), "{source}: {error}");
+    }
+    let collapsed = "blade { let part = box(20mm, 20mm, 200mm).twist(180deg) } grip {} trail {}";
+    assert!(
+        open(collapsed.as_bytes())
+            .unwrap_err()
+            .message
+            .contains("unrepresentable")
+    );
+}
+
+#[test]
+fn flat_duplicates_each_triangle_with_its_outward_normal_and_original_uvs() {
+    let body = "blade { let gem = sphere(20mm, segments = 6, rings = 4)";
+    let smooth = build_source(&format!("{body} }}"));
+    let flat = build_source(&format!("{body}.flat() }}"));
+    assert_closed_outward_faces(&flat);
+    assert_eq!(flat.positions.len(), smooth.indices.len());
+    for (i, &source) in smooth.indices.iter().enumerate() {
+        assert_eq!(flat.indices[i], i as u32);
+        assert_eq!(flat.positions[i], smooth.positions[source as usize]);
+        assert_eq!(flat.uvs[i], smooth.uvs[source as usize]);
+    }
+    for (i, triangle) in flat.positions.as_chunks::<3>().0.iter().enumerate() {
+        let [a, b, c] = *triangle;
+        let [ux, uy, uz] = difference(b, a);
+        let [vx, vy, vz] = difference(c, a);
+        let expected = unit([uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]);
+        for &normal in &flat.normals[3 * i..3 * i + 3] {
+            assert_vector_close(normal, expected);
+        }
+    }
+}
+
+#[test]
+fn flat_accounts_for_live_vertices_before_expanding_and_releases_them_on_delete() {
+    let source = "blade { let gem = sphere(20mm, segments = 64, rings = 32).flat().flat()";
+    let second = "let other = sphere(10mm, segments = 64, rings = 32).flat()";
+    let over = format!("{source} {second} }}");
+    let result = scriptsaber_core::evaluate_geometry(over.as_bytes(), usize::MAX).unwrap();
+    let halt = result.halt.unwrap();
+    assert_eq!(halt.operation.unwrap().name, "flat");
+    assert_eq!(
+        halt.diagnostic.message,
+        "vertex limit exceeded (20000): .flat() needs 11904 vertices (used 11904)"
+    );
+    assert_eq!(result.scene.meshes[0].positions_m.len(), 11904);
+    assert_eq!(result.scene.meshes[1].positions_m.len(), 2143);
+    assert_eq!(
+        build_source(&format!("{source} delete gem {second} }}"))
+            .positions
+            .len(),
+        11904
+    );
+}
+
 #[test]
 fn rejects_invalid_references_axes_and_unrepresentable_geometry_at_the_source() {
     for (source, target, message) in [

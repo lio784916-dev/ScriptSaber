@@ -33,6 +33,11 @@ fn rotated_extrusion_retains_its_editable_source_outline() {
             .move(x = 10mm).rotate(y = 90deg).scale(x = 2).rotate(z = 90deg, pivot = center)
     } grip {} trail {}";
     let closed = geometry_scene(source, 4).unwrap().section.unwrap();
+    assert_eq!(closed.plane.axes(), ['X', 'Y']);
+    assert_eq!(
+        geometry_scene(source, 2).unwrap().section.unwrap().plane,
+        closed.plane
+    );
     assert_eq!(&closed.points_m, &[[0.0, 0.0], [0.004, 0.0], [0.0, 0.006]]);
     let orbited = geometry_scene(source, 7).unwrap();
     assert!(
@@ -44,7 +49,10 @@ fn rotated_extrusion_retains_its_editable_source_outline() {
     let scene_mesh = &final_scene.meshes[0];
     // Before the final rotation the AABB center is (20, 3, -12) mm.
     // Its root vertex at (0, 0, -10) mm rotates about that current center.
-    for (actual, expected) in scene_mesh.positions_m[0].into_iter().zip([0.023, -0.017, -0.010]) {
+    for (actual, expected) in scene_mesh.positions_m[0]
+        .into_iter()
+        .zip([0.023, -0.017, -0.010])
+    {
         assert!((actual - expected).abs() < 2e-9, "{actual} != {expected}");
     }
     assert_eq!(scene_mesh.positions_m.len(), 30);
@@ -54,6 +62,39 @@ fn rotated_extrusion_retains_its_editable_source_outline() {
     );
     let revisited = geometry_scene(source, 4).unwrap().section.unwrap();
     assert_eq!(closed, revisited);
+}
+
+#[test]
+fn lathe_captures_its_source_profile_and_deformations_capture_their_mesh() {
+    let source = br#"blade {
+        let profile = path2(5mm, 0mm).lineTo(6mm, 20mm).lineTo(6mm, 40mm)
+        let body = profile.lathe(segments = 8).bend(10deg).twist(10deg).flat()
+    } grip {} trail {}"#;
+    let steps = geometry_steps(source).unwrap();
+    assert_eq!(
+        steps
+            .iter()
+            .map(|step| step.operation.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "path2", "lineTo", "lineTo", "lathe", "bend", "twist", "flat"
+        ]
+    );
+    let path = geometry_scene(source, 3).unwrap();
+    let lathed = geometry_scene(source, 4).unwrap();
+    assert_eq!(path.section, lathed.section);
+    assert_eq!(lathed.section.as_ref().unwrap().plane.axes(), ['R', 'Z']);
+    assert_eq!(lathed.meshes[0].creation_stop, 4);
+    let final_scene = geometry_scene(source, 7).unwrap();
+    assert!(final_scene.section.is_none());
+    assert_eq!(
+        final_scene.meshes[0].positions_m.len(),
+        lathed.meshes[0].indices.len()
+    );
+    assert_ne!(
+        final_scene.meshes[0].positions_m,
+        lathed.meshes[0].positions_m
+    );
 }
 
 #[test]

@@ -80,6 +80,21 @@ impl Plane {
             1.0,
             THEME.palette.button,
         );
+        let [horizontal, vertical] = section.plane.axes();
+        let size = THEME.text.small;
+        let padding = THEME.space.xs;
+        for (label, position) in [
+            (horizontal, [rect.right() - size - padding, y - padding]),
+            (vertical, [x + padding, rect.top() + size + padding]),
+        ] {
+            painter.text(
+                label.encode_utf8(&mut [0; 4]),
+                position,
+                size,
+                THEME.palette.muted,
+                rect,
+            );
+        }
         self.draw_outline(painter, &section.points_m, section.closed);
         for handle in &section.handles {
             let [x, y] = self.screen(handle.position_m);

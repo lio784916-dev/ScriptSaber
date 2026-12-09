@@ -84,9 +84,15 @@ fn clamp_bounds_offer_frame_constants_with_scalar_dimension() {
 fn section_operations_follow_the_inferred_open_or_closed_type() {
     let open_path = "blade { let section = path2(0mm, 0mm).lineTo(10mm, 0mm).| }";
     let open = complete(open_path);
-    assert_eq!(labels(&open), ["close", "cubicTo", "lineTo"]);
+    assert_eq!(labels(&open), ["close", "cubicTo", "lathe", "lineTo"]);
     assert_eq!(open.candidates[0].value_type, ValueType::ClosedPath2);
     assert_eq!(open.candidates[1].value_type, ValueType::Path2);
+    assert_eq!(
+        labels(&complete(
+            "blade { let profile = path2(1mm, 0mm).lineTo(2mm, 10mm) let body = profile.| }"
+        )),
+        ["close", "cubicTo", "lathe", "lineTo"]
+    );
 
     let written_to_dot = ETCHED.replacen(
         "section.extrude(700mm, endScale = 0.15).material(etchedSteel)",
@@ -105,6 +111,43 @@ fn section_operations_follow_the_inferred_open_or_closed_type() {
         &closed.replace('|', "")[candidate.replacement.clone()],
         "extrude"
     );
+}
+
+#[test]
+fn lathe_and_deformations_offer_operation_names_and_argument_hints() {
+    let profile = "let profile = path2(1mm, 0mm).lineTo(2mm, 10mm)";
+    let lathe = complete(&format!(
+        "blade {{ {profile} let blade = profile.lathe(|) }}"
+    ));
+    assert_eq!(labels(&lathe), ["segments"]);
+    let hint = lathe.signature.unwrap();
+    assert_eq!(hint.active_parameter, Some(0));
+    let segments = hint.parameters[0];
+    assert!(segments.optional);
+    assert_eq!(segments.form, ParameterForm::Named);
+    assert_eq!(segments.range.unwrap().min, Some(3.0));
+    assert_eq!(segments.range.unwrap().max, Some(64.0));
+
+    let mesh = format!("let tilt = 10deg\nblade {{ {profile} let blade = profile.lathe()");
+    for (prefix, method) in [("be", "bend"), ("tw", "twist"), ("fl", "flat")] {
+        assert_eq!(labels(&complete(&format!("{mesh}.{prefix}| }}"))), [method]);
+    }
+    let axis_name = complete(&format!("{mesh}.bend(18deg, |) }}"));
+    assert_eq!(labels(&axis_name), ["axis"]);
+    let axis = complete(&format!("{mesh}.bend(18deg, axis = |) }}"));
+    assert_eq!(labels(&axis), ["x", "y"]);
+    let hint = axis.signature.unwrap();
+    assert_eq!(hint.active_parameter, Some(1));
+    assert_eq!(hint.parameters[1].value_type, ValueType::BendAxis);
+    assert_eq!(hint.parameters[0].range.unwrap().max, Some(180.0));
+    let twist = complete(&format!("{mesh}.twist(|) }}"));
+    assert_eq!(labels(&twist), ["tilt"]);
+    let hint = twist.signature.unwrap();
+    assert_eq!(hint.active_parameter, Some(0));
+    assert_eq!(hint.parameters[0].range.unwrap().min, Some(-3600.0));
+    let flat = complete(&format!("{mesh}.flat(|) }}"));
+    assert!(flat.candidates.is_empty());
+    assert!(flat.signature.unwrap().parameters.is_empty());
 }
 
 #[test]

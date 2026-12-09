@@ -207,7 +207,9 @@ const fn mesh_size(name: &'static str) -> ParameterHint {
 const ROUND_MESH: &[ParameterHint] = &[mesh_size("radius"), mesh_size("length"), ROUND_SEGMENTS];
 pub(crate) const AXIAL_SEGMENTS: ParameterHint = divisions("segments", 1.0, 64.0);
 pub(crate) const CUBIC_SEGMENTS: ParameterHint = divisions("segments", 2.0, 64.0);
-const ROUND_SEGMENTS: ParameterHint = divisions("segments", 3.0, 64.0);
+pub(crate) const ROUND_SEGMENTS: ParameterHint = divisions("segments", 3.0, 64.0);
+pub(crate) const MAX_BEND_DEGREES: f64 = 180.0;
+pub(crate) const MAX_TWIST_DEGREES: f64 = 3600.0;
 
 const fn divisions(name: &'static str, min: f64, max: f64) -> ParameterHint {
     ParameterHint {
@@ -325,9 +327,9 @@ const TRAIL_LINE: &[ParameterHint] = &[
 ];
 
 use ValueType::{
-    Axis, ClosedPath2, Color, ColorPair, ColorTexture, Context, Event, EventHistory, Events,
-    FrameMesh, FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, Pivot, Point2,
-    Saber, TextureNamespace, Trail,
+    Axis, BendAxis, ClosedPath2, Color, ColorPair, ColorTexture, Context, Event, EventHistory,
+    Events, FrameMesh, FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, Pivot,
+    Point2, Saber, TextureNamespace, Trail,
 };
 
 const OPERATIONS: &[Operation] = &[
@@ -416,6 +418,7 @@ const OPERATIONS: &[Operation] = &[
         ],
     ),
     call(Some(Path2), "close", ClosedPath2, &[]),
+    call(Some(Path2), "lathe", Mesh, &[ROUND_SEGMENTS]),
     call(
         Some(ClosedPath2),
         "extrude",
@@ -452,6 +455,33 @@ const OPERATIONS: &[Operation] = &[
             axis("pivot", Pivot),
         ],
     ),
+    call(
+        Some(Mesh),
+        "bend",
+        Mesh,
+        &[
+            between(
+                positional("angle", ANGLE),
+                -MAX_BEND_DEGREES,
+                MAX_BEND_DEGREES,
+            ),
+            ParameterHint {
+                optional: true,
+                ..named("axis", BendAxis)
+            },
+        ],
+    ),
+    call(
+        Some(Mesh),
+        "twist",
+        Mesh,
+        &[between(
+            positional("angle", ANGLE),
+            -MAX_TWIST_DEGREES,
+            MAX_TWIST_DEGREES,
+        )],
+    ),
+    call(Some(Mesh), "flat", Mesh, &[]),
     call(
         Some(Mesh),
         "material",
@@ -1024,6 +1054,11 @@ impl Analysis<'_> {
                 candidates.push(axis, axis, CompletionKind::Value, Axis);
             }
         }
+        if expected_type == BendAxis {
+            for axis in ["x", "y"] {
+                candidates.push(axis, axis, CompletionKind::Value, BendAxis);
+            }
+        }
         if expected_type == Color
             && ((matches!(call.operation.receiver, Some(Material | Mesh))
                 && call.operation.name == "color")
@@ -1043,8 +1078,8 @@ impl Analysis<'_> {
                 || parameter.is_subdivision()
                 || (call.operation.name == "move" && matches!(parameter.name, "radius" | "angle"))
                 || match call.operation.name {
-                    "scale" | "rotate" | "path2" | "lineTo" | "cubicTo" | "plane" | "line"
-                    | "metallic" | "roughness" | "fresnel" | "bloom" => true,
+                    "scale" | "rotate" | "bend" | "twist" | "path2" | "lineTo" | "cubicTo"
+                    | "plane" | "line" | "metallic" | "roughness" | "fresnel" | "bloom" => true,
                     "mix" => matches!(value_type, Number(d) if d.usable_in_frame()),
                     "clamp" => {
                         declaration.value.is_some()

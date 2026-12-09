@@ -75,11 +75,11 @@ pub fn control(handle: &SceneHandle) -> Value {
     })
 }
 
-pub fn readonly_control_details(handle: &SceneHandle) -> String {
+pub fn readonly_control_details(handle: &SceneHandle, [first, second]: [char; 2]) -> String {
     format!(
         "control has no directly editable literal ({}, {})",
-        coordinate_details('X', &handle.provenance[0]),
-        coordinate_details('Y', &handle.provenance[1]),
+        coordinate_details(first, &handle.provenance[0]),
+        coordinate_details(second, &handle.provenance[1]),
     )
 }
 
@@ -101,9 +101,10 @@ pub fn drag_replacements(
     source: &str,
     handle: &SceneHandle,
     position_mm: [Option<f64>; 2],
+    axes: [char; 2],
 ) -> Result<Vec<Replacement>> {
     let mut edits = Vec::with_capacity(position_mm.len());
-    for (axis, (position, label)) in position_mm.into_iter().zip(['X', 'Y']).enumerate() {
+    for (axis, (position, label)) in position_mm.into_iter().zip(axes).enumerate() {
         let Some(mm) = position else { continue };
         let origin = &handle.provenance[axis];
         let literal = origin.editable.as_ref().ok_or_else(|| {
@@ -277,14 +278,14 @@ mod tests {
             ],
         };
         for y in [7.0, 8.0] {
-            let error = drag_replacements(source, &handle, [Some(-12.0), Some(y)])
+            let error = drag_replacements(source, &handle, [Some(-12.0), Some(y)], ['X', 'Y'])
                 .err()
                 .unwrap();
             assert!(error.to_string().contains("Y expression bytes 18..26"));
             assert!(error.to_string().contains("binding bytes 0..8"));
         }
 
-        let edits = drag_replacements(source, &handle, [Some(-12.0), None]).unwrap();
+        let edits = drag_replacements(source, &handle, [Some(-12.0), None], ['X', 'Y']).unwrap();
         assert_eq!(apply(source, &edits).0, "shared_y: (-12mm, shared_y)");
     }
 }

@@ -372,6 +372,19 @@ fn attributes_geometry_failures_to_the_precise_section() {
 }
 
 #[test]
+fn lathe_height_can_affect_a_later_depth_transform_failure() {
+    let source = b"blade {
+        let profile = path2(5mm, 0mm).lineTo(5mm, 10mm)
+        let body = profile.lathe().move(z = 100000000000m)
+    } grip {} trail {}";
+    let result = evaluate_geometry(source, 3).unwrap();
+    let halt = result.halt.unwrap();
+    assert_eq!(halt.operation.as_ref().unwrap().name, "move");
+    assert!(halt.can_depend_on_path("blade.profile"));
+    assert_eq!(result.scene.section.unwrap().plane.axes(), ['R', 'Z']);
+}
+
+#[test]
 fn a_vertex_budget_failure_depends_on_pending_and_live_extrusion_paths() {
     let mut source = String::from(
         "blade {

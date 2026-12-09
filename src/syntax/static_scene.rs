@@ -4,15 +4,17 @@ use crate::{
     BladeColor, Dimension, FramePart, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
     MeshMaterial, TextureValue,
     analysis::completion::{
-        AXIAL_SEGMENTS, Operation, ParameterForm, ParameterHint, mesh_constructor,
+        AXIAL_SEGMENTS, MAX_BEND_DEGREES, MAX_TWIST_DEGREES, Operation, ParameterForm,
+        ParameterHint, ROUND_SEGMENTS, mesh_constructor,
     },
-    extrusion::{Extrusion, ExtrusionError, Section},
+    extrusion::{Extrusion, ExtrusionError, Section, SectionPoint},
+    lathe::Lathe,
     mesh::{DEFAULT_ROUND_ROWS, DEFAULT_ROUND_SEGMENTS, Geometry, sin_cos_degrees},
     surface::REMOVED_MATCAP,
 };
 
 use super::{
-    Diagnostic, GeometryChange, Parser,
+    Diagnostic, GeometryChange, Parser, SceneHandle,
     number::{NumberBinding, ResolveNumber},
     surface::SurfaceBinding,
 };
@@ -25,7 +27,11 @@ pub(super) enum GlobalValue {
 }
 
 pub(super) enum LocalValue {
-    Path(Section),
+    OpenPath {
+        points: Vec<SectionPoint>,
+        handles: Vec<SceneHandle>,
+    },
+    ClosedPath(Section),
     Mesh,
     Number(NumberBinding),
 }
@@ -157,12 +163,7 @@ impl<'a> Parser<'a> {
                         self.begin_operation(value_start, head, Some((kind, name)));
                         self.skip_trivia();
                         if head == "path2" && self.rest().starts_with('(') {
-                            LocalValue::Path(self.section_path(
-                                value_start,
-                                (kind, name),
-                                meshes,
-                                &resolve,
-                            )?)
+                            self.section_path(value_start, (kind, name), meshes, &resolve)?
                         } else {
                             let (geometry, operation, operation_start) = self.mesh_geometry(
                                 head,
@@ -207,11 +208,20 @@ impl<'a> Parser<'a> {
                                 end_scale,
                             );
                             self.record_scene_meshes(meshes, Some(&mesh));
+                            if operation == "lathe"
+                                && let Some(LocalValue::OpenPath { points, handles }) =
+                                    locals.get(head)
+                            {
+                                self.record_scene_lathe(points, handles);
+                            }
+                            let initial_vertices = mesh.mesh.vertex_count();
                             let first_reference = self.texture_reference_count();
                             let first_material = self.material_reference_count();
                             let end = self.mesh_operations(
                                 &mut mesh, name, globals, &locals, change, meshes,
                             )?;
+                            budget.vertices =
+                                budget.vertices - initial_vertices + mesh.mesh.vertex_count();
                             self.record_binding_texture(first_reference, start..end);
                             self.record_binding_material(first_material, start..end);
                             if let Some(trace) = &mut self.geometry_trace
@@ -372,11 +382,16 @@ impl<'a> Parser<'a> {
             self.reserve_mesh(budget, start, geometry.vertex_count())?;
             return Ok((geometry, operation.name, start));
         }
-        let Some(LocalValue::Path(section)) = locals.get(head) else {
-            let mut paths = locals.iter().filter_map(|(name, value)| match value {
-                LocalValue::Path(_) => Some(name),
-                LocalValue::Mesh | LocalValue::Number(_) => None,
-            });
+        let is_path = |value: &LocalValue| {
+            matches!(
+                value,
+                LocalValue::OpenPath { .. } | LocalValue::ClosedPath(_)
+            )
+        };
+        let Some(path) = locals.get(head).filter(|value| is_path(value)) else {
+            let mut paths = locals
+                .iter()
+                .filter_map(|(name, value)| is_path(value).then_some(name));
             let message = match (paths.next(), paths.next()) {
                 (Some(name), None) => format!("unknown path `{head}`; expected section `{name}`"),
                 _ => {
@@ -396,12 +411,41 @@ impl<'a> Parser<'a> {
         let operation_start = self.offset;
         let operation = self.take_word();
         self.mark_method(dot_end, operation_start, operation, Some(target));
-        if operation != "extrude" {
-            return Err(self.error(operation_start, "expected `extrude`"));
-        }
-        let extrusion = self.extrusion(section, resolve)?;
-        self.reserve_mesh(budget, start, extrusion.vertex_count())?;
-        Ok((Geometry::Extrusion(extrusion), "extrude", operation_start))
+        let (geometry, name) = match (path, operation) {
+            (LocalValue::ClosedPath(section), "extrude") => (
+                Geometry::Extrusion(self.extrusion(section, resolve)?),
+                "extrude",
+            ),
+            (LocalValue::OpenPath { points, .. }, "lathe") => {
+                self.punctuation('(')?;
+                self.skip_trivia();
+                let segments = if self.rest().starts_with(')') {
+                    DEFAULT_ROUND_SEGMENTS
+                } else {
+                    self.word("segments")?;
+                    self.punctuation('=')?;
+                    self.subdivision(ROUND_SEGMENTS, resolve)?
+                };
+                self.punctuation(')')?;
+                let lathe = Lathe::new(points, segments).map_err(|message| {
+                    self.mark_mesh_geometry_failure();
+                    self.error(operation_start, message)
+                })?;
+                (Geometry::Lathe(lathe), "lathe")
+            }
+            (LocalValue::ClosedPath(_), "lathe") => {
+                return Err(self.error(operation_start, "lathe requires an open path2"));
+            }
+            (LocalValue::OpenPath { .. }, "extrude") => {
+                return Err(self.error(operation_start, "extrude requires a closed path2"));
+            }
+            (LocalValue::ClosedPath(_), _) => {
+                return Err(self.error(operation_start, "expected `extrude`"));
+            }
+            _ => return Err(self.error(operation_start, "expected `lathe`")),
+        };
+        self.reserve_mesh(budget, start, geometry.vertex_count())?;
+        Ok((geometry, name, operation_start))
     }
 
     fn primitive_arguments(
@@ -586,7 +630,11 @@ impl<'a> Parser<'a> {
     ) -> Result<usize, Diagnostic> {
         let resolve = |name: &str| scene_number(globals, locals, name);
         let target = (mesh.kind, name);
-        let mut outline_affects_depth = false;
+        let mut outline_affects_depth = self
+            .geometry_trace
+            .as_ref()
+            .and_then(|trace| trace.mesh_path)
+            .is_some_and(|(_, path)| matches!(locals.get(path), Some(LocalValue::OpenPath { .. })));
         let mut end = self.offset;
         self.skip_trivia();
         while self.consume('.') {
@@ -617,6 +665,53 @@ impl<'a> Parser<'a> {
                     outline_affects_depth |= degrees[..2].iter().any(|angle| angle % 180.0 != 0.0);
                     mesh.mesh.rotate(degrees, center);
                 }
+                "bend" => {
+                    let degrees = self.deformation_angle(&resolve, "bend", MAX_BEND_DEGREES)?;
+                    self.skip_trivia();
+                    let axis = if self.consume(',') {
+                        self.word("axis")?;
+                        self.punctuation('=')?;
+                        let (axis, start) = self.identifier()?;
+                        match axis {
+                            "x" => 0,
+                            "y" => 1,
+                            _ => return Err(self.error(start, "expected bend axis x or y")),
+                        }
+                    } else {
+                        0
+                    };
+                    if !mesh.mesh.bend(degrees, axis) {
+                        self.mark_mesh_geometry_failure();
+                        return Err(
+                            self.error(start, "bend angle is too tight for the mesh thickness")
+                        );
+                    }
+                    outline_affects_depth |= degrees != 0.0;
+                }
+                "twist" => {
+                    let degrees = self.deformation_angle(&resolve, "twist", MAX_TWIST_DEGREES)?;
+                    mesh.mesh.twist(degrees);
+                }
+                "flat" => {
+                    self.skip_trivia();
+                    if !self.rest().starts_with(')') {
+                        return Err(self.error(self.offset, "flat takes no arguments"));
+                    }
+                    let vertices = mesh.mesh.flat_vertex_count();
+                    let used = meshes
+                        .iter()
+                        .map(|mesh| mesh.mesh.vertex_count())
+                        .sum::<usize>();
+                    if used + vertices > MAX_VERTICES {
+                        if let Some(trace) = &mut self.geometry_trace {
+                            trace.shared_vertex_budget = true;
+                        }
+                        return Err(self.error(start, format!(
+                            "vertex limit exceeded ({MAX_VERTICES}): .flat() needs {vertices} vertices (used {used})"
+                        )));
+                    }
+                    mesh.mesh.flatten_normals();
+                }
                 "material" => {
                     let (name, start) = self.identifier()?;
                     let Some(GlobalValue::Material(material)) =
@@ -635,12 +730,15 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(self.error(
                         start,
-                        "expected `scale`, `move`, `rotate`, `material`, `color`, or `emission`",
+                        "expected `scale`, `move`, `rotate`, `bend`, `twist`, `flat`, `material`, `color`, or `emission`",
                     ));
                 }
             }
             self.punctuation(')')?;
-            if matches!(method, "scale" | "move" | "rotate") {
+            if matches!(
+                method,
+                "scale" | "move" | "rotate" | "bend" | "twist" | "flat"
+            ) {
                 if !mesh.mesh.valid_transform([1.0; 3]) {
                     if path_dependent {
                         self.mark_mesh_geometry_failure();
@@ -772,6 +870,24 @@ impl<'a> Parser<'a> {
             return Err(self.error(start, format!("{label} requires a finite angle")));
         }
         Ok(number.value)
+    }
+
+    fn deformation_angle(
+        &mut self,
+        resolve: &ResolveNumber<'_>,
+        method: &str,
+        limit: f64,
+    ) -> Result<f64, Diagnostic> {
+        self.skip_trivia();
+        let start = self.offset;
+        let angle = self.transform_angle(resolve, method)?;
+        if angle.abs() > limit {
+            return Err(self.error(
+                start,
+                format!("{method} angle must be between -{limit}deg and {limit}deg"),
+            ));
+        }
+        Ok(angle)
     }
 
     fn mesh_axes<const N: usize>(

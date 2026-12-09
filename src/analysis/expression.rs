@@ -66,7 +66,6 @@ pub(super) struct Infer<'a, 's> {
     owner: Option<usize>,
     bindings: &'a [Declaration],
     blocks: &'a [Block],
-    allow_open_path: bool,
     pub references: Vec<Reference>,
 }
 
@@ -87,14 +86,8 @@ impl<'a, 's> Infer<'a, 's> {
             owner,
             bindings,
             blocks,
-            allow_open_path: false,
             references: Vec::new(),
         }
-    }
-
-    pub fn allow_open_path(mut self) -> Self {
-        self.allow_open_path = true;
-        self
     }
 
     pub fn finish(&mut self) -> Result<Value, Problem> {
@@ -376,9 +369,7 @@ impl<'a, 's> Infer<'a, 's> {
                 range: token.range.clone(),
                 declaration: binding.range.clone(),
             });
-            return if binding.value_type == ValueType::Unknown
-                || binding.value_type == ValueType::Path2 && !self.allow_open_path
-            {
+            return if binding.value_type == ValueType::Unknown {
                 Err(Problem::cascade(token.range.clone()))
             } else if self.scope == Scope::Condition
                 && binding.value_type == ValueType::EventHistory
@@ -804,6 +795,16 @@ impl<'a, 's> Infer<'a, 's> {
             }
             return Err(self.expected("expected a UV axis (u or v)"));
         }
+        if parameter.value_type == ValueType::BendAxis {
+            if self
+                .current()
+                .is_some_and(|token| matches!(token.text, "x" | "y"))
+            {
+                self.index += 1;
+                return Ok(None);
+            }
+            return Err(self.expected("expected bend axis x or y"));
+        }
         if parameter.value_type == ValueType::Pivot {
             if self.current().is_some_and(|token| token.text == "center") {
                 self.index += 1;
@@ -852,6 +853,8 @@ impl<'a, 's> Infer<'a, 's> {
                     | "plane"
                     | "line"
                     | "rotate"
+                    | "bend"
+                    | "twist"
                     | "scale"
                     | "metallic"
                     | "roughness"

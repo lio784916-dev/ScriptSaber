@@ -73,6 +73,7 @@ pub enum ValueType {
     Point2,
     ColorPair,
     Axis,
+    BendAxis,
     Pivot,
     Saber,
     Events,
@@ -103,6 +104,7 @@ impl ValueType {
             Self::Point2 => "point with two length coordinates",
             Self::ColorPair => "pair of colors",
             Self::Axis => "UV axis",
+            Self::BendAxis => "bend axis",
             Self::Pivot => "rotation pivot",
             Self::Saber => "saber input",
             Self::Events => "events",
@@ -304,7 +306,6 @@ impl Analysis<'_> {
             &self.declarations,
             &self.blocks,
         )
-        .allow_open_path()
         .finish()
         .map_or(ValueType::Unknown, |value| value.ty)
     }

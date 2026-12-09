@@ -693,7 +693,7 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
             .collect::<Vec<_>>()
     };
     set_caret(&mut app);
-    assert_eq!(completion_state(&app), (3, None));
+    assert_eq!(completion_state(&app), (4, None));
     assert_eq!(
         hints(&app, Language::En, HostKind::Web),
         ["Ctrl+Space Select a suggestion", "Esc Close"]
@@ -751,22 +751,22 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
     );
     complete(&mut app, ActionKind::ReadClipboard, IoResult::Success, b".");
     assert_eq!(session(&app).current(), text);
-    assert_eq!(completion_state(&app), (3, None));
+    assert_eq!(completion_state(&app), (4, None));
     input(&mut app, [Input::Key(Key::Undo)]);
     assert_eq!(completion_state(&app), (0, None));
     input(&mut app, [Input::Key(Key::Undo)]);
-    assert_eq!(completion_state(&app), (3, None));
+    assert_eq!(completion_state(&app), (4, None));
     input(&mut app, [Input::Key(Key::Redo)]);
     assert_eq!(completion_state(&app), (0, None));
     input(&mut app, [Input::Key(Key::Redo)]);
-    assert_eq!(completion_state(&app), (3, None));
+    assert_eq!(completion_state(&app), (4, None));
 
     set_caret(&mut app);
     input(
         &mut app,
         [Input::Key(Key::Backspace), Input::Text(".".into())],
     );
-    assert_eq!(completion_state(&app), (3, Some(0)));
+    assert_eq!(completion_state(&app), (4, Some(0)));
     assert_eq!(
         hints(&app, Language::En, HostKind::Desktop),
         ["↑↓ Select", "Enter/Tab Accept", "Esc Back to text"]
@@ -776,11 +776,18 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
         ["↑↓ 選択", "Enter/Tab 確定", "Esc 本文へ"]
     );
     assert_eq!(app.studio.as_ref().unwrap().source.detail_scroll, 0.0);
-    input(&mut app, [Input::Key(Key::Down), Input::Key(Key::Down)]);
-    assert_eq!(completion_state(&app), (3, Some(2)));
+    input(
+        &mut app,
+        [
+            Input::Key(Key::Down),
+            Input::Key(Key::Down),
+            Input::Key(Key::Down),
+        ],
+    );
+    assert_eq!(completion_state(&app), (4, Some(3)));
     assert!(app.studio.as_ref().unwrap().source.detail_scroll > 0.0);
     input(&mut app, [Input::Key(Key::Up)]);
-    assert_eq!(completion_state(&app), (3, Some(1)));
+    assert_eq!(completion_state(&app), (4, Some(2)));
     assert_eq!(session(&app).cursor_byte(), caret);
     input(&mut app, [Input::Key(Key::Down), Input::Key(Key::Enter)]);
     assert_eq!(session(&app).current(), text.replace("czzz", "lineTo"));
@@ -849,7 +856,7 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
 
     set_caret(&mut app);
     input(&mut app, [Input::Key(Key::Complete)]);
-    assert_eq!(completion_state(&app), (3, Some(0)));
+    assert_eq!(completion_state(&app), (4, Some(0)));
     hit(&mut app, StudioAction::Candidate(0));
     assert_eq!(session(&app).current(), closed);
     assert_eq!(completion_state(&app), (1, None));
@@ -1465,6 +1472,74 @@ fn section_drag_edits_only_its_literal_axis_and_undo_restores_the_source() {
     );
     hit(&mut app, StudioAction::Undo);
     assert_eq!(app.studio.as_ref().unwrap().session.current(), SECTION);
+}
+
+#[test]
+fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
+    const SOURCE: &str = "blade {
+        let profile = path2(5mm, -10mm).lineTo(8mm, 0mm).lineTo(3mm, 15mm)
+        let body = profile.lathe(segments = 8)
+    }
+    grip {}
+    trail {}";
+    let mut app = App::new().unwrap();
+    open_source(&mut app);
+    input(
+        &mut app,
+        [Input::Key(Key::SelectAll), Input::Text(SOURCE.into())],
+    );
+    hit(&mut app, StudioAction::StepStart);
+    hit(&mut app, StudioAction::StepNext);
+    let selected = session(&app).scene().section.as_ref().unwrap();
+    assert_eq!(selected.plane.axes(), ['R', 'Z']);
+    assert!(!selected.closed);
+
+    hit(&mut app, StudioAction::StepEnd);
+    let studio = app.studio.as_ref().unwrap();
+    assert_eq!(
+        studio.session.selected_operation().unwrap().operation,
+        "lathe"
+    );
+    assert_eq!(studio.display_mode(), DisplayMode::Section);
+    let scene = studio.session.render_scene();
+    let section = scene.section.unwrap();
+    assert_eq!(section.plane, scriptsaber_core::SectionPlane::Rz);
+    assert!(!section.closed);
+    assert_eq!(section.points_m.len(), 3);
+    assert_eq!(section.handles.len(), 3);
+    assert_eq!(
+        scene
+            .section_provenance
+            .iter()
+            .map(|op| op.step.operation.as_str())
+            .collect::<Vec<_>>(),
+        ["path2", "lineTo", "lineTo"]
+    );
+    assert_eq!(studio.session.scene().meshes[0].creation_stop, 4);
+    let [x, y] = Plane::new(
+        source_layout(&app).slot(SlotId::SourcePreviewContent),
+        section,
+    )
+    .screen(section.handles[1].position_m);
+    let viewport = &app.views[Pane::Main as usize];
+    let from = [x / viewport.width, y / viewport.height];
+    let to = [(x + 12.0) / viewport.width, (y - 12.0) / viewport.height];
+    input(
+        &mut app,
+        [Input::Press(from), Input::Move(to), Input::Release(to)],
+    );
+
+    let section = session(&app).scene().section.as_ref().unwrap();
+    let [radius, z] = section.handles[1].position_m;
+    assert!(radius > 0.008 && z > 0.0, "{radius}, {z}");
+    assert_eq!(section.points_m[1], [radius, z]);
+    assert!(
+        session(&app).scene().meshes[0]
+            .positions_m
+            .contains(&[radius, 0.0, z])
+    );
+    hit(&mut app, StudioAction::Undo);
+    assert_eq!(session(&app).current(), SOURCE);
 }
 
 #[test]

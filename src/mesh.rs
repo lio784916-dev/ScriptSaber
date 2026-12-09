@@ -1,4 +1,4 @@
-use crate::{MeshDefinition, MeshKind, SaberDefinition, extrusion::Extrusion};
+use crate::{MeshDefinition, MeshKind, SaberDefinition, extrusion::Extrusion, lathe::Lathe};
 
 pub(crate) const DEFAULT_ROUND_SEGMENTS: usize = 32;
 pub(crate) const DEFAULT_ROUND_ROWS: usize = 16;
@@ -120,6 +120,88 @@ impl EvaluatedMesh {
         }
     }
 
+    pub(crate) fn bend(&mut self, degrees: f64, axis: usize) -> bool {
+        let [min, max] = self.z_range();
+        let length = max - min;
+        if degrees == 0.0 || length == 0.0 {
+            return true;
+        }
+        let k = degrees.to_radians() / length;
+        if self.positions.iter().any(|p| 1.0 - k * p[axis] <= 1e-4) {
+            return false;
+        }
+        for (p, n) in self.positions.iter_mut().zip(&mut self.normals) {
+            let s = p[2] - min;
+            let phi = k * s;
+            let (sin, cos) = phi.sin_cos();
+            let d = 1.0 - k * p[axis];
+            // Write the offsets without subtracting large radii or dividing by k.
+            let half = phi / 2.0;
+            let sin_half = half.sin();
+            let arc = d * s * if half == 0.0 { 1.0 } else { sin_half / half };
+            p[axis] += arc * sin_half;
+            p[2] = min + arc * half.cos();
+            let axial = n[2] / d;
+            (n[axis], n[2]) = (n[axis] * cos + axial * sin, -n[axis] * sin + axial * cos);
+            *n = normalized(*n);
+        }
+        true
+    }
+
+    pub(crate) fn twist(&mut self, degrees: f64) {
+        let [min, max] = self.z_range();
+        let length = max - min;
+        if degrees == 0.0 || length == 0.0 {
+            return;
+        }
+        let w = degrees.to_radians() / length;
+        for (p, n) in self.positions.iter_mut().zip(&mut self.normals) {
+            let [x, y, z] = *p;
+            let [nx, ny, nz] = *n;
+            let (sin, cos) = (w * (z - min)).sin_cos();
+            *p = [x * cos - y * sin, x * sin + y * cos, z];
+            *n = normalized([
+                nx * cos - ny * sin,
+                nx * sin + ny * cos,
+                nz - w * (x * ny - y * nx),
+            ]);
+        }
+    }
+
+    fn z_range(&self) -> [f64; 2] {
+        let first = self.positions[0][2];
+        self.positions[1..]
+            .iter()
+            .fold([first; 2], |[min, max], p| [min.min(p[2]), max.max(p[2])])
+    }
+
+    pub(crate) fn flat_vertex_count(&self) -> usize {
+        self.indices.len()
+    }
+
+    pub(crate) fn flatten_normals(&mut self) {
+        let count = self.flat_vertex_count();
+        let mut positions = Vec::with_capacity(count);
+        let mut normals = Vec::with_capacity(count);
+        let mut uvs = Vec::with_capacity(count);
+        for triangle in self.indices.as_chunks::<3>().0 {
+            let indices = triangle.map(|index| index as usize);
+            let [a, b, c] = indices.map(|index| self.positions[index]);
+            let ab = std::array::from_fn(|axis| b[axis] - a[axis]);
+            let ac = std::array::from_fn(|axis| c[axis] - a[axis]);
+            // This cross product follows the outward index order used by Unity.
+            normals.extend([normalized(cross(ab, ac)); 3]);
+            positions.extend([a, b, c]);
+            uvs.extend(indices.map(|index| self.uvs[index]));
+        }
+        self.positions = positions;
+        self.normals = normals;
+        self.uvs = uvs;
+        for (index, vertex) in self.indices.iter_mut().enumerate() {
+            *vertex = index as u32;
+        }
+    }
+
     pub(crate) fn output_positions(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_ {
         let factors = adjust.map(f64::from);
         self.positions
@@ -199,7 +281,10 @@ fn scaled_position(point: [f64; 3], factors: [f64; 3]) -> [f64; 3] {
 }
 
 fn scaled_normal(normal: [f64; 3], factors: [f64; 3]) -> [f64; 3] {
-    let [x, y, z] = std::array::from_fn(|axis| normal[axis] / factors[axis]);
+    normalized(std::array::from_fn(|axis| normal[axis] / factors[axis]))
+}
+
+fn normalized([x, y, z]: [f64; 3]) -> [f64; 3] {
     let length = x.hypot(y).hypot(z);
     [x / length, y / length, z / length]
 }
@@ -261,6 +346,7 @@ pub(crate) enum Geometry {
         segments: usize,
     },
     Extrusion(Extrusion),
+    Lathe(Lathe),
 }
 
 impl Geometry {
@@ -279,6 +365,7 @@ impl Geometry {
             } => (segments + 1) * (rings - 1) + 2 * segments,
             Self::Tube { segments, .. } => 8 * segments + 4,
             Self::Extrusion(ref extrusion) => extrusion.vertex_count(),
+            Self::Lathe(ref lathe) => lathe.vertex_count(),
         }
     }
 
@@ -322,6 +409,7 @@ impl Geometry {
                 segments,
             } => build_tube(&mut mesh, outer_radius, inner_radius, length, segments),
             Self::Extrusion(ref extrusion) => extrusion.build(&mut mesh),
+            Self::Lathe(ref lathe) => lathe.build(&mut mesh),
         }
         debug_assert_eq!(mesh.positions.len(), self.vertex_count());
         mesh
@@ -400,7 +488,7 @@ fn build_box(mesh: &mut Mesh, size: [f32; 3], segments: usize) {
     }
 }
 
-fn cylinder_ring(radius: f32, segments: usize) -> Vec<[f32; 2]> {
+pub(crate) fn cylinder_ring(radius: f32, segments: usize) -> Vec<[f32; 2]> {
     (0..segments)
         .map(|index| {
             let (sine, cosine) = if segments.is_multiple_of(4) {
@@ -624,7 +712,13 @@ fn build_cone(mesh: &mut Mesh, radius: f32, length: f32, segments: usize) {
     add_round_cap(mesh, &ring, &outward, -half, -1.0);
 }
 
-fn add_round_cap(mesh: &mut Mesh, ring: &[[f32; 2]], outward: &[[f32; 2]], z: f32, sign: f32) {
+pub(crate) fn add_round_cap(
+    mesh: &mut Mesh,
+    ring: &[[f32; 2]],
+    outward: &[[f32; 2]],
+    z: f32,
+    sign: f32,
+) {
     let segments = ring.len();
     let sides = segments as u32;
     let center = mesh.positions.len() as u32;
