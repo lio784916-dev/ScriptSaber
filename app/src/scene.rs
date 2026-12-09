@@ -90,9 +90,34 @@ pub struct PreviewScene {
     pub speed_mps: f32,
     pub studio: u32,
     pub trail_count: u32,
+    pub grid_y_ticks: [i32; 2],
 }
 
 impl PreviewScene {
+    pub(crate) fn project_grid(self) -> Option<ProjectedGrid> {
+        let [min_y, max_y] = self.grid_y_ticks;
+        let clip = Rect(self.clip_rect);
+        if min_y >= max_y || !clip.has_area() {
+            return None;
+        }
+        let projection = self.projection(clip);
+        let screen = |y: i32, z: i32| {
+            let point = [0.0, f64::from(y) * GRID_STEP_M, f64::from(z) * GRID_STEP_M];
+            let normalized = std::array::from_fn(|axis| {
+                (point[axis] as f32 - self.center_m[axis]) * self.scale_from_meters
+            });
+            let [x, y] = projection.project_centered(normalized)?;
+            Some([clip.left() + clip.width() * 0.5 + x, clip.center_y() - y])
+        };
+        let [right, bottom] = screen(min_y, 0)?;
+        let [left, top] = screen(max_y, GRID_TOP)?;
+        Some(ProjectedGrid {
+            clip,
+            area: Rect::new(left, top, right, bottom),
+            columns: max_y - min_y,
+        })
+    }
+
     fn projection(self, clip: Rect) -> TrailProjection {
         let eye = self.eye.map(f64::from);
         let back = unit(eye);
@@ -137,30 +162,6 @@ impl PreviewGrid {
                 left.max(right).max(0.0).ceil() as i32 + 1,
             ],
         }
-    }
-
-    pub fn project(self, scene: PreviewScene) -> Option<ProjectedGrid> {
-        let clip = Rect(scene.clip_rect);
-        if scene.visible == 0 || !clip.has_area() {
-            return None;
-        }
-        let projection = scene.projection(clip);
-        let screen = |y: i32, z: i32| {
-            let point = [0.0, f64::from(y) * GRID_STEP_M, f64::from(z) * GRID_STEP_M];
-            let normalized = std::array::from_fn(|axis| {
-                (point[axis] as f32 - scene.center_m[axis]) * scene.scale_from_meters
-            });
-            let [x, y] = projection.project_centered(normalized)?;
-            Some([clip.left() + clip.width() * 0.5 + x, clip.center_y() - y])
-        };
-        let [min_y, max_y] = self.y_ticks;
-        let [right, bottom] = screen(min_y, 0)?;
-        let [left, top] = screen(max_y, GRID_TOP)?;
-        Some(ProjectedGrid {
-            clip,
-            area: Rect::new(left, top, right, bottom),
-            columns: max_y - min_y,
-        })
     }
 }
 
@@ -209,6 +210,7 @@ impl ProjectedGrid {
 pub(crate) struct Bounds {
     low: [f64; 3],
     high: [f64; 3],
+    grid_y_ticks: [i32; 2],
 }
 
 impl Default for Bounds {
@@ -216,6 +218,7 @@ impl Default for Bounds {
         Self {
             low: [f64::INFINITY; 3],
             high: [f64::NEG_INFINITY; 3],
+            grid_y_ticks: [0; 2],
         }
     }
 }
@@ -225,6 +228,7 @@ impl Bounds {
         Self {
             low: [-f64::from(radius); 3],
             high: [f64::from(radius); 3],
+            grid_y_ticks: [0; 2],
         }
     }
 
@@ -255,10 +259,15 @@ impl Bounds {
     }
 
     pub fn with_grid(mut self, grid: PreviewGrid) -> Self {
+        self.grid_y_ticks = grid.y_ticks;
         let [left, right] = grid.y_ticks.map(|tick| f64::from(tick) * GRID_STEP_M);
-        for (axis, [low, high]) in [[0.0, 0.0], [left, right], [0.0, 1.0]]
-            .into_iter()
-            .enumerate()
+        for (axis, [low, high]) in [
+            [0.0, 0.0],
+            [left, right],
+            [0.0, f64::from(GRID_TOP) * GRID_STEP_M],
+        ]
+        .into_iter()
+        .enumerate()
         {
             self.low[axis] = self.low[axis].min(low);
             self.high[axis] = self.high[axis].max(high);
@@ -312,6 +321,11 @@ impl Bounds {
             fov_y_radians: fov as f32,
             near: (clearance * 0.5) as f32,
             far: (distance + depth + 1.0) as f32,
+            grid_y_ticks: if clip.has_area() {
+                self.grid_y_ticks
+            } else {
+                [0; 2]
+            },
             ..PreviewScene::default()
         }
     }

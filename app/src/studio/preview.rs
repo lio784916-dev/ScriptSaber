@@ -19,7 +19,7 @@ pub(super) struct Preview {
     pub frame_error: Option<String>,
     geometry: Weak<PartialGeometry>,
     poses: Option<[SaberView; 2]>,
-    show_trails: bool,
+    fit_trails: bool,
     bounds: Bounds,
     fit: PreviewFit,
 }
@@ -32,6 +32,7 @@ impl Preview {
         mode: DisplayMode,
         axial_drag: &AxialDrag,
         player_colors: [[u8; 3]; 2],
+        fit_stopped_trails: bool,
     ) {
         if mode == DisplayMode::Material
             && let Some(material) = session.step_material()
@@ -39,7 +40,7 @@ impl Preview {
             self.rebuild_material(material, clip, axial_drag, player_colors[1]);
             return;
         }
-        self.update_bounds(session);
+        self.update_bounds(session, fit_stopped_trails);
         let mut view = self.fit.view(self.bounds, clip);
         let scene = session.render_scene_with_player_colors(player_colors);
         let eye = view.eye.map(f64::from);
@@ -109,6 +110,9 @@ impl Preview {
         view.mesh_count = self.meshes.len() as u32;
         view.visible =
             u32::from(mode == DisplayMode::Preview && clip.width() > 0.0 && clip.height() > 0.0);
+        if view.visible == 0 {
+            view.grid_y_ticks = [0; 2];
+        }
         view.speed_mps = scene.hands[1].pose.speed_mps;
         view.studio = 1;
         view.trail_count = self.trails.len() as u32;
@@ -171,18 +175,18 @@ impl Preview {
         self.scene = view;
     }
 
-    fn update_bounds(&mut self, session: &Session) {
+    fn update_bounds(&mut self, session: &Session, fit_stopped_trails: bool) {
         let geometry = session.preview_geometry();
         let view = session.view_settings();
         let poses = [view.left, view.right].map(|pose| SaberView {
             speed_mps: 0.0,
             ..pose
         });
-        let show_trails =
-            matches!(view.swing, Swing::Playing(_)) && !geometry.scene.trails.is_empty();
+        let fit_trails = (fit_stopped_trails || matches!(view.swing, Swing::Playing(_)))
+            && !geometry.scene.trails.is_empty();
         if self.geometry.as_ptr() == Arc::as_ptr(geometry)
             && self.poses == Some(poses)
-            && self.show_trails == show_trails
+            && self.fit_trails == fit_trails
         {
             return;
         }
@@ -199,7 +203,7 @@ impl Preview {
                     .iter()
                     .flat_map(|mesh| mesh.positions_m.iter().copied()),
             );
-            if show_trails {
+            if fit_trails {
                 for definition in scene.trails.iter().filter(|trail| trail.visible()) {
                     bounds.include_trail(
                         pose,
@@ -211,7 +215,7 @@ impl Preview {
         }
         self.geometry = Arc::downgrade(geometry);
         self.poses = Some(poses);
-        self.show_trails = show_trails;
+        self.fit_trails = fit_trails;
         self.bounds = bounds;
     }
 }

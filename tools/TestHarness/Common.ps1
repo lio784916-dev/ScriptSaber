@@ -807,6 +807,14 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
             throw 'Swing playback did not move the preview in both menus.'
         }
     }
+    foreach ($name in @('main', 'solo', 'sourceMain')) {
+        $screen = $menu.$name
+        if ($screen.gridActive -cne $true -or
+            -not (Test-FiniteNumber $screen.gridPanelClearanceMetres) -or $screen.gridPanelClearanceMetres -le 0.01 -or
+            -not (Test-FiniteNumber $screen.gridExhibitClearanceMetres) -or $screen.gridExhibitClearanceMetres -le 0.01) {
+            throw "The world grid is missing or has insufficient clearance: $name."
+        }
+    }
     foreach ($name in @('leftTravel', 'rightTravel', 'deadZoneTravel', 'mainTravel')) {
         $travel = $menu.stick.$name
         if (-not (Test-FiniteNumber $travel) -or $travel -lt 0 -or

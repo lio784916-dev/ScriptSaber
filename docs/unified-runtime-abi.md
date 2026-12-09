@@ -116,7 +116,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 | `scriptsaber_active_name_v1` | メッシュ（`target=0`）またはトレイル（`target=1`）のソース内の名前を UTF-8 で返します。 |
 | `scriptsaber_active_material_v1` | 同じメッシュインデックスの材質。`color_source` は固定 sRGB `0` とプレイヤー色 `1`。全光学値、発光、Bloom、UV 縞の軸・繰り返し・2 色、色ノイズと法線ノイズの独立した距離・種を返します。 |
 | `scriptsaber_active_trail_v1` | 選択した作品のトレイルを定義順に返します。`kind` は標準 `0`、リボン `1`、線 `2`。`visible` は表示指定、`paint.stops` は単色なら 1 点、グラデーションなら 2〜4 点で、各点に年齢・色の取得元・固定色が入ります。 |
-| `scriptsaber_preview_scene_v1` | 画面のプレビュー矩形とカメラ、中心と倍率、メッシュ数、3D 領域の有無を示す `visible`、速度、`studio`、`trail_count` を返します。Studio の XY 断面とテクスチャでは `visible=0` です。構造体は 88 バイトです。 |
+| `scriptsaber_preview_scene_v1` | 画面のプレビュー矩形とカメラ、中心と倍率、メッシュ数、3D 領域の有無を示す `visible`、速度、`studio`、`trail_count`、`grid_y_ticks` を返します。Studio の XY 断面とテクスチャでは `visible=0` です。構造体は 96 バイトです。 |
 | `scriptsaber_preview_mesh_v1` | `PreviewScene.mesh_count` の範囲でプレビュー形状を返します。ビューワーでは選択作品、Studio では表示ステップの左右の形状を返します。姿勢を頂点と法線に適用済みです。 |
 | `scriptsaber_preview_material_v1` | 同じプレビュー用インデックスの材質。フレームで変化した色を含みます。プレビューの sRGB 表示色はメッシュの `MeshInfo.color` にも入ります。 |
 | `scriptsaber_preview_trail_v1` | `trail_count` の範囲で、プレビューでサンプリングした、遠方から手前への描画順のトレイルを返します。各頂点はプレビュー座標、RGB の sRGB 色、A の強度、別フィールドの Bloom アルファを持ちます。情報には発光と合成モードが入ります。 |
@@ -129,6 +129,10 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 自作トレイルの `bottom_m`、`top_m`、`z_m`、線幅 `width_m`、`duration_s`、`opacity` は共通調整適用済みです。標準トレイルの `length_scale`、`duration_scale`、`opacity_scale` は、ホストが元の寸法・寿命・透明度に掛けます。標準を含むトレイルの `has_color_override=1` はユーザー指定色を意味します。指定色を解除すると元の色、停止色、フレームによる色の変更が有効になります。
 
 ソースタブは `scriptsaber_push_input_v1` から選べます。ホストは通常の入力・描画・I/O を継続します。`studio=1` はソースワークスペースの評価結果を、`studio=0` は選択中の作品を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。作品の色はスイングの速度とイベントタブの試射履歴で評価します。XY 断面とテクスチャは UI メッシュに含まれ、材質の球は `preview_*` で渡します。ソースタブでホストが合成する 3D の矩形は、枠内の表示モード帯より下を指します。`scriptsaber_viewer_state_v1` の読み取り用フィールド `source.displayMode` は、選択中のステップに応じて `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）、`material`（材質）のいずれかです。
+
+`grid_y_ticks` はオフセット 88 にある符号付き 32 ビット整数 2 個で、グリッドの Y 方向の最小・最大目盛りを含みます。1 目盛りは 0.1 m、Z 方向は 0〜10 目盛りです。XY 断面・テクスチャ・材質、描画矩形に面積がない場合、VR で展示する形状とトレイルがない場合は `[0, 0]` です。
+
+自動フィットの正規化座標では、視点距離 `|eye|` は展示境界の X 半寸法に `2 × near` を加えた値です。PC Mod はこの境界を使ってグリッドをセイバーとトレイルの最大奥行きより後方に置きます。
 
 ソースタブの「保存」は `SaveSource` の成功後に保存した作品を選び、同じタブで編集を続けられます。選択が変更された場合は `SaveState` を要求します。未保存の本文は作品 ID ごとのセッション内ドラフトとして保持し、「戻す」で保存済みの本文を読み直します。保存に失敗した場合は再試行できます。AI プロンプト、回答、セッション TOML はクリップボード要求を使います。編集中の本文とプレビューの試射はゲーム側の履歴やアクティブ形状から独立しています。
 

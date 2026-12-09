@@ -218,12 +218,6 @@ impl Studio {
         DisplayMode::for_step(&self.session)
     }
 
-    pub(crate) fn preview_grid(&self) -> Option<crate::scene::PreviewGrid> {
-        let view = self.session.view_settings();
-        (self.display_mode() == DisplayMode::Preview)
-            .then(|| crate::scene::PreviewGrid::for_hands([view.left, view.right]))
-    }
-
     pub(crate) fn rotation_clip(&self, layout: &ResolvedLayout) -> Rect {
         if self.display_mode().is_3d() {
             layout.slot(SlotId::SourcePreviewContent)
@@ -1152,6 +1146,7 @@ impl App {
                 studio.display_mode(),
                 &self.axial_drag,
                 self.preview_player_colors,
+                self.host.uses_world_preview(),
             );
             self.ui_dirty |= previous_error != studio.preview.frame_error;
             self.scene_dirty = true;

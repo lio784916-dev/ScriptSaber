@@ -87,6 +87,9 @@ namespace ScriptSaber.TestHarness
             public float CurveError { get; set; }
             public float MaxPointerError { get; set; }
             public float ClearanceMetres { get; set; }
+            public bool? GridActive { get; set; }
+            public float? GridPanelClearanceMetres { get; set; }
+            public float? GridExhibitClearanceMetres { get; set; }
             public float[] PanelCenter { get; set; } = Array.Empty<float>();
             public float[] PanelForward { get; set; } = Array.Empty<float>();
             public float[] CameraPosition { get; set; } = Array.Empty<float>();
@@ -204,6 +207,8 @@ namespace ScriptSaber.TestHarness
                 CheckDeadline(deadline, "return from the dedicated viewer");
                 yield return null;
             }
+            if (Grid(main).gameObject.activeInHierarchy)
+                throw new InvalidDataException("Leaving the dedicated viewer did not hide the world grid.");
 
             ViewerPanel compact = null!;
             Tab mods = null!, peer = null!, soloEntry = null!;
@@ -219,7 +224,8 @@ namespace ScriptSaber.TestHarness
                 VerifySettings(compact, true);
                 if (visit != 0) break;
                 foreach (object? step in ClickNative(Cell(peer))) yield return step;
-                if (!peer.isActiveAndEnabled || compact.CanReceivePointer || Exhibit(compact).gameObject.activeInHierarchy)
+                if (!peer.isActiveAndEnabled || compact.CanReceivePointer || Exhibit(compact).gameObject.activeInHierarchy
+                    || Grid(compact).gameObject.activeInHierarchy)
                     throw new InvalidDataException("Switching Mods tabs did not release the Solo viewer.");
                 foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu)) yield return step;
                 MainEntry(mainMenu);
@@ -266,7 +272,8 @@ namespace ScriptSaber.TestHarness
                 measured.SoloOffVerified = true;
             }
             foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu,
-                () => measured.PreviewReleased = !compact.CanReceivePointer && !Exhibit(compact).gameObject.activeInHierarchy))
+                () => measured.PreviewReleased = !compact.CanReceivePointer && !Exhibit(compact).gameObject.activeInHierarchy
+                    && !Grid(compact).gameObject.activeInHierarchy))
                 yield return step;
             measured.LaserPreserved = laserPreserved;
             measured.Hits = hits;
@@ -414,6 +421,8 @@ namespace ScriptSaber.TestHarness
             foreach (object? step in Click(main, 139.5f, stepY)) yield return step;
             if ((int?)State(main)["source"]?["stop"] != 0)
                 throw new InvalidDataException("The Main step execution button << did not move to stop 0.");
+            if (Grid(main).gameObject.activeInHierarchy)
+                throw new InvalidDataException("The empty Source exhibit did not hide the world grid.");
             foreach (object? step in Click(main, 820.5f, stepY)) yield return step;
             if ((int?)State(main)["source"]?["stop"] != steps)
                 throw new InvalidDataException("The Main step execution button >> did not move to the final stop.");
@@ -443,6 +452,9 @@ namespace ScriptSaber.TestHarness
             if (State(panel)["swingPlayback"]?.Type != JTokenType.Null)
                 throw new InvalidDataException("Viewer did not start stopped.");
             var exhibit = panel.transform.Find("ScriptSaber world exhibit");
+            Transform grid = Grid(panel);
+            Vector3 gridPosition = grid.localPosition, gridScale = grid.localScale;
+            Quaternion gridRotation = grid.localRotation;
             var mesh = exhibit.GetComponentInChildren<MeshFilter>().sharedMesh;
             Vector3[] before = mesh.vertices;
             PreviewScene fit = panel.Runtime.Preview();
@@ -455,6 +467,7 @@ namespace ScriptSaber.TestHarness
             PreviewScene turned = panel.Runtime.Preview();
             if (MeshTravel(before, mesh.vertices) <= 0.00001f || turned.Scale != fit.Scale || turned.EyeX != fit.EyeX)
                 throw new InvalidDataException("Viewer laser drag did not turn the saber at a fixed fit.");
+            VerifyGridFrame();
             foreach (object? step in Click(panel, left, middle, center)) yield return step;
             if (MeshTravel(before, mesh.vertices) > 0.00001f)
                 throw new InvalidDataException("Viewer inverse laser drag did not restore the starting rotation.");
@@ -466,11 +479,13 @@ namespace ScriptSaber.TestHarness
             do
             {
                 yield return null;
+                VerifyGridFrame();
                 travel = Mathf.Max(travel, MeshTravel(before, mesh.vertices));
             } while (travel <= 0.00001f && Time.realtimeSinceStartup < until);
             screen.SwingTravel = travel;
             if (!(travel > 0.00001f))
                 throw new InvalidDataException($"Viewer playback did not move the selected mesh: {travel}.");
+            MeasureGrid(panel, ExhibitRenderers(panel), screen);
             foreach (object? step in Click(panel, faster, y)) yield return step;
             if ((double?)State(panel)["swingPlayback"]?["bpm"] != 30
                 || (double?)SavedSettings()["swing_bpm"] != 30)
@@ -485,7 +500,14 @@ namespace ScriptSaber.TestHarness
                 stopped.TrailCount != 0 || !mesh.vertices.SequenceEqual(before)
                 || (double?)SavedSettings()["swing_bpm"] != 15)
                 throw new InvalidDataException("Viewer did not stop upright with zero speed, no trails, and 15 BPM saved.");
+            VerifyGridFrame();
 
+            void VerifyGridFrame()
+            {
+                if (!grid.gameObject.activeInHierarchy || grid.localPosition != gridPosition
+                    || grid.localScale != gridScale || grid.localRotation != gridRotation)
+                    throw new InvalidDataException("The world grid moved with the saber rotation or swing.");
+            }
         }
 
 
@@ -608,6 +630,10 @@ namespace ScriptSaber.TestHarness
 
 
         private static Transform Exhibit(ViewerPanel panel) => panel.transform.Find("ScriptSaber world exhibit");
+        private static Transform Grid(ViewerPanel panel) => panel.transform.Find("ScriptSaber world grid");
+
+        private static MeshRenderer[] ExhibitRenderers(ViewerPanel panel) => Exhibit(panel).GetComponentsInChildren<MeshRenderer>()
+            .Where(part => part.enabled && !part.forceRenderingOff).ToArray();
 
         private static void VerifySelection(ViewerPanel panel, byte[] source, bool adjusted)
         {
@@ -798,8 +824,7 @@ namespace ScriptSaber.TestHarness
             float Radial(Vector3 point) => new Vector2(point.x, point.z + radius).magnitude;
             float meshError = mesh.vertices.Max(vertex => Mathf.Abs(Radial(vertex) - radius));
             Rect rect = panel.Bounds.rect;
-            var parts = Exhibit(main).GetComponentsInChildren<MeshRenderer>()
-                .Where(part => part.enabled && !part.forceRenderingOff).ToArray();
+            var parts = ExhibitRenderers(main);
             float clearance = float.PositiveInfinity;
             foreach (MeshRenderer part in parts)
             {
@@ -841,6 +866,7 @@ namespace ScriptSaber.TestHarness
                 R8Pages = atlas.Count(texture => texture is Texture2D page && page.format == TextureFormat.R8),
                 MainExhibitParts = parts.Length,
             };
+            if (panel == main) MeasureGrid(panel, parts, result);
 
             Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture();
             try
@@ -866,6 +892,40 @@ namespace ScriptSaber.TestHarness
             finally { Object.Destroy(shot); }
 
             return result;
+        }
+
+        private static void MeasureGrid(ViewerPanel panel, MeshRenderer[] parts, ScreenMeasurement result)
+        {
+            Transform grid = Grid(panel);
+            if (grid == null || !grid.gameObject.activeInHierarchy || !grid.TryGetComponent(out MeshRenderer renderer)
+                || !renderer.enabled || renderer.forceRenderingOff)
+                throw new InvalidDataException($"The world grid is inactive in {panel.name}.");
+            Mesh gridMesh = grid.GetComponent<MeshFilter>().sharedMesh;
+            if (gridMesh.vertexCount == 0)
+                throw new InvalidDataException($"The world grid has no geometry in {panel.name}.");
+
+            float radius = panel.Surface.Radius;
+            float panelScale = Mathf.Abs(panel.Bounds.lossyScale.x);
+            float panelClearance = gridMesh.vertices.Min(vertex =>
+            {
+                Vector3 point = panel.Bounds.InverseTransformPoint(grid.TransformPoint(vertex));
+                return (radius - new Vector2(point.x, point.z + radius).magnitude) * panelScale;
+            });
+            Vector3 gridPoint = grid.TransformPoint(gridMesh.bounds.center);
+            Vector3 depth = grid.worldToLocalMatrix.transpose.MultiplyVector(Vector3.right).normalized;
+            float exhibitClearance = float.PositiveInfinity;
+            foreach (MeshRenderer part in parts)
+                foreach (Vector3 vertex in part.GetComponent<MeshFilter>().sharedMesh.vertices)
+                    exhibitClearance = Mathf.Min(exhibitClearance,
+                        Vector3.Dot(gridPoint - part.transform.TransformPoint(vertex), depth));
+            if (!(panelClearance > 0.01f) || float.IsInfinity(panelClearance)
+                || !(exhibitClearance > 0.01f) || float.IsInfinity(exhibitClearance))
+                throw new InvalidDataException($"The world grid in {panel.name} needs more than 10 mm clearance "
+                    + $"(panel: {panelClearance} m, exhibit: {exhibitClearance} m).");
+
+            result.GridActive = true;
+            result.GridPanelClearanceMetres = Mathf.Min(result.GridPanelClearanceMetres ?? panelClearance, panelClearance);
+            result.GridExhibitClearanceMetres = Mathf.Min(result.GridExhibitClearanceMetres ?? exhibitClearance, exhibitClearance);
         }
 
         private static void AimController(VRInputModule __instance)

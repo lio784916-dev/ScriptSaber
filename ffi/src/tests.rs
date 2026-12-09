@@ -48,8 +48,12 @@ fn c_layout_uses_documented_widths() {
     assert_eq!(size_of::<AtlasInfo>(), 16);
     assert_eq!(size_of::<ActionInfo>(), 12);
     assert_eq!(
-        (size_of::<PreviewScene>(), offset_of!(PreviewScene, studio)),
-        (88, 80)
+        (
+            size_of::<PreviewScene>(),
+            offset_of!(PreviewScene, studio),
+            offset_of!(PreviewScene, grid_y_ticks)
+        ),
+        (96, 80, 88)
     );
     assert_eq!(size_of::<PreviewTrailInfo>(), 16);
     assert_eq!(size_of::<PreviewTrailVertex>(), 20);
@@ -373,6 +377,7 @@ fn host_can_load_mesh_and_save_source_through_actions() {
         assert_eq!(scriptsaber_preview_scene_v1(handle, &mut scene), Status::Ok);
         assert_eq!(scene.mesh_count, 2);
         assert_eq!(scene.visible, 1);
+        assert_eq!(scene.grid_y_ticks, [-3, 3]);
         let mut mesh = MeshInfo::default();
         assert_eq!(
             scriptsaber_preview_mesh_v1(

@@ -11,6 +11,7 @@ namespace ScriptSaber
     internal sealed class ViewerPanel : MonoBehaviour, IPointerDownHandler, IPointerUpHandler,
         IPointerExitHandler, IDragHandler, IInitializePotentialDragHandler, IScrollHandler
     {
+        private const float GridClearanceMetres = 0.015f;
         internal readonly ViewerSurface Surface = new ViewerSurface();
         private readonly List<Material> materials = new List<Material>();
         private readonly List<(SaberPartVisual visual, MeshBuffer source, UnityMeshAdapter writer)> exhibitParts =
@@ -20,11 +21,14 @@ namespace ScriptSaber
         private SaberShaders shaders = null!;
         private RectTransform bounds = null!;
         private GameObject drawRoot = null!, exhibit = null!;
+        private PreviewGridVisual? exhibitGrid;
         private Mesh mesh = null!;
         private MeshRenderer renderer = null!;
         private CanvasGroup? menuGroup;
         private Vector2 logicalSize;
         private Rect renderedBounds;
+        private Rect gridClip;
+        private Vector3 gridSight;
         private uint meshGeneration, sceneGeneration;
         private bool layoutReady, viewportSet, pressed, hovered;
         private Vector2 last;
@@ -218,6 +222,8 @@ namespace ScriptSaber
             if (scene.Visible == 0 || (scene.MeshCount == 0 && scene.TrailCount == 0))
             {
                 exhibit.SetActive(false);
+                exhibitGrid?.Hide();
+                gridClip = default;
                 return;
             }
 
@@ -227,18 +233,53 @@ namespace ScriptSaber
             float displayedHeight = (scene.Bottom - scene.Top) * rect.height / logicalSize.y;
             Vector3 cameraOffset = new Vector3(scene.EyeX, scene.EyeY, scene.EyeZ);
             var rotation = Quaternion.Inverse(Quaternion.LookRotation(-cameraOffset, new Vector3(scene.UpX, scene.UpY, scene.UpZ)));
-            float viewportHeight = 2f * new Vector3(scene.EyeX, scene.EyeY, scene.EyeZ).magnitude * Mathf.Tan(scene.Fov * 0.5f);
+            float viewDistance = cameraOffset.magnitude;
+            float halfFovTangent = Mathf.Tan(scene.Fov * 0.5f);
+            float viewportHeight = 2f * viewDistance * halfFovTangent;
             float scale = viewportHeight > 0f ? displayedHeight * scene.Scale / viewportHeight : 1f;
             exhibit.transform.localRotation = rotation;
             exhibit.transform.localScale = Vector3.one * scale;
             Vector3 center = new Vector3(scene.CenterX, scene.CenterY, scene.CenterZ);
             Vector3 panelPoint = Surface.Bend(x, y);
-            Camera? camera = Camera.main;
-            Vector3 eye = camera != null ? transform.InverseTransformPoint(camera.transform.position)
-                : panelPoint + Vector3.back;
-            Vector3 towardEye = (eye - panelPoint).normalized;
+            bool showsGrid = scene.GridMinYTick < scene.GridMaxYTick;
+            var clip = Rect.MinMaxRect(scene.Left, scene.Top, scene.Right, scene.Bottom);
+            Vector3 towardEye = gridSight;
+            if (!showsGrid || gridClip != clip || sceneGeneration == 0)
+            {
+                Camera? camera = Camera.main;
+                Vector3 eye = camera != null ? transform.InverseTransformPoint(camera.transform.position)
+                    : panelPoint + Vector3.back;
+                towardEye = (eye - panelPoint).normalized;
+                gridSight = towardEye;
+                gridClip = showsGrid ? clip : default;
+            }
             float clearance = rect.width * 0.035f;
             float offset = 0f;
+            if (showsGrid)
+            {
+                // The fit camera distance is the stable half depth plus twice its near plane.
+                // The same near distance and field of view bound the horizontal sweep.
+                float halfDepth = Mathf.Max(0f, viewDistance - 2f * scene.Near) / scene.Scale;
+                float aspect = (scene.Right - scene.Left) / (scene.Bottom - scene.Top);
+                float halfWidth = 2f * scene.Near * halfFovTangent * aspect / scene.Scale;
+                float panelMetres = Mathf.Min(transform.TransformVector(Vector3.right).magnitude,
+                    transform.TransformVector(Vector3.forward).magnitude);
+                float depthMetres = transform.TransformVector(rotation * Vector3.right * scale).magnitude;
+                float gridDepth = center.x + halfDepth + GridClearanceMetres / depthMetres;
+                clearance = Mathf.Max(clearance, GridClearanceMetres / panelMetres);
+
+                exhibitGrid ??= new PreviewGridVisual(transform, shaders);
+                float pixelsPerMetre = (scene.Bottom - scene.Top) * scene.Scale / viewportHeight;
+                exhibitGrid.SetGeometry(scene.GridMinYTick, scene.GridMaxYTick, gridDepth, pixelsPerMetre);
+                Bounds gridBounds = exhibitGrid.MeshBounds;
+                Fit(rotation * (new Vector3(gridDepth - center.x, gridBounds.min.y - center.y, 0f) * scale));
+                Fit(rotation * (new Vector3(gridDepth - center.x, gridBounds.max.y - center.y, 0f) * scale));
+                // Fit the full saber/trail sweep once per scene framing, independently of the live pose.
+                Fit(rotation * (new Vector3(halfDepth, -halfWidth, 0f) * scale));
+                Fit(rotation * (new Vector3(halfDepth, halfWidth, 0f) * scale));
+            }
+            else exhibitGrid?.Hide();
+
             void Fit(Vector3 projected)
             {
                 // Every vertex must be on the viewer side of the cylinder, including at the edges.
@@ -263,8 +304,9 @@ namespace ScriptSaber
             {
                 var source = runtime.Mesh(RuntimeSession.Right, (uint)index, preview: true,
                     reuse: index < exhibitParts.Count ? exhibitParts[index].source : null);
-                foreach (MeshVertex vertex in source.Vertices)
-                    Fit(rotation * ((new Vector3(vertex.X, vertex.Y, vertex.Z) - center) * scale));
+                if (!showsGrid)
+                    foreach (MeshVertex vertex in source.Vertices)
+                        Fit(rotation * ((new Vector3(vertex.X, vertex.Y, vertex.Z) - center) * scale));
 
                 MeshMaterial material = runtime.PreviewMaterial((uint)index);
                 Color color = SaberShaders.ColorFromSrgb(material.Color);
@@ -290,13 +332,15 @@ namespace ScriptSaber
                     exhibitTrails.Add(new PreviewRibbon(exhibit, index));
                 var ribbon = exhibitTrails[index];
                 ribbon.Update(runtime, shaders, (uint)index);
-                foreach (Vector3 point in ribbon.Points)
-                    Fit(rotation * ((point - center) * scale));
+                if (!showsGrid)
+                    foreach (Vector3 point in ribbon.Points)
+                        Fit(rotation * ((point - center) * scale));
             }
             // Bring the closest fitting model forward along the line of sight so the Solo side
             // panel remains centered inside its preview rectangle as seen by the player.
             exhibit.transform.localPosition = panelPoint + towardEye * offset - rotation * (center * scale);
             exhibit.SetActive(true);
+            if (showsGrid) exhibitGrid!.Show(exhibit.transform);
         }
 
         private sealed class PreviewRibbon : IDisposable
@@ -515,10 +559,12 @@ namespace ScriptSaber
             meshGeneration = sceneGeneration = 0;
             if (drawRoot != null) drawRoot.SetActive(false);
             if (exhibit != null) exhibit.SetActive(false);
+            exhibitGrid?.Hide();
         }
 
         private void OnDestroy()
         {
+            exhibitGrid?.Dispose();
             foreach (var part in exhibitParts) part.visual.Dispose();
             foreach (var ribbon in exhibitTrails) ribbon.Dispose();
             foreach (var material in materials) Destroy(material);

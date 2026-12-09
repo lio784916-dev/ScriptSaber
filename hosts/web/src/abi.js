@@ -8,7 +8,7 @@ const STEP = 40;
 const ACTION = 12;
 const UI_BATCH = 32;
 export const UI_VERTEX = 48;
-const PREVIEW_SCENE = 88;
+const PREVIEW_SCENE = 96;
 const MESH_VERTEX = 32;
 const MATERIAL = 84;
 const TRAIL_VERTEX = 20;
@@ -176,6 +176,7 @@ export class Runtime {
       clip: f.slice(0, 4), eye: f.slice(4, 7), up: f.slice(7, 10), center: f.slice(10, 13),
       scale: f[13], fov: f[14], near: f[15], far: f[16],
       meshes: u[17], visible: Boolean(u[18]), speed: f[19], studio: Boolean(u[20]), trails: u[21],
+      gridYTicks: new Int32Array(this.memory.buffer, out + 88, 2).slice(),
     };
   }
 

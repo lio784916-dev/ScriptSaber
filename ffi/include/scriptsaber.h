@@ -187,6 +187,7 @@ typedef struct ScriptSaberPreviewScene {
     float speed_mps;
     uint32_t studio;
     uint32_t trail_count;
+    int32_t grid_y_ticks[2];
 } ScriptSaberPreviewScene;
 
 typedef struct ScriptSaberPreviewTrailVertex {

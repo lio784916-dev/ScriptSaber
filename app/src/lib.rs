@@ -123,6 +123,12 @@ pub enum HostKind {
     VrSolo = 3,
 }
 
+impl HostKind {
+    fn uses_world_preview(self) -> bool {
+        matches!(self, Self::Vr | Self::VrSolo)
+    }
+}
+
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
@@ -718,10 +724,13 @@ impl App {
     }
 
     pub fn preview_scene(&self) -> PreviewScene {
-        if let Some(studio) = self.active_source() {
-            return studio.scene();
+        let mut scene = self
+            .active_source()
+            .map_or(self.preview.scene, studio::Studio::scene);
+        if self.host.uses_world_preview() && scene.mesh_count == 0 && scene.trail_count == 0 {
+            scene.grid_y_ticks = [0; 2];
         }
-        self.preview.scene
+        scene
     }
 
     pub fn preview_mesh(&self, index: u32) -> Option<&PreviewMesh> {
@@ -755,8 +764,8 @@ impl App {
         } else {
             SlotId::Preview
         });
-        let bounds = self.assembly.bounds[usize::from(matches!(self.swing, Swing::Playing(_)))]
-            .with_grid(viewer_grid());
+        let fit_trails = self.host.uses_world_preview() || matches!(self.swing, Swing::Playing(_));
+        let bounds = self.assembly.bounds[usize::from(fit_trails)].with_grid(viewer_grid());
         let mut scene = self.preview_fit.view(bounds, clip);
         scene.visible = u32::from(clip.width() > 0.0 && clip.height() > 0.0);
         self.assembly.build_preview(
@@ -769,12 +778,10 @@ impl App {
     }
 
     fn update_preview_grid(&mut self) {
-        let grid = match self.host {
-            HostKind::Desktop | HostKind::Web => self
-                .active_source()
-                .map_or_else(|| Some(viewer_grid()), studio::Studio::preview_grid)
-                .and_then(|grid| grid.project(self.preview_scene())),
-            HostKind::Vr | HostKind::VrSolo => None,
+        let grid = if self.host.uses_world_preview() {
+            None
+        } else {
+            self.preview_scene().project_grid()
         };
         if self.projected_grid != grid {
             self.projected_grid = grid;

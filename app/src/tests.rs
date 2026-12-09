@@ -1869,34 +1869,74 @@ trail {}",
 
 #[test]
 fn studio_grid_appears_only_in_the_saber_preview_below_the_mode_row() {
-    let mut app = App::new().unwrap();
     let source = include_str!("../../examples/etched-saber.scriptsaber");
-    app.studio_command("open", source, |reply| reply["ok"] == true);
-    for (step, mode) in [
-        ("1", "texture"),
-        ("2", "material"),
-        ("17", "section"),
-        ("last", "preview"),
-    ] {
-        app.studio_command(&format!("step {step}"), "", |reply| {
-            assert_eq!(reply["ok"], true, "{reply}");
-            true
-        });
+    for host in [HostKind::Desktop, HostKind::Vr] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        app.studio_command("open", source, |reply| reply["ok"] == true);
+        for (step, mode) in [
+            ("0", "preview"),
+            ("1", "texture"),
+            ("2", "material"),
+            ("17", "section"),
+            ("last", "preview"),
+        ] {
+            app.studio_command(&format!("step {step}"), "", |reply| {
+                assert_eq!(reply["ok"], true, "{reply}");
+                true
+            });
+            app.step(0.0).unwrap();
+            let layout = app.layout(Pane::Main);
+            assert_eq!(viewer(&app)["source"]["displayMode"], mode);
+            let scene = app.preview_scene();
+            assert_eq!(scene.clip_rect, layout.slot(SlotId::SourcePreviewContent).0);
+            let has_grid = mode == "preview" && (host == HostKind::Desktop || step != "0");
+            assert_eq!(scene.grid_y_ticks, if has_grid { [-3, 3] } else { [0; 2] });
+            assert_eq!(
+                grid_vertices(&app).is_empty(),
+                host == HostKind::Vr || !has_grid
+            );
+            assert!(
+                app.ui_mesh(Pane::Main)
+                    .unwrap()
+                    .vertices
+                    .iter()
+                    .any(|vertex| vertex.kind == UI_PANEL
+                        && vertex.color == THEME.palette.preview_bg)
+            );
+        }
+    }
+}
+
+#[test]
+fn world_preview_fit_reserves_trail_space_when_swing_is_stopped() {
+    for host in [HostKind::Vr, HostKind::VrSolo] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        app.sync_catalog(br#"[{"id":"fit","name":"Fit"}]"#).unwrap();
+        app.select_source("fit").unwrap();
+        app.register_catalog_source(
+            "fit",
+            b"blade { let body = box(25mm, 15mm, 700mm).move(z = 350mm) }
+grip {}
+trail { let ribbon = plane(bottom = 0mm, top = 1.5m, duration = 150ms) }",
+        )
+        .unwrap_or_else(|error| panic!("{error:?}: {}", app.status));
         app.step(0.0).unwrap();
-        let layout = app.layout(Pane::Main);
-        assert_eq!(viewer(&app)["source"]["displayMode"], mode);
-        assert_eq!(
-            app.preview_scene().clip_rect,
-            layout.slot(SlotId::SourcePreviewContent).0
-        );
-        assert_eq!(grid_vertices(&app).is_empty(), mode != "preview");
-        assert!(
-            app.ui_mesh(Pane::Main)
-                .unwrap()
-                .vertices
-                .iter()
-                .any(|vertex| vertex.kind == UI_PANEL && vertex.color == THEME.palette.preview_bg)
-        );
+        let rest = framing(&app);
+        assert_eq!(app.preview_scene().grid_y_ticks, [-3, 3]);
+        assert_eq!(app.preview_scene().trail_count, 0);
+
+        click_control(&mut app, UiAction::Tempo(TempoChange::Faster));
+        app.step(0.75).unwrap();
+        assert_eq!(app.preview_scene().grid_y_ticks, [-3, 3]);
+        assert_eq!(app.preview_scene().trail_count, 2);
+        assert_eq!(framing(&app), rest);
+        assert_preview_fits(&app);
+
+        click_control(&mut app, UiAction::Tempo(TempoChange::Slower));
+        assert_eq!(app.preview_scene().trail_count, 0);
+        assert_eq!(framing(&app), rest);
     }
 }
 

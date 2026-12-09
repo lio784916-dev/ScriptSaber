@@ -98,6 +98,7 @@ namespace ScriptSaber.Interop
         internal uint MeshCount, Visible;
         internal float Speed;
         internal uint Studio, TrailCount;
+        internal int GridMinYTick, GridMaxYTick;
     }
 
     [StructLayout(LayoutKind.Sequential)]
