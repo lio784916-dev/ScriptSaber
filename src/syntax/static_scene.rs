@@ -1,16 +1,19 @@
 use std::collections::HashMap;
 
 use crate::{
-    BladeColor, Dimension, FramePart, Geometry, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
+    BladeColor, Dimension, FramePart, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
     MeshMaterial, TextureValue,
-    analysis::completion::{Operation, mesh_constructor},
+    analysis::completion::{
+        AXIAL_SEGMENTS, Operation, ParameterForm, ParameterHint, mesh_constructor,
+    },
     extrusion::{Extrusion, ExtrusionError, Section},
-    mesh::{Rotation, translated_span},
+    mesh::{DEFAULT_ROUND_ROWS, DEFAULT_ROUND_SEGMENTS, Geometry, sin_cos_degrees},
     surface::REMOVED_MATCAP,
 };
 
 use super::{
-    Diagnostic, GeometryChange, Parser, geometry_steps::MeshBounds, number::NumberBinding,
+    Diagnostic, GeometryChange, Parser,
+    number::{NumberBinding, ResolveNumber},
     surface::SurfaceBinding,
 };
 
@@ -43,6 +46,13 @@ fn scene_number<'a>(
 }
 
 #[derive(Default)]
+struct PrimitiveArguments {
+    dimensions: [f32; 3],
+    dimension_starts: [usize; 3],
+    subdivisions: [Option<usize>; 2],
+}
+
+#[derive(Default)]
 pub(super) struct MeshBudget {
     meshes: usize,
     vertices: usize,
@@ -51,7 +61,7 @@ pub(super) struct MeshBudget {
 impl MeshBudget {
     fn release(&mut self, mesh: MeshDefinition) {
         self.meshes -= 1;
-        self.vertices -= mesh.geometry.vertex_count();
+        self.vertices -= mesh.mesh.vertex_count();
     }
 }
 
@@ -162,10 +172,24 @@ impl<'a> Parser<'a> {
                                 &resolve,
                                 budget,
                             )?;
+                            let end_scale = match &geometry {
+                                Geometry::Extrusion(extrusion) => Some(extrusion.end_scale),
+                                _ => None,
+                            };
+                            let evaluated = geometry.evaluate();
+                            if !evaluated.valid_transform([1.0; 3]) {
+                                self.mark_mesh_geometry_failure();
+                                return Err(self.error(
+                                    operation_start,
+                                    format!(
+                                        "{operation} dimensions must produce a representable mesh"
+                                    ),
+                                ));
+                            }
                             let mut mesh = MeshDefinition::new(
                                 name,
                                 kind,
-                                geometry,
+                                evaluated,
                                 self.adjustments.mesh_scale(),
                             );
                             if !mesh.valid_adjusted_transform() {
@@ -175,17 +199,18 @@ impl<'a> Parser<'a> {
                                     "adjust makes the mesh unrepresentable",
                                 ));
                             }
-                            let bounds = self.record_new_mesh(
+                            let change = self.record_new_mesh(
                                 operation_start..self.offset,
                                 operation,
                                 name,
                                 &mesh,
+                                end_scale,
                             );
                             self.record_scene_meshes(meshes, Some(&mesh));
                             let first_reference = self.texture_reference_count();
                             let first_material = self.material_reference_count();
                             let end = self.mesh_operations(
-                                &mut mesh, name, globals, &locals, bounds, meshes,
+                                &mut mesh, name, globals, &locals, change, meshes,
                             )?;
                             self.record_binding_texture(first_reference, start..end);
                             self.record_binding_material(first_material, start..end);
@@ -242,7 +267,7 @@ impl<'a> Parser<'a> {
         &mut self,
         axis: char,
         centered: bool,
-        resolve: &super::number::ResolveNumber<'_>,
+        resolve: &ResolveNumber<'_>,
     ) -> Result<f32, Diagnostic> {
         self.skip_trivia();
         if self
@@ -274,59 +299,77 @@ impl<'a> Parser<'a> {
         start: usize,
         target: (MeshKind, &'a str),
         locals: &HashMap<&str, LocalValue>,
-        resolve: &super::number::ResolveNumber<'_>,
+        resolve: &ResolveNumber<'_>,
         budget: &mut MeshBudget,
     ) -> Result<(Geometry, &'static str, usize), Diagnostic> {
         if self.rest().starts_with('(')
             && let Some(operation) = mesh_constructor(head)
         {
-            let (values, starts) = self.primitive_arguments(operation, resolve)?;
-            let [first, second, third] = values;
+            let PrimitiveArguments {
+                dimensions,
+                dimension_starts,
+                subdivisions,
+            } = self.primitive_arguments(operation, resolve)?;
+            let [first, second, third] = dimensions;
+            let segments = subdivisions[0].unwrap_or(if head == "box" {
+                1
+            } else {
+                DEFAULT_ROUND_SEGMENTS
+            });
+            let rows = subdivisions[1].unwrap_or(DEFAULT_ROUND_ROWS);
             let geometry = match operation.name {
-                "box" => Geometry::Box(values),
+                "box" => Geometry::Box {
+                    size: dimensions,
+                    segments,
+                },
                 "cylinder" => Geometry::Cylinder {
                     radius: first,
                     length: second,
+                    segments,
                 },
                 "cone" => Geometry::Cone {
                     radius: first,
                     length: second,
+                    segments,
                 },
                 "torus" => {
                     if second >= first {
-                        return Err(
-                            self.error(starts[1], "tubeRadius must be less than majorRadius")
-                        );
+                        return Err(self.error(
+                            dimension_starts[1],
+                            "tubeRadius must be less than majorRadius",
+                        ));
                     }
                     let axial_radius = if third == 0.0 { second } else { third };
                     Geometry::Torus {
                         major_radius: first,
                         tube_radius: second,
                         axial_radius,
+                        segments,
+                        tube_segments: rows,
                     }
                 }
-                "sphere" => Geometry::Sphere { radius: first },
+                "sphere" => Geometry::Sphere {
+                    radius: first,
+                    segments,
+                    rings: rows,
+                },
                 "tube" => {
                     if second >= first {
-                        return Err(
-                            self.error(starts[1], "innerRadius must be less than outerRadius")
-                        );
+                        return Err(self.error(
+                            dimension_starts[1],
+                            "innerRadius must be less than outerRadius",
+                        ));
                     }
                     Geometry::Tube {
                         outer_radius: first,
                         inner_radius: second,
                         length: third,
+                        segments,
                     }
                 }
                 _ => unreachable!(),
             };
             self.reserve_mesh(budget, start, geometry.vertex_count())?;
-            if !geometry.valid_transform([0.0; 3], Rotation::IDENTITY) {
-                return Err(self.error(
-                    start,
-                    format!("{head} dimensions must produce a representable mesh"),
-                ));
-            }
             return Ok((geometry, operation.name, start));
         }
         let Some(LocalValue::Path(section)) = locals.get(head) else {
@@ -347,7 +390,6 @@ impl<'a> Parser<'a> {
         if let Some(trace) = &mut self.geometry_trace {
             trace.mesh_path = Some((target.0, head));
         }
-        self.reserve_mesh(budget, start, section.vertex_count())?;
         self.punctuation('.')?;
         let dot_end = self.offset;
         self.skip_trivia();
@@ -357,19 +399,20 @@ impl<'a> Parser<'a> {
         if operation != "extrude" {
             return Err(self.error(operation_start, "expected `extrude`"));
         }
-        self.extrusion(section)
-            .map(|extrusion| (Geometry::Extrusion(extrusion), "extrude", operation_start))
+        let extrusion = self.extrusion(section, resolve)?;
+        self.reserve_mesh(budget, start, extrusion.vertex_count())?;
+        Ok((Geometry::Extrusion(extrusion), "extrude", operation_start))
     }
 
     fn primitive_arguments(
         &mut self,
         operation: &Operation,
-        resolve: &super::number::ResolveNumber<'_>,
-    ) -> Result<([f32; 3], [usize; 3]), Diagnostic> {
+        resolve: &ResolveNumber<'_>,
+    ) -> Result<PrimitiveArguments, Diagnostic> {
         self.punctuation('(')?;
         let parameters = operation.parameters;
-        let mut values = [0.0; 3];
-        let mut starts = [0; 3];
+        let mut arguments = PrimitiveArguments::default();
+        let mut seen = [false; 5];
         let mut named = false;
         let mut position = 0;
         self.skip_trivia();
@@ -396,18 +439,26 @@ impl<'a> Parser<'a> {
                 position
             };
             let parameter = &parameters[index];
-            if values[index] != 0.0 {
+            if !named && parameter.form == ParameterForm::Named {
+                return Err(self.error(start, format!("argument {} must be named", parameter.name)));
+            }
+            if std::mem::replace(&mut seen[index], true) {
                 return Err(self.error(start, format!("duplicate argument `{}`", parameter.name)));
             }
-            let (axis, centered) = match parameter.name {
-                "x" => ('X', true),
-                "y" => ('Y', true),
-                "z" | "length" => ('Z', true),
-                _ => ('R', false),
-            };
             self.skip_trivia();
-            starts[index] = self.offset;
-            values[index] = self.parameter_dimension(axis, centered, resolve)?;
+            if parameter.is_subdivision() {
+                let slot = usize::from(parameter.name != "segments");
+                arguments.subdivisions[slot] = Some(self.subdivision(*parameter, resolve)?);
+            } else {
+                let (axis, centered) = match parameter.name {
+                    "x" => ('X', true),
+                    "y" => ('Y', true),
+                    "z" | "length" => ('Z', true),
+                    _ => ('R', false),
+                };
+                arguments.dimension_starts[index] = self.offset;
+                arguments.dimensions[index] = self.parameter_dimension(axis, centered, resolve)?;
+            }
             self.skip_trivia();
             if !self.consume(',') {
                 break;
@@ -418,8 +469,8 @@ impl<'a> Parser<'a> {
             }
             position += 1;
         }
-        for (parameter, value) in parameters.iter().zip(values) {
-            if !parameter.optional && value == 0.0 {
+        for (parameter, seen) in parameters.iter().zip(seen) {
+            if !parameter.optional && !seen {
                 return Err(self.error(
                     self.offset,
                     format!("missing argument `{}`", parameter.name),
@@ -427,7 +478,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.punctuation(')')?;
-        Ok((values, starts))
+        Ok(arguments)
     }
 
     fn reserve_mesh(
@@ -456,23 +507,60 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn extrusion(&mut self, section: &Section) -> Result<Extrusion, Diagnostic> {
+    pub(super) fn subdivision(
+        &mut self,
+        parameter: ParameterHint,
+        resolve: &ResolveNumber<'_>,
+    ) -> Result<usize, Diagnostic> {
+        self.skip_trivia();
+        let start = self.offset;
+        let number = self.number_expression(resolve)?.number;
+        if number.dimension != Dimension::Scalar || !parameter.accepts_subdivision(number.value) {
+            return Err(self.error(start, parameter.subdivision_error()));
+        }
+        Ok(number.value as usize)
+    }
+
+    fn extrusion(
+        &mut self,
+        section: &Section,
+        resolve: &ResolveNumber<'_>,
+    ) -> Result<Extrusion, Diagnostic> {
         self.punctuation('(')?;
         self.skip_trivia();
         let length_start = self.offset;
         let length = self.length('Z')?;
+        let mut scale_start = self.offset;
+        let mut end_scale = None;
+        let mut segments = None;
         self.skip_trivia();
-        let (end_scale, scale_start) = if self.consume(',') {
-            self.word("endScale")?;
+        while self.consume(',') {
+            let (name, start) = self.identifier()?;
             self.punctuation('=')?;
             self.skip_trivia();
-            let start = self.offset;
-            (self.end_scale()?, start)
-        } else {
-            (1.0, self.offset)
-        };
+            match name {
+                "endScale" if end_scale.is_none() => {
+                    scale_start = self.offset;
+                    end_scale = Some(self.end_scale()?);
+                }
+                "segments" if segments.is_none() => {
+                    segments = Some(self.subdivision(AXIAL_SEGMENTS, resolve)?);
+                }
+                "endScale" | "segments" => {
+                    return Err(self.error(start, format!("duplicate argument {name}")));
+                }
+                _ => return Err(self.error(start, format!("unknown argument {name}"))),
+            }
+            self.skip_trivia();
+        }
         self.punctuation(')')?;
-        Extrusion::new(section.clone(), length, end_scale).map_err(|error| match error {
+        Extrusion::new(
+            section.clone(),
+            length,
+            end_scale.unwrap_or(1.0),
+            segments.unwrap_or(1),
+        )
+        .map_err(|error| match error {
             ExtrusionError::InvalidLength => self.error(length_start, "invalid extrusion length"),
             ExtrusionError::InvalidScale => {
                 self.error(scale_start, "endScale must be greater than 0 and at most 1")
@@ -493,14 +581,16 @@ impl<'a> Parser<'a> {
         name: &'a str,
         globals: &HashMap<&'a str, GlobalValue>,
         locals: &HashMap<&'a str, LocalValue>,
-        bounds: Option<MeshBounds>,
+        mut change: Option<GeometryChange>,
         meshes: &[MeshDefinition],
     ) -> Result<usize, Diagnostic> {
-        let mut change = bounds.as_ref().map(|bounds| bounds.mesh(mesh));
+        let resolve = |name: &str| scene_number(globals, locals, name);
+        let target = (mesh.kind, name);
+        let mut outline_affects_depth = false;
         let mut end = self.offset;
         self.skip_trivia();
         while self.consume('.') {
-            let (method, start) = self.operation_method(Some((mesh.kind, name)))?;
+            let (method, start) = self.operation_method(Some(target))?;
             if method == "onFrame" {
                 self.frame_handler(
                     FramePart::from(mesh.kind),
@@ -513,43 +603,19 @@ impl<'a> Parser<'a> {
             }
             self.punctuation('(')?;
             let mut material_name = None;
+            let mut path_dependent = true;
             match method {
+                "scale" => mesh.mesh.scale(self.scale_factors(&resolve)?),
                 "move" => {
-                    let offset = self.mesh_axes("move", |parser| {
-                        parser.signed_length(
-                            parser.offset,
-                            "move distance must be representable in meters",
-                        )
-                    })?;
-                    let translation =
-                        std::array::from_fn(|axis| mesh.translation[axis] + offset[axis]);
-                    if !mesh.geometry.valid_transform(translation, mesh.rotation) {
-                        if let Geometry::Extrusion(extrusion) = &mesh.geometry
-                            && (mesh.rotation != Rotation::IDENTITY
-                                || translated_span(0.0, extrusion.length, translation[2]))
-                        {
-                            self.mark_mesh_geometry_failure();
-                        }
-                        return Err(self.error(start, "move makes the mesh unrepresentable"));
-                    }
-                    mesh.translation = translation;
+                    let offset = self.move_offset(&resolve)?;
+                    // After a rotation the source XY outline can contribute to depth.
+                    path_dependent = outline_affects_depth || offset[0] != 0.0 || offset[1] != 0.0;
+                    mesh.mesh.translate(offset);
                 }
                 "rotate" => {
-                    let resolve = |name: &str| scene_number(globals, locals, name);
-                    let degrees = self.mesh_axes("rotate", |parser| {
-                        let start = parser.offset;
-                        let number = parser.number_expression(&resolve)?.number;
-                        if number.dimension != Dimension::Angle || !number.value.is_finite() {
-                            return Err(parser.error(start, "rotation requires a finite angle"));
-                        }
-                        Ok(number.value)
-                    })?;
-                    let rotation = mesh.rotation.then(degrees);
-                    if !mesh.geometry.valid_transform(mesh.translation, rotation) {
-                        self.mark_mesh_geometry_failure();
-                        return Err(self.error(start, "rotate makes the mesh unrepresentable"));
-                    }
-                    mesh.rotation = rotation;
+                    let (degrees, center) = self.rotation_angles(&resolve)?;
+                    outline_affects_depth |= degrees[..2].iter().any(|angle| angle % 180.0 != 0.0);
+                    mesh.mesh.rotate(degrees, center);
                 }
                 "material" => {
                     let (name, start) = self.identifier()?;
@@ -569,21 +635,31 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(self.error(
                         start,
-                        "expected `move`, `rotate`, `material`, `color`, or `emission`",
+                        "expected `scale`, `move`, `rotate`, `material`, `color`, or `emission`",
                     ));
                 }
             }
             self.punctuation(')')?;
-            if matches!(method, "move" | "rotate") && !mesh.valid_adjusted_transform() {
-                self.mark_mesh_geometry_failure();
-                return Err(self.error(start, "adjust makes the mesh unrepresentable"));
+            if matches!(method, "scale" | "move" | "rotate") {
+                if !mesh.mesh.valid_transform([1.0; 3]) {
+                    if path_dependent {
+                        self.mark_mesh_geometry_failure();
+                    }
+                    return Err(
+                        self.error(start, format!("{method} makes the mesh unrepresentable"))
+                    );
+                }
+                if !mesh.valid_adjusted_transform() {
+                    self.mark_mesh_geometry_failure();
+                    return Err(self.error(start, "adjust makes the mesh unrepresentable"));
+                }
+                if let Some(GeometryChange::Mesh { end_scale, .. }) = change {
+                    change = Some(GeometryChange::for_mesh(mesh, end_scale));
+                }
             }
             end = self.offset;
             if let Some(name) = material_name {
                 self.record_material_texture(name, start..end);
-            }
-            if matches!(method, "move" | "rotate") {
-                change = bounds.as_ref().map(|bounds| bounds.mesh(mesh));
             }
             if let Some(change) = &change {
                 self.record_geometry(start, method, (mesh.kind, name), change.clone());
@@ -603,33 +679,128 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn mesh_axes<T: Copy + Default>(
+    fn scale_factors(&mut self, resolve: &ResolveNumber<'_>) -> Result<[f64; 3], Diagnostic> {
+        self.skip_trivia();
+        let start = self.offset;
+        let name = self.take_word();
+        self.skip_trivia();
+        let named = !name.is_empty() && self.rest().starts_with('=');
+        self.offset = start;
+        let factor = |parser: &mut Self| {
+            let start = parser.offset;
+            let number = parser.number_expression(resolve)?.number;
+            if number.dimension != Dimension::Scalar
+                || !number.value.is_finite()
+                || number.value <= 0.0
+            {
+                return Err(parser.error(start, "scale factor must be a positive finite scalar"));
+            }
+            Ok(number.value)
+        };
+        if named {
+            let axes = self.mesh_axes("scale", ["x", "y", "z"], |parser, _| factor(parser))?;
+            Ok(axes.map(|value| value.unwrap_or(1.0)))
+        } else {
+            Ok([factor(self)?; 3])
+        }
+    }
+
+    fn move_offset(&mut self, resolve: &ResolveNumber<'_>) -> Result<[f64; 3], Diagnostic> {
+        let [x, y, z, radius, angle] = self.mesh_axes(
+            "move",
+            ["x", "y", "z", "radius", "angle"],
+            |parser, name| {
+                let start = parser.offset;
+                match name {
+                    "angle" => parser.transform_angle(resolve, "move angle"),
+                    "radius" => {
+                        let number = parser.number_expression(resolve)?.number;
+                        if number.dimension != Dimension::Length || !number.value.is_finite() {
+                            return Err(parser.error(start, "move radius requires a finite length"));
+                        }
+                        Ok(number.value)
+                    }
+                    _ => parser
+                        .signed_length(start, "move distance must be representable in meters")
+                        .map(f64::from),
+                }
+            },
+        )?;
+        let z = z.unwrap_or_default();
+        match (radius, angle) {
+            (Some(radius), Some(angle)) if x.is_none() && y.is_none() => {
+                let (sin, cos) = sin_cos_degrees(angle);
+                Ok([radius * cos, radius * sin, z])
+            }
+            (None, None) => Ok([x.unwrap_or_default(), y.unwrap_or_default(), z]),
+            _ if x.is_some() || y.is_some() => {
+                Err(self.error(self.offset, "move cannot mix radius or angle with x or y"))
+            }
+            _ => Err(self.error(self.offset, "move requires radius and angle together")),
+        }
+    }
+
+    fn rotation_angles(
+        &mut self,
+        resolve: &ResolveNumber<'_>,
+    ) -> Result<([f64; 3], bool), Diagnostic> {
+        let [x, y, z, pivot] =
+            self.mesh_axes("rotate", ["x", "y", "z", "pivot"], |parser, name| {
+                if name != "pivot" {
+                    return parser.transform_angle(resolve, "rotation");
+                }
+                let (pivot, start) = parser.identifier()?;
+                if pivot != "center" {
+                    return Err(parser.error(start, "expected rotation pivot center"));
+                }
+                Ok(0.0)
+            })?;
+        if [x, y, z].iter().all(Option::is_none) {
+            return Err(self.error(self.offset, "expected at least one rotation axis"));
+        }
+        Ok(([x, y, z].map(Option::unwrap_or_default), pivot.is_some()))
+    }
+
+    fn transform_angle(
+        &mut self,
+        resolve: &ResolveNumber<'_>,
+        label: &str,
+    ) -> Result<f64, Diagnostic> {
+        let start = self.offset;
+        let number = self.number_expression(resolve)?.number;
+        if number.dimension != Dimension::Angle || !number.value.is_finite() {
+            return Err(self.error(start, format!("{label} requires a finite angle")));
+        }
+        Ok(number.value)
+    }
+
+    fn mesh_axes<const N: usize>(
         &mut self,
         operation: &str,
-        mut parse_value: impl FnMut(&mut Self) -> Result<T, Diagnostic>,
-    ) -> Result<[T; 3], Diagnostic> {
-        let mut offset = [None; 3];
+        names: [&str; N],
+        mut parse_value: impl FnMut(&mut Self, &str) -> Result<f64, Diagnostic>,
+    ) -> Result<[Option<f64>; N], Diagnostic> {
+        let mut values = [None; N];
         loop {
             let (name, start) = self.identifier()?;
-            let axis = match name {
-                "x" => 0,
-                "y" => 1,
-                "z" => 2,
-                _ => {
-                    return Err(
-                        self.error(start, format!("expected {operation} axis `x`, `y`, or `z`"))
-                    );
-                }
-            };
-            if offset[axis].is_some() {
-                return Err(self.error(start, format!("duplicate {operation} axis `{name}`")));
+            let index = names.iter().position(|&axis| axis == name).ok_or_else(|| {
+                self.error(
+                    start,
+                    format!("expected {operation} axis or option ({})", names.join(", ")),
+                )
+            })?;
+            if values[index].is_some() {
+                return Err(self.error(
+                    start,
+                    format!("duplicate {operation} axis or option {name}"),
+                ));
             }
             self.punctuation('=')?;
             self.skip_trivia();
-            offset[axis] = Some(parse_value(self)?);
+            values[index] = Some(parse_value(self, name)?);
             self.skip_trivia();
             if !self.consume(',') {
-                return Ok(offset.map(|value| value.unwrap_or_default()));
+                return Ok(values);
             }
         }
     }

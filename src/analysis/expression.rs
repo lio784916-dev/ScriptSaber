@@ -609,7 +609,9 @@ impl<'a, 's> Infer<'a, 's> {
             self.unordered_arguments(operation, depth)?;
             return Ok(Value::typed(operation.result));
         }
-        if parameters[0].form == ParameterForm::PositionalOrNamed {
+        if parameters[0].form == ParameterForm::PositionalOrNamed
+            || matches!(operation.name, "scale" | "extrude")
+        {
             self.mesh_arguments(operation, depth)?;
             return Ok(Value::typed(operation.result));
         }
@@ -688,9 +690,24 @@ impl<'a, 's> Infer<'a, 's> {
             self.punctuation('=')?;
             self.argument(operation, parameter, depth)?;
             if !self.consume(',') {
-                return self.punctuation(')');
+                break;
             }
         }
+        match operation.name {
+            "move" if seen.contains(&"radius") || seen.contains(&"angle") => {
+                if seen.contains(&"x") || seen.contains(&"y") {
+                    return Err(self.expected("move cannot mix radius or angle with x or y"));
+                }
+                if !(seen.contains(&"radius") && seen.contains(&"angle")) {
+                    return Err(self.expected("move requires radius and angle together"));
+                }
+            }
+            "rotate" if !seen.iter().any(|name| matches!(*name, "x" | "y" | "z")) => {
+                return Err(self.expected("expected at least one rotation axis"));
+            }
+            _ => {}
+        }
+        self.punctuation(')')
     }
 
     fn mesh_arguments(&mut self, operation: &Operation, depth: usize) -> Result<(), Problem> {
@@ -727,6 +744,21 @@ impl<'a, 's> Infer<'a, 's> {
                 position
             };
             let parameter = &parameters[index];
+            let valid_form = if has_name {
+                parameter.form != ParameterForm::Positional
+            } else {
+                matches!(
+                    parameter.form,
+                    ParameterForm::Positional | ParameterForm::PositionalOrNamed
+                )
+            };
+            if !valid_form {
+                let form = if has_name { "positional" } else { "named" };
+                return Err(Problem::new(
+                    at..self.position(),
+                    format!("argument {} must be {form}", parameter.name),
+                ));
+            }
             if std::mem::replace(&mut seen[index], true) {
                 return Err(Problem::new(
                     at..at + parameter.name.len(),
@@ -741,6 +773,10 @@ impl<'a, 's> Infer<'a, 's> {
                 return Err(self.expected("expected an argument after `,`"));
             }
             position += 1;
+        }
+        if operation.name == "scale" && (seen.iter().all(|&present| !present) || (seen[0] && named))
+        {
+            return Err(self.expected("scale expects one factor or one to three named axes"));
         }
         for (parameter, seen) in parameters.iter().zip(seen) {
             if !parameter.optional && !seen {
@@ -767,6 +803,13 @@ impl<'a, 's> Infer<'a, 's> {
                 return Ok(None);
             }
             return Err(self.expected("expected a UV axis (u or v)"));
+        }
+        if parameter.value_type == ValueType::Pivot {
+            if self.current().is_some_and(|token| token.text == "center") {
+                self.index += 1;
+                return Ok(None);
+            }
+            return Err(self.expected("expected rotation pivot center"));
         }
         let value = self.expression(depth)?;
         let range = start..self.previous_end();
@@ -799,6 +842,8 @@ impl<'a, 's> Infer<'a, 's> {
             ));
         }
         let accepts_numeric_expression = self.scope.is_frame_expression()
+            || parameter.is_subdivision()
+            || (operation.name == "move" && matches!(parameter.name, "radius" | "angle"))
             || matches!(
                 operation.name,
                 "path2"
@@ -807,6 +852,7 @@ impl<'a, 's> Infer<'a, 's> {
                     | "plane"
                     | "line"
                     | "rotate"
+                    | "scale"
                     | "metallic"
                     | "roughness"
                     | "fresnel"
@@ -822,6 +868,13 @@ impl<'a, 's> Infer<'a, 's> {
                 range,
                 format!("`{}` requires a numeric literal", parameter.name),
             ));
+        }
+        if parameter.is_subdivision()
+            && value
+                .number
+                .is_some_and(|number| !parameter.accepts_subdivision(number))
+        {
+            return Err(Problem::new(range, parameter.subdivision_error()));
         }
         if let (Some(bounds), Some(number)) = (parameter.range, value.number) {
             let below = bounds
@@ -847,6 +900,7 @@ impl<'a, 's> Infer<'a, 's> {
         }
         if let (ValueType::Number(Dimension::Length), Some(value)) =
             (parameter.value_type, value.number)
+            && !(operation.name == "move" && parameter.name == "radius")
         {
             let meters = value as f32;
             if !meters.is_finite() || (meters == 0.0 && value != 0.0) {

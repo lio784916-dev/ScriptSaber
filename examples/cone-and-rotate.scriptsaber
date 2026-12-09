@@ -7,7 +7,7 @@ blade {
     let body = box(20mm, 16mm, 625mm).move(z = 312.5mm).material(bladeFinish)
     let tip = cone(32mm, 130mm)
         .move(x = 6mm, z = 640mm)
-        .rotate(y = tipTilt)
+        .rotate(y = tipTilt, pivot = center)
         .material(tipFinish)
 }
 

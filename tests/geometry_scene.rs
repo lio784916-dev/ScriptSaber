@@ -29,13 +29,25 @@ fn primitive_steps_do_not_produce_path_sections() {
 fn rotated_extrusion_retains_its_editable_source_outline() {
     let source = b"blade {
         let outline = path2(0mm, 0mm).lineTo(4mm, 0mm).lineTo(0mm, 6mm).close()
-        let body = outline.extrude(20mm).move(x = 10mm).rotate(y = 90deg)
+        let body = outline.extrude(20mm, endScale = 0.5, segments = 3)
+            .move(x = 10mm).rotate(y = 90deg).scale(x = 2).rotate(z = 90deg, pivot = center)
     } grip {} trail {}";
     let closed = geometry_scene(source, 4).unwrap().section.unwrap();
     assert_eq!(&closed.points_m, &[[0.0, 0.0], [0.004, 0.0], [0.0, 0.006]]);
-    let final_scene = geometry_scene(source, 7).unwrap();
+    let orbited = geometry_scene(source, 7).unwrap();
+    assert!(
+        orbited.meshes[0]
+            .positions_m
+            .contains(&[0.020, 0.0, -0.012])
+    );
+    let final_scene = geometry_scene(source, 9).unwrap();
     let scene_mesh = &final_scene.meshes[0];
-    assert!(scene_mesh.positions_m.contains(&[0.030, 0.0, -0.004]));
+    // Before the final rotation the AABB center is (20, 3, -12) mm.
+    // Its root vertex at (0, 0, -10) mm rotates about that current center.
+    for (actual, expected) in scene_mesh.positions_m[0].into_iter().zip([0.023, -0.017, -0.010]) {
+        assert!((actual - expected).abs() < 2e-9, "{actual} != {expected}");
+    }
+    assert_eq!(scene_mesh.positions_m.len(), 30);
     assert_eq!(
         scene_mesh.positions_m,
         build_mesh(&open(source).unwrap().meshes()[0]).positions

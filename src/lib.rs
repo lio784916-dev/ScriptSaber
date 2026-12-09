@@ -305,23 +305,19 @@ impl TrailDefinition {
 pub struct MeshDefinition {
     name: String,
     kind: MeshKind,
-    geometry: Geometry,
+    mesh: mesh::EvaluatedMesh,
     material: MeshMaterial,
-    translation: [f32; 3],
-    rotation: mesh::Rotation,
-    scale: [f32; 3],
+    adjust_scale: [f32; 3],
 }
 
 impl MeshDefinition {
-    fn new(name: &str, kind: MeshKind, geometry: Geometry, scale: [f32; 3]) -> Self {
+    fn new(name: &str, kind: MeshKind, mesh: mesh::EvaluatedMesh, adjust_scale: [f32; 3]) -> Self {
         Self {
             name: name.into(),
             kind,
-            geometry,
+            mesh,
             material: MeshMaterial::default(),
-            translation: [0.0; 3],
-            rotation: mesh::Rotation::IDENTITY,
-            scale,
+            adjust_scale,
         }
     }
 
@@ -347,32 +343,6 @@ impl MeshDefinition {
 pub enum MeshKind {
     Blade = 0,
     Grip = 1,
-}
-#[derive(Debug, PartialEq)]
-enum Geometry {
-    Box([f32; 3]),
-    Cylinder {
-        radius: f32,
-        length: f32,
-    },
-    Cone {
-        radius: f32,
-        length: f32,
-    },
-    Torus {
-        major_radius: f32,
-        tube_radius: f32,
-        axial_radius: f32,
-    },
-    Sphere {
-        radius: f32,
-    },
-    Tube {
-        outer_radius: f32,
-        inner_radius: f32,
-        length: f32,
-    },
-    Extrusion(extrusion::Extrusion),
 }
 
 impl SaberDefinition {

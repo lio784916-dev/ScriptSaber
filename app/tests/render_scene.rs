@@ -118,22 +118,35 @@ fn assert_mirrored(left: &RenderMesh<'_>, right: &RenderMesh<'_>) {
 
 #[test]
 fn asymmetric_rotated_mesh_keeps_mirrored_geometry_across_frames() {
-    let text = "blade { let tip = cone(2mm, 30mm).move(x = 20mm, y = 3mm).rotate(y = 40deg) }";
+    let text = "blade { let tip = cone(2mm, 30mm, segments = 8)
+        .move(radius = 20mm, angle = 0deg)
+        .rotate(y = 40deg, pivot = center)
+        .scale(x = 2) }";
     let mut session = Session::new("asymmetric.scriptsaber", text).unwrap();
     step(&mut session, 2);
+    let apex = 9;
     let translated = mesh(&session.render_scene().hands[1], "blade.tip")
         .mesh
-        .positions_m[33];
+        .positions_m[apex];
+    assert_eq!(translated, [0.020, 0.0, 0.015]);
+    step(&mut session, 3);
+    let rotated = mesh(&session.render_scene().hands[1], "blade.tip")
+        .mesh
+        .positions_m[apex];
+    assert!(rotated[0] > translated[0]);
+    assert!(rotated[2] < translated[2]);
     let stop = session.steps().entries().count();
     step(&mut session, stop);
     let scene = session.render_scene();
     let left = mesh(&scene.hands[0], "blade.tip");
     let right = mesh(&scene.hands[1], "blade.tip");
     assert!(right.mesh.positions_m.iter().all(|p| p[0] > 0.0));
-    assert_eq!(right.mesh.positions_m.len(), 98);
-    assert_eq!(right.mesh.indices.len(), 192);
-    assert!(right.mesh.positions_m[33][0] > translated[0]);
-    assert!(right.mesh.positions_m[33][2] < translated[2]);
+    assert_eq!(right.mesh.positions_m.len(), 26);
+    assert_eq!(right.mesh.indices.len(), 48);
+    assert_eq!(
+        right.mesh.positions_m[apex],
+        [2.0 * rotated[0], rotated[1], rotated[2]]
+    );
     assert_mirrored(left, right);
     let left_ptr = left.mesh as *const _;
     drop(scene);

@@ -1,9 +1,6 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use crate::{
-    Geometry, MeshDefinition, MeshKind, MeshMaterial, TextureValue, TrailKind, build_mesh,
-    mesh::Rotation,
-};
+use crate::{MeshDefinition, MeshKind, MeshMaterial, TextureValue, TrailKind};
 
 use super::{Diagnostic, Parser, SourceLocation, parser};
 
@@ -448,29 +445,19 @@ impl<'a> Parser<'a> {
         operation: &str,
         name: &'a str,
         mesh: &MeshDefinition,
-    ) -> Option<MeshBounds> {
+        end_scale: Option<f32>,
+    ) -> Option<GeometryChange> {
         self.record_scene_mesh_created(mesh.kind(), name);
         let trace = self.geometry_trace.as_mut()?;
-        // Track the untransformed bounds so a translation alone needs no mesh build.
-        let bounds = MeshBounds {
-            local: Bounds::from_points(
-                mesh.geometry
-                    .transformed_mesh([0.0; 3], Rotation::IDENTITY)
-                    .positions,
-            ),
-            end_scale: match &mesh.geometry {
-                Geometry::Extrusion(extrusion) => Some(extrusion.end_scale),
-                _ => None,
-            },
-        };
+        let change = GeometryChange::for_mesh(mesh, end_scale);
         trace.push(
             self.source,
             call_span,
             operation,
             (mesh.kind, name),
-            bounds.mesh(mesh),
+            change.clone(),
         );
-        Some(bounds)
+        Some(change)
     }
 }
 
@@ -510,29 +497,11 @@ impl Bounds<2> {
     }
 }
 
-pub(super) struct MeshBounds {
-    local: Bounds<3>,
-    end_scale: Option<f32>,
-}
-
-impl MeshBounds {
-    pub(super) fn mesh(&self, mesh: &MeshDefinition) -> GeometryChange {
-        let bounds_m = if mesh.rotation == Rotation::IDENTITY {
-            let mut bounds = self.local.0;
-            if mesh.translation != [0.0; 3] {
-                for point in &mut bounds {
-                    for (value, offset) in point.iter_mut().zip(mesh.translation) {
-                        *value += offset;
-                    }
-                }
-            }
-            bounds.map(|point| std::array::from_fn(|axis| point[axis] * mesh.scale[axis]))
-        } else {
-            Bounds::from_points(build_mesh(mesh).positions).0
-        };
-        GeometryChange::Mesh {
-            bounds_m,
-            end_scale: self.end_scale,
+impl GeometryChange {
+    pub(super) fn for_mesh(mesh: &MeshDefinition, end_scale: Option<f32>) -> Self {
+        Self::Mesh {
+            bounds_m: Bounds::from_points(mesh.mesh.output_positions(mesh.adjust_scale)).0,
+            end_scale,
         }
     }
 }

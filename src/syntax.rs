@@ -3,7 +3,8 @@ use std::{collections::HashMap, error::Error, fmt, ops::Range, str};
 use crate::{
     BladeColor, MAX_EMISSION, MeshDefinition, MeshKind, SaberAdjustments, SaberDefinition,
     analysis::Dimension,
-    extrusion::{CUBIC_STEPS, MAX_SECTION_POINTS, Section, SectionPoint, append_cubic},
+    analysis::completion::CUBIC_SEGMENTS,
+    extrusion::{MAX_SECTION_POINTS, Section, SectionPoint, append_cubic},
     valid_dimension,
 };
 mod adjustment;
@@ -377,17 +378,32 @@ impl<'a> Parser<'a> {
                         [("end", point)],
                     );
                 }
-                "cubicTo" if section.len() + CUBIC_STEPS <= MAX_SECTION_POINTS => {
+                "cubicTo" => {
                     self.punctuation('(')?;
                     let control1 = self.named_section_point("control1", resolve)?;
                     self.punctuation(',')?;
                     let control2 = self.named_section_point("control2", resolve)?;
                     self.punctuation(',')?;
                     let end = self.named_section_point("end", resolve)?;
+                    self.skip_trivia();
+                    let segments = if self.consume(',') {
+                        self.word("segments")?;
+                        self.punctuation('=')?;
+                        self.subdivision(CUBIC_SEGMENTS, resolve)?
+                    } else {
+                        24
+                    };
                     self.punctuation(')')?;
+                    if section.len() + segments > MAX_SECTION_POINTS {
+                        return Err(self.error(
+                            start,
+                            format!("path2 supports at most {MAX_SECTION_POINTS} sampled points"),
+                        ));
+                    }
                     append_cubic(
                         &mut section,
                         [control1.position_m, control2.position_m, end.position_m],
+                        segments,
                     );
                     self.record_scene_section(
                         meshes,
@@ -419,7 +435,7 @@ impl<'a> Parser<'a> {
                     }
                     return Ok(section);
                 }
-                "lineTo" | "cubicTo" => {
+                "lineTo" => {
                     return Err(self.error(
                         start,
                         format!("path2 supports at most {MAX_SECTION_POINTS} sampled points"),
@@ -495,7 +511,7 @@ impl<'a> Parser<'a> {
             && rest
                 .chars()
                 .next()
-                .is_some_and(|ch| ch != ')' && !ch.is_ascii_whitespace())
+                .is_some_and(|ch| !matches!(ch, ')' | ',') && !ch.is_ascii_whitespace())
         {
             return Err(self.error(start, expected));
         }

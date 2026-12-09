@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use scriptsaber_core::{BladeColor, Mesh, MeshMaterial, build, build_handle, open};
+use scriptsaber_core::{
+    BladeColor, GeometryChange, Mesh, MeshMaterial, build, build_handle, geometry_steps, open,
+};
 
 const SAMPLE: &str = include_str!("../examples/etched-blade.scriptsaber");
 const CONCAVE: &str = "path2(1mm, 1mm).lineTo(4mm, 1mm).lineTo(4mm, 2mm)\
@@ -50,7 +52,7 @@ fn etched_sample_builds_the_cubic_section_with_a_smaller_tip() {
 #[test]
 fn omitted_scale_is_straight_and_an_offset_concave_section_keeps_its_area() {
     let straight = blade(CONCAVE, "");
-    let explicit = blade(CONCAVE, ", endScale = 1");
+    let explicit = blade(CONCAVE, ", endScale = 1, segments = 1");
     let mesh = build(&open(straight.as_bytes()).unwrap());
     assert_eq!(mesh, build(&open(explicit.as_bytes()).unwrap()));
     assert_eq!(mesh.positions.len(), 36);
@@ -207,4 +209,87 @@ fn cross([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|axis| a[axis] * b[axis]).sum()
+}
+
+#[test]
+fn extrude_segments_subdivide_only_the_sides_and_interpolate_taper_and_uvs() {
+    let source = blade(CONCAVE, ", segments = 1 + 3, endScale = 0.25");
+    let mesh = build(&open(source.as_bytes()).unwrap());
+    let n = 6;
+    assert_eq!(mesh.positions.len(), n * (2 + 2 * 5));
+    assert_eq!(mesh.indices.len(), 3 * (2 * (n - 2) + 2 * 4 * n));
+    assert_eq!(
+        mesh.normals.iter().filter(|n| n[2].abs() == 1.0).count(),
+        2 * n
+    );
+    for (i, z) in [0.0, 0.175, 0.35, 0.525, 0.7].into_iter().enumerate() {
+        let factor = 1.0 - i as f32 * 0.1875;
+        let expected = [[0.001, 0.001], [0.004, 0.004]].map(|p| p.map(|v| v * factor));
+        assert_eq!(ring_bounds(&mesh, z), expected);
+        for (index, position) in mesh.positions.iter().enumerate().skip(2 * n) {
+            if position[2] == z {
+                assert_eq!(mesh.uvs[index][1], i as f32 / 4.0);
+            }
+        }
+    }
+    assert_closed_and_outward(&mesh);
+}
+
+#[test]
+fn cubic_segments_control_sampling_and_enforce_the_section_point_limit() {
+    let profile = "path2(0mm, 0mm)
+        .cubicTo(control1 = (0mm, -4mm), control2 = (8mm, -4mm), end = (8mm, 0mm), segments = 3 * 2)
+        .lineTo(8mm, 4mm).lineTo(0mm, 4mm).close()";
+    let source = blade(profile, "");
+    let steps = geometry_steps(source.as_bytes()).unwrap();
+    assert!(matches!(
+        steps[1].change,
+        GeometryChange::Section { points: 7, .. }
+    ));
+    let mesh = build(&open(source.as_bytes()).unwrap());
+    assert_eq!(mesh.positions.len(), 9 * 6);
+    assert!(mesh.positions.contains(&[0.004, -0.003, 0.0]));
+    assert_closed_and_outward(&mesh);
+
+    let mut near_limit = String::from("path2(0mm, 0mm)");
+    for i in 1..=501 {
+        near_limit.push_str(&format!(".lineTo({i}mm, {}mm)", i * i));
+    }
+    let curve = ".cubicTo(control1 = (500mm, 251001mm), control2 = (490mm, 251001mm), end = (480mm, 251001mm), segments = ";
+    let at_limit = blade(&format!("{near_limit}{curve}10).close()"), "");
+    assert!(open(at_limit.as_bytes()).is_ok());
+    let over_limit = blade(&format!("{near_limit}{curve}11).close()"), "");
+    let error = open(over_limit.as_bytes()).unwrap_err();
+    assert!(error.message.contains("at most 512 sampled points"));
+}
+
+#[test]
+fn path_and_extrude_only_accept_in_range_integer_subdivisions() {
+    let curve =
+        "path2(0mm, 0mm).cubicTo(control1 = (0mm, -2mm), control2 = (8mm, -2mm), end = (8mm, 0mm)";
+    for count in ["1", "65", "2.5", "2mm"] {
+        let source = blade(&format!("{curve}, segments = {count}).close()"), "");
+        assert!(
+            open(source.as_bytes())
+                .unwrap_err()
+                .message
+                .contains("integer in 2..=64")
+        );
+    }
+    for count in ["0", "65", "1.5", "2mm"] {
+        let source = blade(CONCAVE, &format!(", segments = {count}"));
+        assert!(
+            open(source.as_bytes())
+                .unwrap_err()
+                .message
+                .contains("integer in 1..=64")
+        );
+    }
+    let source = blade(CONCAVE, ", segments = 1, segments = 3");
+    assert!(
+        open(source.as_bytes())
+            .unwrap_err()
+            .message
+            .contains("duplicate")
+    );
 }

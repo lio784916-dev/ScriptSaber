@@ -1,8 +1,6 @@
 use crate::{Mesh, valid_dimension};
 
-pub(crate) const CUBIC_STEPS: usize = 24;
 pub(crate) const MAX_SECTION_POINTS: usize = 512;
-pub(crate) const VERTICES_PER_SECTION_POINT: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SectionPoint {
@@ -15,6 +13,7 @@ pub(crate) struct Extrusion {
     pub section: Section,
     pub length: f32,
     pub end_scale: f32,
+    segments: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,10 +29,6 @@ pub(crate) enum ExtrusionError {
 }
 
 impl Section {
-    pub fn vertex_count(&self) -> usize {
-        self.points.len() * VERTICES_PER_SECTION_POINT
-    }
-
     pub fn new(mut section: Vec<SectionPoint>) -> Option<Self> {
         if !(3..=MAX_SECTION_POINTS).contains(&section.len())
             || section
@@ -92,7 +87,12 @@ impl Section {
 }
 
 impl Extrusion {
-    pub fn new(section: Section, length: f32, end_scale: f32) -> Result<Self, ExtrusionError> {
+    pub fn new(
+        section: Section,
+        length: f32,
+        end_scale: f32,
+        segments: usize,
+    ) -> Result<Self, ExtrusionError> {
         use ExtrusionError::*;
         if !valid_dimension(length, false) {
             return Err(InvalidLength);
@@ -101,7 +101,7 @@ impl Extrusion {
             return Err(InvalidScale);
         }
 
-        if end_scale < 1.0 && !section.valid_ring(&ring(&section, end_scale, [0.0; 2])) {
+        if end_scale < 1.0 && !section.valid_ring(&ring(&section, end_scale)) {
             return Err(CollapsedTip);
         }
 
@@ -109,35 +109,21 @@ impl Extrusion {
             section,
             length,
             end_scale,
+            segments,
         })
     }
 
-    pub fn valid_translation(&self, offset: [f32; 2]) -> bool {
-        offset == [0.0; 2]
-            || (self.section.valid_ring(&ring(&self.section, 1.0, offset))
-                && (self.end_scale == 1.0
-                    || self
-                        .section
-                        .valid_ring(&ring(&self.section, self.end_scale, offset))))
+    pub fn vertex_count(&self) -> usize {
+        self.section.points.len() * (2 + 2 * (self.segments + 1))
     }
 
-    pub fn mesh(&self) -> Mesh {
-        let root: Vec<_> = self
-            .section
-            .points
-            .iter()
-            .map(|point| point.position)
-            .collect();
-        let tip = ring(&self.section, self.end_scale, [0.0; 2]);
+    pub fn build(&self, mesh: &mut Mesh) {
+        let root = ring(&self.section, 1.0);
+        let tip = ring(&self.section, self.end_scale);
         let count = root.len();
         let triangles = &self.section.triangles;
-        let vertex_count = self.section.vertex_count();
-        let mut mesh = Mesh {
-            positions: Vec::with_capacity(vertex_count),
-            normals: Vec::with_capacity(vertex_count),
-            uvs: Vec::with_capacity(vertex_count),
-            indices: Vec::with_capacity(6 * (triangles.len() + count)),
-        };
+        mesh.indices
+            .reserve(6 * (triangles.len() + count * self.segments));
 
         let [min, max] = section_bounds(&root);
         let cap_uvs: Vec<_> = root
@@ -195,40 +181,42 @@ impl Extrusion {
             let next_normal = vertex_normals[next].unwrap_or(normal);
             let u = (distances[i] / perimeter) as f32;
             let next_u = (distances[i + 1] / perimeter) as f32;
-            for (index, z, normal, uv) in [
-                (i, 0.0, first_normal, [u, 0.0]),
-                (next, 0.0, next_normal, [next_u, 0.0]),
-                (next, self.length, next_normal, [next_u, 1.0]),
-                (i, self.length, first_normal, [u, 1.0]),
-            ] {
-                let [x, y] = if z == 0.0 { root[index] } else { tip[index] };
-                mesh.positions.push([x, y, z]);
-                mesh.normals.push(normal);
-                mesh.uvs.push(uv);
+            mesh.positions
+                .extend([root[i], root[next]].map(|[x, y]| [x, y, 0.0]));
+            mesh.normals.extend([first_normal, next_normal]);
+            mesh.uvs.extend([[u, 0.0], [next_u, 0.0]]);
+            let [mut a, mut b] = [base, base + 1];
+            for row in 1..=self.segments {
+                let t = row as f64 / self.segments as f64;
+                let z = (f64::from(self.length) * t) as f32;
+                let scale = (1.0 - t) + f64::from(self.end_scale) * t;
+                let c = mesh.positions.len() as u32;
+                for index in [next, i] {
+                    let [x, y] = root[index].map(|value| (f64::from(value) * scale) as f32);
+                    mesh.positions.push([x, y, z]);
+                }
+                mesh.normals.extend([next_normal, first_normal]);
+                mesh.uvs.extend([[next_u, t as f32], [u, t as f32]]);
+                mesh.indices.extend([a, b, c, a, c, c + 1]);
+                [a, b] = [c + 1, c];
             }
-            mesh.indices
-                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }
-        mesh
     }
 }
 
-fn ring(section: &Section, factor: f32, offset: [f32; 2]) -> Vec<[f32; 2]> {
+fn ring(section: &Section, factor: f32) -> Vec<[f32; 2]> {
     section
         .points
         .iter()
-        .map(|point| {
-            let [x, y] = scale(point.position, factor);
-            if offset == [0.0; 2] {
-                [x, y]
-            } else {
-                [x + offset[0], y + offset[1]]
-            }
-        })
+        .map(|point| scale(point.position, factor))
         .collect()
 }
 
-pub(crate) fn append_cubic(section: &mut Vec<SectionPoint>, controls: [[f32; 2]; 3]) {
+pub(crate) fn append_cubic(
+    section: &mut Vec<SectionPoint>,
+    controls: [[f32; 2]; 3],
+    segments: usize,
+) {
     let [start, control1, control2, end] = [
         section.last().unwrap().position,
         controls[0],
@@ -236,8 +224,8 @@ pub(crate) fn append_cubic(section: &mut Vec<SectionPoint>, controls: [[f32; 2];
         controls[2],
     ]
     .map(|point| point.map(f64::from));
-    for step in 1..=CUBIC_STEPS {
-        let t = step as f64 / CUBIC_STEPS as f64;
+    for step in 1..=segments {
+        let t = step as f64 / segments as f64;
         let position = std::array::from_fn(|axis| {
             let lerp = |a: f64, b: f64| a * (1.0 - t) + b * t;
             let a = lerp(start[axis], control1[axis]);
@@ -247,7 +235,7 @@ pub(crate) fn append_cubic(section: &mut Vec<SectionPoint>, controls: [[f32; 2];
         });
         section.push(SectionPoint {
             position,
-            smooth: step != CUBIC_STEPS,
+            smooth: step != segments,
         });
     }
 }

@@ -349,6 +349,7 @@ fn attributes_geometry_failures_to_the_precise_section() {
     for suffix in [
         "edge.extrude(50mm, endScale = 0.25)",
         "edge.extrude(50mm).move(y = 1mm)",
+        "edge.extrude(50mm).rotate(x = 90deg).move(z = 1mm)",
     ] {
         let source = format!("blade {{ let edge = {triangle} let body = {suffix} }}");
         let halt = evaluate_geometry(source.as_bytes(), 3)
@@ -393,14 +394,14 @@ delete obsolete
         ".close()
 ",
     );
-    for index in 0..26 {
-        writeln!(source, "let part{index} = ring.extrude(1mm)").unwrap();
+    for index in 0..5 {
+        writeln!(source, "let part{index} = ring.extrude(1mm, segments = 13)").unwrap();
     }
     let pending_ring = source
         [source.find("let ring = ").unwrap()..source.find("let part0 = ").unwrap()]
         .replacen("let ring", "let pending", 1);
     source.push_str(&pending_ring);
-    source.push_str("let overflow = pending.extrude(1mm) }");
+    source.push_str("let overflow = pending.extrude(1mm, segments = 5) }");
     let halt = evaluate_geometry(source.as_bytes(), 3)
         .unwrap()
         .halt
@@ -409,4 +410,39 @@ delete obsolete
     assert!(halt.can_depend_on_path("blade.ring"));
     assert!(halt.can_depend_on_path("blade.pending"));
     assert!(!halt.can_depend_on_path("blade.unused"));
+}
+
+#[test]
+fn partial_geometry_keeps_the_last_successful_segmented_transform() {
+    let source = "blade {
+        let body = box(4mm, 8mm, 12mm, segments = 3)
+            .scale(x = 2).move(radius = 20mm, angle = 90deg)
+            .rotate(z = 90deg, pivot = center)
+            .scale(0)
+        let later = sphere(8mm, rings = 3)
+    } grip {} trail {}";
+    let evaluation = evaluate_geometry(source.as_bytes(), 5).unwrap();
+    assert_eq!(evaluation.displayed_stop, 4);
+    assert_eq!(
+        evaluation
+            .steps
+            .iter()
+            .map(|step| step.operation.as_str())
+            .collect::<Vec<_>>(),
+        ["box", "scale", "move", "rotate"]
+    );
+    assert_eq!(evaluation.scene.meshes[0].positions_m.len(), 40);
+    assert!(
+        evaluation.scene.meshes[0]
+            .positions_m
+            .contains(&[-0.004, 0.024, -0.006])
+    );
+    let halt = evaluation.halt.unwrap();
+    assert_eq!(halt.operation.unwrap().name, "scale");
+    assert_eq!(&source[halt.span], "0");
+    let analysis = scriptsaber_core::analysis::analyze(source);
+    assert_eq!(analysis.diagnostics().len(), 1);
+    assert!(analysis.declarations().iter().any(|binding| {
+        binding.name == "later" && binding.value_type == scriptsaber_core::analysis::ValueType::Mesh
+    }));
 }

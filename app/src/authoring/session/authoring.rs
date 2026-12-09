@@ -85,6 +85,7 @@ fn type_name(value_type: ValueType) -> &'static str {
         ValueType::Point2 => "Point2",
         ValueType::ColorPair => "ColorPair",
         ValueType::Axis => "Axis",
+        ValueType::Pivot => "Pivot",
         ValueType::Saber => "Saber",
         ValueType::Events => "Events",
         ValueType::Event => "Event",

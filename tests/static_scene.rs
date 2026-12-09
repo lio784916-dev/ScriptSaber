@@ -339,7 +339,7 @@ fn rejects_invalid_primitive_dimensions_and_argument_lists() {
 }
 
 #[test]
-fn rotations_keep_the_moved_origin_and_follow_fixed_axes_and_call_order() {
+fn rotations_follow_fixed_axes_and_use_the_saber_origin_or_current_center() {
     let source = br#"
         param quarter = 90deg range(0deg, 180deg) step(15deg)
         blade {
@@ -347,6 +347,7 @@ fn rotations_keep_the_moved_origin_and_follow_fixed_axes_and_call_order() {
             let base = cone(10mm, 30mm)
             let before = cone(10mm, 30mm).move(x = 20mm).rotate(z = 450deg)
             let after = cone(10mm, 30mm).rotate(z = half * 2).move(x = 20mm)
+            let centered = cone(10mm, 30mm).move(x = 20mm).rotate(pivot = center, z = 90deg)
             let fixed = cone(10mm, 30mm).rotate(z = quarter, x = quarter, y = quarter)
             let separate = cone(10mm, 30mm).rotate(x = quarter).rotate(y = quarter).rotate(z = quarter)
             let reverse = cone(10mm, 30mm).rotate(z = quarter).rotate(y = quarter).rotate(x = quarter)
@@ -356,12 +357,14 @@ fn rotations_keep_the_moved_origin_and_follow_fixed_axes_and_call_order() {
     "#;
     let definition = open(source).unwrap();
     let meshes: Vec<_> = definition.meshes().iter().map(build_mesh).collect();
-    let [base, before, after, fixed, separate, reverse] = meshes.as_slice() else {
-        panic!("expected all six meshes");
+    let [base, before, after, centered, fixed, separate, reverse] = meshes.as_slice() else {
+        panic!("expected all seven meshes");
     };
-    assert_eq!(before, after);
-    assert_eq!(before.positions[65], [0.020, 0.0, -0.015]);
-    assert_eq!(before.positions[0], [0.020, 0.010, -0.015]);
+    assert_eq!(before.positions[65], [0.0, 0.020, -0.015]);
+    assert_eq!(before.positions[0], [0.0, 0.030, -0.015]);
+    assert_eq!(after.positions[65], [0.020, 0.0, -0.015]);
+    assert_eq!(after.positions[0], [0.020, 0.010, -0.015]);
+    assert_eq!(centered, after);
     assert_eq!(
         before.normals[0],
         [0.0, base.normals[0][0], base.normals[0][2]]
@@ -397,7 +400,8 @@ fn assert_closed_outward_faces(mesh: &Mesh) {
             );
         }
         for (start, end) in [(a, b), (b, c), (c, a)] {
-            let [start, end] = [start, end].map(|point| point.map(f32::to_bits));
+            let [start, end] =
+                [start, end].map(|point| point.map(|coordinate| (coordinate + 0.0).to_bits()));
             let (edge, direction) = if start < end {
                 ((start, end), 0)
             } else {
@@ -494,7 +498,7 @@ fn rejects_invalid_references_axes_and_unrepresentable_geometry_at_the_source() 
             "unrepresentable",
         ),
         (
-            "blade { let a = cone(1m, 1mm).move(x = 1000000m).rotate(y = 90deg) }",
+            "blade { let a = cone(1m, 1mm).move(x = 1000000m).rotate(y = 90deg, pivot = center) }",
             "rotate",
             "unrepresentable",
         ),
@@ -571,4 +575,216 @@ fn difference(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+#[test]
+fn scaling_composes_about_the_origin_and_uses_inverse_transpose_normals() {
+    let definition = open(
+        br#"
+        param width = 2 range(1, 4) step(1)
+        blade {
+            let base = cone(4mm, 10mm, segments = 8)
+            let uniform = cone(4mm, 10mm, segments = 8).scale(width)
+            let scaled = cone(4mm, 10mm, segments = 8).scale(z = 0.5, x = width)
+            let moved_first = box(2mm, 4mm, 6mm).move(x = 8mm).scale(x = 2).rotate(z = 90deg)
+            let scaled_first = box(2mm, 4mm, 6mm).scale(x = 2).move(x = 8mm).rotate(z = 90deg)
+        } grip {} trail {}
+    "#,
+    )
+    .unwrap();
+    let meshes: Vec<_> = definition.meshes().iter().map(build_mesh).collect();
+    let [base, uniform, scaled, moved_first, scaled_first] = meshes.as_slice() else {
+        panic!("expected all five meshes");
+    };
+    for (mesh, factors) in [(uniform, [2.0; 3]), (scaled, [2.0, 1.0, 0.5])] {
+        for (actual, position) in mesh.positions.iter().zip(&base.positions) {
+            assert_eq!(
+                *actual,
+                std::array::from_fn(|axis| position[axis] * factors[axis])
+            );
+        }
+        for (actual, n) in mesh.normals.iter().zip(&base.normals) {
+            let expected = std::array::from_fn(|axis| n[axis] / factors[axis]);
+            let magnitude = dot(expected, expected).sqrt();
+            assert!(dot(*actual, expected.map(|component| component / magnitude)) > 0.999999);
+        }
+        assert_eq!(mesh.uvs, base.uvs);
+        assert_eq!(mesh.indices, base.indices);
+        assert_closed_outward_faces(mesh);
+    }
+    assert_bounds(moved_first, [[-2.0, 14.0, -3.0], [2.0, 18.0, 3.0]]);
+    assert_bounds(scaled_first, [[-2.0, 6.0, -3.0], [2.0, 10.0, 3.0]]);
+}
+
+#[test]
+fn polar_move_uses_saber_xy_axes_and_preserves_orientation() {
+    let prefix = "let distance = 8mm\nblade { let tip = cone(4mm, 6mm).rotate(x = 90deg)";
+    let base = build(&open(format!("{prefix} }} grip {{}} trail {{}}").as_bytes()).unwrap());
+    let diagonal = 0.008 * std::f64::consts::FRAC_1_SQRT_2;
+    for (angle, radius, xy) in [
+        (0, "distance", [0.008, 0.0]),
+        (90, "distance", [0.0, 0.008]),
+        (180, "distance", [-0.008, 0.0]),
+        (45, "distance", [diagonal, diagonal]),
+        (90, "-8mm", [0.0, -0.008]),
+    ] {
+        let source = format!(
+            "{prefix}.move(z = 2mm, angle = {angle}deg, radius = {radius}) }} grip {{}} trail {{}}"
+        );
+        let mesh = build(&open(source.as_bytes()).unwrap());
+        for (actual, original) in mesh.positions.iter().zip(&base.positions) {
+            let offset = [xy[0], xy[1], f64::from(0.002_f32)];
+            assert_eq!(
+                *actual,
+                std::array::from_fn(|axis| { (f64::from(original[axis]) + offset[axis]) as f32 })
+            );
+        }
+        assert_eq!(mesh.normals, base.normals);
+        assert_eq!(mesh.uvs, base.uvs);
+        assert_eq!(mesh.indices, base.indices);
+    }
+}
+
+#[test]
+fn rejects_invalid_transform_arguments_and_intermediate_geometry() {
+    for (chain, message) in [
+        (".scale(0)", "positive"),
+        (".scale(-1)", "positive"),
+        (".scale(1mm)", "scalar"),
+        (".scale(1 / 0)", "division by zero"),
+        (".scale()", "expected"),
+        (".scale(2, x = 1)", "expected"),
+        (".scale(x = 1, 2)", "expected"),
+        (".scale(x = 1, x = 2)", "duplicate"),
+        (".move(radius = 10mm)", "together"),
+        (".move(angle = 90deg)", "together"),
+        (".move(radius = 10mm, angle = 90deg, x = 0mm)", "mix"),
+        (".move(y = 0mm, angle = 90deg)", "mix"),
+        (".move(radius = 1, angle = 90deg)", "finite length"),
+        (".move(radius = 1mm, angle = 90)", "finite angle"),
+        (".rotate(pivot = center)", "at least one rotation axis"),
+        (".rotate(x = 1deg, pivot = origin)", "pivot center"),
+        (
+            ".rotate(x = 1deg, pivot = center, pivot = center)",
+            "duplicate",
+        ),
+        (".move(z = 1000000m).move(z = -1000000m)", "move makes"),
+        (
+            ".scale(x = 0.0000000000000000000000000000000000000000001)",
+            "scale makes",
+        ),
+    ] {
+        let source =
+            format!("blade {{ let body = box(1mm, 2mm, 3mm){chain} }} grip {{}} trail {{}}");
+        let error = open(source.as_bytes()).unwrap_err();
+        assert!(error.message.contains(message), "{chain}: {error}");
+    }
+    let source =
+        "blade { let body = box(1m, 1m, 1m).scale(z = 200000000000000000000000000000000000000) }
+                  grip {} trail {} adjust { length = 2 }";
+    assert!(
+        open(source.as_bytes())
+            .unwrap_err()
+            .message
+            .contains("adjust makes")
+    );
+}
+
+#[test]
+fn segmented_primitives_are_closed_and_use_the_requested_vertex_counts() {
+    for (call, vertices, triangles) in [
+        ("box(6mm, 8mm, 12mm, segments = 3)", 40, 28),
+        ("cylinder(6mm, 8mm, segments = 3)", 16, 12),
+        ("cone(6mm, 8mm, segments = 7)", 23, 14),
+        ("tube(6mm, 2mm, 8mm, segments = 5)", 44, 40),
+        ("sphere(6mm, rings = 3, segments = 3)", 14, 12),
+        ("torus(6mm, 2mm, tubeSegments = 3, segments = 3)", 16, 18),
+        (
+            "torus(6mm, 2mm, axialRadius = 4mm, tubeSegments = 5, segments = 7)",
+            48,
+            70,
+        ),
+    ] {
+        let source = format!("blade {{ let body = {call} }} grip {{}} trail {{}}");
+        let mesh =
+            build(&open(source.as_bytes()).unwrap_or_else(|error| panic!("{call}: {error}")));
+        assert_eq!(mesh.positions.len(), vertices, "{call}");
+        assert_eq!(mesh.indices.len(), 3 * triangles, "{call}");
+        assert_closed_outward_faces(&mesh);
+        if call.starts_with("box") {
+            for z in [-0.006, -0.002, 0.002, 0.006] {
+                assert!(mesh.positions.contains(&[-0.003, -0.004, z]));
+            }
+            assert_eq!(mesh.normals.iter().filter(|n| n[2] != 0.0).count(), 8);
+        }
+    }
+}
+
+#[test]
+fn tessellation_arguments_require_named_integer_constants_in_range() {
+    for (head, argument, min, max) in [
+        ("box(2mm, 3mm, 4mm", "segments", 1, 64),
+        ("cylinder(2mm, 3mm", "segments", 3, 64),
+        ("cone(2mm, 3mm", "segments", 3, 64),
+        ("tube(4mm, 2mm, 3mm", "segments", 3, 64),
+        ("sphere(2mm", "segments", 3, 64),
+        ("sphere(2mm", "rings", 3, 32),
+        ("torus(4mm, 2mm", "segments", 3, 64),
+        ("torus(4mm, 2mm", "tubeSegments", 3, 32),
+    ] {
+        for count in [
+            (min - 1).to_string(),
+            (max + 1).to_string(),
+            "4.25".into(),
+            "5mm".into(),
+        ] {
+            let source = format!(
+                "blade {{ let body = {head}, {argument} = {count}) }} grip {{}} trail {{}}"
+            );
+            let error = open(source.as_bytes()).unwrap_err();
+            assert!(
+                error
+                    .message
+                    .contains(&format!("{argument} must be an integer in {min}..={max}")),
+                "{source}: {error}"
+            );
+        }
+        let source = format!(
+            "let count = {max} / 2\nblade {{ let body = {head}, {argument} = count * 2) }} grip {{}} trail {{}}"
+        );
+        assert!(open(source.as_bytes()).is_ok(), "{source}");
+    }
+    for call in [
+        "box(2mm, 3mm, 4mm, 3)",
+        "sphere(2mm, segments = 4, segments = 3)",
+        "torus(4mm, 2mm, tubeSegments = 4, 3)",
+    ] {
+        let source = format!("blade {{ let body = {call} }} grip {{}} trail {{}}");
+        assert!(open(source.as_bytes()).is_err(), "{call}");
+    }
+}
+
+#[test]
+fn vertex_budget_counts_and_releases_segmented_meshes() {
+    let mut source = String::from("blade {");
+    for index in 0..9 {
+        source.push_str(&format!(
+            " let mesh{index} = torus(4mm, 2mm, segments = 64, tubeSegments = 32)"
+        ));
+    }
+    let tenth = " let extra = torus(4mm, 2mm, segments = 64, tubeSegments = 32)";
+    let error = open(format!("{source}{tenth} }} grip {{}} trail {{}}").as_bytes()).unwrap_err();
+    assert!(error.message.contains("20000 live vertices"));
+    let success = format!("{source} delete mesh0 {tenth} }} grip {{}} trail {{}}");
+    assert_eq!(open(success.as_bytes()).unwrap().meshes().len(), 9);
+}
+
+#[test]
+fn transform_chains_keep_precision_beyond_each_steps_f32_validation() {
+    let source = br#"blade {
+        let body = box(125mm, 4mm, 6mm)
+            .move(x = 1000000m).move(x = 1mm).move(x = -1000000m)
+    } grip {} trail {}"#;
+    let mesh = build(&open(source).unwrap());
+    assert_bounds(&mesh, [[-61.5, -2.0, -3.0], [63.5, 2.0, 3.0]]);
 }

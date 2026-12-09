@@ -24,10 +24,20 @@ fn primitive_completions_offer_names_and_length_arguments() {
         (
             "to",
             "torus",
-            &["majorRadius", "tubeRadius", "axialRadius"][..],
+            &[
+                "majorRadius",
+                "tubeRadius",
+                "axialRadius",
+                "segments",
+                "tubeSegments",
+            ][..],
         ),
-        ("sp", "sphere", &["radius"][..]),
-        ("tu", "tube", &["outerRadius", "innerRadius", "length"][..]),
+        ("sp", "sphere", &["radius", "segments", "rings"][..]),
+        (
+            "tu",
+            "tube",
+            &["outerRadius", "innerRadius", "length", "segments"][..],
+        ),
     ] {
         assert_eq!(
             labels(&complete(&format!("blade {{ let part = {prefix}| }}"))),
@@ -200,9 +210,9 @@ fn cubic_argument_hints_preserve_outer_parameter_across_tuple_commas() {
             .iter()
             .map(|hint| hint.name)
             .collect::<Vec<_>>(),
-        ["control1", "control2", "end"]
+        ["control1", "control2", "end", "segments"]
     );
-    for parameter in signature.parameters {
+    for parameter in &signature.parameters[..3] {
         assert_eq!(parameter.form, ParameterForm::Named);
         assert_eq!(parameter.value_type, ValueType::Point2);
         assert_eq!(
@@ -278,7 +288,7 @@ fn emission_and_end_scale_hints_capture_inclusive_and_exclusive_bounds() {
 fn move_named_arguments_can_be_entered_in_any_order() {
     let source = ETCHED.replacen(".move(z = 350mm)", ".move(z = 350mm, |)", 1);
     let completion = complete(&source);
-    assert_eq!(labels(&completion), ["x", "y"]);
+    assert_eq!(labels(&completion), ["angle", "radius", "x", "y"]);
     let signature = completion.signature.unwrap();
     assert_eq!(signature.operation, "move");
     assert_eq!(signature.active_parameter, None);
@@ -400,4 +410,95 @@ fn offers_handlers_and_only_the_part_events_visible_at_the_cursor() {
             .candidates
             .is_empty()
     );
+}
+
+#[test]
+fn transform_hints_suggest_only_compatible_arguments_and_pivot_value() {
+    let box_call =
+        "let factor = 2\nlet distance = 5mm\nlet tilt = 90deg\nblade { let p = box(1mm, 2mm, 3mm)";
+    let completion = complete(&format!("{box_call}.sca| }}"));
+    assert_eq!(labels(&completion), ["scale"]);
+
+    let completion = complete(&format!("{box_call}.scale(|) }}"));
+    assert_eq!(labels(&completion), ["factor", "x", "y", "z"]);
+    let signature = completion.signature.unwrap();
+    assert_eq!(signature.active_parameter, Some(0));
+    assert_eq!(signature.parameters[0].form, ParameterForm::Positional);
+    assert!(!signature.parameters[0].range.unwrap().min_inclusive);
+
+    let completion = complete(&format!("{box_call}.scale(z = 0.5, x = |) }}"));
+    assert_eq!(labels(&completion), ["factor"]);
+    assert_eq!(completion.signature.unwrap().active_parameter, Some(1));
+    assert!(labels(&complete(&format!("{box_call}.scale(2, |) }}"))).is_empty());
+
+    let completion = complete(&format!("{box_call}.move(radius = distance, |) }}"));
+    assert_eq!(labels(&completion), ["angle", "z"]);
+    let completion = complete(&format!("{box_call}.move(angle = |, radius = 8mm) }}"));
+    assert_eq!(labels(&completion), ["tilt"]);
+    let signature = completion.signature.unwrap();
+    assert_eq!(
+        signature.parameters[signature.active_parameter.unwrap()].name,
+        "angle"
+    );
+    assert_eq!(
+        signature.parameters[3].value_type,
+        ValueType::Number(Dimension::Length)
+    );
+
+    let completion = complete(&format!("{box_call}.rotate(z = tilt, pivot = ce|) }}"));
+    assert_eq!(labels(&completion), ["center"]);
+    assert_eq!(completion.candidates[0].kind, CompletionKind::Value);
+    let signature = completion.signature.unwrap();
+    assert_eq!(signature.active_parameter, Some(3));
+    assert_eq!(signature.parameters[3].value_type, ValueType::Pivot);
+}
+
+#[test]
+fn tessellation_hints_offer_named_scalar_parameters_at_their_declared_ranges() {
+    let cubic = ETCHED.replacen("end = (20mm, 0mm)", "end = (20mm, 0mm), se|", 1);
+    for (source, name, min, max) in [
+        (
+            "blade { let part = box(3mm, 3mm, 3mm, s|) }".into(),
+            "segments",
+            1.0,
+            64.0,
+        ),
+        (
+            "blade { let part = cylinder(3mm, 3mm, s|) }".into(),
+            "segments",
+            3.0,
+            64.0,
+        ),
+        (
+            "blade { let part = sphere(3mm, r|) }".into(),
+            "rings",
+            3.0,
+            32.0,
+        ),
+        (
+            "blade { let part = torus(3mm, 1mm, tubeS|) }".into(),
+            "tubeSegments",
+            3.0,
+            32.0,
+        ),
+        (cubic, "segments", 2.0, 64.0),
+        (
+            ETCHED.replacen("endScale = 0.15", "s|", 1),
+            "segments",
+            1.0,
+            64.0,
+        ),
+    ] {
+        let completion = complete(&source);
+        assert_eq!(labels(&completion), [name], "{source}");
+        let signature = completion.signature.unwrap();
+        let parameter = &signature.parameters[signature.active_parameter.unwrap()];
+        assert_eq!(parameter.name, name);
+        assert_eq!(parameter.form, ParameterForm::Named);
+        assert_eq!(parameter.value_type, ValueType::Number(Dimension::Scalar));
+        assert!(parameter.optional);
+        let range = parameter.range.unwrap();
+        assert_eq!((range.min, range.max), (Some(min), Some(max)));
+        assert!(range.min_inclusive && range.max_inclusive);
+    }
 }

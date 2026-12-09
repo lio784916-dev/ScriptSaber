@@ -204,7 +204,38 @@ const fn mesh_size(name: &'static str) -> ParameterHint {
     }
 }
 
-const ROUND_MESH: &[ParameterHint] = &[mesh_size("radius"), mesh_size("length")];
+const ROUND_MESH: &[ParameterHint] = &[mesh_size("radius"), mesh_size("length"), ROUND_SEGMENTS];
+pub(crate) const AXIAL_SEGMENTS: ParameterHint = divisions("segments", 1.0, 64.0);
+pub(crate) const CUBIC_SEGMENTS: ParameterHint = divisions("segments", 2.0, 64.0);
+const ROUND_SEGMENTS: ParameterHint = divisions("segments", 3.0, 64.0);
+
+const fn divisions(name: &'static str, min: f64, max: f64) -> ParameterHint {
+    ParameterHint {
+        optional: true,
+        ..between(named(name, SCALAR), min, max)
+    }
+}
+
+impl ParameterHint {
+    pub(crate) fn is_subdivision(self) -> bool {
+        matches!(self.name, "segments" | "rings" | "tubeSegments")
+    }
+
+    pub(crate) fn accepts_subdivision(self, number: f64) -> bool {
+        let range = self.range.expect("subdivision has integer bounds");
+        number.fract() == 0.0 && (range.min.unwrap()..=range.max.unwrap()).contains(&number)
+    }
+
+    pub(crate) fn subdivision_error(self) -> String {
+        let bounds = self.range.expect("subdivision has integer bounds");
+        format!(
+            "{} must be an integer in {}..={}",
+            self.name,
+            bounds.min.unwrap(),
+            bounds.max.unwrap()
+        )
+    }
+}
 const TIME: ValueType = Number(Dimension::Time);
 const XY: &[ParameterHint] = &[positional("x", LENGTH), positional("y", LENGTH)];
 const EMISSION: &[ParameterHint] = &[between(
@@ -295,8 +326,8 @@ const TRAIL_LINE: &[ParameterHint] = &[
 
 use ValueType::{
     Axis, ClosedPath2, Color, ColorPair, ColorTexture, Context, Event, EventHistory, Events,
-    FrameMesh, FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, Point2, Saber,
-    TextureNamespace, Trail,
+    FrameMesh, FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, Pivot, Point2,
+    Saber, TextureNamespace, Trail,
 };
 
 const OPERATIONS: &[Operation] = &[
@@ -314,7 +345,12 @@ const OPERATIONS: &[Operation] = &[
         None,
         "box",
         Mesh,
-        &[mesh_size("x"), mesh_size("y"), mesh_size("z")],
+        &[
+            mesh_size("x"),
+            mesh_size("y"),
+            mesh_size("z"),
+            AXIAL_SEGMENTS,
+        ],
     ),
     call(None, "cylinder", Mesh, ROUND_MESH),
     call(None, "cone", Mesh, ROUND_MESH),
@@ -329,9 +365,20 @@ const OPERATIONS: &[Operation] = &[
                 optional: true,
                 ..mesh_size("axialRadius")
             },
+            ROUND_SEGMENTS,
+            divisions("tubeSegments", 3.0, 32.0),
         ],
     ),
-    call(None, "sphere", Mesh, &[mesh_size("radius")]),
+    call(
+        None,
+        "sphere",
+        Mesh,
+        &[
+            mesh_size("radius"),
+            ROUND_SEGMENTS,
+            divisions("rings", 3.0, 32.0),
+        ],
+    ),
     call(
         None,
         "tube",
@@ -340,6 +387,7 @@ const OPERATIONS: &[Operation] = &[
             mesh_size("outerRadius"),
             mesh_size("innerRadius"),
             mesh_size("length"),
+            ROUND_SEGMENTS,
         ],
     ),
     call(None, "material", Material, &[]),
@@ -364,6 +412,7 @@ const OPERATIONS: &[Operation] = &[
             named("control1", Point2),
             named("control2", Point2),
             named("end", Point2),
+            CUBIC_SEGMENTS,
         ],
     ),
     call(Some(Path2), "close", ClosedPath2, &[]),
@@ -377,25 +426,51 @@ const OPERATIONS: &[Operation] = &[
                 optional: true,
                 ..positive(named("endScale", SCALAR), Some(1.0))
             },
+            AXIAL_SEGMENTS,
         ],
     ),
     call(
         Some(Mesh),
         "move",
         Mesh,
-        &[axis("x", LENGTH), axis("y", LENGTH), axis("z", LENGTH)],
+        &[
+            axis("x", LENGTH),
+            axis("y", LENGTH),
+            axis("z", LENGTH),
+            axis("radius", LENGTH),
+            axis("angle", ANGLE),
+        ],
     ),
     call(
         Some(Mesh),
         "rotate",
         Mesh,
-        &[axis("x", ANGLE), axis("y", ANGLE), axis("z", ANGLE)],
+        &[
+            axis("x", ANGLE),
+            axis("y", ANGLE),
+            axis("z", ANGLE),
+            axis("pivot", Pivot),
+        ],
     ),
     call(
         Some(Mesh),
         "material",
         Mesh,
         &[positional("material", Material)],
+    ),
+    call(
+        Some(Mesh),
+        "scale",
+        Mesh,
+        &[
+            ParameterHint {
+                optional: true,
+                ..positive(positional("factor", SCALAR), None)
+            },
+            positive(axis("x", SCALAR), None),
+            positive(axis("y", SCALAR), None),
+            positive(axis("z", SCALAR), None),
+        ],
     ),
     call(Some(Mesh), "color", Mesh, COLOR),
     call(Some(Mesh), "emission", Mesh, EMISSION),
@@ -890,21 +965,11 @@ impl Analysis<'_> {
         candidates: &mut Candidates<'_>,
     ) {
         let argument = &tokens[call.argument_start()..];
-        if argument.is_empty() && (call.unordered() || call.positional_or_named()) {
-            for (_, parameter) in
-                call.operation
-                    .parameters
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| {
-                        !call.starts[..call.starts.len() - 1].iter().enumerate().any(
-                            |(position, &start)| {
-                                call.argument_parameter(tokens, position, start) == Some(*index)
-                            },
-                        )
-                    })
-            {
-                self.parameter_candidate(parameter, candidates);
+        if argument.is_empty() && call.named_arguments() {
+            for (index, parameter) in call.operation.parameters.iter().enumerate() {
+                if call.can_suggest_name(tokens, index) {
+                    self.parameter_candidate(parameter, candidates);
+                }
             }
         }
         let Some(parameter) = call
@@ -920,7 +985,7 @@ impl Analysis<'_> {
                 &argument[2..]
             }
             ParameterForm::Positional | ParameterForm::PositionalOrNamed => argument,
-            ParameterForm::Named if argument.is_empty() => {
+            ParameterForm::Named if argument.is_empty() && !call.named_arguments() => {
                 self.parameter_candidate(parameter, candidates);
                 return;
             }
@@ -951,6 +1016,9 @@ impl Analysis<'_> {
                 candidates.push("gradient", "gradient", CompletionKind::Operation, Color);
             }
         }
+        if expected_type == Pivot {
+            candidates.push("center", "center", CompletionKind::Value, Pivot);
+        }
         if expected_type == Axis {
             for axis in ["u", "v"] {
                 candidates.push(axis, axis, CompletionKind::Value, Axis);
@@ -972,9 +1040,11 @@ impl Analysis<'_> {
             let value_type = declaration.value_type;
             let allowed = !matches!(value_type, Number(_))
                 || call.positional_or_named()
+                || parameter.is_subdivision()
+                || (call.operation.name == "move" && matches!(parameter.name, "radius" | "angle"))
                 || match call.operation.name {
-                    "rotate" | "path2" | "lineTo" | "cubicTo" | "plane" | "line" | "metallic"
-                    | "roughness" | "fresnel" | "bloom" => true,
+                    "scale" | "rotate" | "path2" | "lineTo" | "cubicTo" | "plane" | "line"
+                    | "metallic" | "roughness" | "fresnel" | "bloom" => true,
                     "mix" => matches!(value_type, Number(d) if d.usable_in_frame()),
                     "clamp" => {
                         declaration.value.is_some()
@@ -1075,6 +1145,39 @@ impl ActiveCall {
             .is_some_and(|parameter| parameter.form == ParameterForm::NamedInAnyOrder)
     }
 
+    fn named_arguments(&self) -> bool {
+        self.unordered()
+            || self.positional_or_named()
+            || matches!(self.operation.name, "scale" | "extrude")
+    }
+
+    fn can_suggest_name(&self, tokens: &[&Token<'_>], index: usize) -> bool {
+        let parameter = &self.operation.parameters[index];
+        if parameter.form == ParameterForm::Positional {
+            return false;
+        }
+        let previous = self.starts[..self.starts.len() - 1]
+            .iter()
+            .enumerate()
+            .filter_map(|(position, &start)| self.argument_parameter(tokens, position, start))
+            .map(|index| self.operation.parameters[index].name);
+        for name in previous {
+            if name == parameter.name || (self.operation.name == "scale" && name == "factor") {
+                return false;
+            }
+            if self.operation.name == "move" {
+                let polar = ["radius", "angle"];
+                let cartesian = ["x", "y"];
+                if (polar.contains(&name) && cartesian.contains(&parameter.name))
+                    || (cartesian.contains(&name) && polar.contains(&parameter.name))
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn argument_start(&self) -> usize {
         self.starts[self.starts.len() - 1]
     }
@@ -1082,15 +1185,23 @@ impl ActiveCall {
     fn active_parameter(&self, tokens: &[&Token<'_>], prefix: &str) -> Option<usize> {
         let position = self.starts.len() - 1;
         let start = self.argument_start();
-        if self.unordered() || (self.positional_or_named() && tokens.len() == start) {
+        if self.named_arguments() && tokens.len() == start {
             let name = tokens.get(start).map_or(prefix, |token| token.text);
-            if let Some(index) = self
-                .operation
-                .parameters
-                .iter()
-                .position(|parameter| parameter.name == name)
-            {
-                return Some(index);
+            if !name.is_empty() {
+                let mut matches =
+                    self.operation
+                        .parameters
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, parameter)| {
+                            parameter.name.starts_with(name)
+                                && self.can_suggest_name(tokens, *index)
+                        });
+                if let Some((index, _)) = matches.next()
+                    && matches.next().is_none()
+                {
+                    return Some(index);
+                }
             }
             if self.unordered() {
                 return None;
@@ -1106,20 +1217,22 @@ impl ActiveCall {
         start: usize,
     ) -> Option<usize> {
         let is_named = |start: usize| tokens.get(start + 1).is_some_and(|token| token.text == "=");
-        if self.unordered() || (self.positional_or_named() && is_named(start)) {
+        if self.unordered() || (self.named_arguments() && is_named(start)) {
             let name = tokens.get(start)?.text;
-            return self
-                .operation
-                .parameters
-                .iter()
-                .position(|parameter| parameter.name == name);
+            return self.operation.parameters.iter().position(|parameter| {
+                parameter.name == name && parameter.form != ParameterForm::Positional
+            });
         }
-        if self.positional_or_named()
-            && self.starts[..position].iter().any(|&start| is_named(start))
-        {
+        if self.named_arguments() && self.starts[..position].iter().any(|&start| is_named(start)) {
             return None;
         }
-        (position < self.operation.parameters.len()).then_some(position)
+        let parameter = self.operation.parameters.get(position)?;
+        (!self.named_arguments()
+            || matches!(
+                parameter.form,
+                ParameterForm::Positional | ParameterForm::PositionalOrNamed
+            ))
+        .then_some(position)
     }
 }
 

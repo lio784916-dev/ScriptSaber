@@ -183,7 +183,7 @@ Etched Saber の全体作例は、刃本体とリブを `blade`、柄と口金�
 
 基本図形は部品原点を中心に生成する。`box(x, y, z)` は各軸の全幅を取る。`cylinder(radius, length)` と `cone(radius, length)` の軸は Z。円錐は −Z 側を閉じ、+Z 側に先端を置く。`sphere(radius)` は球、`tube(outerRadius, innerRadius, length)` は Z 軸に沿う中空円柱。Z 軸を主軸とする `torus(majorRadius, tubeRadius, axialRadius = tubeRadius)` は、中心円の半径と、管断面の半径方向・Z 方向の半径を取る。
 
-寸法は正の有限な長さで、`param` や `let` の値も使える。位置引数に続けて名前付き引数を書ける。中空円柱は `innerRadius < outerRadius`、トーラスは `tubeRadius < majorRadius` とする。次の例は刃元の細長いリング、切っ先の球、柄の中空円柱を配置する。
+寸法は正の有限な長さで、`param` や `let` の値も使える。位置引数に続けて名前付き引数を書ける。中空円柱は `innerRadius < outerRadius`、トーラスは `tubeRadius < majorRadius` とする。基本形状、`cubicTo`、`extrude` は名前付きの `segments` で分割数を指定できる。球の緯度は `rings`、トーラスの管断面は `tubeSegments` で指定する。範囲と既定値は[分割数と頂点数](rendering-contract.md#分割数と頂点数)を参照。次の例は刃元の細長いリング、切っ先の球、柄の中空円柱を配置する。
 
 ```text
 blade {
@@ -197,7 +197,7 @@ grip {
 trail {}
 ```
 
-`.move(x = ..., y = ..., z = ...)` は符号付きの距離を加算する。`path2` の押し出しは Z = 0 から +Z へ伸びる。Etched Saber のリブは独立した円柱なので、刃の `endScale` を変更しても同じ形状と位置を保つ。
+`.move(x = ..., y = ..., z = ...)` は符号付きの距離を加算する。`.move(radius = 6mm, angle = 90deg, z = 12mm)` は +Y に 6 mm、+Z に 12 mm 移動する。`radius` と `angle` は一組で指定し、`z` は省略できる。`path2` の押し出しは Z = 0 から +Z へ伸びる。Etched Saber のリブは独立した円柱なので、刃の `endScale` を変更しても同じ形状と位置を保つ。
 
 ### メタデータを添える
 
@@ -220,11 +220,11 @@ let tipTilt = 22deg
 blade {
     let tip = cone(32mm, 130mm)
         .move(x = 6mm, z = 640mm)
-        .rotate(y = tipTilt)
+        .rotate(y = tipTilt, pivot = center)
 }
 ```
 
-`cone` の寸法には正の長さ、または先に宣言した数値名から始まる長さの式を使う。`.rotate()` は少なくとも一軸を `x`、`y`、`z` から選び、角度を指定する。角度には `deg` と、参照可能な `let` や `param` を含む式を使える。未指定の軸は 0 度で、一つの呼び出しは X、Y、Z の順に適用する。円錐の回転中心は、この例では移動後の `(6mm, 0mm, 640mm)`。右手を基準に作り、左手は完成形を X 軸方向に鏡映する。[動作する全体作例](../examples/cone-and-rotate.scriptsaber) · [形状と変換の規約](rendering-contract.md#部品の移動と回転)
+`cone` の寸法には正の長さ、または先に宣言した数値名から始まる長さの式を使う。`.rotate()` は少なくとも一軸を `x`、`y`、`z` から選び、角度を指定する。角度には `deg` と、参照可能な `let` や `param` を含む式を使える。未指定の軸は 0 度で、一つの呼び出しは X、Y、Z の順に適用する。各操作は左から順に適用する。回転の既定中心はセイバー原点。`pivot = center` を指定すると、その時点の頂点の AABB 中心が基準になる。この例の円錐は移動後の `(6mm, 0mm, 640mm)` を中心に傾く。`.scale(2)` は全軸を、`.scale(x = 2, z = 0.5)` は指定軸をセイバー原点基準で拡大・縮小する。右手を基準に作り、左手は完成形を X 軸方向に鏡映する。[動作する全体作例](../examples/cone-and-rotate.scriptsaber) · [形状と変換の規約](rendering-contract.md#部品の移動と回転)
 
 `.material(名前)` は先に宣言した材質の設定をそのメッシュにコピーする。続く `.color(名前または色)` や `.emission(倍率)` の変更はそのメッシュに適用される。色には `#RRGGBB`、名前付きの固定色、`context.playerColor` を指定できる。既定の材質は各手のプレイヤー色、発光倍率 1、無照明、Bloom 0。
 
