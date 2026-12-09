@@ -80,8 +80,13 @@ internal static unsafe class Program
             using var sourcePage = ReadState(handle);
             Require(sourcePage.RootElement.GetProperty("page").GetString() == "source"
                 && sourcePage.RootElement.GetProperty("sourceSubPage").GetString() == "share", "Source tab and Share subpage");
-            using var view = SourceCommand(handle, "view section");
-            Require(view.RootElement.GetProperty("result").GetProperty("displayMode").GetString() == "section", "Source section view");
+            byte[] outline = Encoding.UTF8.GetBytes(
+                "blade { let outline = path2(0mm, 0mm).lineTo(4mm, 0mm).lineTo(0mm, 4mm).close()\nlet body = box(10mm, 10mm, 700mm) } grip {} trail {}");
+            using var outlined = SourceCommand(handle, "open", outline);
+            using var pathStep = SourceCommand(handle, "step 1");
+            using var section = ReadState(handle);
+            Require(section.RootElement.GetProperty("source").GetProperty("displayMode").GetString() == "section",
+                "Source section view follows the path2 step");
         }
         finally
         {
