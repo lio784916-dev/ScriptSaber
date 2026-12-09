@@ -10,7 +10,7 @@ PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイ�
 
 1. Web または Windows で **Etched Saber** を選び、右側の **Source（ソース）** を開きます。**Edit（編集）** で `bodyRest` を `#36DF5F` に変え、静止した刃が緑になることを確かめます。**Save（保存）** を押すと、Web ではブラウザー内に保存してダウンロードし、Windows では選択中のフォルダーへ保存します。[Web 版の起動](hosts/web/README.md#ビルド) · [ソースの編集操作](hosts/desktop/README.md#ソースを編集する)
 2. Windows 版 Beat Saber **1.40.8** に BSIPA、BeatSaberMarkupLanguage（BSML）、ScriptSaber を導入し、保存した `.scriptsaber` をゲームの `UserData/ScriptSaber/` へ置きます。[PC Mod の導入](docs/pc-mod.md)
-3. メインメニュー左の Mod 一覧または **Solo** 選曲画面左の **Mods** タブから **ScriptSaber** を開きます。**Sabers（作品一覧）** でファイルを選び、Mod が有効になっていることを確認して曲を始めます。選択は自動保存されます。**Adjustments（調整）** で値を変えると、元作品を保ったまま `adjust` ブロックを含む派生ファイルが保存されます。[ゲーム内の選択と調整](docs/pc-mod.md#ゲーム内でセイバーを選ぶ)
+3. メインメニュー左の Mod 一覧または **Solo** 選曲画面左の **Mods** タブから **ScriptSaber** を開きます。**Sabers（作品一覧）** でファイルを選び、Mod が有効になっていることを確認して曲を始めます。選択は自動保存されます。**Adjustments（調整）** で値を変えると、元作品を保ったまま `adjust` ブロックを含む派生ファイルが保存されます。スライダー左端の **←** で、その項目だけを初期値に戻せます。[ゲーム内の選択と調整](docs/pc-mod.md#ゲーム内でセイバーを選ぶ)
 
 円錐を使う刃先、独自トレイル、曲中イベントによる演出も同じファイルに書けます。[言語リファレンス](docs/pc-mod.md#言語リファレンス)
 

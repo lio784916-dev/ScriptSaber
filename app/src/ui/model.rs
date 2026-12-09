@@ -43,6 +43,7 @@ pub(crate) enum AdjustmentRow {
         label: String,
         value: String,
         amount: f32,
+        reset: Option<bool>,
     },
     Toggle {
         label: String,
@@ -194,6 +195,7 @@ impl ViewModel {
                                 Widget::Slider {
                                     adjustment,
                                     value,
+                                    default,
                                     range: [min, max],
                                     dimension,
                                     ..
@@ -203,6 +205,7 @@ impl ViewModel {
                                     } else {
                                         0.0
                                     };
+                                    let reset = default.map(|default| value != default);
                                     let value = if matches!(adjustment, Adjustment::Color(_)) {
                                         format!("{value:.0}")
                                     } else {
@@ -212,6 +215,7 @@ impl ViewModel {
                                         label,
                                         value,
                                         amount: amount.clamp(0.0, 1.0),
+                                        reset,
                                     }
                                 }
                                 Widget::TrailVisible => AdjustmentRow::Toggle {
@@ -314,12 +318,18 @@ impl App {
             clip: layout.viewport,
         };
         let tip = layout.paint_base(&mut painter, target);
-        if catalog {
+        if catalog || (pane == editor_pane && layout.page == Page::Adjustments) {
+            let tip = tip.or_else(|| {
+                self.pointers[pane as usize]
+                    .hover
+                    .filter(|action| matches!(action, UiAction::ResetRow(_)))
+                    .and_then(|action| layout.tip(action))
+            });
             if let Some((anchor, text)) = tip {
-                self.catalog_tip
+                self.row_tip
                     .draw(&mut painter, layout.slot(SlotId::TabsPanel), anchor, text);
             } else {
-                self.catalog_tip.reset();
+                self.row_tip.reset();
             }
         }
         if layout.page == Page::Source

@@ -261,7 +261,7 @@ try {
   const { left: workLeft, right: workRight } = workArea();
   // Slider track is inset by the fitted row's shear, 1.5 px panel inset and 10 px track padding.
   const trackInset = (42 - 4) * 0.12 / 2 + 1.5 + 10;
-  const trackLeft = workLeft + trackInset;
+  const trackLeft = workLeft + 34 + 4 + trackInset; // Reset button and row gap.
   const trackRight = workRight - 7 - trackInset;
   const thicknessTop = bodyTop + 32 + 6 + 42;
   await page.mouse.click(trackLeft + 0.85 * (trackRight - trackLeft), thicknessTop + 42 - 4 - 1.5 - 9);

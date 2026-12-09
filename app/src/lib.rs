@@ -171,7 +171,7 @@ pub struct App {
     scroll: [f32; Page::ALL.len()],
     pointers: [Pointer; 3],
     catalog_focus: Option<usize>,
-    catalog_tip: ui::TextTip,
+    row_tip: ui::TextTip,
     text_focused: bool,
     status: String,
     ui_dirty: bool,
@@ -218,7 +218,7 @@ impl App {
             scroll: [0.0; Page::ALL.len()],
             pointers: [Pointer::default(); 3],
             catalog_focus: None,
-            catalog_tip: ui::TextTip::default(),
+            row_tip: ui::TextTip::default(),
             text_focused: false,
             status: String::new(),
             ui_dirty: true,
@@ -282,7 +282,7 @@ impl App {
         self.axial_drag.cancel();
         self.pointers = [Pointer::default(); 3];
         self.catalog_focus = None;
-        self.catalog_tip.reset();
+        self.row_tip.reset();
         if let Some(studio) = &mut self.studio {
             studio.cancel_pointer();
         }
@@ -295,7 +295,7 @@ impl App {
         }
         if pane == self.catalog_pane() {
             self.catalog_focus = None;
-            self.catalog_tip.reset();
+            self.row_tip.reset();
         }
     }
 
@@ -941,7 +941,7 @@ impl App {
                 if matches!(input, Input::Move(_))
                     && self.pointers[index].captured.is_none()
                     && has_rows
-                    && self.catalog_tip.keeps_hover(point)
+                    && self.row_tip.keeps_hover(point)
                 {
                     return;
                 }
@@ -951,7 +951,7 @@ impl App {
                 if self.pointers[index].hover != control {
                     self.pointers[index].hover = control;
                     if has_rows {
-                        self.catalog_tip.reset();
+                        self.row_tip.reset();
                     }
                     self.pane_ui_dirty |= pane.flag();
                 }
@@ -980,7 +980,7 @@ impl App {
                             };
                         }
                         if has_rows {
-                            self.catalog_tip.reset();
+                            self.row_tip.reset();
                         }
                         self.pane_ui_dirty |= pane.flag();
                     }
@@ -1002,7 +1002,7 @@ impl App {
                 delta_y,
             } => {
                 let point = [u * view.width, v * view.height];
-                if has_rows && self.catalog_tip.scroll(point, delta_y) {
+                if has_rows && self.row_tip.scroll(point, delta_y) {
                     self.pane_ui_dirty |= pane.flag();
                     return;
                 }
@@ -1014,7 +1014,7 @@ impl App {
                     .hit(point)
                     .filter(|action| !matches!(action, UiAction::Studio(_)));
                 if has_rows {
-                    self.catalog_tip.reset();
+                    self.row_tip.reset();
                 }
                 self.pane_ui_dirty |= pane.flag();
             }
@@ -1043,7 +1043,7 @@ impl App {
                     _ => return,
                 }
                 if has_rows {
-                    self.catalog_tip.reset();
+                    self.row_tip.reset();
                 }
                 self.pane_ui_dirty |= pane.flag();
             }
@@ -1055,7 +1055,7 @@ impl App {
         self.file_menu_open = open;
         self.pointers[Pane::Main as usize] = Pointer::default();
         self.axial_drag.cancel();
-        self.catalog_tip.reset();
+        self.row_tip.reset();
         self.scene_dirty = true;
         self.ui_dirty = true;
     }
@@ -1172,6 +1172,18 @@ impl App {
                     self.adjust_widget(&row.widget, None);
                 }
             }
+            UiAction::ResetRow(row) => {
+                if let Some(row) = self.widgets().get(row)
+                    && let Widget::Slider {
+                        value,
+                        default: Some(default),
+                        ..
+                    } = row.widget
+                    && value != default
+                {
+                    self.apply_widget_adjustment(&row.widget, Some(default));
+                }
+            }
             UiAction::Studio(_) | UiAction::MenuBackground => {}
         }
     }
@@ -1206,24 +1218,33 @@ impl App {
             }
             return;
         }
+        let value = match (*widget, amount) {
+            (
+                Widget::Slider {
+                    range: [min, max],
+                    step,
+                    ..
+                },
+                Some(amount),
+            ) => Some(if amount >= 1.0 {
+                max
+            } else {
+                (min + ((max - min) * f64::from(amount) / step).round() * step).clamp(min, max)
+            }),
+            (_, None) => None,
+            _ => return,
+        };
+        self.apply_widget_adjustment(widget, value);
+    }
+
+    fn apply_widget_adjustment(&mut self, widget: &Widget, value: Option<f64>) {
         let (Some(parent), Some(work)) = (&self.parent, &self.assembly.work) else {
             return;
         };
         let mut values = work.definition.adjustments();
         let mut parameters = work.definition.parameter_values().to_vec();
-        match *widget {
-            Widget::Slider {
-                adjustment,
-                range: [min, max],
-                step,
-                ..
-            } => {
-                let Some(amount) = amount else { return };
-                let value = if amount >= 1.0 {
-                    max
-                } else {
-                    (min + ((max - min) * f64::from(amount) / step).round() * step).clamp(min, max)
-                };
+        match (*widget, value) {
+            (Widget::Slider { adjustment, .. }, Some(value)) => {
                 let scale = (value / 100.0) as f32;
                 match adjustment {
                     Adjustment::Thickness => values.thickness = scale,
@@ -1238,8 +1259,8 @@ impl App {
                     Adjustment::Parameter(index) => parameters[index] = value,
                 }
             }
-            Widget::TrailVisible if amount.is_none() => values.show_trail = !values.show_trail,
-            Widget::TrailColor if amount.is_none() => {
+            (Widget::TrailVisible, None) => values.show_trail = !values.show_trail,
+            (Widget::TrailColor, None) => {
                 values.trail_color = values
                     .trail_color
                     .is_none()
@@ -1252,7 +1273,7 @@ impl App {
         {
             return;
         }
-        match adjusted::source(work, &parent.content_id, values, &parameters) {
+        match adjusted::source(work, parent, values, &parameters) {
             Ok(source) => match self.commit_adjustment(self.settings.clone(), source) {
                 Ok(()) => self.set_status(""),
                 Err(error) => self.report_change_error(error),

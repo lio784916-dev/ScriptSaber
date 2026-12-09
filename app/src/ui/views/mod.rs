@@ -100,6 +100,7 @@ pub(crate) enum UiAction {
     OpenFolder,
     Enabled,
     Reset,
+    ResetRow(usize),
     FileMenu,
     MenuBackground,
     NewSource,

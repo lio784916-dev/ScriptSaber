@@ -21,7 +21,21 @@ pub(super) fn list(vm: &ViewModel) -> Node {
                     label,
                     value,
                     amount,
-                } => slider(label, value, *amount).action(action),
+                    reset,
+                } => {
+                    let track = slider(label, value, *amount).action(action);
+                    if let Some(enabled) = reset {
+                        let reset = button("←")
+                            .action(UiAction::ResetRow(i))
+                            .slant(0.0)
+                            .disabled(!enabled)
+                            .tip(vm.tr("Reset to default", "初期値に戻す").to_owned());
+                        row([column([reset]).width(34.0).padding_xy(0.0, 2.0), track])
+                            .gap(THEME.space.xs)
+                    } else {
+                        track
+                    }
+                }
                 AdjustmentRow::Toggle {
                     label,
                     checked,

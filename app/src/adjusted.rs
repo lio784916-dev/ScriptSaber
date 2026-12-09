@@ -18,10 +18,10 @@ fn metadata_fields(json: &str) -> Result<HashMap<String, &RawValue>, serde_json:
     serde_json::from_str(json)
 }
 
-/// Returns no derived source when all fields have their DSL defaults.
+/// Returns no derived source when deleting it preserves the requested defaults.
 pub(crate) fn source(
     base: &Work,
-    parent: &str,
+    parent: &Work,
     values: SaberAdjustments,
     parameters: &[f64],
 ) -> Result<Option<String>, serde_json::Error> {
@@ -55,7 +55,10 @@ pub(crate) fn source(
                 .expect("write to String");
         }
     }
-    if block.is_empty() {
+    if block.is_empty()
+        && values == parent.definition.adjustments()
+        && parameters == parent.definition.parameter_values()
+    {
         return Ok(None);
     }
 
@@ -69,7 +72,7 @@ pub(crate) fn source(
             .map(|range| (range, json))
     });
     let adjustment = adjustment_range(original, metadata.as_ref().map(|(range, _)| range.clone()));
-    let quoted_parent = serde_json::to_string(parent)?;
+    let quoted_parent = serde_json::to_string(&parent.content_id)?;
     let (metadata_range, replacement) = if let Some((range, json)) = metadata {
         let fields = metadata_fields(json)?;
         let start = range.end - json.len();

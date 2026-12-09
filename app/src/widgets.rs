@@ -1,5 +1,5 @@
 use crate::{App, ui::views::Page};
-use scriptsaber_core::{Dimension, ParameterDefinition};
+use scriptsaber_core::{Dimension, ParameterDefinition, SaberAdjustments};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Adjustment {
@@ -11,11 +11,27 @@ pub(crate) enum Adjustment {
     Parameter(usize),
 }
 
+impl Adjustment {
+    fn default_percent(self) -> Option<f64> {
+        let defaults = SaberAdjustments::default();
+        let scale = match self {
+            Self::Thickness => defaults.thickness,
+            Self::Length => defaults.length,
+            Self::TrailLength => defaults.trail_length,
+            Self::TrailOpacity => defaults.trail_opacity,
+            Self::Color(_) | Self::Parameter(_) => return None,
+        };
+        Some(percent(scale))
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum Widget {
     Caption,
     Slider {
         adjustment: Adjustment,
         value: f64,
+        default: Option<f64>,
         range: [f64; 2],
         step: f64,
         dimension: Option<Dimension>,
@@ -37,12 +53,13 @@ impl Row {
             widget,
         }
     }
-    fn slider(label: &str, adjustment: Adjustment, value: u16, min: f64, max: f64) -> Self {
+    fn slider(label: &str, adjustment: Adjustment, value: f64, min: f64, max: f64) -> Self {
         Self::new(
             label,
             Widget::Slider {
                 adjustment,
-                value: value.into(),
+                value,
+                default: adjustment.default_percent(),
                 range: [min, max],
                 step: 1.0,
                 dimension: None,
@@ -55,6 +72,7 @@ impl Row {
             Widget::Slider {
                 adjustment: Adjustment::Parameter(index),
                 value,
+                default: Some(parameter.default),
                 range: [parameter.min, parameter.max],
                 step: parameter.step,
                 dimension: Some(parameter.dimension),
@@ -130,7 +148,7 @@ impl App {
                         Row::slider(
                             label,
                             Adjustment::Color(channel),
-                            u16::from(color[channel]),
+                            f64::from(color[channel]),
                             0.0,
                             255.0,
                         )
@@ -156,6 +174,6 @@ impl App {
     }
 }
 
-fn percent(scale: f32) -> u16 {
-    (scale * 100.0).round() as u16
+fn percent(scale: f32) -> f64 {
+    f64::from(scale) * 100.0
 }

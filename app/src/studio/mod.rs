@@ -902,7 +902,7 @@ impl App {
         self.file_menu_open = false;
         self.axial_drag.cancel();
         self.pointers = Default::default();
-        self.catalog_tip.reset();
+        self.row_tip.reset();
         if let Some(studio) = &mut self.studio {
             studio.cancel_pointer();
             studio.pending_clipboard = None;

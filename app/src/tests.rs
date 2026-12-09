@@ -1237,7 +1237,7 @@ trail {
     values.trail_opacity = 1.5;
     values.trail_color = Some([0x01, 0xab, 0xff]);
     values.show_trail = false;
-    let text = adjusted::source(&parent, cid, values, &[0.04, 0.2])
+    let text = adjusted::source(&parent, &parent, values, &[0.04, 0.2])
         .unwrap()
         .unwrap();
     app.commit_adjustment(app.settings.clone(), Some(text.clone()))
@@ -1300,6 +1300,146 @@ trail {
     assert_eq!(viewer(&restored)["contentId"], *cid);
     assert_eq!(viewer(&restored)["adjusted"], false);
     assert_eq!(restored.active_saber(FrameHand::Right).stock_trail, 1);
+}
+
+#[test]
+fn row_reset_preserves_other_adjustments_and_saves_through_the_host() {
+    let mut app = App::new().unwrap();
+    app.sync_catalog(br#"[{"id":"a","name":"A"}]"#).unwrap();
+    app.register_catalog_source(
+        "a",
+        br#"
+param width = 23mm range(10mm, 50mm) step(10mm)
+param life = 150ms range(50ms, 300ms) step(50ms)
+blade { let body = box(width, 30mm, 600mm).move(z = 300mm) }
+grip {}
+trail { let original = stock }
+adjust {
+    thickness = 1.004 length = 1.5 trailLength = 1.8 trailOpacity = 0.8
+    showTrail = false trailColor = #01ABFF param.width = 40mm param.life = 200ms
+}
+"#,
+    )
+    .unwrap();
+    app.load_state(br#"{"selected":"a","events":[false,true,true,true,true]}"#)
+        .unwrap();
+    let parent = app.parent.clone().unwrap();
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
+
+    let rows_with_reset = [1, 2, 3, 4, 11, 12];
+    for host in [
+        HostKind::Desktop,
+        HostKind::Web,
+        HostKind::Vr,
+        HostKind::VrSolo,
+    ] {
+        app.set_host(host);
+        let pane = app.catalog_pane();
+        let list = app.layout(pane).list(SlotId::RowsList);
+        for index in 0..app.widgets().len() {
+            app.scroll[Page::Adjustments as usize] = list.reveal(index, 0.0);
+            let layout = app.layout(pane);
+            let reset = UiAction::ResetRow(index);
+            assert_eq!(
+                layout.tip(reset).is_some(),
+                rows_with_reset.contains(&index)
+            );
+            if rows_with_reset.contains(&index) {
+                let button = layout.action_rect(reset).unwrap();
+                let slider = pane_control(&app, pane, UiAction::Edit(index));
+                assert!(button.right() < slider.left());
+                assert_disjoint_regions(list.rect, &[button, slider]);
+            }
+        }
+    }
+    app.set_host(HostKind::Desktop);
+    app.scroll[Page::Adjustments as usize] = 0.0;
+    let reset = viewer_control(&app, UiAction::ResetRow(1));
+    let hover = point(
+        app.views[0],
+        reset.left() + reset.width() * 0.5,
+        reset.center_y(),
+    );
+    app.push_input(Pane::Main, Input::Move(hover)).unwrap();
+    app.step(0.0).unwrap();
+    assert!(tip_bounds(&app).is_some());
+
+    let defaults = scriptsaber_core::SaberAdjustments::default();
+    let mut values = parent.definition.adjustments();
+    let mut parameters = parent.definition.parameter_values().to_vec();
+    let settings = app.settings.clone();
+    for index in rows_with_reset[..5].iter().copied() {
+        let list = app.layout(Pane::Main).list(SlotId::RowsList);
+        app.scroll[Page::Adjustments as usize] = list.reveal(index, 0.0);
+        let action = UiAction::ResetRow(index);
+        let button = viewer_control(&app, action);
+        click(&mut app, button);
+        match index {
+            1 => values.thickness = defaults.thickness,
+            2 => values.length = defaults.length,
+            3 => values.trail_length = defaults.trail_length,
+            4 => values.trail_opacity = defaults.trail_opacity,
+            11 => parameters[0] = parent.definition.parameters()[0].default,
+            _ => unreachable!(),
+        }
+        let payload = complete_action(&mut app, ActionKind::SaveAdjusted);
+        assert_eq!(payload["parentContentId"], parent.content_id);
+        let persisted = Work::read(payload["source"].as_str().unwrap().as_bytes()).unwrap();
+        let active = &app.assembly.work.as_ref().unwrap().definition;
+        for definition in [active, &persisted.definition] {
+            assert_eq!(definition.adjustments(), values);
+            assert_eq!(definition.parameter_values(), parameters);
+        }
+        assert_eq!(app.settings.events, settings.events);
+        assert!(app.layout(Pane::Main).action_rect(action).is_none());
+        click(&mut app, button);
+        assert!(app.next_action().is_none());
+    }
+}
+
+#[test]
+fn row_reset_keeps_dsl_defaults_when_the_parent_has_an_adjustment() {
+    let mut app = App::new().unwrap();
+    app.sync_catalog(br#"[{"id":"a","name":"A"}]"#).unwrap();
+    app.register_catalog_source(
+        "a",
+        br#"
+blade { let body = box(30mm, 30mm, 600mm).move(z = 300mm) }
+grip {}
+trail { let original = stock }
+adjust { thickness = 1.2 }
+"#,
+    )
+    .unwrap();
+    app.load_state(br#"{"selected":"a"}"#).unwrap();
+    click_control(&mut app, UiAction::Page(Page::Adjustments));
+    click_control(&mut app, UiAction::ResetRow(1));
+    let saved = complete_action(&mut app, ActionKind::SaveAdjusted);
+    let source = saved["source"].as_str().unwrap();
+    assert!(source.ends_with("adjust {\n}\n"));
+    assert_eq!(
+        app.assembly
+            .work
+            .as_ref()
+            .unwrap()
+            .definition
+            .adjustments()
+            .thickness,
+        1.0
+    );
+    click_control(&mut app, UiAction::Reset);
+    let deleted = complete_action(&mut app, ActionKind::SaveAdjusted);
+    assert_eq!(deleted["source"], "");
+    assert_eq!(
+        app.assembly
+            .work
+            .as_ref()
+            .unwrap()
+            .definition
+            .adjustments()
+            .thickness,
+        1.2
+    );
 }
 
 #[test]

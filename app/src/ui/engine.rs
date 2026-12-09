@@ -201,15 +201,14 @@ impl ResolvedLayout {
             clipped |= cut && command.tip.is_some() && command.tip == target;
         }
         painter.clip = previous;
-        if clipped {
-            let (_, rect, text) = self
-                .tips
-                .iter()
-                .find(|(action, _, _)| Some(*action) == target)?;
-            Some((*rect, text))
-        } else {
-            None
-        }
+        if clipped { self.tip(target?) } else { None }
+    }
+
+    pub fn tip(&self, target: UiAction) -> Option<(Rect, &str)> {
+        self.tips
+            .iter()
+            .find(|(action, _, _)| *action == target)
+            .map(|(_, rect, text)| (*rect, text.as_str()))
     }
 
     #[cfg(test)]
@@ -296,6 +295,11 @@ pub(crate) struct Node {
 }
 
 impl Node {
+    fn has_slider(&self) -> bool {
+        (self.action.is_some() && matches!(self.content, Content::Slider { .. }))
+            || self.children.iter().any(Self::has_slider)
+    }
+
     fn new(content: Content) -> Self {
         Self {
             flow: Flow::Column,
@@ -1019,9 +1023,8 @@ impl ResolvedLayout {
         list.scroll = list.clamp(offset);
         let visible = list.visible(list.scroll);
         for (index, node) in children.into_iter().enumerate() {
-            if visible.contains(&index)
-                || (node.action.is_some() && matches!(node.content, Content::Slider { .. }))
-            {
+            // A captured slider still needs its track geometry after scrolling offscreen.
+            if visible.contains(&index) || node.has_slider() {
                 let rect = list.row(index, list.scroll);
                 let rect = Rect::new(
                     rect.left(),
@@ -1051,11 +1054,13 @@ impl ResolvedLayout {
         gap: f32,
         tip: Option<UiAction>,
     ) {
-        if children.is_empty() || !clip.has_area() {
+        if children.is_empty() {
             return;
         }
         for (child, bounds) in child_layout(flow, children, rect, gap) {
-            self.place(child, bounds, clip, tip);
+            if clip.has_area() || child.has_slider() {
+                self.place(child, bounds, clip, tip);
+            }
         }
     }
 

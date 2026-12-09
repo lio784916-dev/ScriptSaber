@@ -662,10 +662,14 @@ namespace ScriptSaber.TestHarness
             // List body is [28, width - 35]. The track adds shear, panel inset and track padding.
             const float trackInset = (42f - 4f) * 0.12f / 2f + 1.5f + 10f;
             float trackLeft = 28f + trackInset, trackRight = Width(panel) - 35f - trackInset;
-            float SliderX(float amount) => trackLeft + (trackRight - trackLeft) * amount;
+            float SliderX(int row, float amount)
+            {
+                float left = row >= 7 && row <= 9 ? trackLeft : trackLeft + 34f + 4f;
+                return left + (trackRight - left) * amount;
+            }
             // Track center is 9 px above the fitted row's bottom, after the 1.5 px panel inset.
             IEnumerable SetSlider(int row, float amount, float? from = null) =>
-                Click(panel, SliderX(amount), RowCenter(panel, row) + 8.5f, from.HasValue ? SliderX(from.Value) : (float?)null);
+                Click(panel, SliderX(row, amount), RowCenter(panel, row) + 8.5f, from.HasValue ? SliderX(row, from.Value) : (float?)null);
             foreach (object? step in SetSlider(1, 0.4f, 0.33f)) yield return step;
             foreach (object? step in SetSlider(2, 0.4f)) yield return step;
             foreach (object? step in SetSlider(3, 0.4f)) yield return step;

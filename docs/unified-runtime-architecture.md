@@ -86,7 +86,7 @@ flowchart TD
 
 選択・表示言語・イベント・Mod の有効状態・最後に再生したスイングの BPM は、共通の設定 JSON に自動保存する。Desktop と PC Mod は `runtime-state.json`、Web は IndexedDB を使う。Desktop と Web は、読み込んだ Mod の有効状態も保持する。PC Mod で無効にすると、ゲーム標準の両手とトレイルを維持し、曲中イベントの購読を行わない。
 
-調整タブの変更は、`meta.adjustedFrom` と `adjust` を含む 1 本の派生ソースへ自動保存する。PC Mod と Desktop の保存先は作品フォルダーの `adjusted/<親 Content ID>.scriptsaber`、Web の保存先は IndexedDB の同名キー。ホストが派生版を登録すると、一覧で親を選んだときに派生版を自動適用する。[保存と読み込みの ABI](unified-runtime-abi.md#io-とコマンド操作)
+調整タブの変更と個別リセットは、`meta.adjustedFrom` と `adjust` を含む 1 本の派生ソースへ自動保存する。PC Mod と Desktop の保存先は作品フォルダーの `adjusted/<親 Content ID>.scriptsaber`、Web の保存先は IndexedDB の同名キー。ホストが派生版を登録すると、一覧で親を選んだときに派生版を自動適用する。[保存と読み込みの ABI](unified-runtime-abi.md#io-とコマンド操作)
 
 ## 単一窓口 ABI 契約
 
