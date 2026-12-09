@@ -15,11 +15,20 @@ pub struct Mesh {
 
 /// Negates saber-local X coordinates and reverses triangle winding to preserve front faces.
 pub fn mirror_x(positions: &mut [[f32; 3]], normals: &mut [[f32; 3]], indices: &mut [u32]) {
+    reflect(positions, normals, indices, 0);
+}
+
+fn reflect<T: Copy + std::ops::Neg<Output = T>>(
+    positions: &mut [[T; 3]],
+    normals: &mut [[T; 3]],
+    indices: &mut [u32],
+    axis: usize,
+) {
     for position in positions {
-        position[0] = -position[0];
+        position[axis] = -position[axis];
     }
     for normal in normals {
-        normal[0] = -normal[0];
+        normal[axis] = -normal[axis];
     }
     for triangle in indices.as_chunks_mut::<3>().0 {
         triangle.swap(1, 2);
@@ -42,7 +51,7 @@ pub fn build_mesh(definition: &MeshDefinition) -> Mesh {
 }
 
 /// Evaluated source geometry, before the final adjustment multipliers.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EvaluatedMesh {
     positions: Vec<[f64; 3]>,
     normals: Vec<[f64; 3]>,
@@ -68,6 +77,43 @@ impl From<Mesh> for EvaluatedMesh {
 impl EvaluatedMesh {
     pub(crate) fn vertex_count(&self) -> usize {
         self.positions.len()
+    }
+
+    pub(crate) fn append(&mut self, other: &Self) {
+        let offset = self.positions.len() as u32;
+        self.positions.extend_from_slice(&other.positions);
+        self.normals.extend_from_slice(&other.normals);
+        self.uvs.extend_from_slice(&other.uvs);
+        self.indices
+            .extend(other.indices.iter().map(|index| offset + index));
+    }
+
+    pub(crate) fn repeat(&mut self, count: usize, mut transform: impl FnMut(&mut Self, usize)) {
+        let mut result = Self {
+            positions: Vec::with_capacity(self.positions.len() * count),
+            normals: Vec::with_capacity(self.normals.len() * count),
+            uvs: Vec::with_capacity(self.uvs.len() * count),
+            indices: Vec::with_capacity(self.indices.len() * count),
+        };
+        let mut copy = self.clone();
+        for i in 0..count {
+            copy.positions.copy_from_slice(&self.positions);
+            copy.normals.copy_from_slice(&self.normals);
+            transform(&mut copy, i);
+            result.append(&copy);
+        }
+        *self = result;
+    }
+
+    pub(crate) fn mirror(&mut self, axis: usize) {
+        let mut copy = self.clone();
+        reflect(
+            &mut copy.positions,
+            &mut copy.normals,
+            &mut copy.indices,
+            axis,
+        );
+        self.append(&copy);
     }
 
     pub(crate) fn translate(&mut self, offset: [f64; 3]) {

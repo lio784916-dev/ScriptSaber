@@ -9,10 +9,11 @@
 - PC Mod の専用画面は 3 ペイン、Solo 選曲中はクイックタブ。TestHarness はペインごとの曲面・照準・展示との距離、Mod 無効時の標準描画、有効化後のカスタム描画、派生版の復元と Reset を検証する。[実機検証](test-harness.md)
 - デスクトップの Windows 検証では、日本語の本文とファイル名、保存の往復、ライブ・バッチでの GPU 撮影を確認した。Web は Chromium の WebGL2 で配信サブパス起動、IME・履歴、入出力、SDF とプレビューを確認した。Web の試験結果は `target/web/runs/<runId>/` に保存する。[Windows](../hosts/desktop/README.md) · [Web](../hosts/web/README.md#chromium-での検証)
 - 編集中の TOML と UI を含む描画シーンは `scriptsaber-app` が担当する。頂点上限や `.onFrame` の評価は独立した `scriptsaber-core` で検証する。[描画契約](rendering-contract.md) · [パーツ所属イベント](part-events.md)
+- v1 造形 DSL 刷新（`segments`・`lathe`・原点基準変換チェーン・`.scale`/極座標 `.move`/`.rotate(pivot = center)`・`.bend`/`.twist`/`.flat()`・`merge`/`.radial`/`.linear`/`.mirror`・展開前頂点予算診断・`get`/`bounds` 頂点数と 80% 警告）を実装し、Rust・Desktop・Web Chromium・C# / `InteropSmoke` で検証済み。[v1 造形 DSL 仕様](geometry-dsl.md)
 
 ## 初回配布に向けた残作業
 
 - 統合ランタイム版の Mod ZIP と Windows 版の exe・DLL を現行手順で生成し、対象版に配置して確認する。GitHub Releases・Pages の公開と公開先での確認は本人の明示指示を待つ。[配布手順](commands.md#配布ファイルを作る)
 - VR ヘッドセットでは、3 ペインの視認性（文字の読みやすさと左右の見渡しやすさ）、立体視でのパネルと正面展示の奥行き、スティックとコントローラーの操作感（正面での回転方向・デッドゾーン・速度、曲面端のレーザー操作）を手動確認する。
 - Windows の通常ウィンドウでの手操作と IME 候補ウィンドウの表示は自動検証の範囲外だった。
-- v1 造形 DSL 刷新（`lathe`・原点基準変換・`.scale`/極座標 `.move`/`.rotate(pivot = center)`・`.bend`/`.twist`/`.flat()`・`merge`/`.radial`/`.linear`/`.mirror`・`segments`）は [v1 造形 DSL 仕様](geometry-dsl.md) に確定し、旧 T-26（極座標配置）を統合済み。
+- v1 造形 DSL 刷新後の Beat Saber FPFC 最終確認は、Steam 起動後に `tools/TestHarness/Run.ps1 -MenuCheck Save` を実行する（Steam 未起動環境では `SteamAPI_Init()` で終了）。

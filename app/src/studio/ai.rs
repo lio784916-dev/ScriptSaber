@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use scriptsaber_core::{
-    GeometryChange, GeometryStep, PartialGeometry,
+    GeometryChange, GeometryStep, MAX_VERTICES, PartialGeometry, SceneMesh,
     analysis::{Analysis, analyze, completion::CompletionKind},
     evaluate_geometry,
 };
@@ -292,6 +292,16 @@ impl Studio {
         let (stop, count, _) = self.session.selected_step();
         let capture = self.preview.capture.as_ref();
         let camera = capture.map_or_else(PreviewCamera::default, |view| view.camera);
+        let geometry = fields
+            .iter()
+            .any(|&field| matches!(field, "meshes" | "totalVertices" | "vertexBudgetWarning"))
+            .then(|| evaluate_geometry(self.session.current().as_bytes(), usize::MAX).ok())
+            .flatten()
+            .filter(|geometry| geometry.halt.is_none());
+        let meshes = geometry
+            .as_ref()
+            .map_or(&[][..], |geometry| geometry.scene.meshes.as_slice());
+        let (total, warning) = vertex_budget(meshes);
         Value::Object(
             fields
                 .iter()
@@ -326,6 +336,12 @@ impl Studio {
                         "previewTime" => json!(self.session.preview_time_s()),
                         "combo" => json!(self.session.combo()),
                         "source" => json!(self.session.current()),
+                        "meshes" => Value::Array(meshes.iter().map(|mesh| {
+                            json!({"name": mesh.name, "vertices": mesh.positions_m.len()})
+                        }).collect()),
+                        "totalVertices" => json!(total),
+                        "maxVertices" => json!(MAX_VERTICES),
+                        "vertexBudgetWarning" => json!(warning),
                         _ => unreachable!("validated get field"),
                     };
                     (field.to_owned(), value)
@@ -354,11 +370,16 @@ impl Studio {
                 }
                 let mut bounds = bounds_mm(extents);
                 bounds["name"] = json!(mesh.name);
+                bounds["vertices"] = json!(mesh.positions_m.len());
                 parts.push(bounds);
             }
         }
         let mut reply = bounds_mm(aggregate.extents().ok_or_else(|| no_meshes(focus))?);
         reply["parts"] = json!(parts);
+        let (total, warning) = vertex_budget(&geometry.scene.meshes);
+        reply["totalVertices"] = json!(total);
+        reply["maxVertices"] = json!(MAX_VERTICES);
+        reply["vertexBudgetWarning"] = json!(warning);
         Ok(reply)
     }
 
@@ -486,6 +507,11 @@ fn resolve_stop(stop: Stop<'_>, steps: &[GeometryStep]) -> Result<usize> {
 
 fn no_meshes(focus: &Focus) -> String {
     format!("No live meshes match {:?}", focus.name())
+}
+
+fn vertex_budget(meshes: &[SceneMesh]) -> (usize, bool) {
+    let total = meshes.iter().map(|mesh| mesh.positions_m.len()).sum();
+    (total, total >= MAX_VERTICES * 4 / 5)
 }
 
 fn bounds_mm(bounds: [[f64; 3]; 2]) -> Value {

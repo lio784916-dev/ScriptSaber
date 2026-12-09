@@ -19,6 +19,67 @@ fn labels(completion: &Completion) -> Vec<&str> {
 }
 
 #[test]
+fn completion_offers_merge_with_only_live_unanimated_inputs_and_variadic_hints() {
+    assert_eq!(labels(&complete("grip { let body = mer| }")), ["merge"]);
+    assert!(labels(&complete("let body = mer|")).is_empty());
+    let completion = complete(
+        "blade {
+        let a = box(1mm, 2mm, 3mm)
+        let b = box(1mm, 2mm, 3mm)
+        let c = merge(a, b)
+        let deleted = box(1mm, 2mm, 3mm)
+        delete deleted
+        let animated = box(1mm, 2mm, 3mm).onFrame {}
+        let other = box(1mm, 2mm, 3mm)
+        let body = merge(c, |)
+    }",
+    );
+    assert_eq!(labels(&completion), ["other"]);
+    let signature = completion.signature.unwrap();
+    assert_eq!(signature.operation, "merge");
+    assert_eq!(signature.active_parameter, Some(1));
+    assert!(!signature.parameters[1].optional);
+    assert_eq!(signature.parameters[2].form, ParameterForm::PositionalRest);
+
+    let variadic = complete(
+        "grip {
+        let a = box(1mm, 2mm, 3mm)
+        let b = box(1mm, 2mm, 3mm)
+        let c = box(1mm, 2mm, 3mm)
+        let d = box(1mm, 2mm, 3mm)
+        let all = merge(a, b, c, |)
+    }",
+    );
+    assert_eq!(labels(&variadic), ["d"]);
+    assert_eq!(variadic.signature.unwrap().active_parameter, Some(2));
+}
+
+#[test]
+fn pattern_completions_offer_axes_named_angles_and_count_hints() {
+    let prefix = "blade { let body = box(1mm, 2mm, 3mm).";
+    let members = complete(&format!("{prefix}| }}"));
+    for operation in ["radial", "linear", "mirror"] {
+        assert!(labels(&members).contains(&operation));
+    }
+    let radial = complete(&format!("{prefix}radial(4, |) }}"));
+    assert_eq!(labels(&radial), ["start", "step"]);
+    let signature = radial.signature.unwrap();
+    assert_eq!(signature.parameters[0].name, "count");
+    assert_eq!(signature.parameters[0].range.unwrap().min, Some(2.0));
+    assert_eq!(signature.parameters[0].range.unwrap().max, Some(64.0));
+    let step = complete(&format!("{prefix}radial(4, start = 0deg, ste|) }}"));
+    assert_eq!(labels(&step), ["step"]);
+    assert_eq!(step.signature.unwrap().active_parameter, Some(1));
+    let linear = complete(&format!("{prefix}linear(4, |) }}"));
+    assert_eq!(labels(&linear), ["x", "y", "z"]);
+    let mirror = complete(&format!("{prefix}mirror(|) }}"));
+    assert_eq!(labels(&mirror), ["x", "y", "z"]);
+    let signature = mirror.signature.unwrap();
+    assert_eq!(signature.active_parameter, Some(0));
+    assert_eq!(signature.parameters[0].value_type, ValueType::MirrorAxis);
+}
+
+#[test]
 fn primitive_completions_offer_names_and_length_arguments() {
     for (prefix, name, arguments) in [
         (

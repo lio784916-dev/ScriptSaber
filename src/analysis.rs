@@ -74,6 +74,7 @@ pub enum ValueType {
     ColorPair,
     Axis,
     BendAxis,
+    MirrorAxis,
     Pivot,
     Saber,
     Events,
@@ -105,6 +106,7 @@ impl ValueType {
             Self::ColorPair => "pair of colors",
             Self::Axis => "UV axis",
             Self::BendAxis => "bend axis",
+            Self::MirrorAxis => "mirror axis",
             Self::Pivot => "rotation pivot",
             Self::Saber => "saber input",
             Self::Events => "events",
@@ -163,8 +165,9 @@ pub struct Declaration {
     pub value_type: ValueType,
     /// The scope containing the declaration.
     pub scope: Scope,
-    /// Byte position after a `delete` target, where the mesh ceases to be live.
+    /// Byte position where a `delete` or `merge` consumes this binding.
     pub deleted_at: Option<usize>,
+    on_frame: bool,
     owner: Option<usize>,
     value: Option<f64>,
     parameter: bool,

@@ -50,6 +50,7 @@ pub struct SignatureHelp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParameterForm {
     Positional,
+    PositionalRest,
     PositionalOrNamed,
     Named,
     NamedInAnyOrder,
@@ -208,6 +209,7 @@ const ROUND_MESH: &[ParameterHint] = &[mesh_size("radius"), mesh_size("length"),
 pub(crate) const AXIAL_SEGMENTS: ParameterHint = divisions("segments", 1.0, 64.0);
 pub(crate) const CUBIC_SEGMENTS: ParameterHint = divisions("segments", 2.0, 64.0);
 pub(crate) const ROUND_SEGMENTS: ParameterHint = divisions("segments", 3.0, 64.0);
+pub(crate) const PATTERN_COUNT: ParameterHint = between(positional("count", SCALAR), 2.0, 64.0);
 pub(crate) const MAX_BEND_DEGREES: f64 = 180.0;
 pub(crate) const MAX_TWIST_DEGREES: f64 = 3600.0;
 
@@ -220,7 +222,7 @@ const fn divisions(name: &'static str, min: f64, max: f64) -> ParameterHint {
 
 impl ParameterHint {
     pub(crate) fn is_subdivision(self) -> bool {
-        matches!(self.name, "segments" | "rings" | "tubeSegments")
+        matches!(self.name, "segments" | "rings" | "tubeSegments") || self == PATTERN_COUNT
     }
 
     pub(crate) fn accepts_subdivision(self, number: f64) -> bool {
@@ -328,8 +330,8 @@ const TRAIL_LINE: &[ParameterHint] = &[
 
 use ValueType::{
     Axis, BendAxis, ClosedPath2, Color, ColorPair, ColorTexture, Context, Event, EventHistory,
-    Events, FrameMesh, FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, Pivot,
-    Point2, Saber, TextureNamespace, Trail,
+    Events, FrameMesh, FrameTrail, Material, Mesh, MirrorAxis, Noise, NormalTexture, Number, Path2,
+    Pivot, Point2, Saber, TextureNamespace, Trail,
 };
 
 const OPERATIONS: &[Operation] = &[
@@ -343,6 +345,20 @@ const OPERATIONS: &[Operation] = &[
     property(EventHistory, "elapsed", TIME),
     property(EventHistory, "count", SCALAR),
     call(None, "path2", Path2, XY),
+    call(
+        None,
+        "merge",
+        Mesh,
+        &[
+            positional("first", Mesh),
+            positional("second", Mesh),
+            ParameterHint {
+                form: ParameterForm::PositionalRest,
+                optional: true,
+                ..positional("more", Mesh)
+            },
+        ],
+    ),
     call(
         None,
         "box",
@@ -482,6 +498,29 @@ const OPERATIONS: &[Operation] = &[
         )],
     ),
     call(Some(Mesh), "flat", Mesh, &[]),
+    call(
+        Some(Mesh),
+        "radial",
+        Mesh,
+        &[PATTERN_COUNT, axis("step", ANGLE), axis("start", ANGLE)],
+    ),
+    call(
+        Some(Mesh),
+        "linear",
+        Mesh,
+        &[
+            PATTERN_COUNT,
+            axis("x", LENGTH),
+            axis("y", LENGTH),
+            axis("z", LENGTH),
+        ],
+    ),
+    call(
+        Some(Mesh),
+        "mirror",
+        Mesh,
+        &[positional("axis", MirrorAxis)],
+    ),
     call(
         Some(Mesh),
         "material",
@@ -1014,7 +1053,9 @@ impl Analysis<'_> {
             {
                 &argument[2..]
             }
-            ParameterForm::Positional | ParameterForm::PositionalOrNamed => argument,
+            ParameterForm::Positional
+            | ParameterForm::PositionalRest
+            | ParameterForm::PositionalOrNamed => argument,
             ParameterForm::Named if argument.is_empty() && !call.named_arguments() => {
                 self.parameter_candidate(parameter, candidates);
                 return;
@@ -1059,6 +1100,32 @@ impl Analysis<'_> {
                 candidates.push(axis, axis, CompletionKind::Value, BendAxis);
             }
         }
+        if expected_type == MirrorAxis {
+            for axis in ["x", "y", "z"] {
+                candidates.push(axis, axis, CompletionKind::Value, MirrorAxis);
+            }
+        }
+        if expected_type == Mesh && call.operation.name == "merge" {
+            let used = &call.starts[..call.starts.len() - 1];
+            for declaration in self.visible_declarations(candidates.replacement.start) {
+                if declaration.value_type == Mesh
+                    && !declaration.on_frame
+                    && !used.iter().any(|&index| {
+                        tokens
+                            .get(index)
+                            .is_some_and(|token| token.text == declaration.name)
+                    })
+                {
+                    candidates.push(
+                        &declaration.name,
+                        &declaration.name,
+                        CompletionKind::Binding,
+                        Mesh,
+                    );
+                }
+            }
+            return;
+        }
         if expected_type == Color
             && ((matches!(call.operation.receiver, Some(Material | Mesh))
                 && call.operation.name == "color")
@@ -1078,8 +1145,9 @@ impl Analysis<'_> {
                 || parameter.is_subdivision()
                 || (call.operation.name == "move" && matches!(parameter.name, "radius" | "angle"))
                 || match call.operation.name {
-                    "scale" | "rotate" | "bend" | "twist" | "path2" | "lineTo" | "cubicTo"
-                    | "plane" | "line" | "metallic" | "roughness" | "fresnel" | "bloom" => true,
+                    "scale" | "rotate" | "bend" | "twist" | "radial" | "linear" | "path2"
+                    | "lineTo" | "cubicTo" | "plane" | "line" | "metallic" | "roughness"
+                    | "fresnel" | "bloom" => true,
                     "mix" => matches!(value_type, Number(d) if d.usable_in_frame()),
                     "clamp" => {
                         declaration.value.is_some()
@@ -1184,11 +1252,15 @@ impl ActiveCall {
         self.unordered()
             || self.positional_or_named()
             || matches!(self.operation.name, "scale" | "extrude")
+            || (self.starts.len() > 1 && matches!(self.operation.name, "radial" | "linear"))
     }
 
     fn can_suggest_name(&self, tokens: &[&Token<'_>], index: usize) -> bool {
         let parameter = &self.operation.parameters[index];
-        if parameter.form == ParameterForm::Positional {
+        if matches!(
+            parameter.form,
+            ParameterForm::Positional | ParameterForm::PositionalRest
+        ) {
             return false;
         }
         let previous = self.starts[..self.starts.len() - 1]
@@ -1252,6 +1324,9 @@ impl ActiveCall {
         start: usize,
     ) -> Option<usize> {
         let is_named = |start: usize| tokens.get(start + 1).is_some_and(|token| token.text == "=");
+        if self.operation.name == "merge" {
+            return Some(position.min(self.operation.parameters.len() - 1));
+        }
         if self.unordered() || (self.named_arguments() && is_named(start)) {
             let name = tokens.get(start)?.text;
             return self.operation.parameters.iter().position(|parameter| {

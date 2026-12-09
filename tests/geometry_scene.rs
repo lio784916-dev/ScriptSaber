@@ -259,3 +259,87 @@ fn rejects_out_of_range_stops_and_validates_the_entire_source() {
         );
     }
 }
+
+#[test]
+fn floral_saber_scrubs_from_profile_through_patterns_and_merge_to_the_final_mesh() {
+    let source = br#"blade {
+        let profile = path2(0mm, 1mm).lineTo(3mm, 5mm).lineTo(3mm, 17mm).lineTo(0mm, 23mm)
+        let petal = profile.lathe(segments = 8).bend(14deg).move(x = 8mm).radial(5)
+        let collar = torus(8mm, 2mm, segments = 12, tubeSegments = 6).move(z = 8mm)
+        let flower = merge(petal, collar).mirror(z).linear(2, z = 60mm).flat()
+            .onFrame { self.color(#8040a0) }
+    } grip {
+        let body = cylinder(5mm, 100mm).move(z = -75mm)
+    } trail {}"#;
+    let steps = geometry_steps(source).unwrap();
+    let stop = |name| {
+        steps
+            .iter()
+            .position(|step| step.operation == name)
+            .unwrap()
+            + 1
+    };
+    let scene = |stop| geometry_scene(source, stop).unwrap();
+    let lathe = scene(stop("lathe"));
+    assert_eq!(lathe.section.unwrap().plane.axes(), ['R', 'Z']);
+    let radial = scene(stop("radial"));
+    assert_eq!(
+        radial.meshes[0].positions_m.len(),
+        lathe.meshes[0].positions_m.len() * 5
+    );
+    let merge_stop = stop("merge");
+    let before = scene(merge_stop - 1);
+    let merged = scene(merge_stop);
+    assert_eq!(
+        before
+            .meshes
+            .iter()
+            .map(|mesh| mesh.name.as_str())
+            .collect::<Vec<_>>(),
+        ["blade.petal", "blade.collar"]
+    );
+    let vertices: usize = before
+        .meshes
+        .iter()
+        .map(|mesh| mesh.positions_m.len())
+        .sum();
+    let [flower] = merged.meshes.as_slice() else {
+        panic!("expected one mesh at merge");
+    };
+    assert_eq!(flower.name, "blade.flower");
+    assert_eq!(flower.creation_stop, merge_stop);
+    assert_eq!(flower.positions_m.len(), vertices);
+    assert_eq!(
+        scene(stop("mirror")).meshes[0].positions_m.len(),
+        vertices * 2
+    );
+    assert_eq!(
+        scene(stop("linear")).meshes[0].positions_m.len(),
+        vertices * 4
+    );
+    let flat = scene(stop("flat"));
+    assert_eq!(
+        flat.meshes[0].positions_m.len(),
+        flat.meshes[0].indices.len()
+    );
+
+    let final_scene = evaluate_geometry(source, usize::MAX).unwrap();
+    let definition = open(source).unwrap();
+    assert!(final_scene.halt.is_none());
+    assert_eq!(final_scene.scene.meshes.len(), 2);
+    for (actual, definition) in final_scene.scene.meshes.iter().zip(definition.meshes()) {
+        let native = build_mesh(definition);
+        assert_eq!(actual.positions_m, native.positions);
+        assert_eq!(actual.normals, native.normals);
+        assert_eq!(actual.uvs, native.uvs);
+        assert_eq!(actual.indices, native.indices);
+    }
+    let frame = final_scene.frame.unwrap();
+    let mut updates = [FrameUpdate::default()];
+    assert_eq!(frame.program.evaluate(0.0, &mut updates), Ok(1));
+    assert_eq!(updates[0].paint, FramePaint::Solid([0x80, 0x40, 0xa0]));
+    let FrameTarget::Mesh(index) = updates[0].target else {
+        panic!("expected a mesh update");
+    };
+    assert_eq!(frame.target_creation_stops[index], merge_stop);
+}

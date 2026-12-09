@@ -108,8 +108,9 @@ pub(super) struct GeometryTrace<'a> {
     last_target: Option<(MeshKind, &'a str, Arc<str>)>,
     active: Option<ActiveOperation<'a>>,
     pub(super) mesh_path: Option<(MeshKind, &'a str)>,
+    pub(super) merged_mesh_paths: Vec<(MeshKind, &'a str)>,
     pub(super) live_mesh_paths: Vec<(MeshKind, &'a str, &'a str)>,
-    pub(super) failure_path: Option<(MeshKind, &'a str)>,
+    pub(super) failure_paths: Vec<(MeshKind, &'a str)>,
     pub(super) shared_vertex_budget: bool,
 }
 
@@ -131,8 +132,9 @@ impl<'a> GeometryTrace<'a> {
             last_target: None,
             active: None,
             mesh_path: None,
+            merged_mesh_paths: Vec::new(),
             live_mesh_paths: Vec::new(),
-            failure_path: None,
+            failure_paths: Vec::new(),
             shared_vertex_budget: false,
         }
     }
@@ -412,6 +414,32 @@ impl<'a> Parser<'a> {
         if let Some(trace) = &mut self.geometry_trace {
             trace.active = None;
             trace.mesh_path = None;
+            trace.merged_mesh_paths.clear();
+        }
+    }
+
+    pub(super) fn inherit_mesh_paths(&mut self, kind: MeshKind, name: &str) {
+        if let Some(trace) = &mut self.geometry_trace {
+            for &(source_kind, source, path) in &trace.live_mesh_paths {
+                if source_kind == kind
+                    && source == name
+                    && !trace.merged_mesh_paths.contains(&(kind, path))
+                {
+                    trace.merged_mesh_paths.push((kind, path));
+                }
+            }
+        }
+    }
+
+    pub(super) fn record_mesh_paths(&mut self, kind: MeshKind, name: &'a str) {
+        if let Some(trace) = &mut self.geometry_trace {
+            trace.live_mesh_paths.extend(
+                trace
+                    .mesh_path
+                    .into_iter()
+                    .chain(trace.merged_mesh_paths.iter().copied())
+                    .map(|(_, path)| (kind, name, path)),
+            );
         }
     }
 

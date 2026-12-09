@@ -442,6 +442,11 @@ impl Parser<'_, '_> {
             );
             return true;
         }
+        self.document
+            .declarations
+            .last_mut()
+            .expect("handler owner")
+            .on_frame = true;
         self.block(brace, Scope::Frame, end, Some(owner), Some(receiver));
         false
     }
@@ -538,6 +543,9 @@ impl Parser<'_, '_> {
             );
             let result = infer.finish();
             self.document.references.extend(infer.references);
+            for (index, end) in infer.consumed_meshes {
+                self.document.declarations[index].deleted_at = Some(end);
+            }
             result.and_then(|value| {
                 let value = check_bound_value(value, expression_scope, expression.clone(), tokens)?;
                 if event {
@@ -574,6 +582,7 @@ impl Parser<'_, '_> {
             value_type,
             scope,
             deleted_at: None,
+            on_frame: false,
             owner,
             value,
             parameter,

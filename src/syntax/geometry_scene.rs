@@ -161,16 +161,14 @@ pub struct GeometryHalt {
     pub span: Range<usize>,
     /// Operation being read, when one had already been identified.
     pub operation: Option<GeometryOperation>,
-    failure_path: Option<String>,
-    vertex_budget_paths: Vec<String>,
+    affected_paths: Vec<String>,
 }
 
 impl GeometryHalt {
     /// Whether geometry from this qualified path could affect the failure.
     /// A shared vertex budget can depend on any path used to construct live meshes.
     pub fn can_depend_on_path(&self, path: &str) -> bool {
-        self.failure_path.as_deref() == Some(path)
-            || self.vertex_budget_paths.iter().any(|source| source == path)
+        self.affected_paths.iter().any(|source| source == path)
     }
 }
 
@@ -227,27 +225,30 @@ pub fn evaluate_geometry(
                 })
             })
             .unwrap_or_else(|| token_span(evaluator.source, diagnostic.byte_offset));
-        let mut vertex_budget_paths = Vec::new();
+        let mut affected_paths: Vec<_> = trace
+            .failure_paths
+            .iter()
+            .copied()
+            .map(|(kind, path)| qualified_name(kind, path))
+            .collect();
         if trace.shared_vertex_budget {
-            vertex_budget_paths.extend(
+            affected_paths.extend(
                 trace
                     .live_mesh_paths
                     .iter()
                     .map(|&(kind, _, path)| (kind, path))
                     .chain(trace.mesh_path)
+                    .chain(trace.merged_mesh_paths.iter().copied())
                     .map(|(kind, path)| qualified_name(kind, path)),
             );
-            vertex_budget_paths.sort_unstable();
-            vertex_budget_paths.dedup();
         }
+        affected_paths.sort_unstable();
+        affected_paths.dedup();
         GeometryHalt {
             diagnostic,
             span,
             operation,
-            failure_path: trace
-                .failure_path
-                .map(|(kind, name)| qualified_name(kind, name)),
-            vertex_budget_paths,
+            affected_paths,
         }
     });
     let displayed_stop = requested_stop.min(capture.step);

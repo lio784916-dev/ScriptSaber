@@ -1,11 +1,12 @@
 use std::collections::HashMap;
+use std::fmt;
 
 use crate::{
     BladeColor, Dimension, FramePart, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
     MeshMaterial, TextureValue,
     analysis::completion::{
-        AXIAL_SEGMENTS, MAX_BEND_DEGREES, MAX_TWIST_DEGREES, Operation, ParameterForm,
-        ParameterHint, ROUND_SEGMENTS, mesh_constructor,
+        AXIAL_SEGMENTS, MAX_BEND_DEGREES, MAX_TWIST_DEGREES, Operation, PATTERN_COUNT,
+        ParameterForm, ParameterHint, ROUND_SEGMENTS, mesh_constructor,
     },
     extrusion::{Extrusion, ExtrusionError, Section, SectionPoint},
     lathe::Lathe,
@@ -32,7 +33,9 @@ pub(super) enum LocalValue {
         handles: Vec<SceneHandle>,
     },
     ClosedPath(Section),
-    Mesh,
+    Mesh {
+        on_frame: bool,
+    },
     Number(NumberBinding),
 }
 
@@ -65,7 +68,7 @@ pub(super) struct MeshBudget {
 }
 
 impl MeshBudget {
-    fn release(&mut self, mesh: MeshDefinition) {
+    fn release(&mut self, mesh: &MeshDefinition) {
         self.meshes -= 1;
         self.vertices -= mesh.mesh.vertex_count();
     }
@@ -165,20 +168,39 @@ impl<'a> Parser<'a> {
                         if head == "path2" && self.rest().starts_with('(') {
                             self.section_path(value_start, (kind, name), meshes, &resolve)?
                         } else {
-                            let (geometry, operation, operation_start) = self.mesh_geometry(
-                                head,
-                                value_start,
-                                (kind, name),
-                                &locals,
-                                &resolve,
-                                budget,
-                            )?;
-                            let end_scale = match &geometry {
-                                Geometry::Extrusion(extrusion) => Some(extrusion.end_scale),
-                                _ => None,
-                            };
-                            let evaluated = geometry.evaluate();
-                            if !evaluated.valid_transform([1.0; 3]) {
+                            let target = (kind, name);
+                            let (mut mesh, operation, operation_start, end_scale) =
+                                if head == "merge" && self.rest().starts_with('(') {
+                                    let mesh = self.merge_meshes(
+                                        target,
+                                        value_start,
+                                        &mut locals,
+                                        budget,
+                                        meshes,
+                                    )?;
+                                    (mesh, "merge", value_start, None)
+                                } else {
+                                    let (geometry, operation, start) = self.mesh_geometry(
+                                        head,
+                                        value_start,
+                                        target,
+                                        &locals,
+                                        &resolve,
+                                        budget,
+                                    )?;
+                                    let end_scale = match &geometry {
+                                        Geometry::Extrusion(extrusion) => Some(extrusion.end_scale),
+                                        _ => None,
+                                    };
+                                    let mesh = MeshDefinition::new(
+                                        name,
+                                        kind,
+                                        geometry.evaluate(),
+                                        self.adjustments.mesh_scale(),
+                                    );
+                                    (mesh, operation, start, end_scale)
+                                };
+                            if !mesh.mesh.valid_transform([1.0; 3]) {
                                 self.mark_mesh_geometry_failure();
                                 return Err(self.error(
                                     operation_start,
@@ -187,12 +209,6 @@ impl<'a> Parser<'a> {
                                     ),
                                 ));
                             }
-                            let mut mesh = MeshDefinition::new(
-                                name,
-                                kind,
-                                evaluated,
-                                self.adjustments.mesh_scale(),
-                            );
                             if !mesh.valid_adjusted_transform() {
                                 self.mark_mesh_geometry_failure();
                                 return Err(self.error(
@@ -217,20 +233,16 @@ impl<'a> Parser<'a> {
                             let initial_vertices = mesh.mesh.vertex_count();
                             let first_reference = self.texture_reference_count();
                             let first_material = self.material_reference_count();
-                            let end = self.mesh_operations(
+                            let (end, on_frame) = self.mesh_operations(
                                 &mut mesh, name, globals, &locals, change, meshes,
                             )?;
                             budget.vertices =
                                 budget.vertices - initial_vertices + mesh.mesh.vertex_count();
                             self.record_binding_texture(first_reference, start..end);
                             self.record_binding_material(first_material, start..end);
-                            if let Some(trace) = &mut self.geometry_trace
-                                && let Some((_, path)) = trace.mesh_path
-                            {
-                                trace.live_mesh_paths.push((kind, name, path));
-                            }
+                            self.record_mesh_paths(kind, name);
                             meshes.push(mesh);
-                            LocalValue::Mesh
+                            LocalValue::Mesh { on_frame }
                         }
                     };
                     locals.insert(name, value);
@@ -240,22 +252,17 @@ impl<'a> Parser<'a> {
                     self.begin_operation(start, "delete", None);
                     let (name, name_start) = self.identifier()?;
                     self.begin_operation(start, "delete", Some((kind, name)));
-                    let Some(LocalValue::Mesh) = locals.remove(name) else {
+                    let Some(LocalValue::Mesh { .. }) = locals.remove(name) else {
                         return Err(self.error(name_start, format!("unknown mesh `{name}`")));
                     };
                     let index = meshes[block_start..]
                         .iter()
                         .position(|mesh| mesh.name() == name)
                         .expect("active mesh binding refers to a live mesh");
-                    budget.release(meshes.remove(block_start + index));
+                    budget.release(&meshes.remove(block_start + index));
                     self.frames.delete_handler(part, name);
-                    if let Some(trace) = &mut self.geometry_trace {
-                        trace.live_mesh_paths.retain(|&(mesh_kind, mesh_name, _)| {
-                            mesh_kind != kind || mesh_name != name
-                        });
-                    }
+                    self.forget_mesh(kind, name);
                     self.record_geometry(start, "delete", (kind, name), GeometryChange::Delete);
-                    self.record_scene_mesh_deleted(kind, name);
                     self.record_scene_meshes(meshes, None);
                 }
                 _ => return Err(self.error(start, "expected `event`, `let`, `delete`, or `}`")),
@@ -271,6 +278,79 @@ impl<'a> Parser<'a> {
             (name == "path2" || mesh_constructor(name).is_some()) && self.rest().starts_with('(');
         self.offset = start;
         matched
+    }
+
+    fn merge_meshes(
+        &mut self,
+        (kind, name): (MeshKind, &'a str),
+        start: usize,
+        locals: &mut HashMap<&'a str, LocalValue>,
+        budget: &mut MeshBudget,
+        meshes: &mut Vec<MeshDefinition>,
+    ) -> Result<MeshDefinition, Diagnostic> {
+        self.punctuation('(')?;
+        self.skip_trivia();
+        let mut sources = Vec::new();
+        if !self.rest().starts_with(')') {
+            loop {
+                let (source, at) = self.identifier()?;
+                match locals.get(source) {
+                    Some(LocalValue::Mesh { on_frame: false }) => {}
+                    Some(LocalValue::Mesh { on_frame: true }) => {
+                        return Err(
+                            self.error(at, format!("cannot merge mesh `{source}` with .onFrame"))
+                        );
+                    }
+                    _ => {
+                        return Err(
+                            self.error(at, format!("unknown live mesh `{source}` in this part"))
+                        );
+                    }
+                }
+                if sources.contains(&source) {
+                    return Err(self.error(at, format!("duplicate merge source `{source}`")));
+                }
+                sources.push(source);
+                self.skip_trivia();
+                if !self.consume(',') {
+                    break;
+                }
+            }
+        }
+        self.skip_trivia();
+        if sources.len() < 2 {
+            return Err(self.error(self.offset, "merge requires at least two mesh bindings"));
+        }
+        self.punctuation(')')?;
+
+        let mut inputs = sources.into_iter().map(|source| {
+            locals.remove(source);
+            let index = meshes
+                .iter()
+                .position(|mesh| mesh.kind == kind && mesh.name() == source)
+                .expect("active mesh binding refers to a live mesh");
+            let input = meshes.remove(index);
+            budget.release(&input);
+            self.inherit_mesh_paths(kind, source);
+            self.forget_mesh(kind, source);
+            input
+        });
+        let mut merged = inputs.next().expect("merge has at least two inputs");
+        for input in inputs {
+            merged.mesh.append(&input.mesh);
+        }
+        merged.name = name.into();
+        self.reserve_mesh(budget, start, merged.mesh.vertex_count())?;
+        Ok(merged)
+    }
+
+    fn forget_mesh(&mut self, kind: MeshKind, name: &'a str) {
+        if let Some(trace) = &mut self.geometry_trace {
+            trace
+                .live_mesh_paths
+                .retain(|&(mesh_kind, mesh_name, _)| mesh_kind != kind || mesh_name != name);
+        }
+        self.record_scene_mesh_deleted(kind, name);
     }
 
     fn parameter_dimension(
@@ -627,14 +707,15 @@ impl<'a> Parser<'a> {
         locals: &HashMap<&'a str, LocalValue>,
         mut change: Option<GeometryChange>,
         meshes: &[MeshDefinition],
-    ) -> Result<usize, Diagnostic> {
+    ) -> Result<(usize, bool), Diagnostic> {
         let resolve = |name: &str| scene_number(globals, locals, name);
         let target = (mesh.kind, name);
-        let mut outline_affects_depth = self
-            .geometry_trace
-            .as_ref()
-            .and_then(|trace| trace.mesh_path)
-            .is_some_and(|(_, path)| matches!(locals.get(path), Some(LocalValue::OpenPath { .. })));
+        let mut outline_affects_depth = self.geometry_trace.as_ref().is_some_and(|trace| {
+            !trace.merged_mesh_paths.is_empty()
+                || trace.mesh_path.is_some_and(|(_, path)| {
+                    matches!(locals.get(path), Some(LocalValue::OpenPath { .. }))
+                })
+        });
         let mut end = self.offset;
         self.skip_trivia();
         while self.consume('.') {
@@ -647,7 +728,7 @@ impl<'a> Parser<'a> {
                     Some(locals),
                     start,
                 )?;
-                return Ok(self.offset);
+                return Ok((self.offset, true));
             }
             self.punctuation('(')?;
             let mut material_name = None;
@@ -692,24 +773,87 @@ impl<'a> Parser<'a> {
                     let degrees = self.deformation_angle(&resolve, "twist", MAX_TWIST_DEGREES)?;
                     mesh.mesh.twist(degrees);
                 }
+                "radial" | "linear" => {
+                    let count = self.subdivision(PATTERN_COUNT, &resolve)?;
+                    self.skip_trivia();
+                    if method == "radial" {
+                        let [step, start_angle] = if self.consume(',') {
+                            self.mesh_axes("radial", ["step", "start"], |parser, name| {
+                                parser.transform_angle(&resolve, name)
+                            })?
+                        } else {
+                            [None; 2]
+                        };
+                        self.punctuation(')')?;
+                        self.check_expansion(
+                            mesh,
+                            meshes,
+                            start,
+                            format_args!(".radial({count})"),
+                            Some(count),
+                        )?;
+                        let step = step.unwrap_or(360.0 / count as f64) % 360.0;
+                        let start_angle = start_angle.unwrap_or_default() % 360.0;
+                        mesh.mesh.repeat(count, |copy, i| {
+                            copy.rotate([0.0, 0.0, start_angle + i as f64 * step], false);
+                        });
+                    } else {
+                        if !self.consume(',') {
+                            return Err(
+                                self.error(self.offset, "linear requires at least one axis")
+                            );
+                        }
+                        let offset =
+                            self.mesh_axes("linear", ["x", "y", "z"], |parser, name| {
+                                let at = parser.offset;
+                                let number = parser.number_expression(&resolve)?.number;
+                                if number.dimension != Dimension::Length
+                                    || !number.value.is_finite()
+                                {
+                                    return Err(parser
+                                        .error(at, format!("{name} requires a finite length")));
+                                }
+                                Ok(number.value)
+                            })?;
+                        self.punctuation(')')?;
+                        self.check_expansion(
+                            mesh,
+                            meshes,
+                            start,
+                            format_args!(".linear({count})"),
+                            Some(count),
+                        )?;
+                        mesh.mesh.repeat(count, |copy, i| {
+                            copy.translate(
+                                offset.map(|value| i as f64 * value.unwrap_or_default()),
+                            );
+                        });
+                    }
+                }
+                "mirror" => {
+                    let (axis, at) = self.identifier()?;
+                    let index = ["x", "y", "z"]
+                        .iter()
+                        .position(|&name| name == axis)
+                        .ok_or_else(|| self.error(at, "expected mirror axis x, y, or z"))?;
+                    self.punctuation(')')?;
+                    self.check_expansion(
+                        mesh,
+                        meshes,
+                        start,
+                        format_args!(".mirror({axis})"),
+                        Some(2),
+                    )?;
+                    mesh.mesh.mirror(index);
+                    outline_affects_depth |= index == 2;
+                }
                 "flat" => {
                     self.skip_trivia();
                     if !self.rest().starts_with(')') {
                         return Err(self.error(self.offset, "flat takes no arguments"));
                     }
-                    let vertices = mesh.mesh.flat_vertex_count();
-                    let used = meshes
-                        .iter()
-                        .map(|mesh| mesh.mesh.vertex_count())
-                        .sum::<usize>();
-                    if used + vertices > MAX_VERTICES {
-                        if let Some(trace) = &mut self.geometry_trace {
-                            trace.shared_vertex_budget = true;
-                        }
-                        return Err(self.error(start, format!(
-                            "vertex limit exceeded ({MAX_VERTICES}): .flat() needs {vertices} vertices (used {used})"
-                        )));
-                    }
+                    self.punctuation(')')?;
+                    self.check_expansion(mesh, meshes, start, format_args!(".flat()"), None)?;
                     mesh.mesh.flatten_normals();
                 }
                 "material" => {
@@ -730,14 +874,24 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(self.error(
                         start,
-                        "expected `scale`, `move`, `rotate`, `bend`, `twist`, `flat`, `material`, `color`, or `emission`",
+                        "expected `scale`, `move`, `rotate`, `bend`, `twist`, `flat`, `radial`, `linear`, `mirror`, `material`, `color`, or `emission`",
                     ));
                 }
             }
-            self.punctuation(')')?;
+            if !matches!(method, "radial" | "linear" | "mirror" | "flat") {
+                self.punctuation(')')?;
+            }
             if matches!(
                 method,
-                "scale" | "move" | "rotate" | "bend" | "twist" | "flat"
+                "scale"
+                    | "move"
+                    | "rotate"
+                    | "bend"
+                    | "twist"
+                    | "flat"
+                    | "radial"
+                    | "linear"
+                    | "mirror"
             ) {
                 if !mesh.mesh.valid_transform([1.0; 3]) {
                     if path_dependent {
@@ -768,12 +922,40 @@ impl<'a> Parser<'a> {
             self.record_scene_meshes(meshes, Some(mesh));
             self.skip_trivia();
         }
-        Ok(end)
+        Ok((end, false))
+    }
+
+    fn check_expansion(
+        &mut self,
+        mesh: &MeshDefinition,
+        meshes: &[MeshDefinition],
+        start: usize,
+        call: fmt::Arguments<'_>,
+        copies: Option<usize>,
+    ) -> Result<(), Diagnostic> {
+        let base = mesh.mesh.vertex_count();
+        let needed = copies.map_or_else(|| mesh.mesh.flat_vertex_count(), |count| base * count);
+        let used: usize = meshes.iter().map(|mesh| mesh.mesh.vertex_count()).sum();
+        if used + needed <= MAX_VERTICES {
+            return Ok(());
+        }
+        if let Some(trace) = &mut self.geometry_trace {
+            trace.shared_vertex_budget = true;
+        }
+        let breakdown = match copies {
+            None => format!("{} triangles * 3 = {needed}", needed / 3),
+            Some(count) => format!("{base} * {count} = {needed}"),
+        };
+        Err(self.error(
+            start,
+            format!("vertex limit exceeded ({MAX_VERTICES}): {call} needs {breakdown} vertices (used {used})"),
+        ))
     }
 
     fn mark_mesh_geometry_failure(&mut self) {
         if let Some(trace) = &mut self.geometry_trace {
-            trace.failure_path = trace.mesh_path;
+            trace.failure_paths.extend(trace.mesh_path);
+            trace.failure_paths.extend(&trace.merged_mesh_paths);
         }
     }
 

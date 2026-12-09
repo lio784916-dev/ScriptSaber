@@ -2135,6 +2135,94 @@ fn ai_draft_save_and_bounds_use_the_workspace_source() {
 }
 
 #[test]
+fn ai_get_and_bounds_report_the_final_vertex_budget_independent_of_stop_and_focus() {
+    let mut app = App::new().unwrap();
+    for (segments, tube_segments, vertices, warning) in [
+        (20, 18, 399, false),
+        (19, 19, 400, true),
+        (20, 19, 420, true),
+    ] {
+        let source = format!(
+            "blade {{ let body = cylinder(2mm, 4mm, segments = 49).linear(39, z = 1mm).mirror(x) }}
+            grip {{ let band = torus(2mm, 1mm, segments = {segments}, tubeSegments = {tube_segments}) }}
+            trail {{}}"
+        );
+        let written = reply(&mut app, "ai write", &source);
+        assert_eq!(written["result"]["diagnostics"], json!([]), "{written}");
+        reply(&mut app, "ai step 0", "");
+        let expected = json!({
+            "meshes": [{"name": "blade.body", "vertices": 15600}, {"name": "grip.band", "vertices": vertices}],
+            "totalVertices": 15600 + vertices,
+            "maxVertices": 20000,
+            "vertexBudgetWarning": warning
+        });
+        let default = reply(&mut app, "ai get", "");
+        assert_eq!(default["result"]["stop"], 0);
+        let fields = reply(
+            &mut app,
+            "ai get --fields meshes,totalVertices,maxVertices,vertexBudgetWarning",
+            "",
+        );
+        assert_eq!(fields["result"], expected);
+        for (field, value) in expected.as_object().unwrap() {
+            assert_eq!(&default["result"][field], value);
+        }
+        let bounds = reply(&mut app, "ai bounds", "");
+        assert_eq!(bounds["result"]["parts"][0]["vertices"], 15600);
+        assert_eq!(bounds["result"]["parts"][1]["vertices"], vertices);
+        let focused = reply(&mut app, "ai bounds grip.band", "");
+        assert_eq!(focused["result"]["parts"].as_array().unwrap().len(), 1);
+        assert_eq!(focused["result"]["parts"][0]["vertices"], vertices);
+        for field in ["totalVertices", "maxVertices", "vertexBudgetWarning"] {
+            assert_eq!(bounds["result"][field], expected[field]);
+            assert_eq!(focused["result"][field], expected[field]);
+        }
+    }
+}
+
+#[test]
+fn ai_get_reports_an_empty_vertex_budget_when_source_evaluation_halts() {
+    let mut app = App::new().unwrap();
+    for call in [".mirror(", ".radial(65)"] {
+        let source =
+            format!("blade {{ let a = box(1mm, 2mm, 3mm) let b = box(2mm, 2mm, 2mm){call} }}");
+        reply(&mut app, "ai write", &source);
+        let data = reply(&mut app, "ai get", "");
+        assert_eq!(data["ok"], true);
+        let result = &data["result"];
+        assert!(!result["diagnostics"].as_array().unwrap().is_empty());
+        assert_eq!(result["meshes"], json!([]));
+        assert_eq!(result["totalVertices"], 0);
+        assert_eq!(result["maxVertices"], 20000);
+        assert_eq!(result["vertexBudgetWarning"], false);
+    }
+}
+
+#[test]
+fn ai_step_shows_the_combined_mesh_at_its_creation_step() {
+    let mut app = App::new().unwrap();
+    let source = "blade {
+        let a = box(1mm, 2mm, 3mm).color(#123456)
+        let b = box(2mm, 2mm, 2mm).radial(4)
+        let body = merge(a, b).mirror(z)
+    } grip {} trail {}";
+    reply(&mut app, "ai write", source);
+    let step = reply(&mut app, "ai step 5", "");
+    assert_eq!(step["result"]["operation"]["name"], "merge", "{step}");
+    assert_eq!(step["result"]["operation"]["target"], "blade.body");
+    assert_eq!(
+        app.studio.as_ref().unwrap().display_mode(),
+        DisplayMode::Preview
+    );
+    let scene = app.studio.as_ref().unwrap().session.scene();
+    let [mesh] = scene.meshes.as_slice() else {
+        panic!("expected one merged mesh");
+    };
+    assert_eq!(mesh.name, "blade.body");
+    assert_eq!(mesh.positions_m.len(), 120);
+}
+
+#[test]
 fn ai_trials_step_rotate_and_capture_the_live_preview() {
     use crate::ui::views::AiAction;
     const TRIAL: &str = r#"blade {

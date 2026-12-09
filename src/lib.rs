@@ -50,7 +50,8 @@ const MAX_EMISSION: u32 = 8;
 const MAX_MESHES: usize = 32;
 const MAX_TRAILS: usize = 32;
 const MAX_GRADIENT_STOPS: usize = 4;
-const MAX_VERTICES: usize = 20_000;
+/// Maximum live mesh vertices per hand.
+pub const MAX_VERTICES: usize = 20_000;
 const DEFAULT_TRAIL_DURATION: f32 = 0.15;
 
 /// A validated definition returned by [`open`].

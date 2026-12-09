@@ -13,14 +13,14 @@ pub(crate) use interface::State;
 
 const REFERENCE: &str = include_str!("authoring/session/dsl-reference.txt");
 const COMMANDS: &str = "\
-get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,swing,previewTime,combo,source,steps. Request steps explicitly to get the operation list.
+get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,swing,previewTime,combo,source,meshes,totalVertices,maxVertices,vertexBudgetWarning,steps. Request steps explicitly to get the operation list. meshes lists the name and vertex count of each live right-hand mesh.
 diagnostics — Read only the file, dirty state, and diagnostics.
 new [name] — Open a 1 m starter with an optional .scriptsaber filename. Retains the draft of a catalog work. A replaced unsaved new workspace is reported separately.
 save [name] — Save to the workspace file or save as the supplied .scriptsaber filename.
 write — Replace the complete .scriptsaber source as a single undoable edit. Check diagnostics and the optional overwroteUnsavedDraft warning.
 complete <line> <col> — Get completion candidates and a signature hint at a 1-based line and Unicode character column.
 step <N|last|part.name> — Select geometry stop N (0 is the start), the final stop, or the last operation with the exact target name. The operation sets the preview mode.
-bounds [all|blade|grip|part.name] — Get the final right-hand mesh bounds in millimeters, including per-part bounds.
+bounds [all|blade|grip|part.name] — Get the final right-hand mesh bounds in millimeters and vertices for each matching part. totalVertices and maxVertices describe the whole hand. vertexBudgetWarning is true at 16,000 vertices or more, for both bounds and get.
 rotate <deg> — Set the preview's axial angle in finite degrees.
 swing <stop|play [bpm]> [advance <seconds>] — Stop or start at the requested tempo (default: the app's tempo, minimum: 15 BPM). Optionally advance the preview clock by nonnegative seconds.
 event <note-cut|wrong-direction|wrong-hand|bomb-cut|full-combo> [left|right] — Fire an event at the current preview time. Cut events default to right; full-combo takes no hand.
@@ -178,6 +178,10 @@ pub(crate) const GET_FIELDS: &[&str] = &[
     "previewTime",
     "combo",
     "source",
+    "meshes",
+    "totalVertices",
+    "maxVertices",
+    "vertexBudgetWarning",
 ];
 
 #[derive(Default)]

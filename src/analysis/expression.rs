@@ -67,6 +67,7 @@ pub(super) struct Infer<'a, 's> {
     bindings: &'a [Declaration],
     blocks: &'a [Block],
     pub references: Vec<Reference>,
+    pub consumed_meshes: Vec<(usize, usize)>,
 }
 
 impl<'a, 's> Infer<'a, 's> {
@@ -87,6 +88,7 @@ impl<'a, 's> Infer<'a, 's> {
             bindings,
             blocks,
             references: Vec::new(),
+            consumed_meshes: Vec::new(),
         }
     }
 
@@ -315,6 +317,15 @@ impl<'a, 's> Infer<'a, 's> {
             return self.gradient(depth + 1);
         }
         if self.next_symbol('(') {
+            if token.text == "merge" {
+                if !matches!(self.scope, Scope::Blade | Scope::Grip) || self.index != 1 {
+                    return Err(Problem::new(
+                        token.range.clone(),
+                        "merge must start a mesh declaration in blade or grip",
+                    ));
+                }
+                return self.merge();
+            }
             if token.text == "matcap" {
                 return Err(Problem::new(token.range.clone(), REMOVED_MATCAP));
             }
@@ -404,6 +415,61 @@ impl<'a, 's> Infer<'a, 's> {
                 format!("unknown name `{}`", token.text),
             )),
         }
+    }
+
+    fn merge(&mut self) -> Result<Value, Problem> {
+        self.punctuation('(')?;
+        let mut sources = Vec::new();
+        if !self.next_symbol(')') {
+            loop {
+                let token = self.word("expected a mesh binding name")?;
+                let (index, binding) = self
+                    .bindings
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, binding)| {
+                        binding.name == token.text
+                            && binding.owner == self.owner
+                            && visible_in(binding, self.owner, token.range.start, self.blocks)
+                    })
+                    .filter(|(_, binding)| binding.value_type == ValueType::Mesh)
+                    .ok_or_else(|| {
+                        Problem::new(
+                            token.range.clone(),
+                            format!("unknown live mesh `{}` in this part", token.text),
+                        )
+                    })?;
+                self.references.push(Reference {
+                    range: token.range.clone(),
+                    declaration: binding.range.clone(),
+                });
+                if binding.on_frame {
+                    return Err(Problem::new(
+                        token.range.clone(),
+                        format!("cannot merge mesh `{}` with .onFrame", token.text),
+                    ));
+                }
+                if sources.contains(&index) {
+                    return Err(Problem::new(
+                        token.range.clone(),
+                        format!("duplicate merge source `{}`", token.text),
+                    ));
+                }
+                sources.push(index);
+                if !self.consume(',') {
+                    break;
+                }
+            }
+        }
+        if sources.len() < 2 && self.next_symbol(')') {
+            return Err(self.expected("merge requires at least two mesh bindings"));
+        }
+        self.punctuation(')')?;
+        let end = self.previous_end();
+        self.consumed_meshes
+            .extend(sources.into_iter().map(|index| (index, end)));
+        Ok(Value::typed(ValueType::Mesh))
     }
 
     fn match_value(&mut self, token: &Token<'_>, depth: usize) -> Result<Value, Problem> {
@@ -601,7 +667,7 @@ impl<'a, 's> Infer<'a, 's> {
             return Ok(Value::typed(operation.result));
         }
         if parameters[0].form == ParameterForm::PositionalOrNamed
-            || matches!(operation.name, "scale" | "extrude")
+            || matches!(operation.name, "scale" | "extrude" | "radial" | "linear")
         {
             self.mesh_arguments(operation, depth)?;
             return Ok(Value::typed(operation.result));
@@ -769,10 +835,13 @@ impl<'a, 's> Infer<'a, 's> {
         {
             return Err(self.expected("scale expects one factor or one to three named axes"));
         }
-        for (parameter, seen) in parameters.iter().zip(seen) {
+        for (parameter, &seen) in parameters.iter().zip(&seen) {
             if !parameter.optional && !seen {
                 return Err(self.expected(format!("missing argument `{}`", parameter.name)));
             }
+        }
+        if operation.name == "linear" && !seen[1..].iter().any(|&present| present) {
+            return Err(self.expected("linear requires at least one axis"));
         }
         self.punctuation(')')
     }
@@ -795,15 +864,22 @@ impl<'a, 's> Infer<'a, 's> {
             }
             return Err(self.expected("expected a UV axis (u or v)"));
         }
-        if parameter.value_type == ValueType::BendAxis {
-            if self
-                .current()
-                .is_some_and(|token| matches!(token.text, "x" | "y"))
-            {
+        if matches!(
+            parameter.value_type,
+            ValueType::BendAxis | ValueType::MirrorAxis
+        ) {
+            let mirror = parameter.value_type == ValueType::MirrorAxis;
+            if self.current().is_some_and(|token| {
+                matches!(token.text, "x" | "y") || (mirror && token.text == "z")
+            }) {
                 self.index += 1;
                 return Ok(None);
             }
-            return Err(self.expected("expected bend axis x or y"));
+            return Err(self.expected(if mirror {
+                "expected mirror axis x, y, or z"
+            } else {
+                "expected bend axis x or y"
+            }));
         }
         if parameter.value_type == ValueType::Pivot {
             if self.current().is_some_and(|token| token.text == "center") {
@@ -855,6 +931,8 @@ impl<'a, 's> Infer<'a, 's> {
                     | "rotate"
                     | "bend"
                     | "twist"
+                    | "radial"
+                    | "linear"
                     | "scale"
                     | "metallic"
                     | "roughness"
@@ -904,6 +982,7 @@ impl<'a, 's> Infer<'a, 's> {
         if let (ValueType::Number(Dimension::Length), Some(value)) =
             (parameter.value_type, value.number)
             && !(operation.name == "move" && parameter.name == "radius")
+            && operation.name != "linear"
         {
             let meters = value as f32;
             if !meters.is_finite() || (meters == 0.0 && value != 0.0) {

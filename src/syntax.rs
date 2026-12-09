@@ -423,7 +423,7 @@ impl<'a> Parser<'a> {
                     self.punctuation(')')?;
                     let section = Section::new(section).ok_or_else(|| {
                         if let Some(trace) = &mut self.geometry_trace {
-                            trace.failure_path = Some(target);
+                            trace.failure_paths.push(target);
                         }
                         self.error(path_start, "path2 must enclose a simple section with nonzero area and representable dimensions")
                     })?;

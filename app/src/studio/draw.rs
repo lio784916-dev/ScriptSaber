@@ -426,6 +426,9 @@ impl Studio {
                 segments.push((", ".to_owned(), MUTED));
             }
             let syntax = match parameter.form {
+                ParameterForm::PositionalRest => {
+                    format!("{}: {}…", parameter.name, type_label(parameter))
+                }
                 ParameterForm::Positional | ParameterForm::PositionalOrNamed => {
                     format!("{}: {}", parameter.name, type_label(parameter))
                 }

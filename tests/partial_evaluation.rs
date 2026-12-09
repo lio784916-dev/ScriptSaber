@@ -2,6 +2,75 @@ use std::fmt::Write;
 
 use scriptsaber_core::{evaluate_geometry, geometry_scene, geometry_steps, open};
 
+#[test]
+fn pattern_budget_failure_reports_live_usage_and_keeps_the_unexpanded_scene() {
+    let prefix = "blade { let used = sphere(20mm, segments = 64, rings = 32).flat()
+        let body = torus(8mm, 2mm)";
+    for (call, operation, base, breakdown) in [
+        (
+            ".radial(16)",
+            "radial",
+            561,
+            ".radial(16) needs 561 * 16 = 8976 vertices",
+        ),
+        (
+            ".linear(16, y = 2mm)",
+            "linear",
+            561,
+            ".linear(16) needs 561 * 16 = 8976 vertices",
+        ),
+        (
+            ".linear(8, x = 2mm).mirror(x)",
+            "mirror",
+            4488,
+            ".mirror(x) needs 4488 * 2 = 8976 vertices",
+        ),
+    ] {
+        let source = format!("{prefix}{call} }}");
+        let result = evaluate_geometry(source.as_bytes(), usize::MAX).unwrap();
+        assert_eq!(result.displayed_stop, result.steps.len());
+        assert_eq!(result.scene.meshes[0].positions_m.len(), 11904);
+        assert_eq!(result.scene.meshes[1].positions_m.len(), base);
+        let halt = result.halt.unwrap();
+        assert_eq!(halt.diagnostic, open(source.as_bytes()).unwrap_err());
+        assert_eq!(&source[halt.span], operation);
+        assert_eq!(halt.operation.unwrap().name, operation);
+        assert_eq!(
+            halt.diagnostic.message,
+            format!("vertex limit exceeded (20000): {breakdown} (used 11904)")
+        );
+    }
+}
+
+#[test]
+fn merge_transfers_path_provenance_and_a_rejected_merge_keeps_all_sources() {
+    let mut prefix = String::from(
+        "blade { let first = path2(1mm, 0mm).lineTo(2mm, 8mm)
+        let second = path2(2mm, 0mm).lineTo(1mm, 8mm)
+        let a = first.lathe() let b = second.lathe()",
+    );
+    let invalid = format!("{prefix} let combined = merge(a, b, a) }}");
+    let result = evaluate_geometry(invalid.as_bytes(), usize::MAX).unwrap();
+    assert_eq!(
+        result
+            .scene
+            .meshes
+            .iter()
+            .map(|mesh| mesh.name.as_str())
+            .collect::<Vec<_>>(),
+        ["blade.a", "blade.b"]
+    );
+    assert_eq!(result.halt.unwrap().operation.unwrap().name, "merge");
+    prefix.push_str(" let combined = merge(a, b).radial(64).mirror(y) }");
+    let result = evaluate_geometry(prefix.as_bytes(), usize::MAX).unwrap();
+    assert_eq!(result.scene.meshes.len(), 1);
+    assert_eq!(result.scene.meshes[0].name, "blade.combined");
+    let halt = result.halt.unwrap();
+    assert!(halt.can_depend_on_path("blade.first"));
+    assert!(halt.can_depend_on_path("blade.second"));
+    assert_eq!(halt.operation.unwrap().name, "mirror");
+}
+
 const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
 
 #[test]

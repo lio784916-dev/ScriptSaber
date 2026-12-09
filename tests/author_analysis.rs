@@ -3,6 +3,86 @@ use scriptsaber_core::analysis::{Dimension, Scope, ValueType, analyze};
 const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
 
 #[test]
+fn merge_analysis_resolves_and_consumes_sources_at_the_closing_parenthesis() {
+    let source = r#"param count = 3 range(2, 64) step(1)
+        let pitch = 12mm
+        blade {
+            let a = box(1mm, 2mm, 3mm).radial(count, start = 90deg)
+            let b = box(2mm, 2mm, 2mm).linear(count, z = pitch / 2)
+            let body = merge(a, b).mirror(y)
+            let a = cone(2mm, 2mm)
+            delete a
+        } grip {} trail {}"#;
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics().is_empty(),
+        "{:?}",
+        analysis.diagnostics()
+    );
+    let merge = source.find("merge(a, b)").unwrap();
+    let consumed_at = merge + "merge(a, b)".len();
+    for name in ["a", "b"] {
+        let declaration = analysis
+            .declarations()
+            .iter()
+            .find(|binding| binding.name == name)
+            .unwrap();
+        assert_eq!(declaration.deleted_at, Some(consumed_at));
+        assert!(
+            analysis
+                .references()
+                .iter()
+                .any(|reference| reference.range.start >= merge
+                    && reference.range.end < consumed_at
+                    && &source[reference.range.clone()] == name
+                    && reference.declaration == declaration.range)
+        );
+    }
+    let visible: Vec<_> = analysis
+        .visible_declarations(consumed_at)
+        .filter(|binding| binding.value_type == ValueType::Mesh)
+        .collect();
+    assert!(visible.is_empty());
+}
+
+#[test]
+fn analysis_marks_pattern_errors_and_invalid_merge_arguments() {
+    let source = r#"blade {
+        let a = box(1mm, 2mm, 3mm)
+        let b = box(1mm, 2mm, 3mm).onFrame {}
+        let duplicate = merge(a, a)
+        let animated = merge(a, b)
+        let unknown = merge(a, missing)
+        let onlyOne = merge(a)
+        let radial = box(1mm, 2mm, 3mm).radial(2.5)
+        let linear = box(1mm, 2mm, 3mm).linear(2)
+        let mirrored = box(1mm, 2mm, 3mm).mirror(w)
+        let c = box(1mm, 2mm, 3mm)
+        let combined = merge(a, c)
+        delete c
+        let later = merge(combined, a)
+    } grip {} trail {}"#;
+    let analysis = analyze(source);
+    let diagnostics = analysis.diagnostics();
+    let expected = [
+        ("a", "duplicate merge source"),
+        ("b", "with .onFrame"),
+        ("missing", "unknown live mesh"),
+        (")", "at least two"),
+        ("2.5", "integer in 2..=64"),
+        (")", "at least one axis"),
+        ("w", "expected mirror axis"),
+        ("c", "unknown mesh"),
+        ("a", "unknown live mesh"),
+    ];
+    assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
+    for (diagnostic, (token, message)) in diagnostics.iter().zip(expected) {
+        assert_eq!(&source[diagnostic.range.clone()], token);
+        assert!(diagnostic.message.contains(message), "{diagnostic:?}");
+    }
+}
+
+#[test]
 fn classifies_the_complete_etched_saber_without_diagnostics() {
     let analysis = analyze(ETCHED);
     assert!(analysis.diagnostics().is_empty());
