@@ -67,7 +67,7 @@ pub const THEME: Theme = Theme {
         control: 15.5,
         subtitle: 16.5,
         small: 13.5,
-        code: 22.5,
+        code: 16.0,
     },
 };
 

@@ -882,7 +882,7 @@ fn extreme_viewports_keep_meshes_and_scene_finite() {
 #[test]
 fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
     let mut app = App::new().unwrap();
-    let title = "長い作品名と作者の詳細".repeat(22);
+    let title = "長い作品名と作者の詳細".repeat(32);
     app.catalog.entries[1].title = title.clone();
     app.catalog.entries[1].author = title;
     for (width, height) in WORKSPACE_SIZES {

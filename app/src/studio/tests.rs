@@ -982,7 +982,7 @@ fn shortcut_strip_leaves_source_hit_testing_and_reveal_in_the_code_rect() {
         );
         assert!(
             layout.slot(SlotId::Shortcuts).height() > 0.0
-                && layout.slot(SlotId::Shortcuts).height() < TEXT_ROW
+                && layout.slot(SlotId::Shortcuts).height() < 2.0 * TEXT_ROW
         );
 
         let x = (source::text_left(layout.slot(SlotId::CodeEditor)) + 1.0) / width;
@@ -1141,7 +1141,7 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
 
     input(
         &mut app,
-        [Input::Key(Key::Right), Input::Preedit("仮".repeat(18))],
+        [Input::Key(Key::Right), Input::Preedit("仮".repeat(26))],
     );
     let studio = app.studio.as_ref().unwrap();
     let composition = studio.source.display.composition_range();
