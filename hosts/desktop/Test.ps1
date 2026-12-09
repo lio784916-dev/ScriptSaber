@@ -89,7 +89,10 @@ function Capture-Layout {
 Push-Location $repo
 try {
     New-Item -ItemType Directory -Path $fixture -Force | Out-Null
-    Copy-Item -LiteralPath $original -Destination "$fixture/$sample"
+    $source = (Get-Content -LiteralPath $original -Raw -Encoding UTF8).Replace(
+        'blade {', "blade {`r`n    event hit = when events.bombCut.count > 0")
+    Set-Content -LiteralPath "$fixture/$sample" -Value $source -Encoding Ascii -NoNewline
+    $sourceHash = (Get-FileHash -LiteralPath "$fixture/$sample").Hash
     $batch = "batch --folder $fixture"
     $initial = [ordered]@{ version = 1; enabled = $false; language = 'en'; selected = $sample; events = @($true) * 5; swing_bpm = 15 }
     $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$fixture/runtime-state.json" -Encoding Ascii
@@ -107,13 +110,13 @@ try {
     $derived = "$fixture/adjusted/$parent.scriptsaber"
     $saved = $changed[-1].saved
     if (!(Test-Path -LiteralPath $derived) -or !$changed[-1].status.viewer.adjusted -or
-        $saved.enabled -ne $false -or $saved.events[0] -ne $false -or $saved.selected -ne $sample -or
-        (Get-FileHash -LiteralPath "$fixture/$sample").Hash -ne (Get-FileHash -LiteralPath $original).Hash) {
+        $saved.enabled -ne $false -or ($saved.events -join ',') -ne 'True,True,True,False,True' -or
+        $saved.selected -ne $sample -or (Get-FileHash -LiteralPath "$fixture/$sample").Hash -ne $sourceHash) {
         throw 'Adjusted write or automatic state round trip failed'
     }
     $other = "$output/separate-library"
     New-Item -ItemType Directory -Path $other | Out-Null
-    Copy-Item -LiteralPath $original -Destination "$other/$sample"
+    Copy-Item -LiteralPath "$fixture/$sample" -Destination "$other/$sample"
     $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$other/runtime-state.json" -Encoding Ascii
     $switched = @(Invoke-Desktop $batch 'adjusted-folder-scope' "status --then folder $other --then folder $fixture")
     if (!$switched[0].status.viewer.adjusted -or $switched[1].status.viewer.adjusted -or

@@ -1,6 +1,7 @@
 meta {"title":"検証用の剣","author":"試験"}
 
 blade {
+    event hit = when events.noteCut.count > 0
     let body = box(36mm, 18mm, 700mm).move(z = 350mm).color(#6AAC88)
 }
 

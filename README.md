@@ -4,7 +4,7 @@
 
 ScriptSaber は、Beat Saber のカスタムセイバーを **自己完結した単一のプレーンテキストファイル（`.scriptsaber`）** として記述・配布・利用するための、オープンな記述言語と PC 版 Beat Saber 向け Mod を開発するプロジェクトです。
 
-PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイです。Web、Windows デスクトップ、PC Mod は、作品選択・調整・ソース編集を共通の Rust ランタイムで動かします。**Source（ソース）** では補完・診断・断面編集を使い、AI への相談文や制作セッションの TOML をコピーできます。**Events（イベント）** では演出を試射できます。言語の正式仕様は今後確定します。[Web 版](hosts/web/README.md) · [Windows 版](hosts/desktop/README.md)
+PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイです。Web、Windows デスクトップ、PC Mod は、作品選択・調整・ソース編集を共通の Rust ランタイムで動かします。**Source（ソース）** では補完・診断・断面編集を使い、AI への相談文や制作セッションの TOML をコピーできます。**Events（イベント）** では選択中のセイバーが参照する組み込みイベントを試射できます。言語の正式仕様は今後確定します。[Web 版](hosts/web/README.md) · [Windows 版](hosts/desktop/README.md)
 
 ## 初めてのセイバーをゲームで使う
 

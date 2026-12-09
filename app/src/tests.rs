@@ -339,22 +339,19 @@ pub(crate) fn assert_disjoint_regions(viewport: ui::Rect, regions: &[ui::Rect]) 
 }
 
 fn select_parameter_lab(app: &mut App) {
+    let source = include_str!("../../examples/parameter-lab.scriptsaber").replace(
+        "blade {",
+        "blade {\n    event hit = when events.noteCut.count > 0",
+    );
     app.sync_catalog(br#"[{"id":"parameter-lab.scriptsaber","name":"Parameter Lab"}]"#)
         .unwrap();
-    app.register_catalog_source(
-        "parameter-lab.scriptsaber",
-        include_bytes!("../../examples/parameter-lab.scriptsaber"),
-    )
-    .unwrap();
+    app.register_catalog_source("parameter-lab.scriptsaber", source.as_bytes())
+        .unwrap();
     app.select_source("parameter-lab.scriptsaber").unwrap();
     complete_action(app, ActionKind::SaveState);
     let (read, _) = action(app, ActionKind::ReadSource);
-    app.complete_io(
-        read,
-        IoResult::Success,
-        include_bytes!("../../examples/parameter-lab.scriptsaber"),
-    )
-    .unwrap();
+    app.complete_io(read, IoResult::Success, source.as_bytes())
+        .unwrap();
     app.adjust_widget(&Widget::TrailColor, None);
     complete_action(app, ActionKind::SaveAdjusted);
 }
@@ -698,7 +695,7 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
     click_control(&mut app, UiAction::Page(Page::Events));
     let layout = app.layout(Pane::Main);
     click(&mut app, layout.list(SlotId::RowsList).row(0, 0.0));
-    assert_eq!(app.settings.events, [false, true, true, true, true]);
+    assert_eq!(app.settings.events, [true; 5]);
     assert_eq!(viewer(&app)["contentId"], adjusted);
 
     click_control(&mut app, UiAction::Page(Page::Sabers));
@@ -777,6 +774,9 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
             trail {{}}"
         );
         let mut app = App::new().unwrap();
+        let hidden = (index + 1) % event_names.len();
+        app.settings.events[hidden] = false;
+        let initial_mask = app.settings.mask();
         app.sync_catalog(br#"[{"id":"trial","name":"Trial"}]"#)
             .unwrap();
         app.register_catalog_source("trial", source.as_bytes())
@@ -790,14 +790,20 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
         let color = |app: &App| app.preview_mesh(1).unwrap().info.color;
         assert_eq!(color(&app), 0xff332211);
         let layout = app.layout(Pane::Main);
-        let toggle = layout.action_rect(UiAction::Edit(index)).unwrap();
+        assert!(
+            matches!(app.widgets().as_slice(), [row] if matches!(row.widget, Widget::Event(kind) if kind == index))
+        );
+        assert!(layout.action_rect(UiAction::Edit(1)).is_none());
+        assert!(layout.action_rect(UiAction::Trial(hidden)).is_none());
+        let toggle = layout.action_rect(UiAction::Edit(0)).unwrap();
         let trial = layout.action_rect(UiAction::Trial(index)).unwrap();
         click(&mut app, toggle);
         let saved = complete_action(&mut app, ActionKind::SaveState);
         assert_eq!(saved["events"][index], false);
+        assert_eq!(saved["events"][hidden], false);
         assert_eq!(
             app.active_saber(FrameHand::Right).event_mask,
-            31 & !(1 << index)
+            initial_mask & !(1 << index)
         );
         click(&mut app, trial);
         assert_eq!(color(&app), 0xff0000ff);
@@ -818,7 +824,41 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
             complete_action(&mut app, ActionKind::SaveState)["events"][index],
             true
         );
-        assert_eq!(app.active_saber(FrameHand::Right).event_mask, 31);
+        assert_eq!(app.active_saber(FrameHand::Right).event_mask, initial_mask);
+    }
+}
+
+#[test]
+fn event_tab_shows_the_localized_empty_state_in_each_host() {
+    for host in [
+        HostKind::Desktop,
+        HostKind::Web,
+        HostKind::Vr,
+        HostKind::VrSolo,
+    ] {
+        let mut app = if host == HostKind::Vr {
+            vr_app()
+        } else {
+            App::new().unwrap()
+        };
+        app.set_host(host);
+        let pane = if host == HostKind::Vr {
+            Pane::Right
+        } else {
+            Pane::Main
+        };
+        for (language, message) in [
+            (Language::En, "This saber has no event effects"),
+            (Language::Ja, "このセイバーにはイベントの演出がありません"),
+        ] {
+            app.settings.language = language;
+            app.page = Page::Events;
+            let layout = app.layout(pane);
+            assert_resolved_ui(&app, &layout);
+            assert!(layout.labels().any(|(text, ..)| text == message));
+            assert!(layout.action_rect(UiAction::Edit(0)).is_none());
+            assert!(layout.action_rect(UiAction::Trial(0)).is_none());
+        }
     }
 }
 
@@ -1035,15 +1075,6 @@ fn settings_are_saved_only_on_confirmed_changes() {
         "builtin/etched-blade"
     );
 
-    click_control(&mut app, UiAction::Page(Page::Events));
-    let event = app.layout(Pane::Main).list(SlotId::RowsList).row(0, 0.0);
-    click(&mut app, event);
-    let saved = complete_action(&mut app, ActionKind::SaveState);
-    assert_eq!(
-        saved["events"],
-        serde_json::json!([false, true, true, true, true])
-    );
-    assert_eq!(saved["enabled"], true);
     assert!(app.next_action().is_none());
 }
 
@@ -1611,6 +1642,8 @@ let edge = line(z = 1.6m, width = 60mm, duration = 150ms)
 #[test]
 fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation() {
     let mut app = App::new().unwrap();
+    app.load_state(br#"{"events":[true,true,true,true,false]}"#)
+        .unwrap();
     let vertex = |app: &App| app.preview_mesh(0).unwrap().vertices[0].position;
     let rest = vertex(&app);
     let a = preview_point(&app, 0.125, 0.5);
@@ -1654,11 +1687,7 @@ fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation()
     let row = app.layout(Pane::Main).list(SlotId::RowsList).row(1, 0.0);
     click(&mut app, row);
     assert_ne!(app.adjusted[&key].definition.adjustments().thickness, 1.0);
-    click_control(&mut app, UiAction::Page(Page::Events));
-    let event = app.layout(Pane::Main).list(SlotId::RowsList).row(4, 0.0);
-    click(&mut app, event);
     assert!(!app.settings.events[4]);
-    click_control(&mut app, UiAction::Page(Page::Adjustments));
     click_control(&mut app, UiAction::Tempo(TempoChange::Faster));
     click_control(&mut app, UiAction::Page(Page::Events));
     let playing = app.swing.json();

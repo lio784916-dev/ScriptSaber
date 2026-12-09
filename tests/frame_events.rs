@@ -11,6 +11,67 @@ fn body_handler(handler: &str) -> String {
 }
 
 #[test]
+fn event_kinds_include_counts_and_elapsed_for_the_owning_part() {
+    let source = body_handler(
+        "self.color(if events.noteCut.count > 0 && events.bombCut.elapsed < 1s {
+            #FFFFFF
+        } else {
+            #000000
+        })",
+    );
+    let definition = open(source.as_bytes()).unwrap();
+    let program = definition.frame_program().unwrap();
+    assert_eq!(program.event_kinds(FramePart::Blade), 1 | (1 << 3));
+    assert_eq!(program.event_kinds(FramePart::Grip), 0);
+    assert_eq!(program.event_kinds(FramePart::Trail), 0);
+}
+
+#[test]
+fn event_kinds_follow_latest_comparisons_and_explicit_patterns_in_each_part() {
+    let definition = open(
+        b"blade {
+            event hit = when events.wrongDirection.count > 0
+            let body = box(1mm, 1mm, 1mm).onFrame {
+                let latest = events.latest()
+                let expected = if events.combo > 0 { noteCut } else { bombCut }
+                self.color(if expected != latest { #FFFFFF } else { #000000 })
+            }
+        }
+        grip {
+            event hit = when match events.latest() { wrongHand => true, _ => false }
+        }
+        trail {
+            event hit = when events.latest() == fullCombo
+        }",
+    )
+    .unwrap();
+    let program = definition.frame_program().unwrap();
+    assert_eq!(
+        program.event_kinds(FramePart::Blade),
+        1 | (1 << 1) | (1 << 3),
+    );
+    assert_eq!(program.event_kinds(FramePart::Grip), 1 << 2);
+    assert_eq!(program.event_kinds(FramePart::Trail), 1 << 4);
+}
+
+#[test]
+fn event_kinds_exclude_combo_none_and_wildcard() {
+    for handler in [
+        "self.color(if events.combo > 0 { #FFFFFF } else { #000000 })",
+        "self.color(if events.latest() == none { #FFFFFF } else { #000000 })",
+        "self.color(match events.latest() { none => #FFFFFF, _ => #000000 })",
+        "let kind = if events.combo > 0 { noteCut } else { bombCut }
+         self.color(match kind { noteCut => #FFFFFF, _ => #000000 })",
+    ] {
+        let source = body_handler(handler);
+        let definition = open(source.as_bytes()).unwrap();
+        let program = definition.frame_program().unwrap();
+        assert_eq!(program.input_mask(), FRAME_INPUT_EVENTS);
+        assert_eq!(program.event_kinds(FramePart::Blade), 0, "{handler}");
+    }
+}
+
+#[test]
 fn aggregates_by_hand_with_shared_priority_order_and_song_seconds() {
     let mut history = SongEventHistory::default();
     assert!(history.record(0.0, Some(FrameHand::Left), FrameEvent::NoteCut));

@@ -115,6 +115,18 @@ pub(crate) struct Assembly {
 }
 
 impl Assembly {
+    pub(crate) fn event_kinds(&self) -> u32 {
+        self.programs
+            .iter()
+            .zip(PARTS)
+            .filter_map(|(selected, part)| {
+                selected
+                    .as_ref()
+                    .map(|selected| selected.program.event_kinds(part))
+            })
+            .fold(0, |combined, kinds| combined | kinds)
+    }
+
     pub fn rebuild(
         &mut self,
         work: Option<Arc<Work>>,
@@ -636,4 +648,55 @@ fn trail_paint(paints: &[(u32, u32, FramePaint)], index: u32) -> Option<TrailCol
 
 fn frame_error(error: scriptsaber_core::FrameEvaluationError) -> (AppError, String) {
     (AppError::InvalidSource, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{App, ui::views::Page, widgets::Widget};
+
+    #[test]
+    fn event_rows_use_only_the_selected_part_from_each_program() {
+        let mut app = App::new().unwrap();
+        let blade_work = Work::read(
+            b"blade {
+                event hit = when events.noteCut.count > 0
+                let body = box(1mm, 1mm, 1mm)
+            }
+            grip { event hit = when events.wrongDirection.count > 0 }
+            trail {}",
+        )
+        .unwrap();
+        app.assembly
+            .rebuild(Some(blade_work), true, 31, false)
+            .unwrap();
+
+        let grip_work = Work::read(
+            b"blade {
+                event hit = when events.wrongHand.count > 0
+                let body = box(1mm, 1mm, 1mm)
+            }
+            grip { event hit = when events.bombCut.count > 0 }
+            trail {}",
+        )
+        .unwrap();
+        let mut other = Assembly::default();
+        other.rebuild(Some(grip_work), true, 31, false).unwrap();
+        app.assembly.programs[FramePart::Grip as usize] =
+            other.programs[FramePart::Grip as usize].take();
+        app.assembly.programs[FramePart::Trail as usize] = None;
+        app.page = Page::Events;
+
+        let indices: Vec<_> = app
+            .widgets()
+            .into_iter()
+            .map(|row| {
+                let Widget::Event(index) = row.widget else {
+                    panic!("expected event row")
+                };
+                index
+            })
+            .collect();
+        assert_eq!(indices, [0, 3]);
+    }
 }

@@ -365,6 +365,7 @@ pub struct FrameProgram {
     bytes: Vec<u8>,
     update_count: usize,
     input_mask: u32,
+    event_kinds: [u32; 3],
     condition_start: usize,
 }
 
@@ -375,6 +376,12 @@ impl FrameProgram {
 
     pub fn input_mask(&self) -> u32 {
         self.input_mask
+    }
+
+    /// Built-in event kinds referenced by this part's handlers and event conditions.
+    /// Bit `i` corresponds to `FrameEvent::KINDS[i]`.
+    pub fn event_kinds(&self, part: FramePart) -> u32 {
+        self.event_kinds[part as usize]
     }
 
     /// Evaluates at the given hand speed with no recorded events.
@@ -432,6 +439,7 @@ impl FrameProgram {
         trail_count: usize,
         instructions: &[Instruction],
         conditions: &[EventCondition],
+        event_kinds: [u32; 3],
     ) -> Option<Self> {
         let update_count = instructions
             .iter()
@@ -453,10 +461,10 @@ impl FrameProgram {
             bytes.push(condition.part as u8);
             encode_branch(&mut bytes, &condition.branch);
         }
-        Some(Self::checked(bytes).expect("checked frame instructions"))
+        Some(Self::checked(bytes, event_kinds).expect("checked frame instructions"))
     }
 
-    fn checked(bytes: Vec<u8>) -> Option<Self> {
+    fn checked(bytes: Vec<u8>, event_kinds: [u32; 3]) -> Option<Self> {
         let mut scratch = [FrameUpdate::default(); MAX_FRAME_STEPS];
         let (update_count, input_mask, condition_start) = run_program(
             &bytes,
@@ -470,6 +478,7 @@ impl FrameProgram {
             bytes,
             update_count,
             input_mask,
+            event_kinds,
             condition_start,
         })
     }

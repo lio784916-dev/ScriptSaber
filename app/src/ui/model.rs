@@ -53,6 +53,7 @@ pub(crate) enum AdjustmentRow {
 }
 
 pub(crate) struct EventRow {
+    pub index: usize,
     pub label: String,
     pub enabled: bool,
 }
@@ -242,6 +243,7 @@ impl ViewModel {
                                 return None;
                             };
                             Some(EventRow {
+                                index,
                                 label: row.label,
                                 enabled: app.settings.events[index],
                             })

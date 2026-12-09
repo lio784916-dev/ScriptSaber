@@ -15,14 +15,20 @@ use super::{Diagnostic, GlobalValue, Parser, static_scene::LocalValue};
 struct Expression {
     kind: ValueType,
     operand: Operand,
+    events: EventSources,
 }
 
 impl Expression {
-    fn number(dimension: Dimension, operand: Operand) -> Self {
+    fn new(kind: ValueType, operand: Operand) -> Self {
         Self {
-            kind: ValueType::Number(dimension),
+            kind,
             operand,
+            events: EventSources::default(),
         }
+    }
+
+    fn number(dimension: Dimension, operand: Operand) -> Self {
+        Self::new(ValueType::Number(dimension), operand)
     }
 
     fn dimension(self) -> Option<Dimension> {
@@ -34,12 +40,10 @@ impl Expression {
 
     fn color(value: [u8; 3]) -> Self {
         let [red, green, blue] = value;
-        Self {
-            kind: ValueType::Color,
-            operand: Operand::Constant(FrameValue::Color(u32::from_be_bytes([
-                0, red, green, blue,
-            ]))),
-        }
+        Self::new(
+            ValueType::Color,
+            Operand::Constant(FrameValue::Color(u32::from_be_bytes([0, red, green, blue]))),
+        )
     }
 
     fn constant(self) -> Option<f64> {
@@ -50,12 +54,35 @@ impl Expression {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct EventSources {
+    latest: bool,
+    literals: u32,
+}
+
+impl EventSources {
+    fn union(self, other: Self) -> Self {
+        Self {
+            latest: self.latest || other.latest,
+            literals: self.literals | other.literals,
+        }
+    }
+}
+
+struct Handler<'a> {
+    part: FramePart,
+    name: &'a str,
+    instructions: Vec<Instruction>,
+    event_kinds: u32,
+}
+
 #[derive(Default)]
 pub(super) struct FrameSource<'a> {
     steps: usize,
     events: HashMap<(FramePart, &'a str), u8>,
     conditions: Vec<EventCondition>,
-    handlers: Vec<(FramePart, &'a str, Vec<Instruction>)>,
+    handlers: Vec<Handler<'a>>,
+    condition_event_kinds: [u32; 3],
 }
 
 impl<'a> FrameSource<'a> {
@@ -65,7 +92,7 @@ impl<'a> FrameSource<'a> {
 
     pub(super) fn delete_handler(&mut self, part: FramePart, name: &'a str) {
         self.handlers
-            .retain(|(owner, binding, _)| (*owner, *binding) != (part, name));
+            .retain(|handler| (handler.part, handler.name) != (part, name));
     }
 
     pub(super) fn compile(
@@ -74,7 +101,14 @@ impl<'a> FrameSource<'a> {
         trails: &[TrailDefinition],
     ) -> Option<FrameProgram> {
         let mut combined = Vec::new();
-        for (part, name, mut instructions) in self.handlers {
+        let mut event_kinds = self.condition_event_kinds;
+        for Handler {
+            part,
+            name,
+            mut instructions,
+            event_kinds: handler_event_kinds,
+        } in self.handlers
+        {
             let target = if part == FramePart::Trail {
                 let index = trails
                     .iter()
@@ -109,8 +143,15 @@ impl<'a> FrameSource<'a> {
             }
             combined.push(Instruction::Handler(part));
             combined.extend(instructions);
+            event_kinds[part as usize] |= handler_event_kinds;
         }
-        FrameProgram::compile(meshes.len(), trails.len(), &combined, &self.conditions)
+        FrameProgram::compile(
+            meshes.len(),
+            trails.len(),
+            &combined,
+            &self.conditions,
+            event_kinds,
+        )
     }
 }
 
@@ -123,6 +164,7 @@ struct FrameCompiler<'p, 'a> {
     locals: HashMap<&'a str, Expression>,
     instructions: Vec<Instruction>,
     slots: u8,
+    event_kinds: u32,
 }
 
 pub(crate) fn frame_reserved(name: &str) -> bool {
@@ -158,6 +200,7 @@ impl<'a> Parser<'a> {
             locals: HashMap::new(),
             instructions: Vec::new(),
             slots: 0,
+            event_kinds: 0,
         }
     }
 
@@ -184,6 +227,7 @@ impl<'a> Parser<'a> {
                 .parser
                 .error(start, "`when` requires a boolean condition"));
         }
+        let event_kinds = compiler.event_kinds;
         let branch = Branch {
             instructions: compiler.instructions,
             value: value.operand,
@@ -192,6 +236,7 @@ impl<'a> Parser<'a> {
             .events
             .insert((part, name), self.frames.conditions.len() as u8);
         self.frames.conditions.push(EventCondition { part, branch });
+        self.frames.condition_event_kinds[part as usize] |= event_kinds;
         Ok(())
     }
 
@@ -205,7 +250,9 @@ impl<'a> Parser<'a> {
     ) -> Result<(), Diagnostic> {
         let mut compiler = self.frame_compiler(part, globals, locals, false);
         compiler.step(start)?;
-        let instructions = compiler.block()?;
+        compiler.block()?;
+        let instructions = compiler.instructions;
+        let event_kinds = compiler.event_kinds;
         let handler_end = self.offset;
         self.skip_trivia();
         if self.rest().starts_with('.') {
@@ -219,19 +266,24 @@ impl<'a> Parser<'a> {
             .iter()
             .any(|op| matches!(op, Instruction::Color { .. } | Instruction::Gradient { .. }))
         {
-            self.frames.handlers.push((part, name, instructions));
+            self.frames.handlers.push(Handler {
+                part,
+                name,
+                instructions,
+                event_kinds,
+            });
         }
         Ok(())
     }
 }
 
 impl<'a> FrameCompiler<'_, 'a> {
-    fn block(mut self) -> Result<Vec<Instruction>, Diagnostic> {
+    fn block(&mut self) -> Result<(), Diagnostic> {
         self.parser.punctuation('{')?;
         loop {
             self.parser.skip_trivia();
             if self.parser.consume('}') {
-                return Ok(self.instructions);
+                return Ok(());
             }
             let start = self.parser.offset;
             self.step(start)?;
@@ -487,6 +539,12 @@ impl<'a> FrameCompiler<'_, 'a> {
                     })
                 }
                 _ => {
+                    if value.events.latest {
+                        self.event_kinds |= right.events.literals;
+                    }
+                    if right.events.latest {
+                        self.event_kinds |= value.events.literals;
+                    }
                     if let (Operand::Constant(left), Operand::Constant(right)) =
                         (value.operand, right.operand)
                     {
@@ -502,7 +560,7 @@ impl<'a> FrameCompiler<'_, 'a> {
                     }
                 }
             };
-            value = Expression { kind, operand };
+            value = Expression::new(kind, operand);
             compared = operator.is_comparison();
             self.parser.restore_operation(previous);
         }
@@ -530,10 +588,7 @@ impl<'a> FrameCompiler<'_, 'a> {
                 }
                 operand => self.register(Instruction::Not(operand)),
             };
-            return Ok(Expression {
-                kind: ValueType::Bool,
-                operand,
-            });
+            return Ok(Expression::new(ValueType::Bool, operand));
         }
         self.postfix(depth)
     }
@@ -577,6 +632,7 @@ impl<'a> FrameCompiler<'_, 'a> {
                 yes: yes_branch,
                 no: no_branch,
             }),
+            events: yes.events.union(no.events),
         })
     }
 
@@ -659,10 +715,10 @@ impl<'a> FrameCompiler<'_, 'a> {
         let (name, _) = self.parser.identifier()?;
         match name {
             "true" | "false" => {
-                return Ok(Expression {
-                    kind: ValueType::Bool,
-                    operand: Operand::Constant(FrameValue::Bool(name == "true")),
-                });
+                return Ok(Expression::new(
+                    ValueType::Bool,
+                    Operand::Constant(FrameValue::Bool(name == "true")),
+                ));
             }
             "if" => return self.if_expression(depth + 1, start),
             "saber" => {
@@ -740,6 +796,10 @@ impl<'a> FrameCompiler<'_, 'a> {
             return Ok(Expression {
                 kind: ValueType::Event,
                 operand: Operand::Constant(FrameValue::Event(event)),
+                events: EventSources {
+                    latest: false,
+                    literals: event.kind_mask(),
+                },
             });
         }
         Err(self
@@ -757,6 +817,10 @@ impl<'a> FrameCompiler<'_, 'a> {
                 Ok(Expression {
                     kind: ValueType::Event,
                     operand: self.register(Instruction::Latest),
+                    events: EventSources {
+                        latest: true,
+                        literals: 0,
+                    },
                 })
             }
             "combo" => Ok(Expression::number(
@@ -778,6 +842,7 @@ impl<'a> FrameCompiler<'_, 'a> {
                             .error(start, "expected event `elapsed` or `count`"));
                     }
                 };
+                self.event_kinds |= kind.kind_mask();
                 Ok(Expression::number(dimension, self.register(instruction)))
             }
         }
@@ -804,14 +869,14 @@ impl<'a> FrameCompiler<'_, 'a> {
         }
         self.parser.punctuation(')')?;
         self.parser.restore_operation(previous);
-        Ok(Expression {
-            kind: ValueType::Color,
-            operand: self.register(Instruction::Mix {
+        Ok(Expression::new(
+            ValueType::Color,
+            self.register(Instruction::Mix {
                 from: from.operand,
                 to: to.operand,
                 amount: amount.operand,
             }),
-        })
+        ))
     }
 
     fn match_expression(&mut self, depth: usize, start: usize) -> Result<Expression, Diagnostic> {
@@ -826,6 +891,7 @@ impl<'a> FrameCompiler<'_, 'a> {
         let mut patterns = 0u8;
         let mut arms = Vec::new();
         let mut result: Option<ValueType> = None;
+        let mut events = EventSources::default();
         loop {
             self.parser.skip_trivia();
             if self.parser.consume('}') {
@@ -847,6 +913,9 @@ impl<'a> FrameCompiler<'_, 'a> {
                     return Err(self.parser.error(at, "duplicate match pattern"));
                 }
                 patterns |= bit;
+                if selector.events.latest {
+                    self.event_kinds |= event.kind_mask();
+                }
                 Some(event)
             };
             self.parser.punctuation('=')?;
@@ -868,6 +937,7 @@ impl<'a> FrameCompiler<'_, 'a> {
                     .error(value_at, format!("match arms must return {}", kind.label())));
             }
             result = Some(value.kind);
+            events = events.union(value.events);
             arms.push(MatchArm {
                 pattern,
                 instructions: self.instructions.split_off(base_instructions),
@@ -892,6 +962,7 @@ impl<'a> FrameCompiler<'_, 'a> {
                 selector: selector.operand,
                 arms,
             }),
+            events,
         })
     }
 

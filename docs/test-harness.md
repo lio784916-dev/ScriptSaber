@@ -35,6 +35,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 同じ検証用コピーと入力で、各コマンドの終了結果を確認しながら順に実行する。入力を省略すると作者 `param` を持つ [menu-selection.scriptsaber](../tools/TestHarness/fixtures/menu-selection.scriptsaber) を使い、幅を 30 mm から 40 mm、共通調整適用後の幅を 44 mm として照合する。標準トレイルと自作トレイルをあわせて確認する場合は、全コマンドに `-InputPath .\tools\TestHarness\fixtures\menu-appearance.scriptsaber` を加える。
 
+メニューの Save と Reset は、イベントタブの先頭に表示される成功カットの設定を操作する。別の入力を使う場合も、パーツのハンドラかイベント条件で `noteCut` を参照する。
+
 ```powershell
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Save
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Restore

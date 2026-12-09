@@ -88,6 +88,7 @@ impl App {
         match self.page {
             Page::Sabers | Page::Source => return Vec::new(),
             Page::Events => {
+                let kinds = self.assembly.event_kinds();
                 return [
                     tr("Note cut", "成功カット"),
                     tr("Wrong direction", "方向違い"),
@@ -97,6 +98,7 @@ impl App {
                 ]
                 .into_iter()
                 .enumerate()
+                .filter(|(index, _)| kinds & (1 << index) != 0)
                 .map(|(index, label)| Row::new(label, Widget::Event(index)))
                 .collect();
             }

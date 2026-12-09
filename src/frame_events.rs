@@ -54,6 +54,14 @@ impl FrameEvent {
         Self::FullCombo,
     ];
 
+    pub(crate) fn kind_mask(self) -> u32 {
+        if self == Self::None {
+            0
+        } else {
+            1 << (self as u32 - 1)
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "none" => Some(Self::None),
@@ -343,7 +351,7 @@ impl SongEventHistory {
 }
 
 fn event_enabled(mask: u32, kind: FrameEvent) -> bool {
-    kind != FrameEvent::None && mask & (1 << (kind as u32 - 1)) != 0
+    mask & kind.kind_mask() != 0
 }
 
 /// A game notification to apply at its song-relative timestamp.
