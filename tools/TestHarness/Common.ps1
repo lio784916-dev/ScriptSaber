@@ -778,6 +778,16 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
         foreach ($vector in @('panelCenter', 'panelForward', 'cameraPosition', 'cameraForward')) {
             Assert-ObservationVector $screen.$vector 3 "$name.$vector"
         }
+        $toX = [double]$screen.panelCenter[0] - [double]$screen.cameraPosition[0]
+        $toZ = [double]$screen.panelCenter[2] - [double]$screen.cameraPosition[2]
+        $toLen = [Math]::Sqrt($toX * $toX + $toZ * $toZ)
+        $fwdX = [double]$screen.panelForward[0]
+        $fwdZ = [double]$screen.panelForward[2]
+        $fwdLen = [Math]::Sqrt($fwdX * $fwdX + $fwdZ * $fwdZ)
+        if ($toLen -le 0.1 -or $fwdLen -le 0.1 -or
+            (($toX * $fwdX + $toZ * $fwdZ) / ($toLen * $fwdLen)) -lt 0.9848) {
+            throw "The panel does not face the player on the horizontal plane: $name."
+        }
         if (-not (Test-FiniteNumber $screen.radius) -or $screen.radius -le 0 -or
             -not (Test-FiniteNumber $screen.curveError) -or $screen.curveError -lt 0 -or $screen.curveError -ge 0.01 -or
             -not (Test-FiniteNumber $screen.maxPointerError) -or $screen.maxPointerError -lt 0 -or $screen.maxPointerError -ge 0.001 -or

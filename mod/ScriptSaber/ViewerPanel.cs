@@ -71,23 +71,29 @@ namespace ScriptSaber
 
         private readonly HMUI.CurvedCanvasSettingsHelper curvature = new HMUI.CurvedCanvasSettingsHelper();
 
-        private bool AlignTab(Canvas canvas, HMUI.CurvedCanvasSettings settings)
+        private bool AlignToCurve(RectTransform mount, HMUI.CurvedCanvasSettings? settings, Vector2 size, float forwardOffset)
         {
-            var mount = (RectTransform)bounds.parent;
-            float fit = Mathf.Min(mount.rect.width / logicalSize.x, mount.rect.height / logicalSize.y);
-            if (fit <= 0f || settings == null || settings.radius <= 0f) return false;
-            var size = logicalSize * fit;
-            Transform root = canvas.rootCanvas.transform;
-            float radius = settings.radius * root.lossyScale.x / mount.lossyScale.x;
-            bounds.sizeDelta = size;
-            SetRadius(radius);
+            if (size.x <= 0f || size.y <= 0f) return false;
+            if (settings != null && settings.radius > 0f)
+            {
+                Transform root = settings.transform;
+                float radius = settings.radius * root.lossyScale.x / mount.lossyScale.x;
+                bounds.sizeDelta = size;
+                SetRadius(radius);
 
-            // HMUI bends the entire root canvas. The tab's origin is already partway along that arc.
-            Vector3 center = root.InverseTransformPoint(mount.TransformPoint(mount.rect.center));
-            float yaw = center.x / settings.radius * Mathf.Rad2Deg;
-            Quaternion rotation = root.rotation * Quaternion.Euler(0f, yaw, 0f);
-            Vector3 position = root.TransformPoint(settings.TransformPointFromCanvasTo3D(center));
-            bounds.SetPositionAndRotation(position - rotation * Vector3.forward * (0.1f * root.lossyScale.x), rotation);
+                // HMUI bends the entire root canvas; each screen or tab sits partway along that arc.
+                Vector3 center = root.InverseTransformPoint(mount.TransformPoint(mount.rect.center));
+                float yaw = center.x / settings.radius * Mathf.Rad2Deg;
+                Quaternion rotation = root.rotation * Quaternion.Euler(0f, yaw, 0f);
+                Vector3 position = root.TransformPoint(settings.TransformPointFromCanvasTo3D(center));
+                bounds.SetPositionAndRotation(position - rotation * Vector3.forward * (forwardOffset * root.lossyScale.x), rotation);
+                return true;
+            }
+            if (IsSoloTab) return false;
+            bounds.sizeDelta = size;
+            bounds.localPosition = Vector3.zero;
+            bounds.localRotation = Quaternion.identity;
+            SetRadius(175f);
             return true;
         }
 
@@ -97,23 +103,32 @@ namespace ScriptSaber
             if (!IsVisible) return false;
             Canvas canvas = GetComponentInParent<Canvas>();
             if (canvas == null) return false;
+            var mount = (RectTransform)bounds.parent;
+            if (mount == null) return false;
             var settings = curvature.GetCurvedCanvasSettings(canvas);
-            Vector2 size = IsSoloTab ? new Vector2(840f, 480f)
+            Vector2 nextLogicalSize = IsSoloTab ? new Vector2(840f, 480f)
                 : TargetPane == Pane.Main ? new Vector2(960f, 600f)
-                : new Vector2(Mathf.Max(1f, Mathf.Round(bounds.rect.width * 8f)), 600f);
-            if (logicalSize != size)
+                : new Vector2(Mathf.Max(1f, Mathf.Round(mount.rect.width * 8f)), 600f);
+            if (logicalSize != nextLogicalSize)
             {
-                logicalSize = size;
+                logicalSize = nextLogicalSize;
                 viewportSet = false;
             }
+            Vector2 size;
+            float forwardOffset;
             if (IsSoloTab)
             {
-                if (!AlignTab(canvas, settings)) return false;
+                float fit = Mathf.Min(mount.rect.width / logicalSize.x, mount.rect.height / logicalSize.y);
+                if (fit <= 0f) return false;
+                size = logicalSize * fit;
+                forwardOffset = 0.1f;
             }
             else
             {
-                SetRadius(settings != null && settings.radius > 0f ? settings.radius : 175f);
+                size = mount.rect.size;
+                forwardOffset = 0f;
             }
+            if (!AlignToCurve(mount, settings, size, forwardOffset)) return false;
             Rect rect = bounds.rect;
             if (rect.width <= 0f || rect.height <= 0f) return false;
             if (rect != renderedBounds)

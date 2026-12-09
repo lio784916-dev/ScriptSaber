@@ -130,10 +130,6 @@ namespace ScriptSaber
             var body = new GameObject($"ScriptSaber {pane} panel", typeof(RectTransform)) { layer = layer };
             body.transform.SetParent(screen.transform, false);
             var bounds = (RectTransform)body.transform;
-            bounds.anchorMin = Vector2.zero;
-            bounds.anchorMax = Vector2.one;
-            bounds.offsetMin = Vector2.zero;
-            bounds.offsetMax = Vector2.zero;
             var panel = body.AddComponent<ViewerPanel>();
             panel.Initialize(session, shaders, bounds, screen.GetComponent<CanvasGroup>(), pane, isSoloTab: false);
             raycaster.Panel = panel;
