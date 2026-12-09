@@ -33,13 +33,10 @@ impl Preview {
         axial_drag: &AxialDrag,
         player_colors: [[u8; 3]; 2],
     ) {
-        if mode == DisplayMode::Material {
-            self.rebuild_material(
-                session.inspected_material(),
-                clip,
-                axial_drag,
-                player_colors[1],
-            );
+        if mode == DisplayMode::Material
+            && let Some(material) = session.step_material()
+        {
+            self.rebuild_material(material, clip, axial_drag, player_colors[1]);
             return;
         }
         self.update_bounds(session);
@@ -120,7 +117,7 @@ impl Preview {
 
     fn rebuild_material(
         &mut self,
-        material: Option<&SceneMaterial>,
+        material: &SceneMaterial,
         clip: Rect,
         axial_drag: &AxialDrag,
         player_color: [u8; 3],
@@ -132,47 +129,45 @@ impl Preview {
         self.frame_error = None;
         let mut view = self.fit.view(Bounds::centered(RADIUS_M), clip);
         view.studio = 1;
-        if let Some(material) = material {
-            let sphere = SPHERE.get_or_init(|| build_sphere(RADIUS_M));
-            let rotation = axial_drag.rotation(SaberView {
-                visible: true,
-                position_m: [0.0; 3],
-                rotation_deg: [0.0; 3],
-                speed_mps: 0.0,
-            });
-            let rotate = |point: [f32; 3]| rotation.apply(point.map(f64::from)).map(|v| v as f32);
-            let vertices = sphere
-                .positions
-                .iter()
-                .zip(&sphere.normals)
-                .zip(&sphere.uvs)
-                .map(|((&position, &normal), &uv)| MeshVertex {
-                    position: rotate(position),
-                    normal: rotate(normal),
-                    uv,
-                })
-                .collect();
-            let color = match material.value.color {
-                BladeColor::FixedSrgb(color) => color,
-                BladeColor::PlayerColor => player_color,
-            };
-            let mut mesh_material = material.value;
-            mesh_material.color = BladeColor::FixedSrgb(color);
-            self.meshes.push(PreviewMesh {
-                name: material.name.to_string(),
-                info: MeshInfo {
-                    vertex_count: sphere.positions.len() as u32,
-                    index_count: sphere.indices.len() as u32,
-                    part: MeshKind::Blade as u32,
-                    color: rgb(color),
-                },
-                material: mesh_material.into(),
-                vertices,
-                indices: sphere.indices.clone(),
-            });
-            view.mesh_count = 1;
-            view.visible = u32::from(clip.width() > 0.0 && clip.height() > 0.0);
-        }
+        let sphere = SPHERE.get_or_init(|| build_sphere(RADIUS_M));
+        let rotation = axial_drag.rotation(SaberView {
+            visible: true,
+            position_m: [0.0; 3],
+            rotation_deg: [0.0; 3],
+            speed_mps: 0.0,
+        });
+        let rotate = |point: [f32; 3]| rotation.apply(point.map(f64::from)).map(|v| v as f32);
+        let vertices = sphere
+            .positions
+            .iter()
+            .zip(&sphere.normals)
+            .zip(&sphere.uvs)
+            .map(|((&position, &normal), &uv)| MeshVertex {
+                position: rotate(position),
+                normal: rotate(normal),
+                uv,
+            })
+            .collect();
+        let color = match material.value.color {
+            BladeColor::FixedSrgb(color) => color,
+            BladeColor::PlayerColor => player_color,
+        };
+        let mut mesh_material = material.value;
+        mesh_material.color = BladeColor::FixedSrgb(color);
+        self.meshes.push(PreviewMesh {
+            name: material.name.to_string(),
+            info: MeshInfo {
+                vertex_count: sphere.positions.len() as u32,
+                index_count: sphere.indices.len() as u32,
+                part: MeshKind::Blade as u32,
+                color: rgb(color),
+            },
+            material: mesh_material.into(),
+            vertices,
+            indices: sphere.indices.clone(),
+        });
+        view.mesh_count = 1;
+        view.visible = u32::from(clip.width() > 0.0 && clip.height() > 0.0);
         self.scene = view;
     }
 

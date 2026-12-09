@@ -30,7 +30,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 ## I/O とコマンド操作
 
-`scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` でソースタブを操作できます。`command` は UTF-8 の `open`、`diagnostics`、`steps`、`step N`、`step last`、`view 3d`、`view section`、`view texture`、`view material`、`edit`、`share`、`save`、`revert` のいずれかです。`open` にはホストが読んだ UTF-8 の本文を `source` で渡します。応答を受領するとワークスペースを作成し、ソースタブの編集を表示します。その他の操作では `source_length=0` です。`save` は `SaveSource` を要求し、実際の保存結果は I/O 応答で確定します。
+`scriptsaber_studio_command_v1(handle, command, command_length, source, source_length, json, capacity, count)` でソースタブを操作できます。`command` は UTF-8 の `open`、`diagnostics`、`steps`、`step N`、`step last`、`edit`、`share`、`save`、`revert` のいずれかです。`open` にはホストが読んだ UTF-8 の本文を `source` で渡します。応答を受領するとワークスペースを作成し、ソースタブの編集を表示します。その他の操作では `source_length=0` です。`save` は `SaveSource` を要求し、実際の保存結果は I/O 応答で確定します。
 
 応答は成功時に `{"ok":true,"result":…}`、本文が読み込まれていない場合などのコマンドエラー時に `{"ok":false,"error":"…"}` です。`count` は UTF-8 応答のバイト数です。`BufferTooSmall` ではソースワークスペースの状態を変えず、`count` をもとに同じコマンドを再度呼び出せます。成功後は `scriptsaber_step_v1` で描画データを更新します。
 
@@ -40,7 +40,6 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 | `diagnostics` | `line`、`column`、`severity`、`message`、UTF-8 バイト範囲の `start`・`end` を含む配列。行と列は 1 始まり。 |
 | `steps` | 選択位置 `stop` と、番号 `stop`、操作名 `operation`、対象 `target` などを持つ `steps` 配列。 |
 | `step` | 選択後の `stop`。 |
-| `view` | `displayMode`（`preview`、`section`、`texture`、`material`）。 |
 
 `scriptsaber_sync_catalog_v1` に UTF-8 JSON 配列 `[{"id":"saber.scriptsaber","name":"日本語の剣"}]` を渡します。`id` はホストが割り当てる一意の識別子で、最大 4096 バイトです。`name` は一覧表示で使用し、最大 512 バイトの 1 行に整えます。登録順で表示し、先頭に内蔵作例 5 本が入ります。`builtin/` で始まる ID は本体が管理します。外部作品は最大 4096 件、入力 JSON は最大 2 MiB です。
 
@@ -129,7 +128,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 自作トレイルの `bottom_m`、`top_m`、`z_m`、線幅 `width_m`、`duration_s`、`opacity` は共通調整適用済みです。標準トレイルの `length_scale`、`duration_scale`、`opacity_scale` は、ホストが元の寸法・寿命・透明度に掛けます。標準を含むトレイルの `has_color_override=1` はユーザー指定色を意味します。指定色を解除すると元の色、停止色、フレームによる色の変更が有効になります。
 
-ソースタブは `scriptsaber_push_input_v1` から選べます。ホストは通常の入力・描画・I/O を継続します。`studio=1` はソースワークスペースの評価結果を、`studio=0` は選択中の作品を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。作品の色はスイングの速度とイベントタブの試射履歴で評価します。XY 断面とテクスチャは UI メッシュに含まれ、材質の球は `preview_*` で渡します。`scriptsaber_viewer_state_v1` の `source.displayMode` は `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）、`material`（材質）のいずれかです。
+ソースタブは `scriptsaber_push_input_v1` から選べます。ホストは通常の入力・描画・I/O を継続します。`studio=1` はソースワークスペースの評価結果を、`studio=0` は選択中の作品を表示します。どちらの 3D プレビューにも `preview_*` の形状・材質・トレイルを使います。作品の色はスイングの速度とイベントタブの試射履歴で評価します。XY 断面とテクスチャは UI メッシュに含まれ、材質の球は `preview_*` で渡します。ソースタブでホストが合成する 3D の矩形は、枠内の表示モード帯より下を指します。`scriptsaber_viewer_state_v1` の読み取り用フィールド `source.displayMode` は、選択中のステップに応じて `preview`（3D 表示）、`section`（XY 断面）、`texture`（テクスチャ）、`material`（材質）のいずれかです。
 
 ソースタブの「保存」は `SaveSource` の成功後に保存した作品を選び、同じタブで編集を続けられます。選択が変更された場合は `SaveState` を要求します。未保存の本文は作品 ID ごとのセッション内ドラフトとして保持し、「戻す」で保存済みの本文を読み直します。保存に失敗した場合は再試行できます。AI プロンプト、回答、セッション TOML はクリップボード要求を使います。編集中の本文とプレビューの試射はゲーム側の履歴やアクティブ形状から独立しています。
 

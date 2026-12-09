@@ -214,7 +214,12 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
                         2 * app.active_saber(FrameHand::Right).mesh_count
                     );
                     assert_eq!(app.preview_scene().visible, 1);
-                    assert_eq!(app.preview_scene().clip_rect, preview.0);
+                    let content = if page == Page::Source {
+                        layout.slot(SlotId::SourcePreviewContent)
+                    } else {
+                        preview
+                    };
+                    assert_eq!(app.preview_scene().clip_rect, content.0);
                     assert_folder_tabs(&layout, &Page::ALL);
                     assert_resolved_ui(&app, &layout);
                     assert_widget_rows(&mut app, Pane::Main);
@@ -412,7 +417,12 @@ fn vr_layout_fits_both_languages_and_publishes_each_pane_separately() {
                 main.slot(SlotId::SourcePreviewControls).height() > 0.0,
                 page == Page::Source
             );
-            assert_eq!(app.preview_scene().clip_rect, main.slot(SlotId::Preview).0);
+            let clip_slot = if page == Page::Source {
+                SlotId::SourcePreviewContent
+            } else {
+                SlotId::Preview
+            };
+            assert_eq!(app.preview_scene().clip_rect, main.slot(clip_slot).0);
             assert_eq!(
                 app.preview_scene().mesh_count,
                 2 * app.active_saber(FrameHand::Right).mesh_count

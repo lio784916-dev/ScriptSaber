@@ -598,7 +598,6 @@ fn studio_commands_drive_the_source_tab_and_commit_only_when_the_reply_fits() {
         );
         for (name, expected) in [
             ("share", r#""sourceSubPage":"share""#),
-            ("view section", r#""displayMode":"section""#),
             ("step 0", r#""stop":0"#),
             ("revert", r#""file":"saber-edit.scriptsaber""#),
             ("edit", r#""sourceSubPage":"edit""#),
@@ -610,9 +609,22 @@ fn studio_commands_drive_the_source_tab_and_commit_only_when_the_reply_fits() {
                 "{json}"
             );
         }
-        let valid = b"blade { let body = box(10mm, 10mm, 700mm) } grip {} trail {}";
+        let valid = b"blade { let outline = path2(0mm, 0mm).lineTo(4mm, 0mm).lineTo(0mm, 4mm).close()\nlet body = box(10mm, 10mm, 700mm) } grip {} trail {}";
         assert_eq!(
             open(valid, reply.as_mut_ptr(), reply.len() as u32, &mut count),
+            Status::Ok
+        );
+        assert_eq!(command("step 1", &mut reply, &mut count), Status::Ok);
+        assert_eq!(
+            session(handle, |app| {
+                let state = app.viewer_json()?;
+                assert!(
+                    std::str::from_utf8(&state)
+                        .unwrap()
+                        .contains(r#""displayMode":"section""#)
+                );
+                Ok(())
+            }),
             Status::Ok
         );
         assert_eq!(command("save", &mut [], &mut count), Status::BufferTooSmall);

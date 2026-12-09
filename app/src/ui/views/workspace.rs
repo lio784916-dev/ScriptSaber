@@ -91,11 +91,16 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
     .gap(s.xs)
     .height(36.0);
     let mut content = Vec::new();
+    let mut field = field(SlotId::Preview).below(SlotId::FileMenu);
     if vm.page == Page::Source {
         content.push(source::preview_controls(vm));
+        field = field.children([
+            source::preview_modes(vm),
+            slot(SlotId::SourcePreviewContent),
+        ]);
     }
     // The host composites the 3D preview over the UI.
-    content.extend([field(SlotId::Preview).below(SlotId::FileMenu), swing]);
+    content.extend([field, swing]);
     panel(content)
         .slot(SlotId::PreviewPanel)
         .padding_xy(s.md, s.sm)

@@ -3,11 +3,10 @@ use scriptsaber_core::{ColorTexture, NormalMap, Stripes, TextureAxis, TextureVal
 use crate::{
     editor::{LABEL_LIMIT, single_line},
     render_data::rgb,
-    settings::Language,
     ui::{Painter, Rect, ellipsize},
 };
 
-use super::draw::{BUTTON_PADDING, HEADING_SIZE, MUTED, heading, text};
+use super::draw::{BUTTON_PADDING, HEADING_SIZE, MUTED, heading};
 
 const CAPTION_HEIGHT: f32 = 23.0;
 const GAP: f32 = 8.0;
@@ -37,8 +36,7 @@ impl TexturePreview {
         &mut self,
         painter: &mut Painter<'_>,
         panel: Rect,
-        texture: Option<(&str, TextureValue)>,
-        language: Language,
+        (name, value): (&str, TextureValue),
     ) {
         let row = |n: f32| {
             Rect::new(
@@ -48,15 +46,6 @@ impl TexturePreview {
                 panel.top() + (n + 1.0) * CAPTION_HEIGHT,
             )
             .intersect(panel)
-        };
-        let Some((name, value)) = texture else {
-            text(
-                painter,
-                row(0.0),
-                language.text("No textures", "テクスチャはありません"),
-                MUTED,
-            );
-            return;
         };
         let (kind, scale) = match value {
             TextureValue::Color(ColorTexture::Stripes(_)) => ("stripes", None),
@@ -485,7 +474,7 @@ mod tests {
                 atlas: &mut app.atlas,
                 clip,
             };
-            preview.draw(&mut painter, clip, Some(("texture", value)), Language::En);
+            preview.draw(&mut painter, clip, ("texture", value));
             painter
                 .mesh
                 .vertices

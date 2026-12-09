@@ -16,7 +16,7 @@ use super::{
 /// The geometry visible just after a selected static operation.
 #[derive(Debug, PartialEq)]
 pub struct GeometryScene {
-    /// The path outline or the selected primitive's local XY section at Z = 0.
+    /// The XY outline of the selected path operation.
     pub section: Option<SceneSection>,
     /// Surviving meshes in source creation order, including the selected operation.
     pub meshes: Vec<SceneMesh>,
@@ -40,8 +40,6 @@ impl GeometryScene {
 pub struct SceneSection {
     /// XY outline points in meters. A closed outline omits a duplicate endpoint.
     pub points_m: Vec<[f32; 2]>,
-    /// Inner outline of an annular section, without a duplicate endpoint.
-    pub inner_points_m: Vec<[f32; 2]>,
     pub closed: bool,
     pub handles: Vec<SceneHandle>,
 }
@@ -372,14 +370,6 @@ impl<'a> Parser<'a> {
             capture.step += 1;
             if capture.step == capture.stop {
                 capture.capture_meshes(meshes.iter().chain(current));
-                capture.result.section = current.and_then(|mesh| mesh.geometry.xy_outlines()).map(
-                    |[points_m, inner_points_m]| SceneSection {
-                        points_m,
-                        inner_points_m,
-                        closed: true,
-                        handles: Vec::new(),
-                    },
-                );
             }
         }
     }
@@ -438,7 +428,6 @@ impl<'a> Parser<'a> {
                 capture.capture_meshes(meshes);
                 capture.result.section = Some(SceneSection {
                     points_m: section.iter().map(|point| point.position).collect(),
-                    inner_points_m: Vec::new(),
                     closed,
                     handles: std::mem::take(handles),
                 });

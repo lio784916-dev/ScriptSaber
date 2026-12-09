@@ -24,6 +24,7 @@ const fixture = [
   '            let warm = mix(#804020, #C08040, (saber.speed / (9m / 1s)).clamp(0, 1))',
   '            self.color(if events.noteCut.elapsed < 1s { #EA2288 } else { warm })',
   '        }',
+  '    let outline = path2(0mm, 0mm).lineTo(4mm, 0mm).lineTo(0mm, 4mm).close()',
   '}',
   'grip { let handle = box(52mm, 46mm, 140mm).move(z = -70mm).color(#402010) }',
   'trail {',
@@ -367,7 +368,14 @@ try {
   await selected(fixtureName);
   await tab("source");
   await wait(source => scriptSaberTest.read().viewer.source?.source === source, edited.source);
-  await page.mouse.click(segmentCenter(22, previewWidth() - 20, 32, 1, 4), 80);
+  const stepButton = index => page.mouse.click(cell([1, 1, 1, 1], index, 28, previewWidth() - 32), 100);
+  await stepButton(0);
+  await wait(() => scriptSaberTest.read().viewer.source?.stop === 0);
+  for (let stop = 1; stop <= (await state()).viewer.source.steps; stop++) {
+    await stepButton(2);
+    await wait(n => scriptSaberTest.read().viewer.source?.stop === n, stop);
+    if ((await state()).viewer.source.displayMode === "section") break;
+  }
   await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "section");
   check("source-section-hides-3d", (await state()).scene, !(await state()).scene[1]);
 

@@ -6,7 +6,7 @@ use scriptsaber_core::{
 const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
 
 #[test]
-fn primitive_steps_show_local_xy_outlines_with_no_drag_handles() {
+fn primitive_steps_do_not_produce_path_sections() {
     let source = br#"blade {
         let ring = torus(30mm, 3mm, 12mm).rotate(x = 60deg).move(z = 100mm)
         let ball = sphere(8mm)
@@ -20,27 +20,9 @@ fn primitive_steps_show_local_xy_outlines_with_no_drag_handles() {
             .collect::<Vec<_>>(),
         ["torus", "rotate", "move", "sphere", "tube"]
     );
-    for (stop, outer, inner) in [
-        (1, 0.033, Some(0.027)),
-        (4, 0.008, None),
-        (5, 0.012, Some(0.008)),
-    ] {
-        let section = geometry_scene(source, stop).unwrap().section.unwrap();
-        assert_eq!(section.points_m.len(), 32);
-        assert!((section.points_m[0][0] - outer).abs() < 1e-8);
-        assert_eq!(
-            section.inner_points_m.len(),
-            if inner.is_some() { 32 } else { 0 }
-        );
-        if let Some(inner) = inner {
-            assert!((section.inner_points_m[0][0] - inner).abs() < 1e-8);
-        }
-        assert!(section.closed && section.handles.is_empty());
+    for stop in 1..=steps.len() {
+        assert!(geometry_scene(source, stop).unwrap().section.is_none());
     }
-    assert_eq!(
-        geometry_scene(source, 1).unwrap().section,
-        geometry_scene(source, 3).unwrap().section
-    );
 }
 
 #[test]

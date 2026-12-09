@@ -110,10 +110,6 @@ fn source_controls_fit_both_subpages_at_supported_sizes() {
                     let layout = source_layout(&app, page);
                     assert_resolved_ui(&app, &layout);
                     assert_slanted_hit(&layout, UiAction::Studio(StudioAction::Page(page)));
-                    assert_slanted_hit(
-                        &layout,
-                        UiAction::Studio(StudioAction::Display(DisplayMode::Preview)),
-                    );
                     let controls = layout.slot(SlotId::SourcePreviewControls);
                     for caption in [
                         language.text("Step execution", "ステップ実行"),
@@ -148,7 +144,7 @@ fn source_controls_fit_both_subpages_at_supported_sizes() {
                     );
                     assert_eq!(
                         app.preview_scene().clip_rect,
-                        layout.slot(SlotId::Preview).0
+                        layout.slot(SlotId::SourcePreviewContent).0
                     );
                     assert_eq!(app.preview_scene().mesh_count, 2);
                 }
@@ -205,8 +201,7 @@ fn vr_source_controls_fit_both_subpages_and_use_pane_local_input() {
                     assert_eq!(
                         matches!(
                             action,
-                            StudioAction::Display(_)
-                                | StudioAction::StepStart
+                            StudioAction::StepStart
                                 | StudioAction::StepBack
                                 | StudioAction::StepNext
                                 | StudioAction::StepEnd
@@ -216,10 +211,10 @@ fn vr_source_controls_fit_both_subpages_and_use_pane_local_input() {
                     );
                 }
                 if pane == Pane::Main {
-                    assert_eq!(studio_controls, 9);
+                    assert_eq!(studio_controls, 5);
                     assert_eq!(
                         app.preview_scene().clip_rect,
-                        layout.slot(SlotId::Preview).0
+                        layout.slot(SlotId::SourcePreviewContent).0
                     );
                 } else if subpage == SourcePage::Edit {
                     assert!(layout.slot(SlotId::CodeEditor).height() >= 6.0 * TEXT_ROW);
@@ -238,15 +233,6 @@ fn vr_source_controls_fit_both_subpages_and_use_pane_local_input() {
     ] {
         studio_click(&mut app, Pane::Main, control);
         assert_eq!(session(&app).selected_step().0, expected);
-    }
-    for mode in [
-        DisplayMode::Section,
-        DisplayMode::Texture,
-        DisplayMode::Material,
-        DisplayMode::Preview,
-    ] {
-        studio_click(&mut app, Pane::Main, StudioAction::Display(mode));
-        assert_eq!(app.studio.as_ref().unwrap().display_mode, mode);
     }
     let before = app.preview_mesh(0).unwrap().vertices[0].position;
     for event in [
@@ -381,8 +367,8 @@ fn vr_source_controls_fit_both_subpages_and_use_pane_local_input() {
 }
 
 #[test]
-fn material_mode_inspects_static_step_and_caret_values_on_one_sphere() {
-    use scriptsaber_core::{BladeColor, build_sphere};
+fn material_mode_shows_the_selected_step_on_one_sphere() {
+    use scriptsaber_core::build_sphere;
 
     fn command(app: &mut App, command: &str, source: &str) -> Value {
         let mut reply = Value::Null;
@@ -398,14 +384,20 @@ fn material_mode_inspects_static_step_and_caret_values_on_one_sphere() {
     let mut app = App::new().unwrap();
     let source = include_str!("../../../examples/etched-saber.scriptsaber");
     command(&mut app, "open", source);
-    let mode = command(&mut app, "view material", "");
-    assert_eq!(mode["displayMode"], "material");
+    let step = session(&app)
+        .steps()
+        .entries()
+        .find(|step| step["operation"] == "normalMap")
+        .unwrap()["stop"]
+        .as_u64()
+        .unwrap();
+    command(&mut app, &format!("step {step}"), "");
     assert_eq!(
         app.studio.as_ref().unwrap().status()["displayMode"],
         "material"
     );
 
-    let first = session(&app).inspected_material().unwrap().clone();
+    let first = session(&app).step_material().unwrap().clone();
     assert_eq!(&*first.name, "etchedSteel");
     assert_eq!(first.value.metallic, 0.2);
     assert_eq!(first.value.roughness, 0.4);
@@ -429,40 +421,6 @@ fn material_mode_inspects_static_step_and_caret_values_on_one_sphere() {
     assert_eq!(mesh.material, first.value.into());
     assert!(app.preview_mesh(1).is_none());
 
-    let seek = |app: &mut App, token: &str| {
-        let byte = source.find(token).unwrap();
-        app.studio
-            .as_mut()
-            .unwrap()
-            .session
-            .move_cursor_byte(byte - 1);
-        input(app, [Input::Key(Key::Right)]);
-    };
-    seek(&mut app, "let handle");
-    assert_eq!(app.preview_mesh(0).unwrap().name, "wrappedGrip");
-    seek(&mut app, "let rib =");
-    let material = session(&app).inspected_material().unwrap();
-    assert_eq!(&*material.name, "blade.rib");
-    assert_eq!(material.value.emission, 1.5);
-    assert_eq!(
-        material.value.color,
-        BladeColor::FixedSrgb([0x27, 0x5d, 0x88])
-    );
-    assert_eq!(app.preview_mesh(0).unwrap().material, material.value.into());
-
-    let step = session(&app)
-        .steps()
-        .entries()
-        .find(|step| step["operation"] == "normalMap")
-        .unwrap()["stop"]
-        .as_u64()
-        .unwrap();
-    command(&mut app, &format!("step {step}"), "");
-    let studio = app.studio.as_ref().unwrap();
-    assert_eq!(studio.display_mode, DisplayMode::Material);
-    assert_eq!(studio.session.inspected_material(), Some(&first));
-    assert_eq!(app.preview_mesh(0).unwrap().material, first.value.into());
-
     let clip = Rect(app.preview_scene().clip_rect);
     let view = app.views[Pane::Main as usize];
     let point = |fraction| {
@@ -483,66 +441,43 @@ fn material_mode_inspects_static_step_and_caret_values_on_one_sphere() {
     let after = app.preview_mesh(0).unwrap().vertices[0];
     assert_ne!(after.position, before.position);
     assert_eq!(after.uv, before.uv);
-
-    command(&mut app, "open", SECTION);
-    command(&mut app, "view material", "");
-    assert!(session(&app).inspected_material().is_none());
-    assert_eq!(app.preview_scene().mesh_count, 0);
-    assert_eq!(app.preview_scene().visible, 0);
 }
 
 #[test]
-fn texture_steps_and_caret_choose_the_inspected_texture() {
-    use scriptsaber_core::{ColorTexture, TextureValue};
-
+fn preview_modes_follow_the_selected_step_and_ignore_label_clicks() {
     let mut app = App::new().unwrap();
-    let source = include_str!("../../../examples/etched-saber.scriptsaber").replace(
-        "let wrappedGrip",
-        "let alias = wrapStripes\nlet wrappedGrip",
+    app.studio_command(
+        "open",
+        include_str!("../../../examples/etched-saber.scriptsaber"),
+        |_| true,
     );
-    open_source(&mut app);
-    input(
-        &mut app,
-        [Input::Key(Key::SelectAll), Input::Text(source.clone())],
-    );
-
-    hit(&mut app, StudioAction::StepEnd);
-    let with_caret = |app: &mut App, text: &str| {
-        app.studio
-            .as_mut()
-            .unwrap()
-            .session
-            .move_cursor_byte(source.find(text).unwrap() + 4);
+    app.step(0.0).unwrap();
+    let mode = |app: &App| app.studio.as_ref().unwrap().display_mode();
+    let assert_labels = |app: &mut App| {
+        let layout = app.layout(Pane::Main);
+        let preview = layout.slot(SlotId::Preview);
+        let content = layout.slot(SlotId::SourcePreviewContent);
+        assert_eq!(content.top(), preview.top() + 24.0);
+        let current = mode(app);
+        let stop = session(app).selected_step().0;
+        for caption in ["3D preview", "XY section", "Texture", "Material"] {
+            let (_, rect, ..) = layout.labels().find(|&(text, ..)| text == caption).unwrap();
+            assert_eq!(rect.intersect(preview), rect);
+            assert_eq!(rect.bottom(), content.top());
+            assert!(
+                layout
+                    .hit([(rect.left() + rect.right()) * 0.5, rect.center_y()])
+                    .is_none()
+            );
+            click(app, rect);
+            assert_eq!(mode(app), current);
+            assert_eq!(session(app).selected_step().0, stop);
+        }
+        assert_eq!(app.preview_scene().clip_rect, content.0);
     };
-    let inspected = |app: &App| {
-        session(app)
-            .inspected_texture()
-            .map(|(name, value)| (name.to_owned(), value))
-    };
-    let mode = |app: &App| app.studio.as_ref().unwrap().display_mode;
-    with_caret(&mut app, "// Etched");
-    hit(&mut app, StudioAction::Display(DisplayMode::Texture));
-    assert_eq!(mode(&app), DisplayMode::Texture);
-    assert_eq!(app.preview_scene().visible, 0);
-    assert_eq!(inspected(&app).unwrap().0, "grain");
-    for (caret, name) in [
-        ("let alias", "alias"),
-        (".texture(wrapStripes)", "wrapStripes"),
-        ("let handle", "wrapStripes"),
-    ] {
-        with_caret(&mut app, caret);
-        assert_eq!(inspected(&app).unwrap().0, name, "{caret}");
-    }
-    assert!(matches!(
-        inspected(&app).unwrap().1,
-        TextureValue::Color(ColorTexture::Stripes(_))
-    ));
-    with_caret(&mut app, ".normalMap(grain");
-    let (name, value) = inspected(&app).unwrap();
-    assert_eq!(name, "etchedSteel");
-    assert!(matches!(value, TextureValue::Normal(_)));
-    with_caret(&mut app, "let handle");
 
+    assert_eq!(mode(&app), DisplayMode::Preview);
+    assert_labels(&mut app);
     hit(&mut app, StudioAction::StepStart);
     assert_eq!(mode(&app), DisplayMode::Preview);
     for (preceding_material_steps, operation, target) in [
@@ -561,29 +496,28 @@ fn texture_steps_and_caret_choose_the_inspected_texture() {
             session(&app).selected_operation().unwrap().operation,
             operation
         );
-        let (name, value) = inspected(&app).unwrap();
-        assert_eq!(name, target);
-        assert_eq!(Some((&*name, value)), session(&app).step_texture());
-        hit(&mut app, StudioAction::Display(DisplayMode::Preview));
-        assert_eq!(mode(&app), DisplayMode::Preview);
+        assert_eq!(session(&app).step_texture().unwrap().0, target);
+        assert_eq!(app.preview_scene().visible, 0);
     }
+    assert_labels(&mut app);
     for _ in 0..3 {
         hit(&mut app, StudioAction::StepNext);
         assert_eq!(mode(&app), DisplayMode::Material);
     }
+    assert_labels(&mut app);
     hit(&mut app, StudioAction::StepNext);
     assert_eq!(mode(&app), DisplayMode::Preview);
     hit(&mut app, StudioAction::StepNext);
     hit(&mut app, StudioAction::StepNext);
     assert_eq!(mode(&app), DisplayMode::Section);
-
-    input(
-        &mut app,
-        [Input::Key(Key::SelectAll), Input::Text(SECTION.into())],
+    assert_labels(&mut app);
+    workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));
+    let layout = app.layout(Pane::Main);
+    assert!(!layout.labels().any(|(text, ..)| text == "XY section"));
+    assert_eq!(
+        app.preview_scene().clip_rect,
+        layout.slot(SlotId::Preview).0
     );
-    hit(&mut app, StudioAction::StepEnd);
-    hit(&mut app, StudioAction::Display(DisplayMode::Texture));
-    assert_eq!(inspected(&app), None);
 }
 
 #[test]
@@ -1227,7 +1161,7 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
         } else {
             DisplayMode::Preview
         };
-        assert_eq!(studio.display_mode, mode);
+        assert_eq!(studio.display_mode(), mode);
         assert_eq!(studio.page, scope);
         let layout = source_layout(app, scope);
         assert_eq!(
@@ -1249,7 +1183,7 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
     hit(&mut app, StudioAction::StepStart);
     let studio = app.studio.as_ref().unwrap();
     assert_eq!(studio.source.scroll, 0.0);
-    assert_eq!(studio.display_mode, DisplayMode::Preview);
+    assert_eq!(studio.display_mode(), DisplayMode::Preview);
     let code = source_layout(&app, SourcePage::Edit).slot(SlotId::CodeEditor);
     let point = [
         source::text_left(code) / app.views[Pane::Main as usize].width,
@@ -1287,11 +1221,6 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
         app.studio.as_ref().unwrap().focus,
         Some(StudioAction::Source)
     );
-    hit(&mut app, StudioAction::Display(DisplayMode::Preview));
-    assert_eq!(
-        app.studio.as_ref().unwrap().display_mode,
-        DisplayMode::Preview
-    );
     hit(&mut app, StudioAction::StepNext);
     assert_operation(&app, "lineTo", true, SourcePage::Edit);
 
@@ -1317,7 +1246,7 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
     hit(&mut app, StudioAction::StepEnd);
     assert_eq!(app.studio.as_ref().unwrap().source.scroll, 0.0);
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode,
+        app.studio.as_ref().unwrap().display_mode(),
         DisplayMode::Preview
     );
 
@@ -1374,7 +1303,7 @@ grip {{}} trail {{}}
     hit(&mut app, StudioAction::StepStart);
     hit(&mut app, StudioAction::StepNext);
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode,
+        app.studio.as_ref().unwrap().display_mode(),
         DisplayMode::Section
     );
     assert_eq!(session(&app).status()["cursor"]["line"], 30);
@@ -1389,7 +1318,7 @@ grip {{}} trail {{}}
 
     hit(&mut app, StudioAction::StepEnd);
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode,
+        app.studio.as_ref().unwrap().display_mode(),
         DisplayMode::Preview
     );
     assert_eq!(session(&app).status()["cursor"]["line"], 22);
@@ -1542,12 +1471,11 @@ fn section_drag_edits_only_its_literal_axis_and_undo_restores_the_source() {
     );
     hit(&mut app, StudioAction::StepStart);
     hit(&mut app, StudioAction::StepNext);
-    hit(&mut app, StudioAction::Display(DisplayMode::Section));
     let studio = app.studio.as_ref().unwrap();
     let layout = source_layout(&app, studio.page);
     let section = studio.session.scene().section.as_ref().unwrap();
-    let [x, y] =
-        Plane::new(layout.slot(SlotId::Preview), section).screen(section.handles[0].position_m);
+    let [x, y] = Plane::new(layout.slot(SlotId::SourcePreviewContent), section)
+        .screen(section.handles[0].position_m);
     let from = [
         x / app.views[Pane::Main as usize].width,
         y / app.views[Pane::Main as usize].height,
@@ -1623,10 +1551,11 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
     for action in [
         StudioAction::Page(SourcePage::Edit),
         StudioAction::Page(SourcePage::Share),
-        StudioAction::Display(DisplayMode::Preview),
-        StudioAction::Display(DisplayMode::Section),
-        StudioAction::Display(DisplayMode::Texture),
-        StudioAction::Display(DisplayMode::Material),
+        StudioAction::StepStart,
+        StudioAction::StepNext,
+        StudioAction::StepBack,
+        StudioAction::StepEnd,
+        StudioAction::StepSource,
     ] {
         assert!(saving.action_rect(UiAction::Studio(action)).is_none());
     }
@@ -1731,7 +1660,8 @@ fn clicking_a_path_line_in_section_mode_selects_its_operation() {
     let mut app = App::new().unwrap();
     app.studio_command("open", SECTION, |_| true);
     app.step(0.0).unwrap();
-    hit(&mut app, StudioAction::Display(DisplayMode::Section));
+    hit(&mut app, StudioAction::StepStart);
+    hit(&mut app, StudioAction::StepNext);
     let code = source_layout(&app, SourcePage::Edit).slot(SlotId::CodeEditor);
     let studio = app.studio.as_ref().unwrap();
     let (index, _) = studio
@@ -1755,7 +1685,7 @@ fn clicking_a_path_line_in_section_mode_selects_its_operation() {
         "close"
     );
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode,
+        app.studio.as_ref().unwrap().display_mode(),
         DisplayMode::Section
     );
     assert!(session(&app).scene().section.is_some());

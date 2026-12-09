@@ -30,11 +30,11 @@ Start-Process -FilePath $exe
 
 本文の下に、補完候補の選択状態に応じたショートカットを表示します。IME 変換中は Esc で変換を取り消す案内に切り替わります。画面幅が狭いときは、収まる項目を先頭から 1 行に表示します。
 
-**ソース** を表示しているときは、左プレビューの上で **3D preview（3D 表示）**・**XY section（XY 断面）**・**Texture（テクスチャ）**・**Material（材質）** を切り替えます。**Step execution（ステップ実行）** の `<<`・`<`・`>`・`>>` で、先頭・前・次・末尾の位置へ移動します。移動先がテクスチャを作る操作ならテクスチャ、材質を生成・適用・更新する操作なら材質、`path2` の操作なら XY 断面、ほかの位置なら 3D が表示されます。基本図形のステップでは **XY section** に切り替えると、部品原点を通る断面を確認できます。操作のソース行番号を含むステップ位置の表示を押すと、対応する操作の行へスクロールします。`path2` の白い制御点は両軸、黄の制御点は数値リテラルで書かれた軸をドラッグで編集できます。
+**ソース** を表示しているときは、左プレビュー枠内の左上に **3D preview（3D 表示）**・**XY section（XY 断面）**・**Texture（テクスチャ）**・**Material（材質）** が並び、現在のモードが強調されます。**Step execution（ステップ実行）** の `<<`・`<`・`>`・`>>` で、先頭・前・次・末尾の位置へ移動します。移動先がテクスチャを作る操作ならテクスチャ、材質を生成・適用・更新する操作なら材質、`path2` の操作なら XY 断面、ほかの位置なら 3D が表示されます。操作のソース行番号を含むステップ位置の表示を押すと、対応する操作の行へスクロールします。`path2` の白い制御点は両軸、黄の制御点は数値リテラルで書かれた軸をドラッグで編集できます。
 
-テクスチャ画面では、現在のテクスチャ操作の結果、本文のキャレット位置から参照されるテクスチャ、本文の最初のテクスチャの順で表示します。縞は UV、色・法線ノイズはローカルの XZ 断面を表示し、法線ノイズは球の陰影も確認できます。画像にポインターを重ねると、見出しの下にセルの座標と RGB が表示されます。[表示の規則](../../docs/studio-architecture.md#書きかけの解析と停止位置)
+テクスチャ画面では、選択中のテクスチャ操作の結果を表示します。縞は UV、色・法線ノイズはローカルの XZ 断面を表示し、法線ノイズは球の陰影も確認できます。画像にポインターを重ねると、見出しの下にセルの座標と RGB が表示されます。[表示の規則](../../docs/studio-architecture.md#書きかけの解析と停止位置)
 
-材質画面では、選択中のステップ、キャレット位置、本文の先頭の順で材質を選び、半径 50 mm の球と主な材質値を表示します。球を左右にドラッグして回転できます。
+材質画面では、選択中のステップの材質を半径 50 mm の球で表示し、主な材質値をモード名と同じ帯に表示します。球を左右にドラッグして回転できます。
 
 左プレビューの **Play（再生）** を押すと、停止中に表示している BPM で直立から再生します。初回は 15 BPM で、次回起動時は保存した BPM を表示します。**Faster（速く）** は停止中なら 15 BPM で再生し、再生中なら倍速にします。**Slower（遅く）** は再生中のテンポを 15 BPM を下限として半分にし、15 BPM で押すと停止して軌跡が消えます。
 
@@ -99,7 +99,6 @@ try {
 | `studio open FILE` | UTF-8 の本文をソースタブで開き、末尾ステップを表示する。結果は診断件数 `diagnostics`、ステップ数 `steps`、選択位置 `stop`。 |
 | `studio diagnostics` | 現在の診断を配列で返す。行と列は 1 始まり、範囲は UTF-8 の半開バイト範囲。 |
 | `studio steps` / `studio step N\|last` | ステップ一覧 `steps` と選択位置 `stop` を取得するか、ステップを選択する。番号は先頭の操作前が 0、最初の操作が 1。選択時は操作に応じて表示モードを切り替える。 |
-| `studio view 3d\|section\|texture\|material` | 3D・XY 断面・テクスチャ・材質の表示モードを切り替える。結果の `displayMode` はそれぞれ `preview`・`section`・`texture`・`material`。 |
 | `studio edit\|share\|save\|revert` | ソースタブで編集・共有を切り替えるか、本文を保存・破棄する。 |
 | `click X Y` / `move X Y` / `press X Y` / `release X Y` | 左上 `(0,0)`、右下 `(1,1)` のウィンドウ座標でポインター入力を送る。 |
 | `scroll X Y DELTA` | 指定位置で論理画素単位のスクロールを送る。正の値が下方向。 |
@@ -114,7 +113,7 @@ try {
 ```powershell
 $process = Start-Process -FilePath target/desktop/ScriptSaber.exe -ArgumentList (
     'batch --json target/desktop/studio.json studio open examples/etched-saber.scriptsaber ' +
-    '--then studio diagnostics --then studio steps --then studio step last --then studio view 3d ' +
+    '--then studio diagnostics --then studio steps --then studio step last ' +
     '--then capture target/desktop/studio.png --then status'
 ) -WindowStyle Hidden -Wait -PassThru
 ```

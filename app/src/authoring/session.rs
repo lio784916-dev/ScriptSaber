@@ -311,50 +311,6 @@ impl Session {
         self.selected_operation()?.material.as_ref()
     }
 
-    pub(crate) fn inspected_material(&self) -> Option<&SceneMaterial> {
-        self.step_material().or_else(|| {
-            let geometry = &self.active_preview().current.geometry;
-            let caret = self.editor_cursor();
-            let references = &geometry.material_references;
-            references
-                .iter()
-                .filter(|reference| reference.span.start <= caret && caret <= reference.span.end)
-                .min_by_key(|reference| reference.span.len())
-                .or_else(|| {
-                    references
-                        .iter()
-                        .min_by_key(|reference| reference.span.start)
-                })
-                .map(|reference| &reference.material)
-                .or_else(|| {
-                    geometry
-                        .steps
-                        .iter()
-                        .find_map(|step| step.material.as_ref())
-                })
-        })
-    }
-
-    pub(crate) fn inspected_texture(&self) -> Option<(&str, TextureValue)> {
-        self.step_texture().or_else(|| {
-            let preview = self.active_preview();
-            let geometry = &preview.current.geometry;
-            let caret = self.editor_cursor();
-            geometry
-                .texture_references
-                .iter()
-                .filter(|reference| reference.span.start <= caret && caret <= reference.span.end)
-                .min_by_key(|reference| reference.span.len())
-                .map(|reference| (&*reference.name, reference.value))
-                .or_else(|| {
-                    geometry.steps.iter().find_map(|step| match step.change {
-                        GeometryChange::Texture(value) => Some((&*step.target, value)),
-                        _ => None,
-                    })
-                })
-        })
-    }
-
     pub fn steps(&self) -> Steps<'_> {
         let preview = self.active_preview();
         Steps {

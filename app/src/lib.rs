@@ -642,12 +642,9 @@ impl App {
         if let Some((position, axis)) = rotation_axis
             && !self.file_menu_open
             && position.iter().all(|value| (0.0..1.0).contains(value))
-            && self.active_source().is_none_or(|studio| {
-                studio
-                    .rotation_clip(self.layout(Pane::Main).slot(SlotId::Preview))
-                    .height()
-                    > 0.0
-            })
+            && self
+                .active_source()
+                .is_none_or(|studio| studio.rotation_clip(&self.layout(Pane::Main)).height() > 0.0)
         {
             self.scene_dirty |= self.axial_drag.axis(axis, dt);
         }
@@ -934,7 +931,7 @@ impl App {
                     let clip = self
                         .active_source()
                         .map_or(layout.slot(SlotId::Preview), |studio| {
-                            studio.rotation_clip(layout.slot(SlotId::Preview))
+                            studio.rotation_clip(layout)
                         });
                     self.scene_dirty |= self.axial_drag.pointer(input, clip, point);
                 }

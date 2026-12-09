@@ -242,32 +242,6 @@ impl Geometry {
                     })
             })
     }
-
-    pub(crate) fn xy_outlines(&self) -> Option<[Vec<[f32; 2]>; 2]> {
-        let round = |radius| cylinder_ring(radius).to_vec();
-        Some(match self {
-            Self::Box([x, y, _]) => {
-                let (x, y) = (x / 2.0, y / 2.0);
-                [vec![[-x, -y], [x, -y], [x, y], [-x, y]], Vec::new()]
-            }
-            Self::Cylinder { radius, .. } | Self::Sphere { radius } => [round(*radius), Vec::new()],
-            Self::Cone { radius, .. } => [round(radius / 2.0), Vec::new()],
-            Self::Torus {
-                major_radius,
-                tube_radius,
-                ..
-            } => [
-                round(major_radius + tube_radius),
-                round(major_radius - tube_radius),
-            ],
-            Self::Tube {
-                outer_radius,
-                inner_radius,
-                ..
-            } => [round(*outer_radius), round(*inner_radius)],
-            Self::Extrusion(_) => return None,
-        })
-    }
 }
 
 pub(crate) fn translated_span(min: f32, max: f32, offset: f32) -> bool {

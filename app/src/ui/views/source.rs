@@ -1,4 +1,5 @@
 use super::{DisplayMode, SlotId, SourcePage, StudioAction, UiAction, ViewModel};
+use crate::settings::Language;
 use crate::ui::{
     engine::*,
     painter::Align,
@@ -8,21 +9,6 @@ use crate::ui::{
 pub(super) fn preview_controls(vm: &ViewModel) -> Node {
     use StudioAction::*;
     let s = &THEME.space;
-    let display = vm.source.as_ref().map(|source| source.display);
-    let modes = segmented(
-        [
-            (DisplayMode::Preview, vm.tr("3D preview", "3D 表示")),
-            (DisplayMode::Section, vm.tr("XY section", "XY 断面")),
-            (DisplayMode::Texture, vm.tr("Texture", "テクスチャ")),
-            (DisplayMode::Material, vm.tr("Material", "材質")),
-        ]
-        .map(|(mode, caption)| {
-            segment(caption, Some(mode) == display)
-                .action(UiAction::Studio(Display(mode)))
-                .disabled(vm.source.is_none() || vm.saving)
-        }),
-    )
-    .height(32.0);
     let steps = row([
         action(vm, StepStart, "<<"),
         action(vm, StepBack, "<"),
@@ -32,7 +18,7 @@ pub(super) fn preview_controls(vm: &ViewModel) -> Node {
     .gap(s.xs)
     .height(28.0);
     let caption = vm.source.as_ref().map_or("—", |source| &source.step);
-    let execution = group(
+    group(
         vm.tr("Step execution", "ステップ実行"),
         [
             steps,
@@ -41,11 +27,49 @@ pub(super) fn preview_controls(vm: &ViewModel) -> Node {
                 .align_x(Align::Left)
                 .height(26.0),
         ],
-    );
-    column([modes, execution])
-        .gap(s.xs)
-        .height(124.0)
-        .slot(SlotId::SourcePreviewControls)
+    )
+    .height(88.0)
+    .slot(SlotId::SourcePreviewControls)
+}
+
+pub(super) fn preview_modes(vm: &ViewModel) -> Node {
+    let active = vm
+        .source
+        .as_ref()
+        .map_or(DisplayMode::Preview, |source| source.display);
+    let en = vm.language == Language::En;
+    let modes = [
+        (
+            DisplayMode::Preview,
+            vm.tr("3D preview", "3D 表示"),
+            [84.0, 62.0],
+        ),
+        (
+            DisplayMode::Section,
+            vm.tr("XY section", "XY 断面"),
+            [84.0, 62.0],
+        ),
+        (
+            DisplayMode::Texture,
+            vm.tr("Texture", "テクスチャ"),
+            [62.0, 84.0],
+        ),
+        (
+            DisplayMode::Material,
+            vm.tr("Material", "材質"),
+            [70.0, 44.0],
+        ),
+    ];
+    let labels = modes.map(|(mode, caption, [en_width, ja_width])| {
+        let width = if en { en_width } else { ja_width };
+        let color = if mode == active {
+            THEME.palette.accent
+        } else {
+            THEME.palette.muted
+        };
+        label(caption, THEME.text.small, color).width(width)
+    });
+    row(labels.into_iter().chain([slot(SlotId::MaterialCaption)])).height(24.0)
 }
 
 pub(super) fn body(vm: &ViewModel) -> Node {

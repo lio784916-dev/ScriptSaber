@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::authoring::diagnostic_value;
 
-use super::{App, DisplayMode, Result, Studio};
+use super::{App, Result, Studio};
 
 impl App {
     /// Publish one JSON reply. State changes require the publisher to accept it.
@@ -115,21 +115,6 @@ impl App {
                 studio.select_step(next, &workspace, &self.atlas, |view| {
                     publish(json!({"stop": view["stop"]}))
                 })?;
-                self.set_page(super::Page::Source);
-                self.ui_dirty = true;
-            }
-            ["view", mode] => {
-                let mode = match *mode {
-                    "3d" => DisplayMode::Preview,
-                    "section" => DisplayMode::Section,
-                    "texture" => DisplayMode::Texture,
-                    "material" => DisplayMode::Material,
-                    _ => {
-                        return Err("studio view requires 3d, section, texture, or material".into());
-                    }
-                };
-                publish(json!({"displayMode": mode.key()}))?;
-                studio.set_display_mode(mode);
                 self.set_page(super::Page::Source);
                 self.ui_dirty = true;
             }

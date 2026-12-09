@@ -137,11 +137,16 @@ try {
         throw 'Adjusted reload or Reset failed'
     }
     $commands = 'studio open examples/etched-saber.scriptsaber --then studio diagnostics --then studio steps ' +
-        '--then studio step last --then studio view section --then studio view 3d --then studio share --then studio edit'
+        '--then studio step 1 --then studio step 2 --then studio step 17 --then studio step last ' +
+        "--then capture $output/source-preview.png --then studio share --then studio edit"
     $source = @(Invoke-Desktop $batch 'source' $commands)
     if ($source[0].status.viewer.page -ne 'source' -or $source[0].result.diagnostics -ne 0 -or
-        $source[4].status.previewVisible -or $source[6].status.viewer.sourceSubPage -ne 'share' -or
-        $source[7].status.viewer.sourceSubPage -ne 'edit') { throw 'Source commands failed' }
+        $source[3].status.viewer.source.displayMode -ne 'texture' -or $source[3].status.previewVisible -or
+        $source[4].status.viewer.source.displayMode -ne 'material' -or !$source[4].status.previewVisible -or
+        $source[5].status.viewer.source.displayMode -ne 'section' -or $source[5].status.previewVisible -or
+        $source[6].status.viewer.source.displayMode -ne 'preview' -or !$source[6].status.previewVisible -or
+        $source[8].status.viewer.sourceSubPage -ne 'share' -or
+        $source[9].status.viewer.sourceSubPage -ne 'edit') { throw 'Source commands failed' }
     $colors = Invoke-Desktop $batch 'preview-colors' 'preview-colors 010203 040506'
     if ($colors.status.previewMeshes[0].color -ne 4278387201 -or
         $colors.status.previewMeshes[1].color -ne 4278584580) { throw 'Preview player colors failed' }

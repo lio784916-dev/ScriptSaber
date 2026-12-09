@@ -217,11 +217,10 @@ fn scales_saber_meshes_and_step_bounds_after_rotation_and_translation() {
 }
 
 #[test]
-fn preserves_outlines_inner_outlines_and_drag_handles_in_the_source_coordinates() {
+fn preserves_path_outlines_and_drag_handles_in_the_source_coordinates() {
     let body = "blade {\n\
         let outline = path2(-1mm, 0mm).lineTo(2mm, 0mm).lineTo(2mm, 3mm).close()\n\
         let body = outline.extrude(40mm)\n\
-        let ring = tube(12mm, 9mm, 35mm)\n\
         } grip {} trail {}\n";
     let text = format!("{body}adjust {{ thickness = 2 length = 1.5 }}");
     let count = geometry_steps(body.as_bytes()).unwrap().len();
@@ -232,11 +231,6 @@ fn preserves_outlines_inner_outlines_and_drag_handles_in_the_source_coordinates(
     }
     let path = geometry_scene(text.as_bytes(), 4).unwrap().section.unwrap();
     assert!(!path.handles.is_empty());
-    let tube = geometry_scene(text.as_bytes(), count)
-        .unwrap()
-        .section
-        .unwrap();
-    assert!(!tube.inner_points_m.is_empty());
 }
 
 #[test]

@@ -81,7 +81,6 @@ impl Plane {
             THEME.palette.button,
         );
         self.draw_outline(painter, &section.points_m, section.closed);
-        self.draw_outline(painter, &section.inner_points_m, true);
         for handle in &section.handles {
             let [x, y] = self.screen(handle.position_m);
             let color = match (stale, handle.coordinates.each_ref().map(Option::is_some)) {

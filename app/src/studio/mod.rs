@@ -31,8 +31,6 @@ use source::SourceEditor;
 use texture::TexturePreview;
 
 impl DisplayMode {
-    const MATERIAL_CAPTION_HEIGHT: f32 = 24.0;
-
     fn key(self) -> &'static str {
         match self {
             Self::Preview => "preview",
@@ -47,12 +45,7 @@ impl DisplayMode {
             Self::Texture
         } else if session.step_material().is_some() {
             Self::Material
-        } else if session
-            .scene()
-            .section
-            .as_ref()
-            .is_some_and(|section| !section.handles.is_empty())
-        {
+        } else if session.scene().section.is_some() {
             Self::Section
         } else {
             Self::Preview
@@ -61,19 +54,6 @@ impl DisplayMode {
 
     fn is_3d(self) -> bool {
         matches!(self, Self::Preview | Self::Material)
-    }
-
-    fn scene_clip(self, pane: Rect) -> Rect {
-        if self == Self::Material {
-            Rect::new(
-                pane.left(),
-                (pane.top() + Self::MATERIAL_CAPTION_HEIGHT).min(pane.bottom()),
-                pane.right(),
-                pane.bottom(),
-            )
-        } else {
-            pane
-        }
     }
 }
 
@@ -114,7 +94,6 @@ pub(crate) struct Studio {
     source: SourceEditor,
     step_scroll_pending: bool,
     page: SourcePage,
-    display_mode: DisplayMode,
     preview: Preview,
     texture: TexturePreview,
     refresh_preview: bool,
@@ -158,7 +137,6 @@ impl Studio {
             source,
             step_scroll_pending: false,
             page: SourcePage::Edit,
-            display_mode: DisplayMode::Preview,
             preview: Preview::default(),
             texture: TexturePreview::default(),
             refresh_preview: true,
@@ -216,8 +194,8 @@ impl Studio {
             "diagnostics": self.source.diagnostics.len(),
             "candidates": self.source.completion.as_ref().map_or(0, |list| list.candidates.len()),
             "stop": stop, "steps": count, "stale": stale,
-            "displayMode": self.display_mode.key(),
-            "sectionPoints": section.as_ref().map_or(0, |section| section.points_m.len() + section.inner_points_m.len()),
+            "displayMode": self.display_mode().key(),
+            "sectionPoints": section.as_ref().map_or(0, |section| section.points_m.len()),
             "sectionHandles": section.as_ref().map_or(0, |path| path.handles.len()),
             "combo": self.session.combo(),
             "swingPlayback": view.swing.json(),
@@ -236,9 +214,13 @@ impl Studio {
         self.preview.meshes.get(index as usize)
     }
 
-    pub(crate) fn rotation_clip(&self, pane: Rect) -> Rect {
-        if self.display_mode.is_3d() {
-            self.display_mode.scene_clip(pane)
+    fn display_mode(&self) -> DisplayMode {
+        DisplayMode::for_step(&self.session)
+    }
+
+    pub(crate) fn rotation_clip(&self, layout: &ResolvedLayout) -> Rect {
+        if self.display_mode().is_3d() {
+            layout.slot(SlotId::SourcePreviewContent)
         } else {
             Rect::default()
         }
@@ -317,6 +299,7 @@ impl Studio {
             return Ok(Intent::None);
         }
         let pane = layout.pane as usize;
+        let preview_content = layout.slot(SlotId::SourcePreviewContent);
         let editor = layout.pane == editor_pane;
         let preview = layout.pane == Pane::Main;
         match input {
@@ -326,10 +309,7 @@ impl Studio {
                     position[1] * layout.viewport.height(),
                 ];
                 if preview {
-                    self.texture.pointer = layout
-                        .slot(SlotId::Preview)
-                        .contains(point)
-                        .then_some(point);
+                    self.texture.pointer = preview_content.contains(point).then_some(point);
                 }
                 if editor
                     && matches!(input, Input::Move(_))
@@ -353,11 +333,11 @@ impl Studio {
                             control.filter(|c| matches!(c, StudioAction::Diagnostic(_)));
                         self.diagnostic_tip.reset();
                     }
-                    if self.display_mode == DisplayMode::Section
-                        && layout.slot(SlotId::Preview).contains(point)
+                    if self.display_mode() == DisplayMode::Section
+                        && preview_content.contains(point)
                     {
                         self.change_focus(None);
-                        self.start_drag(layout.slot(SlotId::Preview), point)?;
+                        self.start_drag(preview_content, point)?;
                     } else {
                         match control {
                             Some(StudioAction::Source) => {
@@ -372,7 +352,7 @@ impl Studio {
                                     false,
                                     atlas,
                                 );
-                                if self.display_mode == DisplayMode::Section {
+                                if self.display_mode() == DisplayMode::Section {
                                     self.follow_section_line(layout, atlas)?;
                                 }
                             }
@@ -752,7 +732,6 @@ impl Studio {
                     self.step_scroll_pending = layout.slot(SlotId::CodeEditor).height() < TEXT_ROW;
                 }
             }
-            Display(mode) => self.set_display_mode(mode),
             CopyPrompt | CopyCommandPrompt => {
                 return Ok(Intent::Copy(
                     self.session
@@ -782,7 +761,7 @@ impl Studio {
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
         self.session.step(Some(stop), publish)?;
-        self.set_display_mode(DisplayMode::for_step(&self.session));
+        self.refresh_preview = true;
         self.step_scroll_pending = true;
         self.reveal_step(layout.slot(SlotId::CodeEditor), atlas);
         self.status.clear();
@@ -808,11 +787,6 @@ impl Studio {
                 .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
         }
         Ok(())
-    }
-
-    fn set_display_mode(&mut self, mode: DisplayMode) {
-        self.display_mode = mode;
-        self.refresh_preview = true;
     }
 
     fn start_drag(&mut self, rect: crate::ui::Rect, point: [f32; 2]) -> Result<()> {
@@ -877,7 +851,6 @@ impl Studio {
                 session.set_view_settings(view)?;
                 self.session = session;
                 self.source = SourceEditor::default();
-                self.set_display_mode(DisplayMode::for_step(&self.session));
                 self.show_source(layout, atlas);
             }
         }
@@ -1103,11 +1076,8 @@ impl App {
             Input::Move(_) | Input::Scroll { .. } | Input::FocusLost
         );
         let typed = matches!(&input, Input::Text(text) if !text.is_empty());
-        let caret = studio.session.editor_cursor();
         let dragging_preview = pane == Pane::Main && studio.drag.is_some();
         let outcome = studio.input(input, workspace, &self.atlas, editor_pane);
-        studio.refresh_preview |=
-            studio.display_mode == DisplayMode::Material && caret != studio.session.editor_cursor();
         studio.update_analysis(typed && outcome.is_ok());
         if studio.refresh_preview {
             self.pane_ui_dirty |= Pane::Main.flag();
@@ -1159,12 +1129,12 @@ impl App {
             && let Some(studio) = &mut self.studio
         {
             let changed = studio.session.advance_preview(f64::from(dt), self.swing);
-            studio.refresh_preview |= changed && studio.display_mode != DisplayMode::Material;
+            studio.refresh_preview |= changed && studio.display_mode() != DisplayMode::Material;
         }
     }
 
     pub(crate) fn step_source_preview(&mut self) {
-        let clip = self.layout(Pane::Main).slot(SlotId::Preview);
+        let clip = self.layout(Pane::Main).slot(SlotId::SourcePreviewContent);
         if self.page == Page::Source
             && let Some(studio) = &mut self.studio
             && (std::mem::take(&mut studio.refresh_preview) || self.scene_dirty)
@@ -1172,8 +1142,8 @@ impl App {
             let previous_error = studio.preview.frame_error.take();
             studio.preview.rebuild(
                 &studio.session,
-                studio.display_mode.scene_clip(clip),
-                studio.display_mode,
+                clip,
+                studio.display_mode(),
                 &self.axial_drag,
                 self.preview_player_colors,
             );

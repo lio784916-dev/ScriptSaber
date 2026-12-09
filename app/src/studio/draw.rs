@@ -8,7 +8,7 @@ use crate::{
     editor::{Editor, FONT_SIZE, LABEL_LIMIT, TEXT_ROW, single_line},
     settings::Language,
     ui::{
-        DetailItem, Interaction, Painter, Rect, ResolvedLayout, SourceView, ellipsize,
+        DetailItem, Interaction, Painter, Rect, ResolvedLayout, SourceView,
         theme::THEME,
         views::{SlotId, UiAction},
     },
@@ -108,7 +108,7 @@ impl Studio {
         };
         SourceView {
             page: self.page,
-            display: self.display_mode,
+            display: self.display_mode(),
             step: self.step_caption(language),
             status: single_line(&status, LABEL_LIMIT),
             status_color: if frame_error.is_some() { ERROR } else { MUTED },
@@ -177,57 +177,32 @@ impl Studio {
             }
         }
 
-        let tr = |en, ja| language.text(en, ja);
         let stale = self.session.selected_step().2;
-        let preview = layout.slot(SlotId::Preview);
+        let preview = layout.slot(SlotId::SourcePreviewContent);
         if preview.height() > 0.0 {
-            if self.display_mode == DisplayMode::Section {
+            if self.display_mode() == DisplayMode::Section {
                 if let Some(section) = &self.session.scene().section {
                     let plane = self
                         .drag
                         .as_ref()
                         .map_or_else(|| Plane::new(preview, section), |drag| drag.plane);
                     plane.draw(painter, preview, section, stale);
-                } else {
-                    let help = tr(
-                        "Select a path or primitive step.",
-                        "パスか基本図形のステップを選択してください",
-                    );
-                    text(
-                        painter,
-                        Rect::new(
-                            preview.left(),
-                            preview.top(),
-                            preview.right(),
-                            preview.top() + 30.0,
-                        ),
-                        help,
-                        MUTED,
-                    );
                 }
-            } else if self.display_mode == DisplayMode::Texture {
-                self.texture
-                    .draw(painter, preview, self.session.inspected_texture(), language);
-            } else if self.display_mode == DisplayMode::Material {
-                self.draw_material_caption(painter, preview, language);
+            } else if self.display_mode() == DisplayMode::Texture
+                && let Some(texture) = self.session.step_texture()
+            {
+                self.texture.draw(painter, preview, texture);
+            } else if self.display_mode() == DisplayMode::Material {
+                let caption = layout.slot(SlotId::MaterialCaption);
+                if caption.has_area() {
+                    self.draw_material_caption(painter, caption, language);
+                }
             }
         }
     }
 
-    fn draw_material_caption(&self, painter: &mut Painter<'_>, pane: Rect, language: Language) {
-        let caption = Rect::new(
-            pane.left(),
-            pane.top(),
-            pane.right(),
-            DisplayMode::Material.scene_clip(pane).top(),
-        );
-        let Some(material) = self.session.inspected_material() else {
-            text(
-                painter,
-                caption,
-                language.text("No materials", "材質はありません"),
-                MUTED,
-            );
+    fn draw_material_caption(&self, painter: &mut Painter<'_>, caption: Rect, language: Language) {
+        let Some(material) = self.session.step_material() else {
             return;
         };
         let value = material.value;
@@ -236,28 +211,24 @@ impl Studio {
         } else {
             language.text("  Unlit", "  無照明")
         };
-        let values = format!(
-            " · metallic {} roughness {} fresnel {} emission {}{lighting}",
-            value.metallic, value.roughness, value.fresnel, value.emission,
-        );
-        let available = (caption.width() - 2.0 * BUTTON_PADDING).max(0.0);
-        let values_width = painter.atlas.measure(&values, 1.0);
-        let name_width = painter.atlas.measure(&material.name, 1.0);
-        let size = ((available - 1.0) / (values_width + name_width.min(values_width * 0.45)))
-            .clamp(8.0, 16.0);
-        let name = ellipsize(
-            painter.atlas,
-            &material.name,
-            (available - painter.atlas.measure(&values, size)).max(0.0),
-            size,
-        );
-        painter.label(
-            &format!("{name}{values}"),
-            caption,
-            BUTTON_PADDING,
-            size,
-            MUTED,
-        );
+        let name = format!("{}{lighting}", material.name);
+        let surface = format!("metallic {}  roughness {}", value.metallic, value.roughness);
+        let response = format!("fresnel {}  emission {}", value.fresnel, value.emission);
+        let values = format!("{surface}  {response}");
+        let padding = THEME.space.xs;
+        let available = (caption.width() - 2.0 * padding).max(0.0);
+        let lines: &[&str] = if painter.atlas.measure(&values, 10.0) <= available {
+            &[&name, &values]
+        } else {
+            &[&name, &surface, &response]
+        };
+        let height = caption.height() / lines.len() as f32;
+        let size = height.min(10.0);
+        for (index, line) in lines.iter().enumerate() {
+            let top = caption.top() + index as f32 * height;
+            let rect = Rect::new(caption.left(), top, caption.right(), top + height);
+            painter.label(line, rect, padding, size, MUTED);
+        }
     }
 
     pub(super) fn shortcut_hints(
@@ -584,10 +555,6 @@ fn range_label(parameter: &ParameterHint) -> Option<String> {
         lower.unwrap_or_default(),
         upper.unwrap_or_default()
     ))
-}
-
-pub(super) fn text(painter: &mut Painter<'_>, rect: Rect, text: &str, color: u32) {
-    painter.label(text, rect, THEME.space.sm, THEME.text.body, color);
 }
 
 pub(super) fn heading(painter: &mut Painter<'_>, rect: Rect, label: &str, divided: bool) {
