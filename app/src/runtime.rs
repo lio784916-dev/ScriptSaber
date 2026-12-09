@@ -99,6 +99,10 @@ pub(crate) fn viewer_pose(hand: FrameHand) -> SaberView {
     }
 }
 
+pub(crate) fn viewer_grid() -> crate::scene::PreviewGrid {
+    crate::scene::PreviewGrid::for_hands([FrameHand::Left, FrameHand::Right].map(viewer_pose))
+}
+
 #[derive(Default)]
 pub(crate) struct Assembly {
     pub work: Option<Arc<Work>>,

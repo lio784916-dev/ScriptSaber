@@ -22,8 +22,8 @@ use authoring::Swing;
 use catalog::{Catalog, Work};
 use editor::{LABEL_LIMIT, single_line};
 use font::Atlas;
-use runtime::{Assembly, VIEWER_PLAYER_COLORS, ViewerPreview};
-use scene::{AxialDrag, PreviewFit};
+use runtime::{Assembly, VIEWER_PLAYER_COLORS, ViewerPreview, viewer_grid};
+use scene::{AxialDrag, PreviewFit, ProjectedGrid};
 use settings::{Language, Settings};
 use ui::{
     ResolvedLayout,
@@ -166,6 +166,7 @@ pub struct App {
     file_menu_open: bool,
     axial_drag: AxialDrag,
     preview_fit: PreviewFit,
+    projected_grid: Option<ProjectedGrid>,
     preview_player_colors: [[u8; 3]; 2],
     preview: ViewerPreview,
     scroll: [f32; Page::ALL.len()],
@@ -213,6 +214,7 @@ impl App {
             file_menu_open: false,
             axial_drag: AxialDrag::default(),
             preview_fit: PreviewFit::default(),
+            projected_grid: None,
             preview_player_colors: VIEWER_PLAYER_COLORS,
             preview: ViewerPreview::default(),
             scroll: [0.0; Page::ALL.len()],
@@ -654,6 +656,9 @@ impl App {
         } else if self.scene_dirty {
             self.refresh_viewer_preview();
         }
+        if self.scene_dirty {
+            self.update_preview_grid();
+        }
         let ui_dirty = std::mem::take(&mut self.ui_dirty);
         let pane_ui_dirty = std::mem::take(&mut self.pane_ui_dirty);
         let scene_changed = std::mem::take(&mut self.scene_dirty);
@@ -743,8 +748,14 @@ impl App {
     }
 
     fn refresh_viewer_preview(&mut self) {
-        let clip = self.layout(Pane::Main).slot(SlotId::Preview);
-        let bounds = self.assembly.bounds[usize::from(matches!(self.swing, Swing::Playing(_)))];
+        let layout = self.layout(Pane::Main);
+        let clip = layout.slot(if layout.page == Page::Source {
+            SlotId::SourcePreviewContent
+        } else {
+            SlotId::Preview
+        });
+        let bounds = self.assembly.bounds[usize::from(matches!(self.swing, Swing::Playing(_)))]
+            .with_grid(viewer_grid());
         let mut scene = self.preview_fit.view(bounds, clip);
         scene.visible = u32::from(clip.width() > 0.0 && clip.height() > 0.0);
         self.assembly.build_preview(
@@ -754,6 +765,20 @@ impl App {
             scene,
             &mut self.preview,
         );
+    }
+
+    fn update_preview_grid(&mut self) {
+        let grid = match self.host {
+            HostKind::Desktop | HostKind::Web => self
+                .active_source()
+                .map_or_else(|| Some(viewer_grid()), studio::Studio::preview_grid)
+                .and_then(|grid| grid.project(self.preview_scene())),
+            HostKind::Vr | HostKind::VrSolo => None,
+        };
+        if self.projected_grid != grid {
+            self.projected_grid = grid;
+            self.pane_ui_dirty |= Pane::Main.flag();
+        }
     }
 
     pub fn active_saber(&self, hand: FrameHand) -> SaberInfo {

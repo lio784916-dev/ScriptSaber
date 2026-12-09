@@ -320,6 +320,11 @@ impl App {
             clip: layout.viewport,
         };
         let tip = layout.paint_base(&mut painter, target);
+        if pane == Pane::Main
+            && let Some(grid) = self.projected_grid
+        {
+            grid.draw(&mut painter);
+        }
         if catalog || (pane == editor_pane && layout.page == Page::Adjustments) {
             let tip = tip.or_else(|| {
                 self.pointers[pane as usize]

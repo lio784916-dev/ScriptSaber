@@ -1585,6 +1585,150 @@ pub(crate) fn preview_point(app: &App, u: f32, v: f32) -> [f32; 2] {
     )
 }
 
+fn grid_vertices(app: &App) -> Vec<UiVertex> {
+    let mesh = app.ui_mesh(Pane::Main).unwrap();
+    let clip = ui::Rect(app.preview_scene().clip_rect);
+    for batch in &mesh.batches {
+        let range = batch.index_offset as usize..(batch.index_offset + batch.index_count) as usize;
+        for &index in &mesh.indices[range] {
+            let vertex = &mesh.vertices[index as usize];
+            if [THEME.palette.preview_grid, THEME.palette.preview_grid_mark].contains(&vertex.color)
+            {
+                assert_eq!(batch.clip_rect, clip.0);
+                assert!(
+                    clip.contains(vertex.pos),
+                    "{:?} outside {clip:?}",
+                    vertex.pos
+                );
+            }
+        }
+    }
+    mesh.vertices
+        .iter()
+        .copied()
+        .filter(|vertex| {
+            vertex.kind == UI_SOLID
+                && [THEME.palette.preview_grid, THEME.palette.preview_grid_mark]
+                    .contains(&vertex.color)
+        })
+        .collect()
+}
+
+#[test]
+fn viewer_grid_matches_the_camera_and_stays_fixed_during_swing_and_drag() {
+    for host in [HostKind::Desktop, HostKind::Web] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        app.sync_catalog(br#"[{"id":"short","name":"Short"}]"#)
+            .unwrap();
+        app.select_source("short").unwrap();
+        app.register_catalog_source(
+            "short",
+            b"blade { let body = box(25mm, 15mm, 700mm).move(z = 350mm) }
+grip { let handle = box(20mm, 20mm, 100mm).move(z = -50mm) }
+trail {}",
+        )
+        .unwrap_or_else(|error| panic!("{error:?}: {}", app.status));
+        app.step(0.0).unwrap();
+        let scene = app.preview_scene();
+        let clip = ui::Rect(scene.clip_rect);
+        let vertices = grid_vertices(&app);
+        let quad = |vertices: &[UiVertex]| {
+            let [left, top, right, bottom] = vertices.iter().map(|vertex| vertex.pos).fold(
+                [
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                ],
+                |[left, top, right, bottom], [x, y]| {
+                    [left.min(x), top.min(y), right.max(x), bottom.max(y)]
+                },
+            );
+            ui::Rect::new(left, top, right, bottom)
+        };
+        let marks: Vec<_> = vertices
+            .chunks_exact(4)
+            .filter(|quad| quad[0].color == THEME.palette.preview_grid_mark)
+            .collect();
+        assert_eq!(marks.len(), 2);
+        let depth = -scene.center_m[0] * scene.scale_from_meters - scene.eye[0];
+        let pixels_per_meter = scene.scale_from_meters * clip.height()
+            / (2.0 * depth * (scene.fov_y_radians * 0.5).tan());
+        let expected_x =
+            |y| clip.left() + clip.width() * 0.5 + (scene.center_m[1] - y) * pixels_per_meter;
+        let expected_y = |z| clip.center_y() + (scene.center_m[2] - z) * pixels_per_meter;
+        for (mark, z) in marks.into_iter().zip([1.0, 0.0]) {
+            let rect = quad(mark);
+            assert!((rect.center_y() - expected_y(z)).abs() <= 0.5);
+            assert!((rect.left() - expected_x(0.3)).abs() <= 0.5);
+            assert!((rect.right() - expected_x(-0.3)).abs() <= 0.5);
+            assert!((rect.height() - 2.0).abs() <= 0.01);
+        }
+        let fine: Vec<_> = vertices
+            .chunks_exact(4)
+            .filter(|quad| quad[0].color == THEME.palette.preview_grid)
+            .map(quad)
+            .collect();
+        assert_eq!(fine.len(), 7 + 9);
+        for (column, thin) in fine[..7].iter().enumerate() {
+            let center = (thin.left() + thin.right()) * 0.5;
+            assert!((center - expected_x(0.3 - column as f32 * 0.1)).abs() <= 0.5);
+        }
+        for (row, thin) in fine[7..].iter().enumerate() {
+            assert!((thin.center_y() - expected_y(0.9 - row as f32 * 0.1)).abs() <= 0.5);
+        }
+
+        let rest = app.preview_mesh(0).unwrap().vertices[0];
+        click_control(&mut app, UiAction::SwingPlayback);
+        let phased = app.step(0.75).unwrap();
+        assert_eq!(phased.flags & Pane::Main.flag(), 0);
+        let swung = app.preview_mesh(0).unwrap().vertices[0];
+        assert_ne!(swung, rest);
+        assert_eq!(grid_vertices(&app), vertices);
+        let from = preview_point(&app, 0.25, 0.5);
+        let to = preview_point(&app, 0.5, 0.5);
+        app.push_input(Pane::Main, Input::Press(from)).unwrap();
+        app.push_input(Pane::Main, Input::Release(to)).unwrap();
+        app.step(0.0).unwrap();
+        assert_ne!(app.preview_mesh(0).unwrap().vertices[0], swung);
+        assert_eq!(grid_vertices(&app), vertices);
+    }
+}
+
+#[test]
+fn studio_grid_appears_only_in_the_saber_preview_below_the_mode_row() {
+    let mut app = App::new().unwrap();
+    let source = include_str!("../../examples/etched-saber.scriptsaber");
+    app.studio_command("open", source, |reply| reply["ok"] == true);
+    for (step, mode) in [
+        ("1", "texture"),
+        ("2", "material"),
+        ("17", "section"),
+        ("last", "preview"),
+    ] {
+        app.studio_command(&format!("step {step}"), "", |reply| {
+            assert_eq!(reply["ok"], true, "{reply}");
+            true
+        });
+        app.step(0.0).unwrap();
+        let layout = app.layout(Pane::Main);
+        assert_eq!(viewer(&app)["source"]["displayMode"], mode);
+        assert_eq!(
+            app.preview_scene().clip_rect,
+            layout.slot(SlotId::SourcePreviewContent).0
+        );
+        assert_eq!(grid_vertices(&app).is_empty(), mode != "preview");
+        assert!(
+            app.ui_mesh(Pane::Main)
+                .unwrap()
+                .vertices
+                .iter()
+                .any(|vertex| vertex.kind == UI_PANEL && vertex.color == THEME.palette.preview_bg)
+        );
+    }
+}
+
 #[test]
 fn viewer_fits_adjusted_bodies_and_visible_trails_in_different_viewports() {
     let mut app = App::new().unwrap();
@@ -1621,10 +1765,11 @@ let edge = line(z = 1.6m, width = 60mm, duration = 150ms)
             app.step(0.0).unwrap();
             assert_preview_fits(&app);
             let rest = framing(&app);
-            if let Some(fit) = previous {
-                assert_ne!(rest, fit);
+            let clip = app.preview_scene().clip_rect;
+            if let Some(previous_clip) = previous {
+                assert_ne!(clip, previous_clip);
             }
-            previous = Some(rest);
+            previous = Some(clip);
 
             click_control(&mut app, UiAction::Page(Page::Adjustments));
             click_control(&mut app, UiAction::Tempo(TempoChange::Faster));

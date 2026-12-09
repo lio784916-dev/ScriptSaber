@@ -7,7 +7,7 @@ use crate::{
     MeshInfo, MeshVertex, PreviewMesh, PreviewScene, PreviewTrail,
     authoring::{SaberView, Session, Swing, blade_length, preview_trail_settings},
     render_data::rgb,
-    scene::{AxialDrag, Bounds, PreviewFit},
+    scene::{AxialDrag, Bounds, PreviewFit, PreviewGrid},
     ui::Rect,
 };
 
@@ -187,7 +187,7 @@ impl Preview {
             return;
         }
 
-        let mut bounds = Bounds::default();
+        let mut bounds = Bounds::default().with_grid(PreviewGrid::for_hands(poses));
         let scene = &geometry.scene;
         let length = blade_length(scene);
         for pose in poses.into_iter().filter(|pose| pose.visible) {

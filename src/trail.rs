@@ -310,17 +310,19 @@ impl Geometry {
 }
 
 impl TrailProjection {
-    fn project(&self, Vec3([x, y, z]): Vec3) -> Option<Vec3> {
+    /// Project to pixels relative to the viewport center, with +Y pointing up.
+    pub fn project_centered(&self, [x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
         let [cx, cy, cz, w] = self.matrix.map(|r| r[0] * x + r[1] * y + r[2] * z + r[3]);
         if w <= 0.0 || cz < -w || cz > w {
             return None;
         }
-        let pixel = Vec3([
-            cx * (self.width * 0.5) / w,
-            cy * (self.height * 0.5) / w,
-            0.0,
-        ]);
-        pixel.is_finite().then_some(pixel)
+        let pixel = [cx * (self.width * 0.5) / w, cy * (self.height * 0.5) / w];
+        pixel.iter().all(|value| value.is_finite()).then_some(pixel)
+    }
+
+    fn project(&self, point: Vec3) -> Option<Vec3> {
+        let [x, y] = self.project_centered(point.0)?;
+        Some(Vec3([x, y, 0.0]))
     }
 
     fn exceeds_tolerance(&self, point: [f32; 3], first: [f32; 3], last: [f32; 3]) -> bool {

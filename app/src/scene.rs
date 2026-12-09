@@ -1,12 +1,13 @@
 use scriptsaber_core::{
-    BladeColor, FrameHand, MeshDefinition, TrailKind, build_mesh, mirror_x, trail::TrailSettings,
+    BladeColor, FrameHand, MeshDefinition, TrailKind, build_mesh, mirror_x,
+    trail::{TrailProjection, TrailSettings},
 };
 
 use crate::{
     Input,
     authoring::{RenderTrail, Rotation, SWING_HALF_ANGLE_DEG, SaberView},
     render_data::{MaterialInfo, rgb},
-    ui::Rect,
+    ui::{Painter, Rect, theme::THEME},
 };
 
 #[repr(C)]
@@ -91,6 +92,119 @@ pub struct PreviewScene {
     pub trail_count: u32,
 }
 
+impl PreviewScene {
+    fn projection(self, clip: Rect) -> TrailProjection {
+        let eye = self.eye.map(f64::from);
+        let back = unit(eye);
+        let right = unit(cross(self.up.map(f64::from), back));
+        let up = cross(back, right);
+        let focal = f64::from(self.fov_y_radians * 0.5).tan().recip();
+        let aspect = f64::from(clip.width()) / f64::from(clip.height());
+        let [near, far] = [self.near, self.far].map(f64::from);
+        let depth = (far + near) / (near - far);
+        let row = |axis: [f64; 3], scale: f64, bias: f64| {
+            let offset = axis.into_iter().zip(eye).map(|(a, b)| a * b).sum::<f64>();
+            let [x, y, z] = axis.map(|value| value * scale);
+            [x, y, z, bias - offset * scale].map(|value| value as f32)
+        };
+        TrailProjection {
+            matrix: [
+                row(right, focal / aspect, 0.0),
+                row(up, focal, 0.0),
+                row(back, depth, 2.0 * near * far / (near - far)),
+                row(back, -1.0, 0.0),
+            ],
+            width: clip.width(),
+            height: clip.height(),
+        }
+    }
+}
+
+const GRID_STEP_M: f64 = 0.1;
+const GRID_TOP: i32 = 10;
+
+#[derive(Clone, Copy)]
+pub(crate) struct PreviewGrid {
+    y_ticks: [i32; 2],
+}
+
+impl PreviewGrid {
+    pub fn for_hands(hands: [SaberView; 2]) -> Self {
+        let [left, right] = hands.map(|pose| pose.position_m[1] / GRID_STEP_M);
+        Self {
+            y_ticks: [
+                left.min(right).min(0.0).floor() as i32 - 1,
+                left.max(right).max(0.0).ceil() as i32 + 1,
+            ],
+        }
+    }
+
+    pub fn project(self, scene: PreviewScene) -> Option<ProjectedGrid> {
+        let clip = Rect(scene.clip_rect);
+        if scene.visible == 0 || !clip.has_area() {
+            return None;
+        }
+        let projection = scene.projection(clip);
+        let screen = |y: i32, z: i32| {
+            let point = [0.0, f64::from(y) * GRID_STEP_M, f64::from(z) * GRID_STEP_M];
+            let normalized = std::array::from_fn(|axis| {
+                (point[axis] as f32 - scene.center_m[axis]) * scene.scale_from_meters
+            });
+            let [x, y] = projection.project_centered(normalized)?;
+            Some([clip.left() + clip.width() * 0.5 + x, clip.center_y() - y])
+        };
+        let [min_y, max_y] = self.y_ticks;
+        let [right, bottom] = screen(min_y, 0)?;
+        let [left, top] = screen(max_y, GRID_TOP)?;
+        Some(ProjectedGrid {
+            clip,
+            area: Rect::new(left, top, right, bottom),
+            columns: max_y - min_y,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ProjectedGrid {
+    clip: Rect,
+    area: Rect,
+    columns: i32,
+}
+
+impl ProjectedGrid {
+    pub fn draw(self, painter: &mut Painter<'_>) {
+        let previous = painter.clip;
+        let clip = self.clip.intersect(previous);
+        painter.clip = clip;
+        let [left, top, right, bottom] = self.area.0;
+        let dx = self.area.width() / self.columns as f32;
+        let dy = self.area.height() / GRID_TOP as f32;
+        let p = &THEME.palette;
+        // At very small scales the 10 cm lines would merge into a solid fill.
+        if dx.min(dy) >= 2.0 {
+            for column in 0..=self.columns {
+                let x = left + column as f32 * dx;
+                painter.line([x, top], [x, bottom], 1.0, p.preview_grid);
+            }
+            for row in 1..GRID_TOP {
+                let y = top + row as f32 * dy;
+                painter.line([left, y], [right, y], 1.0, p.preview_grid);
+            }
+        }
+        for (y, label) in [(top, "1 m"), (bottom, "0")] {
+            painter.line([left, y], [right, y], 2.0, p.preview_grid_mark);
+            let size = THEME.text.small;
+            let width = painter.atlas.measure(label, size);
+            if width + 8.0 <= clip.width() && size + 4.0 <= clip.height() {
+                let x = (right + 4.0).min(clip.right() - width - 4.0);
+                let baseline = (y - 3.0).max(clip.top() + size);
+                painter.text(label, [x, baseline], size, p.preview_grid_mark, clip);
+            }
+        }
+        painter.clip = previous;
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bounds {
     low: [f64; 3],
@@ -138,6 +252,18 @@ impl Bounds {
                 0.0,
             );
         }
+    }
+
+    pub fn with_grid(mut self, grid: PreviewGrid) -> Self {
+        let [left, right] = grid.y_ticks.map(|tick| f64::from(tick) * GRID_STEP_M);
+        for (axis, [low, high]) in [[0.0, 0.0], [left, right], [0.0, 1.0]]
+            .into_iter()
+            .enumerate()
+        {
+            self.low[axis] = self.low[axis].min(low);
+            self.high[axis] = self.high[axis].max(high);
+        }
+        self
     }
 
     fn include_sweep(&mut self, saber: SaberView, endpoints: [f64; 2], radius: f64) {
@@ -347,4 +473,9 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 fn magnitude(v: [f64; 3]) -> f64 {
     v.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
+fn unit(v: [f64; 3]) -> [f64; 3] {
+    let length = magnitude(v);
+    v.map(|value| value / length)
 }

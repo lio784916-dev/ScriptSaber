@@ -407,7 +407,12 @@ pub(crate) fn panel(children: impl IntoIterator<Item = Node>) -> Node {
     Node::new(Content::Panel(THEME.palette.panel)).children(children)
 }
 pub(crate) fn field(id: SlotId) -> Node {
-    Node::new(Content::Panel(THEME.palette.field))
+    let color = if id == SlotId::Preview {
+        THEME.palette.preview_bg
+    } else {
+        THEME.palette.field
+    };
+    Node::new(Content::Panel(color))
         .slot(id)
         .slant(THEME.slant.editor)
 }
