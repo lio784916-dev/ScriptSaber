@@ -492,6 +492,7 @@ impl App {
             == parent.as_ref().map(|work| &work.content_id);
         self.rebuild(work, &settings, same_parent)?;
         if self.settings.selected != settings.selected {
+            self.assembly.reset_trials()?;
             self.axial_drag = AxialDrag::default();
         }
         self.parent = parent;
@@ -810,6 +811,7 @@ impl App {
     pub fn reset_song(&mut self) -> Result<(), AppError> {
         self.assembly.reset_song()?;
         self.scene_dirty = true;
+        self.ui_dirty = true;
         Ok(())
     }
 
@@ -1149,7 +1151,10 @@ impl App {
             UiAction::Reset => {
                 let mut settings = self.settings.clone();
                 settings.events = [true; 5];
-                match self.commit_adjustment(settings, None) {
+                match self
+                    .commit_adjustment(settings, None)
+                    .and_then(|()| self.assembly.reset_trials())
+                {
                     Ok(()) => {
                         self.axial_drag = AxialDrag::default();
                         self.message("Adjustments reset", "調整を初期値に戻しました");
@@ -1181,6 +1186,20 @@ impl App {
                     self.report_change_error(error);
                 }
                 self.scene_dirty = true;
+            }
+            UiAction::TrialCombo(delta) => {
+                let combo = if delta == 0 {
+                    0
+                } else {
+                    self.assembly.trial_combo().saturating_add_signed(delta)
+                };
+                match self.assembly.set_trial_combo(combo) {
+                    Ok(()) => {
+                        self.scene_dirty = true;
+                        self.pane_ui_dirty |= self.catalog_pane().flag();
+                    }
+                    Err(error) => self.report_change_error(error),
+                }
             }
             UiAction::Page(page) => self.set_page(page),
             UiAction::Catalog(row) => {

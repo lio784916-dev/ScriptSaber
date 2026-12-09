@@ -1,4 +1,4 @@
-use scriptsaber_core::{Dimension, SaberAdjustments};
+use scriptsaber_core::{Dimension, FRAME_EVENT_COMBO, SaberAdjustments};
 
 use super::{
     Interaction, Painter, Rect, ResolvedLayout, UiMesh,
@@ -27,6 +27,7 @@ pub(crate) struct ViewModel {
     pub catalog: Vec<CatalogItem>,
     pub adjustments: Vec<AdjustmentRow>,
     pub events: Vec<EventRow>,
+    pub trial_combo: Option<u32>,
     pub source: Option<SourceView>,
     pub saving: bool,
 }
@@ -140,6 +141,7 @@ impl ViewModel {
             catalog: Vec::new(),
             adjustments: Vec::new(),
             events: Vec::new(),
+            trial_combo: None,
             source: studio
                 .map(|studio| studio.view_model(language, app.host, pane == app.catalog_pane())),
             saving: app.source_is_saving(),
@@ -235,6 +237,8 @@ impl ViewModel {
                         .collect();
                 }
                 Page::Events => {
+                    model.trial_combo = (app.assembly.event_kinds() & FRAME_EVENT_COMBO != 0)
+                        .then(|| app.assembly.trial_combo());
                     model.events = app
                         .widgets()
                         .into_iter()

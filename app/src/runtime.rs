@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 pub use scriptsaber_core::trail::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_core::{
-    BladeColor, FrameEvent, FrameHand, FrameHistory, FrameNotification, FramePaint, FramePart,
-    FrameProgram, FrameTarget, FrameUpdate, SaberAdjustments, SongEventHistory, TrailBlend,
-    TrailColor, TrailDefinition, TrailKind,
+    BladeColor, FrameEvaluationError, FrameEvent, FrameHand, FrameHistory, FrameNotification,
+    FramePaint, FramePart, FrameProgram, FrameTarget, FrameUpdate, SaberAdjustments,
+    SongEventHistory, TrailBlend, TrailColor, TrailDefinition, TrailKind,
     trail::{
         MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample,
         TrailSettings, TrailState, update_trail_geometry,
@@ -114,6 +114,7 @@ pub(crate) struct Assembly {
     programs: [Option<SelectedProgram>; 3],
     song: SongEventHistory,
     trial_time: Option<f64>,
+    trial_combo: u32,
     mask: u32,
     geometry_scratch: Vec<TrailSection>,
 }
@@ -140,15 +141,20 @@ impl Assembly {
     ) -> Result<(), (AppError, String)> {
         let same_work = self.work.as_ref().map(|work| &work.content_id)
             == work.as_ref().map(|work| &work.content_id);
-        if same_work && self.mask == mask {
+        if same_parent && same_work && self.mask == mask {
             self.work = work;
             self.enabled = enabled;
             return Ok(());
         }
         let mut programs = [None, None, None];
-        if let Some(work) = work.as_ref()
-            && let Some(program) = work.definition.frame_program()
-        {
+        let program = work
+            .as_ref()
+            .and_then(|work| work.definition.frame_program());
+        let keep_trials = same_parent
+            && self.programs.iter().all(|selected| {
+                selected.as_ref().map(|selected| selected.program.as_ref()) == program
+            });
+        if let Some(program) = program {
             let program = self
                 .programs
                 .iter()
@@ -167,14 +173,14 @@ impl Assembly {
                 if self.mask != mask && previous.is_some() {
                     history.set_event_mask(mask).map_err(frame_error)?;
                 }
-                let preview_history = match previous {
+                let preview_history = match previous.filter(|_| keep_trials) {
                     Some(old) => old.preview_history.clone(),
                     None => program
                         .clone()
                         .shared_history_for(
                             part,
                             SongEventHistory::default(),
-                            (1 << FrameEvent::KINDS.len()) - 1,
+                            SongEventHistory::ALL_EVENTS,
                         )
                         .map_err(frame_error)?,
                 };
@@ -240,11 +246,9 @@ impl Assembly {
         }
         self.work = work;
         self.enabled = enabled;
-        if !same_parent
-            || self.programs.iter().flatten().next().map(|p| &p.program)
-                != programs.iter().flatten().next().map(|p| &p.program)
-        {
+        if !keep_trials {
             self.trial_time = None;
+            self.trial_combo = 0;
         }
         self.programs = programs;
         self.mask = mask;
@@ -395,24 +399,53 @@ impl Assembly {
                 kind,
             }
         };
+        self.notify_trial(notification)
+    }
+
+    pub fn trial_combo(&self) -> u32 {
+        self.trial_combo
+    }
+
+    pub fn set_trial_combo(&mut self, combo: u32) -> Result<(), AppError> {
+        self.notify_trial(FrameNotification::Combo(combo))?;
+        self.trial_combo = combo;
+        Ok(())
+    }
+
+    fn notify_trial(&mut self, notification: FrameNotification) -> Result<(), AppError> {
         let time = self.trial_time.unwrap_or_default();
+        self.update_trial_histories(|history| history.notify(time, notification))?;
+        if self.programs.iter().any(Option::is_some) {
+            self.trial_time = Some(time);
+        }
+        Ok(())
+    }
+
+    fn update_trial_histories(
+        &mut self,
+        mut update: impl FnMut(&mut FrameHistory<'static>) -> Result<(), FrameEvaluationError>,
+    ) -> Result<(), AppError> {
         let mut histories = self
             .programs
             .each_ref()
             .map(|program| program.as_ref().map(|p| p.preview_history.clone()));
         for history in histories.iter_mut().flatten() {
-            history
-                .notify(time, notification)
-                .map_err(|_| AppError::InvalidSource)?;
+            update(history).map_err(|_| AppError::InvalidSource)?;
         }
         for (program, history) in self.programs.iter_mut().zip(histories) {
             if let (Some(program), Some(history)) = (program, history) {
                 program.preview_history = history;
             }
         }
-        if self.programs.iter().any(Option::is_some) {
-            self.trial_time = Some(time);
+        Ok(())
+    }
+
+    pub fn reset_trials(&mut self) -> Result<(), AppError> {
+        if self.trial_time.is_some() {
+            self.update_trial_histories(FrameHistory::reset)?;
         }
+        self.trial_time = None;
+        self.trial_combo = 0;
         Ok(())
     }
 
@@ -456,6 +489,7 @@ impl Assembly {
         for history in histories.iter_mut().flatten() {
             history.reset().map_err(|_| AppError::InvalidSource)?;
         }
+        self.reset_trials()?;
         for (program, history) in self.programs.iter_mut().zip(histories) {
             if let (Some(program), Some(history)) = (program, history) {
                 program.history = history;
@@ -657,7 +691,11 @@ fn frame_error(error: scriptsaber_core::FrameEvaluationError) -> (AppError, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{App, ui::views::Page, widgets::Widget};
+    use crate::{
+        App, Pane,
+        ui::views::{Page, UiAction},
+        widgets::Widget,
+    };
 
     #[test]
     fn event_rows_use_only_the_selected_part_from_each_program() {
@@ -668,7 +706,7 @@ mod tests {
                 let body = box(1mm, 1mm, 1mm)
             }
             grip { event hit = when events.wrongDirection.count > 0 }
-            trail {}",
+            trail { event unused = when events.combo > 0 }",
         )
         .unwrap();
         app.assembly
@@ -680,16 +718,24 @@ mod tests {
                 event hit = when events.wrongHand.count > 0
                 let body = box(1mm, 1mm, 1mm)
             }
-            grip { event hit = when events.bombCut.count > 0 }
+            grip {
+                event hit = when events.bombCut.count > 0
+                let handle = box(1mm, 1mm, 1mm).onFrame {
+                    self.color(if events.combo == 100 { #FF0000 } else { #000000 })
+                }
+            }
             trail {}",
         )
         .unwrap();
         let mut other = Assembly::default();
         other.rebuild(Some(grip_work), true, 31, false).unwrap();
+        app.page = Page::Events;
+        let combo = UiAction::TrialCombo(100);
+        app.assembly.programs[FramePart::Trail as usize] = None;
+        assert!(app.layout(Pane::Main).action_rect(combo).is_none());
+
         app.assembly.programs[FramePart::Grip as usize] =
             other.programs[FramePart::Grip as usize].take();
-        app.assembly.programs[FramePart::Trail as usize] = None;
-        app.page = Page::Events;
 
         let indices: Vec<_> = app
             .widgets()
@@ -702,5 +748,13 @@ mod tests {
             })
             .collect();
         assert_eq!(indices, [0, 3]);
+        assert!(app.layout(Pane::Main).action_rect(combo).is_some());
+        app.assembly.set_trial_combo(100).unwrap();
+        assert_eq!(
+            app.assembly
+                .paints(FrameHand::Right, 0.0, 0.0, true)
+                .unwrap(),
+            [(0, 1, FramePaint::Solid([255, 0, 0]))],
+        );
     }
 }

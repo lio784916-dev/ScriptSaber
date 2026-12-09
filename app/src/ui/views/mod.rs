@@ -105,6 +105,7 @@ pub(crate) enum UiAction {
     NewSource,
     SwingPlayback,
     Trial(usize),
+    TrialCombo(i32),
     Tempo(TempoChange),
     Page(Page),
     Catalog(usize),

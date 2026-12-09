@@ -2,7 +2,7 @@ use super::{SlotId, UiAction, ViewModel};
 use crate::ui::{engine::*, theme::THEME};
 
 pub(super) fn list(vm: &ViewModel) -> Node {
-    if vm.events.is_empty() {
+    if vm.events.is_empty() && vm.trial_combo.is_none() {
         return scroll_list(
             SlotId::RowsList,
             0.0,
@@ -17,7 +17,7 @@ pub(super) fn list(vm: &ViewModel) -> Node {
             )],
         );
     }
-    scroll_list(
+    let events = scroll_list(
         SlotId::RowsList,
         vm.rows_scroll,
         42.0,
@@ -30,5 +30,31 @@ pub(super) fn list(vm: &ViewModel) -> Node {
             ])
             .gap(THEME.space.xs)
         }),
-    )
+    );
+    let Some(combo) = vm.trial_combo else {
+        return events;
+    };
+    let caption = vm.tr("Combo", "コンボ");
+    let controls = row([
+        (0, "0"),
+        (-10, "-10"),
+        (-1, "-1"),
+        (1, "+1"),
+        (10, "+10"),
+        (100, "+100"),
+    ]
+    .map(|(delta, text)| button(text).action(UiAction::TrialCombo(delta))))
+    .height(36.0)
+    .gap(THEME.space.xs);
+    column([
+        label(
+            format!("{caption}: {combo}"),
+            THEME.text.subtitle,
+            THEME.palette.text,
+        )
+        .height(28.0),
+        controls,
+        events,
+    ])
+    .gap(THEME.space.xs)
 }

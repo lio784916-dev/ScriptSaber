@@ -39,6 +39,8 @@ const WILDCARD: u8 = u8::MAX;
 /// Input mask bits returned with the extracted program.
 pub const FRAME_INPUT_SPEED: u32 = 1;
 pub const FRAME_INPUT_EVENTS: u32 = 2;
+/// Bit in `FrameProgram::event_kinds` for a reference to `events.combo`.
+pub const FRAME_EVENT_COMBO: u32 = 1 << FrameEvent::KINDS.len();
 const MESH: u8 = 0;
 const TRAIL: u8 = 1;
 
@@ -378,8 +380,9 @@ impl FrameProgram {
         self.input_mask
     }
 
-    /// Built-in event kinds referenced by this part's handlers and event conditions.
-    /// Bit `i` corresponds to `FrameEvent::KINDS[i]`.
+    /// Event inputs referenced by this part's handlers and event conditions.
+    /// Bit `i` corresponds to `FrameEvent::KINDS[i]`, with `FRAME_EVENT_COMBO`
+    /// reserved for `events.combo`.
     pub fn event_kinds(&self, part: FramePart) -> u32 {
         self.event_kinds[part as usize]
     }

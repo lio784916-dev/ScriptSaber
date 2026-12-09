@@ -1,6 +1,6 @@
 use scriptsaber_core::{
-    FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameContext, FrameEvaluationError, FrameEvent,
-    FrameEventState, FrameHand, FrameHistory, FrameNotification, FramePaint, FramePart,
+    FRAME_EVENT_COMBO, FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameContext, FrameEvaluationError,
+    FrameEvent, FrameEventState, FrameHand, FrameHistory, FrameNotification, FramePaint, FramePart,
     FrameUpdate, SongEventHistory, analysis::analyze, open,
 };
 
@@ -48,26 +48,78 @@ fn event_kinds_follow_latest_comparisons_and_explicit_patterns_in_each_part() {
     let program = definition.frame_program().unwrap();
     assert_eq!(
         program.event_kinds(FramePart::Blade),
-        1 | (1 << 1) | (1 << 3),
+        1 | (1 << 1) | (1 << 3) | FRAME_EVENT_COMBO,
     );
     assert_eq!(program.event_kinds(FramePart::Grip), 1 << 2);
     assert_eq!(program.event_kinds(FramePart::Trail), 1 << 4);
 }
 
 #[test]
-fn event_kinds_exclude_combo_none_and_wildcard() {
-    for handler in [
-        "self.color(if events.combo > 0 { #FFFFFF } else { #000000 })",
-        "self.color(if events.latest() == none { #FFFFFF } else { #000000 })",
-        "self.color(match events.latest() { none => #FFFFFF, _ => #000000 })",
-        "let kind = if events.combo > 0 { noteCut } else { bombCut }
-         self.color(match kind { noteCut => #FFFFFF, _ => #000000 })",
+fn event_kinds_exclude_none_wildcard_and_non_input_event_literals() {
+    for (handler, expected) in [
+        (
+            "self.color(if events.latest() == none { #FFFFFF } else { #000000 })",
+            0,
+        ),
+        (
+            "self.color(match events.latest() { none => #FFFFFF, _ => #000000 })",
+            0,
+        ),
+        (
+            "let kind = if events.combo > 0 { noteCut } else { bombCut }
+          self.color(match kind { noteCut => #FFFFFF, _ => #000000 })",
+            FRAME_EVENT_COMBO,
+        ),
     ] {
         let source = body_handler(handler);
         let definition = open(source.as_bytes()).unwrap();
         let program = definition.frame_program().unwrap();
         assert_eq!(program.input_mask(), FRAME_INPUT_EVENTS);
-        assert_eq!(program.event_kinds(FramePart::Blade), 0, "{handler}");
+        assert_eq!(program.event_kinds(FramePart::Blade), expected, "{handler}");
+    }
+}
+
+#[test]
+fn event_kinds_track_combo_in_each_parts_handler_and_unused_condition() {
+    let parts = [
+        (FramePart::Blade, "blade", "box(1mm, 1mm, 1mm)"),
+        (FramePart::Grip, "grip", "box(1mm, 1mm, 1mm)"),
+        (FramePart::Trail, "trail", "plane(bottom = 0mm, top = 1mm)"),
+    ];
+    assert_eq!(FRAME_EVENT_COMBO, 1 << 5);
+    assert_eq!(FRAME_EVENT_COMBO & SongEventHistory::ALL_EVENTS, 0);
+    for (selected, _, shape) in parts {
+        for body in [
+            "event unused = when false && events.combo > 0".to_owned(),
+            format!(
+                "let body = {shape}.onFrame {{
+                    self.color(if events.combo > 0 {{ #FFFFFF }} else {{ #000000 }})
+                }}"
+            ),
+        ] {
+            let source: String = parts
+                .iter()
+                .map(|&(part, name, _)| {
+                    let contents = if part == selected { body.as_str() } else { "" };
+                    let base = if part == FramePart::Blade {
+                        "let base = box(1mm, 1mm, 1mm)"
+                    } else {
+                        ""
+                    };
+                    format!("{name} {{ {contents}\n{base} }}\n")
+                })
+                .collect();
+            let definition = open(source.as_bytes()).unwrap();
+            let program = definition.frame_program().unwrap();
+            for (part, _, _) in parts {
+                let expected = if part == selected {
+                    FRAME_EVENT_COMBO
+                } else {
+                    0
+                };
+                assert_eq!(program.event_kinds(part), expected, "{source}");
+            }
+        }
     }
 }
 

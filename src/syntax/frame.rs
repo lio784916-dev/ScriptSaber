@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use crate::{
-    BladeColor, Dimension, FrameEvent, FramePart, MeshDefinition, TrailDefinition,
+    BladeColor, Dimension, FRAME_EVENT_COMBO, FrameEvent, FramePart, MeshDefinition,
+    TrailDefinition,
     analysis::ValueType,
     frame::{
         Binary, Branch, EventCondition, FrameProgram, FrameValue, GradientStopOperand, Instruction,
@@ -823,10 +824,13 @@ impl<'a> FrameCompiler<'_, 'a> {
                     },
                 })
             }
-            "combo" => Ok(Expression::number(
-                Dimension::Scalar,
-                self.register(Instruction::Combo),
-            )),
+            "combo" => {
+                self.event_kinds |= FRAME_EVENT_COMBO;
+                Ok(Expression::number(
+                    Dimension::Scalar,
+                    self.register(Instruction::Combo),
+                ))
+            }
             _ => {
                 let kind = FrameEvent::from_name(name)
                     .filter(|kind| *kind != FrameEvent::None)

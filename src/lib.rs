@@ -24,8 +24,8 @@ pub mod trail;
 
 pub use analysis::Dimension;
 pub use frame::{
-    FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameEvaluationError, FrameGradient, FramePaint,
-    FrameProgram, FrameTarget, FrameUpdate,
+    FRAME_EVENT_COMBO, FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameEvaluationError, FrameGradient,
+    FramePaint, FrameProgram, FrameTarget, FrameUpdate,
 };
 pub use frame_events::{
     FrameContext, FrameEvent, FrameEventState, FrameHand, FrameHistory, FrameNotification,

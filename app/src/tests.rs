@@ -868,6 +868,177 @@ fn event_tab_shows_the_localized_empty_state_in_each_host() {
             assert!(layout.labels().any(|(text, ..)| text == message));
             assert!(layout.action_rect(UiAction::Edit(0)).is_none());
             assert!(layout.action_rect(UiAction::Trial(0)).is_none());
+            for delta in [0, -10, -1, 1, 10, 100] {
+                assert!(layout.action_rect(UiAction::TrialCombo(delta)).is_none());
+            }
+        }
+    }
+}
+
+fn hundred_combo_source() -> &'static str {
+    include_str!("../../docs/part-events.md")
+        .split_once("```text")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0
+        .trim()
+}
+
+#[test]
+fn combo_trial_lights_blade_and_trail_and_keeps_the_studio_and_song_separate() {
+    let mut app = App::new().unwrap();
+    let source = hundred_combo_source().as_bytes();
+    app.sync_catalog(br#"[{"id":"trial","name":"Trial"},{"id":"alias","name":"Alias"}]"#)
+        .unwrap();
+    app.register_catalog_source("trial", source).unwrap();
+    app.register_catalog_source("alias", source).unwrap();
+    app.select_source("trial").unwrap();
+    complete_action(&mut app, ActionKind::SaveState);
+    let (id, _) = action(&mut app, ActionKind::ReadSource);
+    app.complete_io(id, IoResult::Success, source).unwrap();
+
+    let events = UiAction::Page(Page::Events);
+    let combo = UiAction::TrialCombo;
+    let blade = |app: &App| app.preview_mesh(1).unwrap().info.color;
+    let trail = |app: &App| app.preview_trail(0).unwrap().vertices[0].color & 0xffffff;
+    let colors = |app: &App| (blade(app), trail(app));
+    click_control(&mut app, events);
+    assert!(app.studio.is_none());
+    click_control(&mut app, UiAction::SwingPlayback);
+    let base = colors(&app);
+    assert_eq!(base, (0xffad6328, 0xad6328));
+    click_control(&mut app, combo(-10));
+    assert_eq!(app.assembly.trial_combo(), 0);
+    assert_eq!(colors(&app), base);
+
+    app.assembly.set_trial_combo(99).unwrap();
+    click_control(&mut app, combo(1));
+    assert_eq!(app.assembly.trial_combo(), 100);
+    let flash = (0xffffffff, 0xffffff);
+    assert_eq!(colors(&app), flash);
+    app.step(0.4).unwrap();
+    assert_eq!(blade(&app), base.0);
+    let fading = trail(&app);
+    assert_ne!(fading, base.1);
+    assert_ne!(fading, flash.1);
+    app.assembly.set_trial_combo(100).unwrap();
+    app.scene_dirty = true;
+    app.step(0.0).unwrap();
+    assert_eq!(colors(&app), (base.0, fading));
+    app.step(0.41).unwrap();
+    assert_eq!(colors(&app), base);
+
+    click_control(&mut app, UiAction::Page(Page::Source));
+    let studio_status = |app: &App| app.studio.as_ref().unwrap().status();
+    assert_eq!(studio_status(&app)["combo"], 0);
+    click_control(&mut app, events);
+    let studio_before = studio_status(&app);
+    assert_eq!(app.assembly.trial_combo(), 100);
+    click_control(&mut app, combo(0));
+    assert_eq!(app.assembly.trial_combo(), 0);
+    click_control(&mut app, combo(100));
+    assert_eq!(colors(&app), flash);
+    assert_eq!(studio_status(&app)["combo"], studio_before["combo"]);
+    assert_eq!(
+        studio_status(&app)["previewTime"],
+        studio_before["previewTime"]
+    );
+    assert_eq!(app.song_time(), 0.0);
+    let game = app.evaluate(FrameHand::Right, 0.0, 0.0).unwrap();
+    assert_eq!(game[0].paint.stops[0].color, base.0);
+    assert!(app.next_action().is_none());
+
+    click_control(&mut app, UiAction::SwingPlayback);
+    app.step(0.31).unwrap();
+    assert_eq!(blade(&app), base.0);
+    app.assembly.set_trial_combo(u32::MAX - 1).unwrap();
+    click_control(&mut app, combo(10));
+    assert_eq!(app.assembly.trial_combo(), u32::MAX);
+    click_control(&mut app, combo(-1));
+    assert_eq!(app.assembly.trial_combo(), u32::MAX - 1);
+    click_control(&mut app, UiAction::Reset);
+    assert_eq!(app.assembly.trial_combo(), 0);
+
+    click_control(&mut app, combo(100));
+    assert_eq!(blade(&app), flash.0);
+    app.reset_song().unwrap();
+    app.step(0.0).unwrap();
+    assert_eq!(app.assembly.trial_combo(), 0);
+    assert_eq!(blade(&app), base.0);
+
+    click_control(&mut app, combo(100));
+    app.select_source("alias").unwrap();
+    app.step(0.0).unwrap();
+    assert_eq!(app.assembly.trial_combo(), 0);
+    assert_eq!(blade(&app), base.0);
+}
+
+#[test]
+fn combo_controls_and_built_in_events_fit_each_host_in_both_languages() {
+    let source = hundred_combo_source();
+    let mixed = source.replace(
+        "grip {}",
+        "grip {
+            event cuts = when events.noteCut.count > 0 || events.wrongDirection.count > 0
+                || events.wrongHand.count > 0 || events.bombCut.count > 0
+                || events.fullCombo.count > 0
+        }",
+    );
+    for (host, sizes) in [
+        (HostKind::Desktop, WORKSPACE_SIZES.as_slice()),
+        (HostKind::Web, WORKSPACE_SIZES.as_slice()),
+        (HostKind::Vr, &[(560.0, 520.0), (680.0, 600.0)]),
+        (HostKind::VrSolo, &[(840.0, 480.0)]),
+    ] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        let pane = app.catalog_pane();
+        app.sync_catalog(br#"[{"id":"trial","name":"Trial"}]"#)
+            .unwrap();
+        app.select_source("trial").unwrap();
+        app.page = Page::Events;
+        for (source, event_count) in [(source, 0), (mixed.as_str(), 5)] {
+            app.register_catalog_source("trial", source.as_bytes())
+                .unwrap();
+            for &(width, height) in sizes {
+                app.set_viewport(
+                    pane,
+                    Viewport {
+                        width,
+                        height,
+                        dpi_scale: 1.0,
+                    },
+                )
+                .unwrap();
+                for (language, caption) in [(Language::En, "Combo: 0"), (Language::Ja, "コンボ: 0")]
+                {
+                    app.settings.language = language;
+                    let layout = app.layout(pane);
+                    assert_resolved_ui(&app, &layout);
+                    let title = layout
+                        .labels()
+                        .find(|(text, ..)| *text == caption)
+                        .unwrap()
+                        .1;
+                    let mut regions = vec![title];
+                    for delta in [0, -10, -1, 1, 10, 100] {
+                        regions.push(layout.action_rect(UiAction::TrialCombo(delta)).unwrap());
+                    }
+                    let list = layout.list(SlotId::RowsList);
+                    assert_eq!(list.count, event_count);
+                    for index in 0..event_count {
+                        regions.push(layout.action_rect(UiAction::Edit(index)).unwrap());
+                        regions.push(layout.action_rect(UiAction::Trial(index)).unwrap());
+                        assert_eq!(
+                            list.row(index, 0.0).intersect(list.rect),
+                            list.row(index, 0.0)
+                        );
+                    }
+                    assert_disjoint_regions(layout.slot(SlotId::TabsPanel), &regions);
+                }
+            }
         }
     }
 }
