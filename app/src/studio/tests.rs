@@ -1411,17 +1411,48 @@ fn swing_controls_play_from_upright_and_stop_the_preview() {
     workspace_hit(&mut app, WorkspaceAction::Tempo(Faster));
     assert_eq!(tempo(&app)["bpm"], 30.0);
     assert_eq!(right_pose(&app), (moving.0, moving.1 * 2.0));
-    let playing = tempo(&app);
+    complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
     workspace_hit(&mut app, WorkspaceAction::SwingPlayback);
     assert!(tempo(&app).is_null());
-    assert_eq!(app.paused_swing.tempo_label(), "30 BPM");
+    assert_eq!(app.settings.swing_bpm, 30.0);
     workspace_hit(&mut app, WorkspaceAction::SwingPlayback);
-    assert_eq!(tempo(&app), playing);
+    assert_eq!(tempo(&app), serde_json::json!({"bpm": 30.0, "phase": 0.25}));
     workspace_hit(&mut app, WorkspaceAction::Tempo(Slower));
     workspace_hit(&mut app, WorkspaceAction::Tempo(Slower));
     assert!(tempo(&app).is_null());
     assert_eq!(right_pose(&app), (0.0, 0.0));
     assert_eq!(app.preview_scene().trail_count, 0);
+}
+
+#[test]
+fn importing_a_playing_session_saves_its_tempo() {
+    use crate::authoring::TempoChange::{Faster, Slower};
+    let mut app = App::new().unwrap();
+    open_source(&mut app);
+    workspace_hit(&mut app, WorkspaceAction::Tempo(Faster));
+    workspace_hit(&mut app, WorkspaceAction::Tempo(Faster));
+    complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+    hit(&mut app, StudioAction::Page(SourcePage::Share));
+    hit(&mut app, StudioAction::CopySession);
+    let snapshot = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+    hit(&mut app, StudioAction::Page(SourcePage::Edit));
+    workspace_hit(&mut app, WorkspaceAction::Tempo(Slower));
+    complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+    workspace_hit(&mut app, WorkspaceAction::Tempo(Slower));
+    hit(&mut app, StudioAction::Page(SourcePage::Share));
+    hit(&mut app, StudioAction::ImportSession);
+    complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        &snapshot,
+    );
+    assert_eq!(app.swing.bpm(), Some(30.0));
+    let saved = complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&saved).unwrap()["swing_bpm"],
+        30.0
+    );
 }
 
 #[test]

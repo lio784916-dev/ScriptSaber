@@ -1284,6 +1284,7 @@ impl App {
                 .unwrap_or("I/O canceled or failed")
                 .to_owned()
         };
+        let mut imported_bpm = None;
         if studio
             .pending_save
             .as_ref()
@@ -1311,6 +1312,7 @@ impl App {
                             studio.paste(paste, text, &workspace, &self.atlas)?;
                             if paste == Paste::Session {
                                 self.swing = studio.session.view_settings().swing;
+                                imported_bpm = self.swing.bpm();
                             }
                             Ok(())
                         })
@@ -1333,6 +1335,9 @@ impl App {
             };
         } else {
             return Ok(false);
+        }
+        if let Some(bpm) = imported_bpm {
+            self.remember_swing_bpm(bpm);
         }
         self.update_source_focus();
         self.ui_dirty = true;

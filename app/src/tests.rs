@@ -956,6 +956,27 @@ fn load_state_rejects_legacy_and_unknown_settings() {
     }
 }
 
+#[test]
+fn load_state_rejects_invalid_swing_bpm() {
+    let mut app = App::new().unwrap();
+    for state in [
+        br#"{"swing_bpm":14.99}"#.as_slice(),
+        br#"{"swing_bpm":1e999}"#,
+        br#"{"swing_bpm":null}"#,
+    ] {
+        assert_eq!(app.load_state(state), Err(AppError::InvalidArgument));
+    }
+    for bpm in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 14.99] {
+        assert!(
+            !Settings {
+                swing_bpm: bpm,
+                ..Settings::default()
+            }
+            .valid()
+        );
+    }
+}
+
 fn action(app: &mut App, kind: ActionKind) -> (u32, Vec<u8>) {
     let action = app.next_action().expect("pending action");
     assert_eq!(action.kind, kind);
@@ -984,6 +1005,7 @@ fn settings_are_saved_only_on_confirmed_changes() {
         serde_json::json!({
             "enabled": false, "language": "en", "version": 1,
             "selected": catalog::DEFAULT_SOURCE, "events": [true, true, true, true, true],
+            "swing_bpm": 15.0,
         })
     );
     assert_eq!(app.active_saber(FrameHand::Right).enabled, 0);
@@ -1054,6 +1076,64 @@ fn source_reads_only_apply_to_the_current_selection() {
         .unwrap();
     app.step(0.0).unwrap();
     assert!(app.preview_scene().mesh_count > 0);
+}
+
+#[test]
+fn swing_remembers_tempo_after_stop_and_state_reload() {
+    use crate::authoring::TempoChange::{Faster, Slower};
+    use UiAction::{SwingPlayback, Tempo};
+
+    let mut app = App::new().unwrap();
+    click_control(&mut app, SwingPlayback);
+    assert_eq!(
+        app.swing.json(),
+        serde_json::json!({"bpm": 15.0, "phase": 0.25})
+    );
+    assert!(app.next_action().is_none());
+    click_control(&mut app, Tempo(Faster));
+    let (id, saved) = action(&mut app, ActionKind::SaveState);
+    app.complete_io(id, IoResult::Success, b"").unwrap();
+    assert_eq!(viewer(&app)["settings"]["swing_bpm"], 30.0);
+    app.step(0.5).unwrap();
+    assert_ne!(app.swing.json()["phase"], 0.25);
+    click_control(&mut app, SwingPlayback);
+    assert_eq!(app.swing, Swing::Stopped);
+    let tempo = app.layout(Pane::Main).slot(SlotId::TempoLabel);
+    assert!(has_glyph(&mut app, tempo, '3', THEME.text.small));
+    click_control(&mut app, Tempo(Slower));
+    assert_eq!(app.swing, Swing::Stopped);
+    assert_eq!(app.settings.swing_bpm, 30.0);
+    click_control(&mut app, SwingPlayback);
+    assert_eq!(
+        app.swing.json(),
+        serde_json::json!({"bpm": 30.0, "phase": 0.25})
+    );
+    assert!(app.next_action().is_none());
+
+    let mut restored = App::new().unwrap();
+    restored.load_state(&saved).unwrap();
+    assert_eq!(restored.swing, Swing::Stopped);
+    click_control(&mut restored, SwingPlayback);
+    assert_eq!(restored.swing.json(), app.swing.json());
+
+    click_control(&mut app, Tempo(Slower));
+    assert_eq!(
+        complete_action(&mut app, ActionKind::SaveState)["swing_bpm"],
+        15.0
+    );
+    click_control(&mut app, Tempo(Slower));
+    assert_eq!(app.swing, Swing::Stopped);
+    click_control(&mut app, SwingPlayback);
+    assert_eq!(app.swing.bpm(), Some(15.0));
+    assert!(app.next_action().is_none());
+
+    click_control(&mut restored, SwingPlayback);
+    click_control(&mut restored, Tempo(Faster));
+    assert_eq!(restored.swing.bpm(), Some(15.0));
+    assert_eq!(
+        complete_action(&mut restored, ActionKind::SaveState)["swing_bpm"],
+        15.0
+    );
 }
 
 #[test]

@@ -246,7 +246,8 @@ try {
   await wait(() => scriptSaberTest.read().viewer.status === "Settings saved");
   const settings = JSON.parse(await stored(""));
   check("automatic-event-settings-keep-enabled", settings, !settings.events[0] && settings.enabled === false
-    && Object.keys(settings).sort().join(",") === "enabled,events,language,selected,version");
+    && settings.swing_bpm === 15
+    && Object.keys(settings).sort().join(",") === "enabled,events,language,selected,swing_bpm,version");
   await page.mouse.click(workArea().right - 7 - 104 / 2, eventY);
   // The fixture has one blade and one grip per hand. The trial targets the right hand.
   await wait(() => scriptSaberTest.previewColor(2) === 0xff8822ea);
@@ -383,13 +384,27 @@ try {
   check("drag-rotates-with-fixed-framing", turned, turned.changed > 100
     && JSON.stringify((await state()).framing) === JSON.stringify(still.framing));
   const swingY = page.viewportSize().height - 36;
-  await page.mouse.click(cell([1, 1, 1, 1.1], 1, 22, previewWidth() - 20), swingY);
+  const swingButton = index => page.mouse.click(cell([1, 1, 1, 1.1], index, 22, previewWidth() - 20), swingY);
+  await swingButton(1);
   await wait(() => scriptSaberTest.read().draws.alpha > 0 && scriptSaberTest.read().draws.additive > 0);
   const swing = await state();
   await screenshot("viewer-swing.png");
   check("webgl2-draws-both-trail-blends", swing.draws, swing.draws.surface > 0
     && swing.draws.alpha > 0 && swing.draws.additive > 0 && !swing.draws.invalid);
-  await page.mouse.click(cell([1, 1, 1, 1.1], 0, 22, previewWidth() - 20), swingY);
+  await swingButton(2);
+  await waitForStorage("", value => value && JSON.parse(value).swing_bpm === 30);
+  await swingButton(1);
+  await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
+  await reload();
+  await selected(fixtureName);
+  const restoredSwing = (await state()).viewer;
+  await swingButton(1);
+  await wait(() => scriptSaberTest.read().viewer.swingPlayback?.bpm === 30);
+  check("swing-tempo-survives-reload", restoredSwing.settings,
+    restoredSwing.swingPlayback === null && restoredSwing.settings.swing_bpm === 30);
+  await swingButton(0);
+  await wait(() => scriptSaberTest.read().viewer.swingPlayback?.bpm === 15);
+  await swingButton(0);
   await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
 
   stage = "surface-textures-and-halo";

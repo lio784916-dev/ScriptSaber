@@ -131,12 +131,7 @@ impl ViewModel {
             } else {
                 tr("Stop", "停止")
             },
-            tempo: if app.swing == Swing::Stopped {
-                app.paused_swing
-            } else {
-                app.swing
-            }
-            .tempo_label(),
+            tempo: Swing::tempo_label(app.swing.bpm().unwrap_or(app.settings.swing_bpm)),
             file_menu: app.file_menu_open && pane == Pane::Main,
             enabled: app.settings.enabled,
             rows_scroll: app.scroll[page as usize],

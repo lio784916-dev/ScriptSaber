@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::DEFAULT_SOURCE;
+use crate::{
+    authoring::{MIN_TEMPO, valid_tempo},
+    catalog::DEFAULT_SOURCE,
+};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -19,7 +22,7 @@ impl Language {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     pub version: u32,
@@ -27,6 +30,7 @@ pub(crate) struct Settings {
     pub language: Language,
     pub selected: String,
     pub events: [bool; 5],
+    pub swing_bpm: f64,
 }
 
 impl Default for Settings {
@@ -37,13 +41,14 @@ impl Default for Settings {
             language: Language::En,
             selected: DEFAULT_SOURCE.to_owned(),
             events: [true; 5],
+            swing_bpm: MIN_TEMPO,
         }
     }
 }
 
 impl Settings {
     pub fn valid(&self) -> bool {
-        self.version == 1 && crate::valid_catalog_id(&self.selected)
+        self.version == 1 && crate::valid_catalog_id(&self.selected) && valid_tempo(self.swing_bpm)
     }
 
     pub fn mask(&self) -> u32 {

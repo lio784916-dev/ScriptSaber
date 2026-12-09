@@ -91,7 +91,7 @@ try {
     New-Item -ItemType Directory -Path $fixture -Force | Out-Null
     Copy-Item -LiteralPath $original -Destination "$fixture/$sample"
     $batch = "batch --folder $fixture"
-    $initial = [ordered]@{ version = 1; enabled = $false; language = 'en'; selected = $sample; events = @($true) * 5 }
+    $initial = [ordered]@{ version = 1; enabled = $false; language = 'en'; selected = $sample; events = @($true) * 5; swing_bpm = 15 }
     $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$fixture/runtime-state.json" -Encoding Ascii
     $centers = Tab-Centers 960
     $commands = @(
@@ -142,6 +142,16 @@ try {
     $colors = Invoke-Desktop $batch 'preview-colors' 'preview-colors 010203 040506'
     if ($colors.status.previewMeshes[0].color -ne 4278387201 -or
         $colors.status.previewMeshes[1].color -ne 4278584580) { throw 'Preview player colors failed' }
+
+    $play = Click 169 564 960 600
+    $faster = Click 268 564 960 600
+    $swing = @(Invoke-Desktop $batch 'swing-save' "$play --then $faster --then $play --then state")
+    $reopened = @(Invoke-Desktop $batch 'swing-restore' "status --then $play --then status")
+    if ($null -ne $swing[-1].status.viewer.swingPlayback -or $swing[-1].saved.swing_bpm -ne 30 -or
+        $null -ne $reopened[0].status.viewer.swingPlayback -or
+        $reopened[-1].status.viewer.swingPlayback.bpm -ne 30) {
+        throw 'Swing tempo did not survive restart'
+    }
 
     foreach ($language in @('en', 'ja')) {
         $initial.language = $language

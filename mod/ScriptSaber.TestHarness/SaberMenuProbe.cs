@@ -370,7 +370,7 @@ namespace ScriptSaber.TestHarness
         private static void VerifySettings(ViewerPanel panel, bool enabled)
         {
             JObject saved = SavedSettings();
-            var keys = new[] { "version", "enabled", "language", "selected", "events" };
+            var keys = new[] { "version", "enabled", "language", "selected", "events", "swing_bpm" };
             if (!new HashSet<string>(saved.Properties().Select(property => property.Name)).SetEquals(keys)
                 || (bool?)saved["enabled"] != enabled || (string?)saved["selected"] != Source
                 || (panel.Runtime.Saber(RuntimeSession.Right).Enabled != 0) != enabled
@@ -473,8 +473,9 @@ namespace ScriptSaber.TestHarness
             if (!(travel > 0.00001f))
                 throw new InvalidDataException($"Viewer playback did not move the selected mesh: {travel}.");
             foreach (object? step in Click(panel, faster, y)) yield return step;
-            if ((double?)State(panel)["swingPlayback"]?["bpm"] != 30)
-                throw new InvalidDataException("Viewer Faster did not double the tempo.");
+            if ((double?)State(panel)["swingPlayback"]?["bpm"] != 30
+                || (double?)SavedSettings()["swing_bpm"] != 30)
+                throw new InvalidDataException("Viewer Faster did not double and save the tempo.");
             foreach (object? step in Click(panel, slower, y)) yield return step;
             if ((double?)State(panel)["swingPlayback"]?["bpm"] != 15)
                 throw new InvalidDataException("Viewer Slower did not halve the tempo.");
@@ -482,8 +483,9 @@ namespace ScriptSaber.TestHarness
             yield return null;
             PreviewScene stopped = panel.Runtime.Preview();
             if (State(panel)["swingPlayback"]?.Type != JTokenType.Null || stopped.Speed != 0f ||
-                stopped.TrailCount != 0 || !mesh.vertices.SequenceEqual(before))
-                throw new InvalidDataException("Viewer did not stop upright with zero speed and no trails.");
+                stopped.TrailCount != 0 || !mesh.vertices.SequenceEqual(before)
+                || (double?)SavedSettings()["swing_bpm"] != 15)
+                throw new InvalidDataException("Viewer did not stop upright with zero speed, no trails, and 15 BPM saved.");
 
         }
 

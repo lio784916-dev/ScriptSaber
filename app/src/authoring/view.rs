@@ -118,7 +118,7 @@ pub struct SwingCycle {
     phase: f64,
 }
 
-const MIN_TEMPO: f64 = 15.0;
+pub(crate) const MIN_TEMPO: f64 = 15.0;
 const UPRIGHT_PHASE: f64 = 0.25;
 pub(crate) const SWING_HALF_ANGLE_DEG: f64 = 60.0;
 
@@ -137,15 +137,34 @@ impl TempoChange {
     }
 }
 
+pub(crate) fn valid_tempo(bpm: f64) -> bool {
+    bpm.is_finite() && bpm >= MIN_TEMPO
+}
+
 impl Swing {
     pub fn playing(bpm: f64, phase: f64) -> Result<Self> {
-        if !bpm.is_finite() || bpm < MIN_TEMPO {
+        if !valid_tempo(bpm) {
             return Err("swing BPM must be finite and at least 15".into());
         }
         if !(0.0..1.0).contains(&phase) {
             return Err("swing phase must be in [0, 1)".into());
         }
         Ok(Self::Playing(SwingCycle { bpm, phase }))
+    }
+
+    pub(crate) fn upright(bpm: f64) -> Self {
+        debug_assert!(valid_tempo(bpm));
+        Self::Playing(SwingCycle {
+            bpm,
+            phase: UPRIGHT_PHASE,
+        })
+    }
+
+    pub(crate) fn bpm(self) -> Option<f64> {
+        match self {
+            Self::Stopped => None,
+            Self::Playing(cycle) => Some(cycle.bpm),
+        }
     }
 
     pub(crate) fn advance(&mut self, dt: f64) -> bool {
@@ -181,10 +200,7 @@ impl Swing {
     pub fn change_tempo(&mut self, change: TempoChange) {
         *self = match (*self, change) {
             (Self::Stopped, TempoChange::Slower) => Self::Stopped,
-            (Self::Stopped, TempoChange::Faster) => Self::Playing(SwingCycle {
-                bpm: MIN_TEMPO,
-                phase: UPRIGHT_PHASE,
-            }),
+            (Self::Stopped, TempoChange::Faster) => Self::upright(MIN_TEMPO),
             (Self::Playing(cycle), TempoChange::Slower) if cycle.bpm == MIN_TEMPO => Self::Stopped,
             (Self::Playing(cycle), change) => {
                 let bpm = match change {
@@ -205,14 +221,11 @@ impl Swing {
         Ok(())
     }
 
-    pub(crate) fn tempo_label(self) -> String {
-        let Self::Playing(cycle) = self else {
-            return "0 BPM".into();
-        };
-        let value = if cycle.bpm >= 10_000.0 {
-            format!("{:.2e}", cycle.bpm)
+    pub(crate) fn tempo_label(bpm: f64) -> String {
+        let value = if bpm >= 10_000.0 {
+            format!("{bpm:.2e}")
         } else {
-            let decimal = format!("{:.2}", cycle.bpm);
+            let decimal = format!("{bpm:.2}");
             decimal
                 .trim_end_matches('0')
                 .trim_end_matches('.')

@@ -51,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 各ケースでメインメニューの Left・Main・Right に FPFC カメラを個別に向けて撮影する。3 ペインと Solo で曲面の半径、UI 頂点と曲面の最大半径誤差（パネルローカル単位で 0.01 未満）、標準レーザーを左右端付近と中央に当てた正規化座標誤差（0.001 未満）、カメラの位置・方向・MSAA、フレーム時間を記録する。展示のクリアランスは、Main と Solo では展示頂点から曲面への符号付き半径方向距離、Left と Right では Main の展示頂点から対象ペインの描画範囲までの距離とし、最小値を 10 mm 超とする。
 
-Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Right のフォルダー型タブで Source を選び、Main の表示セグメントと **ステップ実行** の `<<`・`>>` を標準レーザーで操作する。合成横軸入力による展示頂点の移動は、Main でデッドゾーンを超えた場合に確認する。Left・Right 上と Main のデッドゾーン内では元の座標を維持する。Solo では Mods 内で他のタブに移動して再入場し、作品一覧・調整・イベントの 3 タブを操作する。専用画面と Solo でスイングの開始・倍速・半速・停止も確認する。
+Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Right のフォルダー型タブで Source を選び、Main の表示セグメントと **ステップ実行** の `<<`・`>>` を標準レーザーで操作する。合成横軸入力による展示頂点の移動は、Main でデッドゾーンを超えた場合に確認する。Left・Right 上と Main のデッドゾーン内では元の座標を維持する。Solo では Mods 内で他のタブに移動して再入場し、作品一覧・調整・イベントの 3 タブを操作する。専用画面と Solo でスイングの開始・倍速・半速・停止を確認し、倍速後と停止後の `swing_bpm` を照合する。
 
 メニュー入口は `menu-left.png` と `menu-mods.png`、各ペインは `viewer-left.png`、`viewer-main.png`、`viewer-right.png`、Solo は `viewer-solo.png`、Source 選択時は `source-main.png` と `source-right.png` に保存する。無効時の通常ソロは `gameplay-mod-off.png`、有効時は通常のモーション撮影を使う。ペイン別計測、横回転、派生版の Content ID と `adjust` の値は `observed.menuCheck`、無効時の標準モデル・トレイル、ゲームの成功カット、発火回数は `observed.modOff` に記録する。
 

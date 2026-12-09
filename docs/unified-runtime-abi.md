@@ -50,7 +50,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 `scriptsaber_save_source_v1` に外部 ID と UTF-8 本文（最大 65536 バイト）を渡すと `SaveSource` が積まれ、要求 ID を返します。ホストは結果を返した後、必要に応じて `sync_catalog` と `select_source` で新規・更新ファイルを画面へ反映します。保存先はホストが管理するフォルダーから解決します。本体は ID をファイルパスへ変換しません。部分的な編集中の本文も保存できます。
 
-`scriptsaber_load_state_v1` は `SaveState` の UTF-8 JSON を受け取ります。省略フィールドには既定値を適用し、未知のフィールドがあると `InvalidArgument` を返します。`enabled`・`language`・`selected`・`events` を変更すると `SaveState` を自動で要求します。`events` は成功カット、方向違い、手違い、ボム切断、フルコンボ成立の順です。
+`scriptsaber_load_state_v1` は `SaveState` の UTF-8 JSON を受け取ります。省略フィールドには既定値を適用し、未知のフィールドがあると `InvalidArgument` を返します。`enabled`・`language`・`selected`・`events`・`swing_bpm` を変更すると `SaveState` を自動で要求します。`events` は成功カット、方向違い、手違い、ボム切断、フルコンボ成立の順です。`swing_bpm` は最後に再生した BPM で、既定値は 15 です。有限かつ 15 以上の数値を受け付けます。新規セッションは停止状態で始まり、再生操作で保存された BPM を使います。
 
 ```json
 {

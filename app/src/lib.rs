@@ -163,7 +163,6 @@ pub struct App {
     pending_sources: HashMap<u32, String>,
     page: Page,
     swing: Swing,
-    paused_swing: Swing,
     file_menu_open: bool,
     axial_drag: AxialDrag,
     preview_fit: PreviewFit,
@@ -211,7 +210,6 @@ impl App {
             pending_sources: HashMap::new(),
             page: Page::default(),
             swing: Swing::default(),
-            paused_swing: Swing::default(),
             file_menu_open: false,
             axial_drag: AxialDrag::default(),
             preview_fit: PreviewFit::default(),
@@ -1143,25 +1141,23 @@ impl App {
                     self.set_status(&error.to_string());
                 }
             }
-            UiAction::SwingPlayback => {
-                if self.swing == Swing::Stopped {
-                    self.swing = self.paused_swing;
-                    if self.swing == Swing::Stopped {
-                        self.swing.change_tempo(authoring::TempoChange::Faster);
-                    }
-                } else {
-                    self.paused_swing = std::mem::take(&mut self.swing);
+            UiAction::SwingPlayback | UiAction::Tempo(_) => {
+                let mut swing = self.swing;
+                match control {
+                    UiAction::Tempo(change) => swing.change_tempo(change),
+                    _ if swing == Swing::Stopped => swing = Swing::upright(self.settings.swing_bpm),
+                    _ => swing = Swing::Stopped,
                 }
+                if let Some(bpm) = swing.bpm().or(self.swing.bpm()) {
+                    self.remember_swing_bpm(bpm);
+                }
+                self.swing = swing;
                 self.scene_dirty = true;
             }
             UiAction::Trial(index) => {
                 if let Err(error) = self.assembly.fire_trial(index) {
                     self.report_change_error(error);
                 }
-                self.scene_dirty = true;
-            }
-            UiAction::Tempo(change) => {
-                self.swing.change_tempo(change);
                 self.scene_dirty = true;
             }
             UiAction::Page(page) => self.set_page(page),
@@ -1177,6 +1173,14 @@ impl App {
                 }
             }
             UiAction::Studio(_) | UiAction::MenuBackground => {}
+        }
+    }
+
+    fn remember_swing_bpm(&mut self, bpm: f64) {
+        if self.settings.swing_bpm != bpm {
+            self.settings.swing_bpm = bpm;
+            let payload = serde_json::to_vec(&self.settings).expect("valid settings serialize");
+            self.request(ActionKind::SaveState, payload);
         }
     }
 
