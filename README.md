@@ -72,23 +72,23 @@ PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイ�
 - `-Backend OpenCode` は Codex の利用枠が切れたときなどの補欠です。OpenRouter の `openrouter/deepseek/deepseek-v4.1-flash-1017` / `high` に固定され、`-Model` と `-Effort` は指定できません。[OpenCode の設定](tools/ai-opencode.jsonc)
 - 指示は位置引数または `-File` のどちらかで渡します。`-Timeout` は待機時間を秒で指定します（既定は 600 秒）。`-Session` には使用するバックエンドが発行したセッション ID を渡します。
 
-上位モデルが計画を立て、親が直接担当するか委任するか、およびモデルと推論レベルを決めます。委任した調査の根拠と、実装の差分・検証結果を確認して受け入れます。[作業の委任とモデル選択](AGENTS.md#作業の委任とモデル選択)
+上位モデルが計画を立て、親が直接担当するか委任するか、およびモデルと推論レベルを決めます。委任した調査の根拠と、実装の差分・検証結果を確認して受け入れます。[委任とモデル選択](AGENTS.md#委任とモデル選択)
 
 ### 委任履歴の記録
 
-調査と実装の両方で、委任の呼び出しごとに `.local-notes/ai/runs/<試行ID>/` へ UTF-8 で記録します。試行ごとに1行の `attempt.jsonl`、指示の `request.md`、応答が得られた場合は `report.md` が揃います。成功した試行、途中で終わった試行、失敗した試行を集計できます。依頼・報告には秘密情報を含めないでください。
+CLI 経由の委任は、呼び出しごとに `.local-notes/ai/runs/<試行ID>/` へ UTF-8 で自動記録されます。試行ごとに 1 行の `attempt.jsonl`、指示の `request.md`、応答が得られた場合は `report.md` が揃います。依頼・報告には秘密情報を含めないでください。
 
 - CLI 経由の委任は `tools/ai.ps1` が開始と終了を記録します。`-Harness` には呼び出し元（`claude`、`gemini` など）を指定します。省略時は `cli` です。最後の `[ai]` 行にタスク ID と試行 ID が出ます。
 - 最初の呼び出しのタスク ID は省略時に自動で発行されます。追加の指示、再試行、モデルの切り替えでは、同じ `-TaskId` を渡します。`-Session` はバックエンドの会話を再開する場合に使います。
 - OpenCode の報告したドル額は `cost_usd` に記録します。取得できなければ `null` になります。終了前の分だけ計測できた場合は `cost_partial` が `true` になります。
-- 上位モデルは実行結果を確認して、すべての試行に `accepted`、`needs_followup`、`rejected` のいずれかと短い所見を記録します。調査なら根拠の照合、実装なら差分と検証結果の確認が判断材料です。所見は成功時も「根拠を照合して採用」のように一言で十分です。
+- 分析のために判定や所見を残したい場合は、必要に応じて `tools/ai-log.ps1 -Review` で `accepted`、`needs_followup`、`rejected` と短い所見を記録できます（毎回の記録は不要です）。
 
 ```powershell
 .\tools\ai.ps1 -Harness claude -ReadOnly -Model gpt-6-luna -Effort high '<調査の指示>'
 .\tools\ai-log.ps1 -Review -AttemptId '<試行ID>' -Verdict accepted -Note '根拠を照合して採用'
 ```
 
-Codex の組み込みサブエージェントでは、上位モデルが毎回 `-Start` の返した試行 ID を控え、そのままの指示をサブエージェントに渡します。返答を受け取ったら `-Finish` にその本文を渡し、続けて同じ試行 ID で `-Review` します。呼び出しに失敗した場合も `-Finish` で `failed` または `timed_out` を記録します。異常終了で行が `running` のまま残った場合は、その試行の終了を確認してから `-Finish` で結果を補えます。
+Codex の組み込みサブエージェントの実行も集計対象に含めたい場合は、`-Start`・`-Finish`・`-Review` を手動で呼び出して同じ形式で記録できます。異常終了で行が `running` のまま残った場合は、終了を確認してから `-Finish` で結果を補えます。
 
 ```powershell
 $attempt = .\tools\ai-log.ps1 -Start -Harness codex -Backend CodexSubagent -Kind research -Model $model -Effort $effort -Request $request

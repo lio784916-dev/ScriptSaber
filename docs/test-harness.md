@@ -224,7 +224,9 @@ try {
 
 `Run.ps1`・`Start.ps1`・`RunCase.ps1`・`Watch.ps1` は、ビルドと起動の前、および起動準備とケース実行の待機中に SteamVR の `vrmonitor` か `vrcompositor` を検出すると終了コード 3 を返す。自分が起動したゲームは猶予なく止める。常駐セッションへのケース実行で検出した場合は `Stop.ps1` でセッションを止め、その要約を `sessionStop` に入れる。`Stop.ps1` は検出の対象外で、常に停止できる。
 
-FPFC のゲームも XR の初期化で `vrserver` を起動し、`vrserver` はゲームの終了後も残る。人のプレイと区別できないため判定に使わない。中断後の扱いは [AGENTS.md](../AGENTS.md#vr-プレイ中の中断) に従う。
+FPFC のゲームも XR の初期化で `vrserver` を起動し、`vrserver` はゲームの終了後も残る。人のプレイと区別できないため判定に使わない。
+
+終了コード 3 は正当な中断であり、失敗や連続失敗には数えない。受け取ったら再試行や待機をせず、常駐セッションが残っていれば `Stop.ps1` で止め、ビルドや後続作業も中断する。次のセッションが迷わず再開できる形で途中経過を残して終了する（委任先の作業モデルであれば直ちに作業をやめ、途中経過を親へ返す）。原則は [AGENTS.md](../AGENTS.md#pc-版の実機検証と-vr-プレイ保護) を参照。
 
 `result.json` の `observed.expectedParts` には、コアから得た部品の一覧（名前、種類、頂点数、インデックス数、境界、色の取得元、色、`emission`、`.onFrame` の有無、表面の期待値）が入る。`observed.requirePixels` は要求の値。`frames[]` には視点・位相・フレーム番号・フレーム間隔・撮影処理の所要時間 `captureWorkMilliseconds`・カメラ姿勢が入る。`frames[].left.parts` と `frames[].right.parts` には、部品ごとの名前・種類、レンダラー・メッシュ・材質のインスタンス ID、表示、ビューポート内かどうか、形状の一致、刃元からのずれ、向きのずれ、拡大率のずれ、シェーダー、材質の RGBA、期待色、表面の観測値と期待値、画素、縞が入る。CLI は合格した結果について、これらをコアの期待値と照合する。
 
@@ -268,3 +270,5 @@ $r.frames | Select-Object view, phase, @{n='left';e={$_.left.replacementRenderer
 ```
 
 `expectedDefinitionOpened` が false で `expectedParts` が null の場合、期待部品数は未取得である。両手の実測が 0 でも「期待部品数 0」とは扱わない。`observed.standardFallbackShown` で標準セイバーへの復帰を確認できる。
+
+同じケースの同じ判定項目、または同じ起動段階で 3 回続けて失敗したら再試行を打ち切る。打ち切るときは、期待値・測定値・試した修正・直近の JSON・PNG・ログの場所（欠落があれば欠落している旨）を記録して報告する。

@@ -61,7 +61,7 @@ Windows のサンドボックス環境（AppContainer・制限トークン）で
 
 ## 実機（Beat Saber FPFC、`device`）
 
-検証用のゲームのコピーは `target/harness/instance`（Git 管理外）にある。手順と引数の詳細は [実機検証の手順](test-harness.md) を参照。AGENTS.md の「PC 版の実機検証」に従う。
+検証用のゲームのコピーは `target/harness/instance`（Git 管理外）にある。手順と引数の詳細は [実機検証の手順](test-harness.md) を参照。原則と VR プレイ保護は [AGENTS.md](../AGENTS.md#pc-版の実機検証と-vr-プレイ保護) に従う。
 
 ```powershell
 # 単発：ビルド・配置・起動・1 ケース・終了
@@ -79,7 +79,7 @@ $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instan
 
 - 実行前に、ゲームが起動していないことを確認する。DLL を変えたら `Stop.ps1` で終了を確かめてから起動し直す（`Run.ps1 -RestartSessionId` でもよい）。
 - 判定は出力 JSON の `ok` と `exitCode` で行う。PNG は、定量判定に合格したケースの `runId` のものだけを開く。
-- 終了コード 3 は、人が VR で遊んでいる（SteamVR 起動中）ための中断で、失敗ではない。再試行せず、AGENTS.md の「[VR プレイ中の中断](../AGENTS.md#vr-プレイ中の中断)」に従って途中経過を残して止まる。
+- 終了コード 3 は、人が VR で遊んでいる（SteamVR 起動中）ための中断で、失敗ではない。再試行せず、[AGENTS.md](../AGENTS.md#pc-版の実機検証と-vr-プレイ保護) と [VR プレイ中は起動しない](test-harness.md#vr-プレイ中は起動しない) に従って即座に止まり、再開できる状況を残す。
 - 一時的な入力ファイルは `target/harness/` 以下に置く。
 - 終了時は、自分が起動したセッションを必ず `Stop.ps1` で止める。
 
