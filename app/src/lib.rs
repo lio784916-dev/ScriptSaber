@@ -176,6 +176,7 @@ pub struct App {
     projected_grid: Option<ProjectedGrid>,
     preview_player_colors: [[u8; 3]; 2],
     preview: ViewerPreview,
+    capture_surface: Option<[u32; 2]>,
     scroll: [f32; Page::ALL.len()],
     pointers: [Pointer; 3],
     catalog_focus: Option<usize>,
@@ -226,6 +227,7 @@ impl App {
             projected_grid: None,
             preview_player_colors: VIEWER_PLAYER_COLORS,
             preview: ViewerPreview::default(),
+            capture_surface: None,
             scroll: [0.0; Page::ALL.len()],
             pointers: [Pointer::default(); 3],
             catalog_focus: None,
@@ -618,6 +620,11 @@ impl App {
         if !dt.is_finite() || dt < 0.0 {
             return Err(AppError::InvalidArgument);
         }
+        if self.capture_surface.is_some() {
+            self.step_source_preview();
+            self.update_preview_grid();
+            return Ok(self.render_step());
+        }
         self.set_page(self.page);
         self.ensure_source_workspace();
         // Keep the requested pose and trial clock until the host copies the preview.
@@ -684,6 +691,10 @@ impl App {
         if self.scene_dirty {
             self.update_preview_grid();
         }
+        Ok(self.render_step())
+    }
+
+    fn render_step(&mut self) -> Step {
         let ui_dirty = std::mem::take(&mut self.ui_dirty);
         let pane_ui_dirty = std::mem::take(&mut self.pane_ui_dirty);
         let scene_changed = std::mem::take(&mut self.scene_dirty);
@@ -704,7 +715,7 @@ impl App {
         if scene_changed {
             self.scene_generation = self.scene_generation.wrapping_add(1).max(1);
         }
-        Ok(Step {
+        Step {
             flags,
             mesh_generations: Pane::ALL.map(|pane| {
                 if self.has_pane(pane) {
@@ -718,7 +729,7 @@ impl App {
             atlas_pages: self.atlas.pages.len() as u32,
             pending_actions: self.actions.len() as u32,
             text_focused: self.text_focused && !self.file_menu_open,
-        })
+        }
     }
 
     pub fn ui_mesh(&self, pane: Pane) -> Result<&UiMesh, AppError> {

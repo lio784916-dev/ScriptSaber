@@ -14,7 +14,10 @@ use crate::{
     scene::{Bounds, PreviewCamera},
 };
 
-use super::{preview::CaptureView, *};
+use super::{
+    preview::{CaptureView, focus_points},
+    *,
+};
 
 impl App {
     pub(crate) fn run_ai(
@@ -228,7 +231,7 @@ impl Studio {
                 publish(json!({"candidates": candidates, "signature": signature}))?;
             }
             Command::Step(stop) => {
-                let stop = resolve_stop(stop, self.session.steps().steps)?;
+                let stop = resolve_stop(stop, self.session.steps().steps, |_| true)?;
                 self.session.step_with(Some(stop), |geometry| {
                     let mut reply = step_reply(geometry);
                     reply["operation"] = json!(
@@ -336,9 +339,12 @@ impl Studio {
                         "previewTime" => json!(self.session.preview_time_s()),
                         "combo" => json!(self.session.combo()),
                         "source" => json!(self.session.current()),
-                        "meshes" => Value::Array(meshes.iter().map(|mesh| {
-                            json!({"name": mesh.name, "vertices": mesh.positions_m.len()})
-                        }).collect()),
+                        "meshes" => Value::Array(
+                            meshes
+                                .iter()
+                                .map(|mesh| Value::Object(mesh_fields(mesh)))
+                                .collect(),
+                        ),
                         "totalVertices" => json!(total),
                         "maxVertices" => json!(MAX_VERTICES),
                         "vertexBudgetWarning" => json!(warning),
@@ -368,13 +374,14 @@ impl Studio {
                 for point in extents {
                     aggregate.include_point(point);
                 }
-                let mut bounds = bounds_mm(extents);
-                bounds["name"] = json!(mesh.name);
-                bounds["vertices"] = json!(mesh.positions_m.len());
-                parts.push(bounds);
+                let mut fields = mesh_fields(mesh);
+                fields.extend(bounds_mm(extents));
+                parts.push(Value::Object(fields));
             }
         }
-        let mut reply = bounds_mm(aggregate.extents().ok_or_else(|| no_meshes(focus))?);
+        let mut reply = Value::Object(bounds_mm(
+            aggregate.extents().ok_or_else(|| no_meshes(focus))?,
+        ));
         reply["parts"] = json!(parts);
         let (total, warning) = vertex_budget(&geometry.scene.meshes);
         reply["totalVertices"] = json!(total);
@@ -399,16 +406,39 @@ impl Studio {
         controls: &mut Controls,
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
-        let rect = layout.slot(SlotId::Preview);
+        let rect = options
+            .size
+            .map_or_else(|| layout.slot(SlotId::Preview), ai::capture_rect);
         if !rect.has_area() {
             return Err("The preview is not visible at the current viewport size".into());
         }
         let steps = self.session.current_steps();
-        let mode = options
-            .mode
-            .or(options.stop.is_none().then_some(DisplayMode::Preview));
+        let mode =
+            options
+                .mode
+                .or((options.focus.is_some() || options.stop.is_none())
+                    .then_some(DisplayMode::Preview));
+        if options.isolate
+            && options
+                .focus
+                .as_ref()
+                .is_none_or(|focus| *focus == Focus::All)
+            && options.stop.is_none()
+        {
+            return Err("isolate requires a specific focus or step target".into());
+        }
         let stop = if let Some(stop) = options.stop {
-            resolve_stop(stop, steps)?
+            resolve_stop(stop, steps, |step| match options.mode {
+                None => {
+                    step.material.is_none()
+                        && matches!(
+                            step.change,
+                            GeometryChange::Mesh { .. } | GeometryChange::Section { .. }
+                        )
+                }
+                Some(DisplayMode::Material) => step.material.is_some(),
+                _ => true,
+            })?
         } else {
             match mode.expect("mode defaults to 3D without a step") {
                 DisplayMode::Preview => steps.len(),
@@ -430,7 +460,7 @@ impl Studio {
             pitch: options.pitch.unwrap_or_default(),
             zoom: options.zoom.unwrap_or(1.0),
         };
-        let focus = options.focus.unwrap_or_default();
+        let mut focus = options.focus.unwrap_or_default();
         let (mut swing, seconds) = options.swing.unwrap_or((Swing::Stopped, 0.0));
         let time = self.advanced_time(seconds)?;
         swing.advance(seconds);
@@ -448,19 +478,32 @@ impl Studio {
             if !has_mode_data(preview_mode, step, section) {
                 return Err(no_mode_data(preview_mode).into());
             }
+            if options.isolate {
+                if preview_mode != DisplayMode::Preview {
+                    return Err("isolate requires 3D preview mode".into());
+                }
+                if focus == Focus::All {
+                    let target = step.ok_or("isolate requires a specific focus or step target")?;
+                    focus = Focus::Part(target.target.to_string());
+                }
+            }
             if preview_mode == DisplayMode::Preview
                 && focus != Focus::All
                 && !geometry
                     .scene
                     .meshes
                     .iter()
-                    .any(|mesh| focus.matches(&mesh.name))
+                    .any(|mesh| focus_points(&focus, mesh).next().is_some())
             {
                 return Err(no_meshes(&focus).into());
             }
             let mut reply = step_reply(geometry);
             reply["displayMode"] = json!(preview_mode.key());
             reply["capturePreviewRect"] = json!(rect.0);
+            if let Some(size) = options.size {
+                reply["captureSize"] = json!(size);
+            }
+            reply["isolated"] = json!(options.isolate);
             reply["angleDeg"] = json!(angle);
             reply["pitchDeg"] = json!(camera.pitch);
             reply["zoom"] = json!(camera.zoom);
@@ -476,6 +519,7 @@ impl Studio {
             mode: preview_mode,
             focus,
             camera,
+            isolated: options.isolate,
         });
         self.preview.highlight = options.highlight;
         self.session.advance_preview(seconds, swing);
@@ -485,13 +529,22 @@ impl Studio {
     }
 }
 
-fn resolve_stop(stop: Stop<'_>, steps: &[GeometryStep]) -> Result<usize> {
+fn resolve_stop(
+    stop: Stop<'_>,
+    steps: &[GeometryStep],
+    preferred: impl Fn(&GeometryStep) -> bool,
+) -> Result<usize> {
     match stop {
         Stop::Index(index) => Ok(index),
         Stop::Last => Ok(steps.len()),
         Stop::Target(target) => steps
             .iter()
-            .rposition(|step| step.target.as_ref() == target)
+            .rposition(|step| step.target.as_ref() == target && preferred(step))
+            .or_else(|| {
+                steps
+                    .iter()
+                    .rposition(|step| step.target.as_ref() == target)
+            })
             .map(|index| index + 1)
             .ok_or_else(|| {
                 let targets = steps
@@ -506,6 +559,9 @@ fn resolve_stop(stop: Stop<'_>, steps: &[GeometryStep]) -> Result<usize> {
 }
 
 fn no_meshes(focus: &Focus) -> String {
+    if matches!(focus, Focus::Z { .. }) {
+        return format!("No live mesh geometry intersects {}", focus.name());
+    }
     format!("No live meshes match {:?}", focus.name())
 }
 
@@ -514,9 +570,32 @@ fn vertex_budget(meshes: &[SceneMesh]) -> (usize, bool) {
     (total, total >= MAX_VERTICES * 4 / 5)
 }
 
-fn bounds_mm(bounds: [[f64; 3]; 2]) -> Value {
+fn mesh_fields(mesh: &SceneMesh) -> serde_json::Map<String, Value> {
+    let mut fields = serde_json::Map::from_iter([
+        ("name".into(), json!(mesh.name)),
+        ("vertices".into(), json!(mesh.positions_m.len())),
+    ]);
+    if !mesh.sources.is_empty() {
+        fields.insert(
+            "sources".into(),
+            Value::Array(
+                mesh.sources
+                    .iter()
+                    .map(|source| json!({"name": source.name, "vertices": source.vertices}))
+                    .collect(),
+            ),
+        );
+    }
+    fields
+}
+
+fn bounds_mm(bounds: [[f64; 3]; 2]) -> serde_json::Map<String, Value> {
     let ([min, max], size) = millimeters(bounds.map(|point| point.map(|meters| meters as f32)));
-    json!({"minMm": min, "maxMm": max, "sizeMm": size})
+    serde_json::Map::from_iter([
+        ("minMm".into(), json!(min)),
+        ("maxMm".into(), json!(max)),
+        ("sizeMm".into(), json!(size)),
+    ])
 }
 
 fn has_mode_data(mode: DisplayMode, step: Option<&GeometryStep>, section: bool) -> bool {

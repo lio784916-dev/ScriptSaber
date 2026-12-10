@@ -2309,6 +2309,33 @@ fn ai_camera_fits_the_right_hand_target_and_handles_pole_views() {
 }
 
 #[test]
+fn ai_top_view_of_grip_keeps_the_blade_between_clip_planes() {
+    let source = "blade { let body = box(20mm, 20mm, 1m).move(z = 500mm) }
+        grip { let body = box(40mm, 40mm, 200mm).move(z = -100mm) } trail {}";
+    let mut app = App::new().unwrap();
+    let run = |app: &mut App, command, source| {
+        app.studio_command(command, source, |reply| {
+            assert_eq!(reply["ok"], true, "{reply}");
+            true
+        });
+    };
+    run(&mut app, "ai write", source);
+    run(&mut app, "ai capture focus grip view top isolate", "");
+    let isolated = app.preview_scene();
+    run(&mut app, "ai capture focus grip view top", "");
+    let full = app.preview_scene();
+    assert_eq!(full.mesh_count, 2);
+    let eye_z_meters = full.center_m[2] + full.eye[2] / full.scale_from_meters;
+    let near_z_meters = eye_z_meters - full.near / full.scale_from_meters;
+    let far_z_meters = eye_z_meters - full.far / full.scale_from_meters;
+    assert!(eye_z_meters > 1.0 && near_z_meters > 1.0, "{full:?}");
+    assert!(far_z_meters < -0.2, "{full:?}");
+    assert_eq!(full.center_m, isolated.center_m);
+    let apparent_scale = |scene: PreviewScene| scene.eye[2] * (scene.fov_y_radians * 0.5).tan();
+    assert!((apparent_scale(full) - apparent_scale(isolated)).abs() < 1e-6);
+}
+
+#[test]
 fn ai_modes_fit_the_workspace_and_follow_host_visibility() {
     use crate::ui::views::AiAction;
 

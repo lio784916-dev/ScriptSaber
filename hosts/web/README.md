@@ -18,7 +18,9 @@ WebGL2 に対応したブラウザーで開きます。論理 960×600 以上を
 
 `diagnostics` は診断とファイル名・編集状態を返し、`get --fields source,diagnostics` のように取得項目を絞れます。`step blade.body` は完全一致する最後の操作を選び、`bounds blade.body` は最終形状の境界を mm 単位で返します。`new` で 1 m のスターターを開き、`save [NAME]` でワークスペースを保存します。
 
-`capture` の既定は最終ステップの 3D、直立停止、ステップ強調なしです。`capture view top focus grip zoom 2` は右手の柄を刃先側から拡大します。断面・テクスチャ・材質の撮影には `step` または `mode`、選択箇所の着色には `highlight` を使います。
+`capture` の既定は最終ステップの 3D、直立停止、ステップ強調なしです。`capture view top focus grip zoom 2` は右手の柄を刃先側から拡大します。`focus z=-200mm` は指定位置の前後 60 mm、`focus z=-250mm..-150mm` は明示した Z 範囲に構図を合わせます。`isolate` を添えると、3D で `focus` または `step` の対象のメッシュだけを描画します。
+
+`step` で対象名を指定すると最後の形状操作を優先し、`step PART mode material` では最後の材質操作を撮影します。`focus` を指定すると表示は既定で 3D になります。`mode` で表示モードを指定でき、`highlight` で選択箇所を着色できます。`size 1024` や `size 1280x720` を付けると、キャンバスの表示寸法にかかわらず各辺 256～2048 ピクセルでプレビューの PNG をコピーできます。
 
 **File（ファイル）** の **Export session TOML** と **Import session TOML** で、デバッグ用のセッションをクリップボード経由で出力・復元できます。AI とセッション TOML の操作は、HTTPS または localhost でブラウザーのクリップボードを許可して使用します。
 

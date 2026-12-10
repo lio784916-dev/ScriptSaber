@@ -6,27 +6,30 @@ use crate::{
     FrameEvent, FrameHand,
     authoring::{Result, Swing},
     settings::Language,
-    ui::views::DisplayMode,
+    ui::{Rect, views::DisplayMode},
 };
 
 pub(crate) use interface::State;
 
 const REFERENCE: &str = include_str!("authoring/session/dsl-reference.txt");
 const COMMANDS: &str = "\
-get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,swing,previewTime,combo,source,meshes,totalVertices,maxVertices,vertexBudgetWarning,steps. Request steps explicitly to get the operation list. meshes lists the name and vertex count of each live right-hand mesh.
+get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,swing,previewTime,combo,source,meshes,totalVertices,maxVertices,vertexBudgetWarning,steps. Request steps explicitly to get the operation list. meshes lists the name and vertex count of each live right-hand mesh. Merged meshes also list leaf {name, vertices} entries in sources.
 diagnostics — Read only the file, dirty state, and diagnostics.
 new [name] — Open a 1 m starter with an optional .scriptsaber filename. Retains the draft of a catalog work. A replaced unsaved new workspace is reported separately.
 save [name] — Save to the workspace file or save as the supplied .scriptsaber filename.
 write — Replace the complete .scriptsaber source as a single undoable edit. Check diagnostics and the optional overwroteUnsavedDraft warning.
 complete <line> <col> — Get completion candidates and a signature hint at a 1-based line and Unicode character column.
 step <N|last|part.name> — Select geometry stop N (0 is the start), the final stop, or the last operation with the exact target name. The operation sets the preview mode.
-bounds [all|blade|grip|part.name] — Get the final right-hand mesh bounds in millimeters and vertices for each matching part. totalVertices and maxVertices describe the whole hand. vertexBudgetWarning is true at 16,000 vertices or more, for both bounds and get.
+bounds [all|blade|grip|part.name] — Get the final right-hand mesh bounds in millimeters and vertices for each matching part. Merged parts include the same sources breakdown as get. totalVertices and maxVertices describe the whole hand. vertexBudgetWarning is true at 16,000 vertices or more, for both bounds and get.
 rotate <deg> — Set the preview's axial angle in finite degrees.
 swing <stop|play [bpm]> [advance <seconds>] — Stop or start at the requested tempo (default: the app's tempo, minimum: 15 BPM). Optionally advance the preview clock by nonnegative seconds.
 event <note-cut|wrong-direction|wrong-hand|bomb-cut|full-combo> [left|right] — Fire an event at the current preview time. Cut events default to right; full-combo takes no hand.
 combo <N> — Set the trial combo (unsigned 32-bit integer) at the current preview time.
-capture [focus <all|blade|grip|part.name>] [zoom <0.25..16>] [pitch <-90..90>] [view <front|side|top|bottom|iso>] [angle <deg>] [mode <3d|section|texture|material>] [step <N|last|part.name>] [swing <bpm> <seconds>] [highlight]
-    Defaults to completed 3D with both hands, an upright stopped pose, and regular materials. With step alone, the operation sets the mode. With a non-3D mode alone, capture the latest step with that data. Focus fits the right-hand target while showing its surrounding parts. Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 90), bottom (0, -90), iso (35, 30). Explicit angle and pitch override the preset. Swing starts upright and advances by the given seconds.";
+capture [focus <all|blade|grip|part.name|z=<len>|z=<min>..<max>>] [zoom <0.25..16>] [pitch <-90..90>] [view <front|side|top|bottom|iso>] [angle <deg>] [mode <3d|section|texture|material>] [step <N|last|part.name>] [swing <bpm> <seconds>] [highlight] [isolate] [size <N|WxH>]
+    Defaults to completed 3D with both hands, an upright stopped pose, and regular materials. With step alone, the operation sets the mode. A named step defaults to the last geometry operation, or the last operation if it has no geometry steps. Use step <part.name> mode material to select its latest material step. With a non-3D mode alone, capture the latest step with that data.
+    Explicit focus defaults to 3D and fits the right-hand target while showing its surrounding parts. Use capture focus grip.ring zoom 0.8 to frame the ring with more of its surroundings. A zoom below 1 widens the framing. Use focus z=-250mm for a slab extending 60mm either side, or focus z=-280mm..-180mm for explicit limits in saber coordinates. Lengths use mm, cm, or m and allow negative values and zero. An empty slab returns an error.
+    Use isolate in 3D to draw only the focused meshes, or the step's target mesh if focus is all. Use size 1024 for a 1024px square or size 1280x720 for a rectangle. Each dimension is 256..=2048 pixels, independent of the window.
+    Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 90), bottom (0, -90), iso (35, 30). Explicit angle and pitch override the preset. Swing starts upright and advances by the given seconds.";
 
 pub(crate) fn chat_guide(language: Language) -> String {
     let intro = language.text(
@@ -50,7 +53,7 @@ pub(crate) fn agent_guide(host: &Host) -> String {
          Send the complete source with {live} write --stdin or {live} write --file <path>.\n\
          Check diagnostics alone with {live} diagnostics.\n\
          Save a PNG with {live} capture [options] --out <path.png>.\n\
-         PowerShell UTF-8 JSON example: [Console]::OutputEncoding = [Text.UTF8Encoding]::new(); $res = (& \"{exe}\" live{pipe_arg} ai get) | ConvertFrom-Json\n\
+         PowerShell UTF-8 JSON example: [Console]::OutputEncoding = [Text.UTF8Encoding]::new(); $res = (& \"{exe}\" live{pipe_arg} ai get --fields 'file,dirty,diagnostics') | ConvertFrom-Json\n\
          If connecting to the running window fails due to sandbox/AppContainer pipe isolation, do NOT start a separate ScriptSaber window (it will not have the user's open draft); ask the user for permission to run the command outside the sandbox.\n\
          After editing, check that diagnostics is empty. Inspect capture PNGs from multiple angles or steps before finishing."
     ))
@@ -132,10 +135,14 @@ pub(crate) enum Focus {
     Blade,
     Grip,
     Part(String),
+    Z {
+        name: String,
+        range: [f32; 2],
+    },
 }
 
 impl Focus {
-    fn parse(text: &str) -> Self {
+    fn named(text: &str) -> Self {
         match text {
             "all" => Self::All,
             "blade" => Self::Blade,
@@ -144,12 +151,31 @@ impl Focus {
         }
     }
 
+    fn parse(text: &str) -> Result<Self> {
+        let Some(z) = text.strip_prefix("z=") else {
+            return Ok(Self::named(text));
+        };
+        let [min, max] = if let Some((min, max)) = z.split_once("..") {
+            [parse_length(min)?, parse_length(max)?]
+        } else {
+            let center = parse_length(z)?;
+            [center - 0.06, center + 0.06]
+        };
+        if min > max {
+            return Err("focus Z range requires min <= max".into());
+        }
+        Ok(Self::Z {
+            name: text.to_owned(),
+            range: [min, max],
+        })
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::All => "all",
             Self::Blade => "blade",
             Self::Grip => "grip",
-            Self::Part(name) => name,
+            Self::Part(name) | Self::Z { name, .. } => name,
         }
     }
 
@@ -159,6 +185,7 @@ impl Focus {
             Self::Blade => name.starts_with("blade."),
             Self::Grip => name.starts_with("grip."),
             Self::Part(target) => target == name,
+            Self::Z { .. } => false,
         }
     }
 }
@@ -194,6 +221,8 @@ pub(crate) struct Capture<'a> {
     pub stop: Option<Stop<'a>>,
     pub swing: Option<(Swing, f64)>,
     pub highlight: bool,
+    pub isolate: bool,
+    pub size: Option<[u32; 2]>,
 }
 
 pub(crate) enum Command<'a> {
@@ -288,7 +317,7 @@ pub(crate) fn parse<'a>(input: &'a str, origin: Origin<'a>) -> Result<Command<'a
         }
         ["diagnostics"] => Command::Diagnostics,
         ["bounds"] => Command::Bounds(Focus::All),
-        ["bounds", target] => Command::Bounds(Focus::parse(target)),
+        ["bounds", target] => Command::Bounds(Focus::named(target)),
         ["complete", line, col] => Command::Complete(
             line.parse()
                 .map_err(|_| "complete requires a 1-based line and column")?,
@@ -345,6 +374,41 @@ fn parse_angle(text: &str) -> Result<f32> {
         .ok()
         .filter(|angle| angle.is_finite())
         .ok_or_else(|| "angle must be a finite number of degrees".into())
+}
+
+fn parse_length(text: &str) -> Result<f32> {
+    let (number, scale) = if let Some(number) = text.strip_suffix("mm") {
+        (number, 0.001)
+    } else if let Some(number) = text.strip_suffix("cm") {
+        (number, 0.01)
+    } else if let Some(number) = text.strip_suffix('m') {
+        (number, 1.0)
+    } else {
+        (text, 0.0)
+    };
+    number
+        .parse::<f64>()
+        .ok()
+        .filter(|&value| scale != 0.0 || value == 0.0)
+        .map(|value| (value * scale) as f32)
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| "focus z requires a finite length in mm, cm, or m (or 0)".into())
+}
+
+pub(crate) fn parse_capture_size(text: &str) -> Result<[u32; 2]> {
+    let (width, height) = text.split_once(['x', 'X']).unwrap_or((text, text));
+    let parse = |value: &str| {
+        value
+            .parse::<u32>()
+            .ok()
+            .filter(|number| (256..=2048).contains(number))
+            .ok_or("capture size requires N or WxH with each dimension in 256..=2048 pixels")
+    };
+    Ok([parse(width)?, parse(height)?])
+}
+
+pub(crate) fn capture_rect([width, height]: [u32; 2]) -> Rect {
+    Rect::new(0.0, 0.0, width as f32, height as f32)
 }
 
 fn parse_seconds(text: &str) -> Result<f64> {
@@ -409,7 +473,15 @@ fn parse_capture<'a>(mut fields: &[&'a str]) -> Result<Capture<'a>> {
                 rest
             }
             ["focus", focus, rest @ ..] if capture.focus.is_none() => {
-                capture.focus = Some(Focus::parse(focus));
+                capture.focus = Some(Focus::parse(focus)?);
+                rest
+            }
+            ["size", size, rest @ ..] if capture.size.is_none() => {
+                capture.size = Some(parse_capture_size(size)?);
+                rest
+            }
+            ["isolate", rest @ ..] if !capture.isolate => {
+                capture.isolate = true;
                 rest
             }
             ["view", view, rest @ ..] if preset.is_none() => {

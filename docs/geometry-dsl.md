@@ -134,3 +134,4 @@ ScriptSaber v1 のメッシュ造形システム（`blade` / `grip` ブロック
 - 上限（片手あたり `MAX_MESHES = 32`、`MAX_VERTICES = 20,000`）は維持する。
 - `.radial` / `.linear` / `.mirror` / `.flat` は頂点配列を展開する前に必要頂点数を計算し、上限超過時は内訳付きで診断する（例：`vertex limit exceeded (20000): .radial(8) needs 576 * 8 = 4608 vertices (used 16200)`）。
 - `ai get` と `ai bounds` に各メッシュの頂点数（`vertices`）・合計頂点数（`totalVertices`）・上限（`maxVertices`）、および上限 80%（16,000）以上のときの警告フラグ（`vertexBudgetWarning`）を含める。
+- 結合メッシュには `sources` が入り、各入力メッシュの完全修飾名（`name`）と最終的な頂点数（`vertices`）を返す。入れ子の結合は元の入力メッシュまで展開する。`.radial`、`.linear`、`.mirror`、`.flat()` の適用後も内訳の合計は結合メッシュの頂点数と一致する。

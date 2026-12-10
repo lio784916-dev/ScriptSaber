@@ -88,6 +88,24 @@ export class Runtime {
     check(this.call("set_viewport", PANE_MAIN, width, height, dpi), "viewport");
   }
 
+  studioCommand(command, source = "") {
+    const name = encode.encode(command);
+    const payload = encode.encode(source);
+    const namePtr = this.region("studioCommand", name.length);
+    const payloadPtr = this.region("studioSource", payload.length);
+    const count = this.region("result", 4);
+    this.bytes(namePtr, name.length).set(name);
+    this.bytes(payloadPtr, payload.length).set(payload);
+    const args = [namePtr, name.length, payloadPtr, payload.length];
+    check(this.call("studio_command", ...args, 0, 0, count), "size Studio reply", SMALL);
+    const length = this.words(count, 1)[0];
+    const replyPtr = this.region("studioReply", length);
+    check(this.call("studio_command", ...args, replyPtr, length, count), "read Studio reply");
+    const reply = JSON.parse(utf8.decode(this.bytes(replyPtr, this.words(count, 1)[0])));
+    if (!reply.ok) throw new Error(reply.error);
+    return reply.result;
+  }
+
   catalog(entries) {
     check(this.send("sync_catalog", encode.encode(JSON.stringify(entries))), "sync catalog");
   }

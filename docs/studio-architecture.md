@@ -50,9 +50,13 @@ Chat AI は `scriptsaber-ai` コードブロックを 1 件実行し、結果を
 
 `write` は全文を一件の取り消し可能な編集として適用し、変更前に未保存の編集があれば `overwroteUnsavedDraft` を返す。`new` はカタログの作品のドラフトをセッション内に退避して 1 m のスターターを開く。保存前の新規ワークスペースを置き換えた場合は `replacedUnsavedNew` を返す。`save` は Studio の保存と同じ `SaveSource` 要求を使う。Desktop CLI はホストの I/O が済んでから応答する。
 
-`get` の `meshes` と `bounds` の `parts` は、各メッシュの `vertices` を返す。`totalVertices`、`maxVertices`（20,000）、`vertexBudgetWarning`（16,000 以上）は、停止位置や `bounds` の絞り込みにかかわらず右手全体を対象とする。現在の本文を評価できない場合も `get` は診断と空のメッシュ一覧を返し、合計は 0、警告は無効になる。[頂点予算の仕様](geometry-dsl.md#5-頂点予算の検査と可視化)
+`get` の `meshes` と `bounds` の `parts` は、各メッシュの `vertices` と、結合メッシュの頂点内訳 `sources` を返す。`totalVertices`、`maxVertices`（20,000）、`vertexBudgetWarning`（16,000 以上）は、停止位置や `bounds` の絞り込みにかかわらず右手全体を対象とする。現在の本文を評価できない場合も `get` は診断と空のメッシュ一覧を返し、合計は 0、警告は無効になる。[頂点予算の仕様](geometry-dsl.md#5-頂点予算の検査と可視化)
 
-`capture` の既定は最終ステップの 3D、直立停止、ステップ強調なし。`step` だけを指定するとそのステップの表示モードになり、`mode` で明示的に指定できる。断面・テクスチャ・材質を `mode` だけで指定すると、対応するデータを持つ最後のステップを選ぶ。3D の `focus` は右手の対象メッシュにカメラを合わせ、周囲のメッシュも描画する。拡大、俯仰、対象へのフォーカス中は 10 cm グリッドを非表示にする。ホストはプレビューの論理矩形を物理画素に変換して PNG にする。Chat AI は `CapturePreview` の I/O 要求で PNG をクリップボードへ書き込み、Desktop CLI は指定されたファイルに保存する。[C ABI](unified-runtime-abi.md#io-とコマンド操作)
+`capture` の既定は最終ステップの 3D、直立停止、ステップ強調なし。`step` のみで対象名を指定した場合は、対象の最後の形状操作を選ぶ。形状操作がなければ最後の操作を選ぶ。`step <part.name> mode material` は対象の最後の材質操作を選ぶ。断面・テクスチャ・材質を `mode` だけで指定すると、対応するデータを持つ最後のステップを選ぶ。`focus` を明示すると既定は 3D になる。
+
+3D の `focus` は右手の対象に構図を合わせながら、描画する全メッシュからカメラ位置とクリップ面を決める。`focus z=<長さ>` はセイバー座標の Z を中心に前後 60 mm、`focus z=<下限>..<上限>` は指定区間に交差する形状を対象にする。`isolate` は対象のメッシュだけを表示する。`focus all` と併用する場合は選択したステップの対象を使う。拡大、俯仰、対象へのフォーカス中は 10 cm グリッドを非表示にする。
+
+既定の撮影寸法は画面のプレビュー領域の物理画素数。`size N` または `size WxH` は各辺 256～2048 ピクセルの撮影寸法を指定し、CLI 応答の `captureSize`、または Chat AI の `CapturePreview` 要求の `size` に `[W, H]` を返す。ホストは指定寸法でプレビューだけを描画し、撮影後に通常のビューポートへ戻す。Chat AI は PNG をクリップボードに書き込み、Desktop CLI はファイルに保存する。[C ABI](unified-runtime-abi.md#io-とコマンド操作)
 
 ## 描画シーンとレンダラー
 

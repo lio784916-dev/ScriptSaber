@@ -1,6 +1,8 @@
 use std::sync::{Arc, OnceLock, Weak};
 
-use scriptsaber_core::{BladeColor, Mesh, MeshKind, PartialGeometry, SceneMaterial, build_sphere};
+use scriptsaber_core::{
+    BladeColor, Mesh, MeshKind, PartialGeometry, SceneMaterial, SceneMesh, build_sphere,
+};
 
 use super::DisplayMode;
 use crate::{
@@ -31,6 +33,47 @@ pub(super) struct CaptureView {
     pub mode: DisplayMode,
     pub focus: Focus,
     pub camera: PreviewCamera,
+    pub isolated: bool,
+}
+
+pub(super) fn focus_points<'a>(
+    focus: &'a Focus,
+    mesh: &'a SceneMesh,
+) -> impl Iterator<Item = [f64; 3]> + 'a {
+    let range = match focus {
+        Focus::Z { range, .. } => Some(*range),
+        _ => None,
+    };
+    let named_match = focus.matches(&mesh.name);
+    let vertices = mesh.positions_m.iter().copied().filter(move |point| {
+        range.map_or(named_match, |[min, max]| (min..=max).contains(&point[2]))
+    });
+    // Intersect triangle edges with both slab planes so long, unsubdivided faces still frame.
+    let intersections = range.into_iter().flat_map(move |range| {
+        mesh.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(move |triangle| {
+                let [a, b, c] =
+                    triangle.map(|index| mesh.positions_m[index as usize].map(f64::from));
+                [(a, b), (b, c), (c, a)]
+                    .into_iter()
+                    .flat_map(move |(a, b)| {
+                        range.into_iter().map(f64::from).filter_map(move |z| {
+                            if (a[2].min(b[2])..a[2].max(b[2])).contains(&z) {
+                                let t = (z - a[2]) / (b[2] - a[2]);
+                                Some([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), z])
+                            } else {
+                                None
+                            }
+                        })
+                    })
+            })
+    });
+    vertices
+        .map(|point| point.map(f64::from))
+        .chain(intersections)
 }
 
 impl Preview {
@@ -57,22 +100,21 @@ impl Preview {
         let focus = framing.map_or(&Focus::All, |view| &view.focus);
         let camera = framing.map(|view| view.camera);
         let focused = *focus != Focus::All;
+        let isolated = framing.is_some_and(|view| view.isolated);
         let show_hand = |index| !focused || index == 1;
         let mut bounds = if focused {
             let right = &scene.hands[1];
             let rotation = axial_drag.rotation(right.pose);
             let mut bounds = Bounds::default();
-            for item in right
+            for point in right
                 .meshes
                 .iter()
-                .filter(|item| focus.matches(&item.mesh.name))
+                .flat_map(|item| focus_points(focus, item.mesh))
             {
-                for point in &item.mesh.positions_m {
-                    let point = rotation.apply(point.map(f64::from));
-                    bounds.include_point(std::array::from_fn(|axis| {
-                        point[axis] + right.pose.position_m[axis]
-                    }));
-                }
+                let point = rotation.apply(point);
+                bounds.include_point(std::array::from_fn(|axis| {
+                    point[axis] + right.pose.position_m[axis]
+                }));
             }
             bounds
         } else {
@@ -83,9 +125,8 @@ impl Preview {
             let settings = session.view_settings();
             bounds = bounds.with_grid(PreviewGrid::for_hands([settings.left, settings.right]));
         }
-        let mut view = self.fit.view_from(bounds, clip, camera);
-        let eye = view.eye.map(f64::from);
-        let up = view.up.map(f64::from);
+        let isolation = self.capture.as_ref().filter(|_| isolated);
+        let mut rendered_bounds = Bounds::default();
         self.meshes.clear();
         self.trails.clear();
         self.frame_error = None;
@@ -105,6 +146,9 @@ impl Preview {
             let rotation = axial_drag.rotation(hand.pose);
             for item in &hand.meshes {
                 let mesh = item.mesh;
+                if isolation.is_some_and(|view| focus_points(&view.focus, mesh).next().is_none()) {
+                    continue;
+                }
                 let vertices = mesh
                     .positions_m
                     .iter()
@@ -112,10 +156,14 @@ impl Preview {
                     .zip(&mesh.uvs)
                     .map(|((&position, &normal), &uv)| {
                         let position = rotation.apply(position.map(f64::from));
+                        let position = std::array::from_fn(|axis| {
+                            (position[axis] + hand.pose.position_m[axis]) as f32
+                        });
+                        if camera.is_some() {
+                            rendered_bounds.include_point(position.map(f64::from));
+                        }
                         MeshVertex {
-                            position: std::array::from_fn(|axis| {
-                                (position[axis] + hand.pose.position_m[axis]) as f32
-                            }),
+                            position,
                             normal: rotation
                                 .apply(normal.map(f64::from))
                                 .map(|value| value as f32),
@@ -152,7 +200,13 @@ impl Preview {
                 self.frame_error = Some(error.to_string());
             }
         }
-        let mut ribbons: Vec<_> = hands().flat_map(|hand| &hand.trails).collect();
+        let mut view = self.fit.view_from(bounds, rendered_bounds, clip, camera);
+        let eye = view.eye.map(f64::from);
+        let up = view.up.map(f64::from);
+        let mut ribbons: Vec<_> = hands()
+            .filter(|_| !isolated)
+            .flat_map(|hand| &hand.trails)
+            .collect();
         ribbons.sort_by_key(|trail| trail.order);
         self.trails.extend(
             ribbons

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <exception>
 #include <optional>
 
 namespace desktop {
@@ -198,6 +199,21 @@ void write_clipboard_image(HWND owner, const std::string& png_bytes, const BgraI
 std::array<double, 4> preview_rect(const JsonArray& rect) {
     if (rect.Size() != 4) throw std::runtime_error("Expected a four-edge preview rectangle");
     return {rect.GetNumberAt(0), rect.GetNumberAt(1), rect.GetNumberAt(2), rect.GetNumberAt(3)};
+}
+
+std::optional<std::array<uint32_t, 2>> capture_size(const JsonObject& reply, std::wstring_view key) {
+    if (!reply.HasKey(key)) return std::nullopt;
+    const auto size = reply.GetNamedArray(key);
+    if (size.Size() != 2) throw std::runtime_error("Expected two capture dimensions");
+    std::array<uint32_t, 2> dimensions{};
+    for (uint32_t i = 0; i < dimensions.size(); ++i) {
+        const auto value = size.GetNumberAt(i);
+        if (!std::isfinite(value) || value < 256 || value > 2048 || std::floor(value) != value) {
+            throw std::runtime_error("Invalid capture dimensions");
+        }
+        dimensions[i] = static_cast<uint32_t>(value);
+    }
+    return dimensions;
 }
 
 std::wstring arg(const JsonArray& args, uint32_t index) { return std::wstring(args.GetStringAt(index)); }
@@ -445,11 +461,17 @@ std::string Desktop::process(const Action& action, uint32_t& result, bool& ackno
         return {};
     case SCRIPTSABER_ACTION_CAPTURE_PREVIEW: {
         if (!visible_) throw std::runtime_error("Clipboard requires an interactive window");
-        const auto rect = preview_rect(JsonObject::Parse(utf16(action.payload)).GetNamedArray(L"rect"));
-        step_ = runtime_.step(0);
-        dirty_ = true;
-        draw_frame();
-        const auto image = renderer_.capture_preview(rect, dpi_);
+        const auto payload = JsonObject::Parse(utf16(action.payload));
+        const auto image = [&]() {
+            if (const auto size = capture_size(payload, L"size")) {
+                return capture_offscreen((*size)[0], (*size)[1]);
+            }
+            const auto rect = preview_rect(payload.GetNamedArray(L"rect"));
+            step_ = runtime_.step(0);
+            dirty_ = true;
+            draw_frame();
+            return renderer_.capture_preview(rect, dpi_);
+        }();
         write_clipboard_image(window_, image.png(), image);
         JsonObject dimensions;
         field(dimensions, L"width", image.width);
@@ -482,6 +504,23 @@ void Desktop::pointer(uint32_t kind, int x, int y, float value) {
 void Desktop::draw_frame() {
     renderer_.update(runtime_, step_, {std::max(preview_time_, runtime_.song_time()), preview_speed_, SCRIPTSABER_HAND_RIGHT});
     renderer_.draw(dpi_);
+}
+
+BgraImage Desktop::capture_offscreen(uint32_t width, uint32_t height) {
+    runtime_.studio_command("ai-capture-begin", std::to_string(width) + "x" + std::to_string(height));
+    dirty_ = true;
+    BgraImage image{};
+    std::exception_ptr failure;
+    try {
+        const auto step = runtime_.step(0);
+        renderer_.update(runtime_, step, {std::max(preview_time_, runtime_.song_time()), preview_speed_, SCRIPTSABER_HAND_RIGHT});
+        image = renderer_.capture_offscreen(width, height);
+    } catch (...) {
+        failure = std::current_exception();
+    }
+    runtime_.studio_command("ai-capture-done", "");
+    if (failure) std::rethrow_exception(failure);
+    return image;
 }
 
 void Desktop::frame(float dt, bool repaint, bool command) {
@@ -621,9 +660,14 @@ JsonObject Desktop::command(const JsonArray& args, bool& quit) {
         auto reply = runtime_.studio_command("ai " + utf8(arg(args, 1)), utf8(arg(args, 2))).GetObject();
         const auto output = arg(args, 3);
         if (!output.empty()) {
-            const auto rect = preview_rect(reply.GetNamedArray(L"capturePreviewRect"));
-            frame(0, true, true);
-            const auto image = renderer_.capture_preview(rect, dpi_);
+            const auto image = [&]() {
+                if (const auto size = capture_size(reply, L"captureSize")) {
+                    return capture_offscreen((*size)[0], (*size)[1]);
+                }
+                const auto rect = preview_rect(reply.GetNamedArray(L"capturePreviewRect"));
+                frame(0, true, true);
+                return renderer_.capture_preview(rect, dpi_);
+            }();
             write_bytes(output, image.png());
             field(reply, L"output", output);
             field(reply, L"width", image.width);

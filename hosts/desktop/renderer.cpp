@@ -475,31 +475,34 @@ Renderer::Renderer(HWND window) {
 }
 
 void Renderer::resize(uint32_t width, uint32_t height) {
-    if (width_ == width && height_ == height) return;
-    if (!width || !height || width > 16384 || height > 16384) throw std::runtime_error("Invalid GPU viewport size");
+    if (window_surface_.width == width && window_surface_.height == height) return;
+    auto surface = create_surface(width, height);
     context_->OMSetRenderTargets(0, nullptr, nullptr);
     if (swap_) {
         check_hresult(swap_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0), "Resize window swap chain");
     }
+    window_surface_ = std::move(surface);
+}
+
+Renderer::Surface Renderer::create_surface(uint32_t width, uint32_t height) {
+    if (!width || !height || width > 16384 || height > 16384) throw std::runtime_error("Invalid GPU viewport size");
+    Surface surface{};
+    surface.width = width;
+    surface.height = height;
     auto color = texture_desc(width, height, color_format, D3D11_BIND_RENDER_TARGET);
-    multisampled_ = nullptr;
-    color_ = nullptr;
-    target_ = nullptr;
-    depth_ = nullptr;
-    check_hresult(device_->CreateTexture2D(&color, nullptr, color_.put()), "Create offscreen color target");
+    check_hresult(device_->CreateTexture2D(&color, nullptr, surface.color.put()), "Create offscreen color target");
     if (samples_ > 1) {
         color.SampleDesc.Count = samples_;
-        check_hresult(device_->CreateTexture2D(&color, nullptr, multisampled_.put()), "Create multisample color target");
+        check_hresult(device_->CreateTexture2D(&color, nullptr, surface.multisampled.put()), "Create multisample color target");
     }
-    auto draw_color = multisampled_ ? multisampled_.get() : color_.get();
-    check_hresult(device_->CreateRenderTargetView(draw_color, nullptr, target_.put()), "Create color target view");
+    auto draw_color = surface.multisampled ? surface.multisampled.get() : surface.color.get();
+    check_hresult(device_->CreateRenderTargetView(draw_color, nullptr, surface.target.put()), "Create color target view");
     auto depth = texture_desc(width, height, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D11_BIND_DEPTH_STENCIL);
     depth.SampleDesc.Count = samples_;
     winrt::com_ptr<ID3D11Texture2D> depth_texture;
     check_hresult(device_->CreateTexture2D(&depth, nullptr, depth_texture.put()), "Create preview depth target");
-    check_hresult(device_->CreateDepthStencilView(depth_texture.get(), nullptr, depth_.put()), "Create depth view");
-    width_ = width;
-    height_ = height;
+    check_hresult(device_->CreateDepthStencilView(depth_texture.get(), nullptr, surface.depth.put()), "Create depth view");
+    return surface;
 }
 
 Renderer::Geometry Renderer::upload(const void* vertices, size_t byte_count, const std::vector<uint32_t>& indices) {
@@ -595,12 +598,12 @@ void Renderer::draw_geometry(const Geometry& geometry, uint32_t stride, uint32_t
     context_->DrawIndexed(count, offset, 0);
 }
 
-void Renderer::draw_ui(float dpi) {
-    D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width_), static_cast<float>(height_), 0.0f, 1.0f};
+void Renderer::draw_ui(float dpi, const Surface& surface) {
+    D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(surface.width), static_cast<float>(surface.height), 0.0f, 1.0f};
     context_->RSSetViewports(1, &viewport);
-    auto color = target_.get();
+    auto color = surface.target.get();
     context_->OMSetRenderTargets(1, &color, nullptr);
-    const float constants[] = {2.0f * dpi / width_, -2.0f * dpi / height_, 0.0f, 0.0f};
+    const float constants[] = {2.0f * dpi / surface.width, -2.0f * dpi / surface.height, 0.0f, 0.0f};
     context_->UpdateSubresource(ui_constants_.get(), 0, nullptr, constants, 0, 0);
     context_->IASetInputLayout(ui_layout_.get());
     context_->VSSetShader(ui_vs_.get(), nullptr, 0);
@@ -610,7 +613,7 @@ void Renderer::draw_ui(float dpi) {
     auto sampler = sampler_.get();
     context_->PSSetSamplers(0, 1, &sampler);
     for (const auto& batch : batches_) {
-        const auto clip = scissor(batch.clip_rect, dpi, width_, height_);
+        const auto clip = scissor(batch.clip_rect, dpi, surface.width, surface.height);
         if (clip.right <= clip.left || clip.bottom <= clip.top) continue;
         auto atlas = batch.atlas_page == SCRIPTSABER_NO_ATLAS_PAGE ? nullptr : atlas_.at(batch.atlas_page).texture.get();
         context_->PSSetShaderResources(0, 1, &atlas);
@@ -621,16 +624,16 @@ void Renderer::draw_ui(float dpi) {
     context_->PSSetShaderResources(0, 1, &none);
 }
 
-void Renderer::draw_preview(float dpi) {
+void Renderer::draw_preview(float dpi, const Surface& surface) {
     if (!scene_.visible) return;
     const auto& rect = scene_.clip_rect;
-    const auto clip = scissor(rect, dpi, width_, height_);
+    const auto clip = scissor(rect, dpi, surface.width, surface.height);
     if (clip.right <= clip.left || clip.bottom <= clip.top) return;
     D3D11_VIEWPORT viewport{rect[0] * dpi, rect[1] * dpi, (rect[2] - rect[0]) * dpi,
                             (rect[3] - rect[1]) * dpi, 0.0f, 1.0f};
-    auto color = target_.get();
-    context_->ClearDepthStencilView(depth_.get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-    context_->OMSetRenderTargets(1, &color, depth_.get());
+    auto color = surface.target.get();
+    context_->ClearDepthStencilView(surface.depth.get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
+    context_->OMSetRenderTargets(1, &color, surface.depth.get());
     context_->RSSetScissorRects(1, &clip);
     context_->RSSetViewports(1, &viewport);
     context_->IASetInputLayout(preview_layout_.get());
@@ -683,27 +686,34 @@ void Renderer::draw_preview(float dpi) {
 }
 
 void Renderer::draw(float dpi) {
+    draw(dpi, window_surface_);
+}
+
+void Renderer::draw(float dpi, const Surface& surface) {
     const float clear[4]{0, 0, 0, 1};
-    context_->ClearRenderTargetView(target_.get(), clear);
+    context_->ClearRenderTargetView(surface.target.get(), clear);
     context_->RSSetState(rasterizer_.get());
     context_->OMSetBlendState(blend_.get(), nullptr, UINT_MAX);
     context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    draw_ui(dpi);
-    draw_preview(dpi);
+    draw_ui(dpi, surface);
+    draw_preview(dpi, surface);
     context_->OMSetRenderTargets(0, nullptr, nullptr);
-    if (multisampled_) context_->ResolveSubresource(color_.get(), 0, multisampled_.get(), 0, color_format);
+    if (surface.multisampled) {
+        context_->ResolveSubresource(surface.color.get(), 0, surface.multisampled.get(), 0, color_format);
+    }
 }
 
 void Renderer::present() {
     if (!swap_) return;
     winrt::com_ptr<ID3D11Texture2D> back;
     check_hresult(swap_->GetBuffer(0, IID_PPV_ARGS(back.put())), "Get window back buffer");
-    context_->CopyResource(back.get(), color_.get());
+    context_->CopyResource(back.get(), window_surface_.color.get());
     check_hresult(swap_->Present(1, 0), "Present window frame");
 }
 
 void Renderer::capture(const fs::path& path) {
-    write_bytes(path, readback({0, 0, 0, width_, height_, 1}).png());
+    const auto& surface = window_surface_;
+    write_bytes(path, readback(surface, {0, 0, 0, surface.width, surface.height, 1}).png());
 }
 
 BgraImage Renderer::capture_preview(const std::array<double, 4>& rect, float dpi) {
@@ -713,14 +723,31 @@ BgraImage Renderer::capture_preview(const std::array<double, 4>& rect, float dpi
         return static_cast<UINT>(std::clamp(upper ? std::ceil(pixel) : std::floor(pixel),
                                            static_cast<double>(min), static_cast<double>(max)));
     };
-    const auto left = edge(rect[0], 0, width_ - 1, false);
-    const auto top = edge(rect[1], 0, height_ - 1, false);
-    const auto right = edge(rect[2], left + 1, width_, true);
-    const auto bottom = edge(rect[3], top + 1, height_, true);
-    return readback({left, top, 0, right, bottom, 1});
+    const auto& surface = window_surface_;
+    const auto left = edge(rect[0], 0, surface.width - 1, false);
+    const auto top = edge(rect[1], 0, surface.height - 1, false);
+    const auto right = edge(rect[2], left + 1, surface.width, true);
+    const auto bottom = edge(rect[3], top + 1, surface.height, true);
+    return readback(surface, {left, top, 0, right, bottom, 1});
 }
 
-BgraImage Renderer::readback(const D3D11_BOX& region) {
+BgraImage Renderer::capture_offscreen(uint32_t width, uint32_t height) {
+    const auto surface = create_surface(width, height);
+    D3D11_VIEWPORT viewport{};
+    UINT count = 1;
+    context_->RSGetViewports(&count, &viewport);
+    try {
+        draw(1.0f, surface);
+    } catch (...) {
+        context_->OMSetRenderTargets(0, nullptr, nullptr);
+        context_->RSSetViewports(count, &viewport);
+        throw;
+    }
+    context_->RSSetViewports(count, &viewport);
+    return readback(surface, {0, 0, 0, width, height, 1});
+}
+
+BgraImage Renderer::readback(const Surface& surface, const D3D11_BOX& region) {
     const auto width = region.right - region.left;
     const auto height = region.bottom - region.top;
     const size_t stride = static_cast<size_t>(width) * 4;
@@ -730,7 +757,7 @@ BgraImage Renderer::readback(const D3D11_BOX& region) {
     description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     winrt::com_ptr<ID3D11Texture2D> staging;
     check_hresult(device_->CreateTexture2D(&description, nullptr, staging.put()), "Create GPU readback texture");
-    context_->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, color_.get(), 0, &region);
+    context_->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, surface.color.get(), 0, &region);
     D3D11_MAPPED_SUBRESOURCE pixels{};
     check_hresult(context_->Map(staging.get(), 0, D3D11_MAP_READ, 0, &pixels), "Read GPU frame");
     for (UINT y = 0; y < height; ++y) {
@@ -747,8 +774,8 @@ JsonObject Renderer::snapshot() const {
     JsonObject result;
     field(result, L"renderer", L"D3D11 hardware");
     field(result, L"samples", samples_);
-    field(result, L"width", width_);
-    field(result, L"height", height_);
+    field(result, L"width", window_surface_.width);
+    field(result, L"height", window_surface_.height);
     field(result, L"uiGeneration", ui_generation_);
     field(result, L"uiVertices", ui_vertices_);
     field(result, L"uiIndices", ui_.count);

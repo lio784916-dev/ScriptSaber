@@ -329,15 +329,19 @@ impl<'a> Parser<'a> {
                 .iter()
                 .position(|mesh| mesh.kind == kind && mesh.name() == source)
                 .expect("active mesh binding refers to a live mesh");
-            let input = meshes.remove(index);
+            let mut input = meshes.remove(index);
             budget.release(&input);
             self.inherit_mesh_paths(kind, source);
             self.forget_mesh(kind, source);
+            if input.sources.is_empty() {
+                input.add_leaf_source(super::geometry_steps::qualified_name(kind, source));
+            }
             input
         });
         let mut merged = inputs.next().expect("merge has at least two inputs");
         for input in inputs {
             merged.mesh.append(&input.mesh);
+            merged.sources.extend(input.sources);
         }
         merged.name = name.into();
         self.reserve_mesh(budget, start, merged.mesh.vertex_count())?;
@@ -829,6 +833,7 @@ impl<'a> Parser<'a> {
                             );
                         });
                     }
+                    mesh.repeat_sources(count);
                 }
                 "mirror" => {
                     let (axis, at) = self.identifier()?;
@@ -845,6 +850,7 @@ impl<'a> Parser<'a> {
                         Some(2),
                     )?;
                     mesh.mesh.mirror(index);
+                    mesh.repeat_sources(2);
                     outline_affects_depth |= index == 2;
                 }
                 "flat" => {
@@ -854,7 +860,7 @@ impl<'a> Parser<'a> {
                     }
                     self.punctuation(')')?;
                     self.check_expansion(mesh, meshes, start, format_args!(".flat()"), None)?;
-                    mesh.mesh.flatten_normals();
+                    mesh.flatten_normals();
                 }
                 "material" => {
                     let (name, start) = self.identifier()?;

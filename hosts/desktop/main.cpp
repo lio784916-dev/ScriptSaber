@@ -37,9 +37,9 @@ Commands: list, folder DIR, beat-saber DIR, select ID,
           ai get [--fields CSV], ai diagnostics, ai bounds [all|blade|grip|PART],
           ai new [NAME], ai save [NAME], ai write --stdin|--file FILE, ai complete LINE COL, ai step N|last|PART,
           ai rotate DEG, ai swing stop|play [BPM] [advance SECONDS], ai event EVENT [left|right],
-          ai combo N, ai capture [focus all|blade|grip|PART] [zoom FACTOR] [pitch DEG]
+          ai combo N, ai capture [focus all|blade|grip|PART|z=LENGTH|z=MIN..MAX] [zoom FACTOR] [pitch DEG]
           [view front|side|top|bottom|iso] [angle DEG] [mode 3d|section|texture|material]
-          [step N|last|PART] [swing BPM SECONDS] [highlight] --out OUTPUT.png,
+          [step N|last|PART] [swing BPM SECONDS] [highlight] [isolate] [size N|WxH] --out OUTPUT.png,
           click X Y, move X Y, press X Y, release X Y, scroll X Y DELTA, key KEY, text TEXT,
           text-file FILE, preedit TEXT, advance SECONDS, focus-lost, state, status, capture OUTPUT.png, quit (live only)
 Keys: backspace, delete, left, right, home, end, enter, escape, copy, paste

@@ -12,7 +12,7 @@ use crate::{HostKind, authoring::TempoChange, settings::Language};
 
 pub(crate) use super::model::{AdjustmentRow, ViewModel};
 pub(crate) use vr::{vr_pane_view, vr_solo_view};
-pub(crate) use workspace::workspace_view;
+pub(crate) use workspace::{capture_view, workspace_view};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Page {

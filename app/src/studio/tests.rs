@@ -1876,6 +1876,166 @@ fn chat_result(app: &mut App, command: &str) -> Value {
 }
 
 #[test]
+fn ai_lists_merge_sources_only_on_merged_meshes() {
+    let mut app = App::new().unwrap();
+    let source = "blade { let body = box(20mm, 20mm, 1m).move(z = 500mm) }
+        grip {
+            let a = box(8mm, 8mm, 8mm)
+            let b = box(10mm, 10mm, 8mm).move(z = -10mm)
+            let combined = merge(a, b).mirror(x)
+        } trail {}";
+    assert_eq!(
+        reply(&mut app, "ai write", source)["result"]["diagnostics"],
+        json!([])
+    );
+    let get = reply(&mut app, "ai get --fields meshes", "");
+    let bounds = reply(&mut app, "ai bounds all", "");
+    for meshes in [&get["result"]["meshes"], &bounds["result"]["parts"]] {
+        assert_eq!(meshes[0]["name"], "blade.body");
+        assert!(meshes[0].get("sources").is_none());
+        assert_eq!(meshes[1]["name"], "grip.combined");
+        assert_eq!(meshes[1]["vertices"], 96);
+        assert_eq!(
+            meshes[1]["sources"],
+            json!([
+                {"name": "grip.a", "vertices": 48},
+                {"name": "grip.b", "vertices": 48}
+            ])
+        );
+    }
+}
+
+#[test]
+fn ai_capture_sizes_are_optional_and_restore_the_normal_layout() {
+    use crate::ui::views::AiAction;
+
+    let mut app = App::new().unwrap();
+    let viewport = crate::Viewport {
+        width: 880.0,
+        height: 640.0,
+        dpi_scale: 1.5,
+    };
+    app.set_viewport(Pane::Main, viewport).unwrap();
+    workspace_hit(&mut app, UiAction::Page(Page::Ai));
+    let regular = app.layout(Pane::Main).slot(SlotId::SourcePreviewContent);
+
+    for (command, size) in [
+        ("ai capture size 1024", [1024, 1024]),
+        ("ai capture size 1280x720", [1280, 720]),
+        ("ai capture size 256X2048", [256, 2048]),
+    ] {
+        let result = reply(&mut app, command, "");
+        assert_eq!(result["result"]["captureSize"], json!(size), "{result}");
+        assert_eq!(result["result"]["isolated"], false);
+        assert!(app.capture_surface.is_none());
+    }
+    let default_size = reply(&mut app, "ai capture", "");
+    assert!(default_size["result"].get("captureSize").is_none());
+    for invalid in [
+        "128",
+        "2049",
+        "256x",
+        "256x255",
+        "1280×720",
+        "1024.0",
+        "256x512x768",
+    ] {
+        let failed = reply(&mut app, &format!("ai capture size {invalid}"), "");
+        assert!(
+            failed["error"].as_str().unwrap().contains("256..=2048"),
+            "{failed}"
+        );
+    }
+
+    paste_ai(&mut app, "capture size 1280x720");
+    let payload = app.next_action().unwrap();
+    assert_eq!(payload.kind, ActionKind::CapturePreview);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&payload.payload).unwrap()["size"],
+        json!([1280, 720])
+    );
+    assert_eq!(reply(&mut app, "ai-capture-begin", "1280x720")["ok"], true);
+    app.step(0.0).unwrap();
+    let frame = Rect::new(0.0, 0.0, 1280.0, 720.0);
+    assert_eq!(app.layout(Pane::Main).viewport, frame);
+    assert_eq!(app.preview_scene().clip_rect, frame.0);
+    assert!(!app.layout(Pane::Main).slot(SlotId::AiCommand).has_area());
+
+    assert_eq!(reply(&mut app, "ai-capture-done", "")["ok"], true);
+    app.step(0.0).unwrap();
+    assert_eq!(app.preview_scene().clip_rect, regular.0);
+    assert_eq!(app.views[Pane::Main as usize], viewport);
+    let payload = complete(
+        &mut app,
+        ActionKind::CapturePreview,
+        IoResult::Success,
+        br#"{"width":1280,"height":720}"#,
+    );
+    workspace_hit(&mut app, UiAction::Ai(AiAction::CopyResult));
+    assert_eq!(
+        complete(&mut app, ActionKind::CapturePreview, IoResult::Success, b""),
+        payload
+    );
+}
+
+#[test]
+fn ai_capture_focuses_z_slabs_and_can_isolate_the_selected_mesh() {
+    let source = "let paint = material().color(#112233)
+        blade { let body = box(20mm, 20mm, 1m).move(z = 500mm) }
+        grip {
+            let cap = box(40mm, 40mm, 20mm).move(z = -20mm)
+            let foo = box(20mm, 20mm, 300mm).move(z = -200mm).material(paint)
+        } trail {}";
+    let mut app = App::new().unwrap();
+    assert_eq!(
+        reply(&mut app, "ai write", source)["result"]["diagnostics"],
+        json!([])
+    );
+    let geom = reply(&mut app, "ai capture step grip.foo", "");
+    assert_eq!(geom["result"]["displayMode"], "preview", "{geom}");
+    assert_eq!(
+        session(&app).selected_operation().unwrap().operation,
+        "move"
+    );
+    let material = reply(&mut app, "ai capture step grip.foo mode material", "");
+    assert_eq!(material["result"]["displayMode"], "material", "{material}");
+
+    for z in ["z=-200mm", "z=-250mm..-150mm", "z=-25cm..-0.15m"] {
+        let captured = reply(&mut app, &format!("ai capture focus {z}"), "");
+        assert_eq!(captured["result"]["focus"], z, "{captured}");
+        let scene = app.preview_scene();
+        assert!((scene.center_m[2] + 0.2).abs() < 1e-6);
+        assert_eq!(scene.mesh_count, 3);
+    }
+    assert_eq!(reply(&mut app, "ai capture focus z=0", "")["ok"], true);
+    for (command, message) in [
+        ("focus z=-2m", "No live mesh geometry intersects"),
+        ("focus z=-150mm..-250mm", "min <= max"),
+        ("focus z=15deg", "finite length"),
+        ("focus all isolate", "specific focus or step"),
+        ("focus grip.foo mode material isolate", "requires 3D"),
+    ] {
+        let failed = reply(&mut app, &format!("ai capture {command}"), "");
+        assert!(
+            failed["error"].as_str().unwrap().contains(message),
+            "{failed}"
+        );
+    }
+    for command in [
+        "focus grip.foo",
+        "focus z=-200mm",
+        "step grip.foo",
+        "step last focus all",
+    ] {
+        let isolated = reply(&mut app, &format!("ai capture {command} isolate"), "");
+        assert_eq!(isolated["result"]["isolated"], true, "{isolated}");
+        assert_eq!(app.preview_scene().mesh_count, 1);
+        assert_eq!(app.preview_mesh(0).unwrap().name, "grip.foo");
+        assert_eq!(app.preview_scene().trail_count, 0);
+    }
+}
+
+#[test]
 fn chat_and_agent_share_the_dsl_and_command_reference() {
     use crate::ui::views::AiAction;
     let mut app = App::new().unwrap();
@@ -1891,6 +2051,16 @@ fn chat_and_agent_share_the_dsl_and_command_reference() {
     assert!(guide.contains(r#""ScriptSaber.exe" live ai write --stdin"#));
     assert!(guide.contains(r#""ScriptSaber.exe" live ai write --file <path>"#));
     assert!(guide.contains("capture [options] --out <path.png>"));
+    for hint in [
+        ".rotate(x = -θ)` tilts `+Z` toward `+Y`",
+        ".rotate(y = +θ)` tilts `+Z` toward `+X`",
+        "A positive angle bends the `+Z` tip toward `+X` with the default `axis = x`, or toward `+Y` with `axis = y`",
+        "saber Z axis at `x = y = 0`",
+        "capture focus grip.ring zoom 0.8",
+        "--fields 'file,dirty,diagnostics'",
+    ] {
+        assert!(guide.contains(hint), "{hint}");
+    }
     assert_eq!(
         chat.split_once("\nAI commands").unwrap().1,
         guide.split_once("\nAI commands").unwrap().1,
@@ -1998,14 +2168,18 @@ fn ai_capture_selects_the_requested_mode_and_only_highlights_on_request() {
     );
     let missing = reply(&mut app, "ai step blade.Body", "");
     assert!(missing["error"].as_str().unwrap().contains("blade.body"));
+    let geometry = reply(&mut app, "ai capture step blade.body", "");
+    assert_eq!(geometry["result"]["displayMode"], "preview", "{geometry}");
     assert_eq!(
-        reply(&mut app, "ai capture step blade.body", "")["result"]["displayMode"],
-        "material"
+        session(&app).selected_operation().unwrap().operation,
+        "move"
     );
     assert_eq!(
         reply(&mut app, "ai capture mode material", "")["result"]["displayMode"],
         "material"
     );
+    let focused = reply(&mut app, "ai capture focus blade step last", "");
+    assert_eq!(focused["result"]["displayMode"], "preview", "{focused}");
     for mode in ["texture", "section"] {
         let failed = reply(&mut app, &format!("ai capture mode {mode}"), "");
         assert!(failed["error"].as_str().unwrap().contains(mode), "{failed}");

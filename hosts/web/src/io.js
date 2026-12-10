@@ -206,8 +206,8 @@ export class BrowserIo {
         if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
           throw new Error("This browser does not support PNG clipboard writes");
         }
-        const { rect } = JSON.parse(utf8.decode(bytes));
-        const { blob, width, height } = this.capturePreview(rect);
+        const { rect, size } = JSON.parse(utf8.decode(bytes));
+        const { blob, width, height } = this.capturePreview(rect, size);
         try {
           // Start the clipboard write before asynchronous PNG encoding finishes.
           await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);

@@ -33,6 +33,26 @@ impl App {
         source: &str,
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
+        if command == "ai-capture-begin" || (command == "ai-capture-done" && source.is_empty()) {
+            let surface = if command == "ai-capture-begin" {
+                if !self.page.uses_studio()
+                    || self.studio.is_none()
+                    || self.host.uses_world_preview()
+                {
+                    return Err("No Studio preview to capture".into());
+                }
+                Some(crate::ai::parse_capture_size(source)?)
+            } else {
+                None
+            };
+            publish(json!({}))?;
+            if self.capture_surface != surface {
+                self.capture_surface = surface;
+                self.scene_dirty = true;
+                self.pane_ui_dirty |= crate::Pane::Main.flag();
+            }
+            return Ok(());
+        }
         if command == "open" {
             if self
                 .studio

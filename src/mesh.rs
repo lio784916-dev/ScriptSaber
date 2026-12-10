@@ -1,4 +1,6 @@
-use crate::{MeshDefinition, MeshKind, SaberDefinition, extrusion::Extrusion, lathe::Lathe};
+use crate::{
+    MeshDefinition, MeshKind, MeshSource, SaberDefinition, extrusion::Extrusion, lathe::Lathe,
+};
 
 pub(crate) const DEFAULT_ROUND_SEGMENTS: usize = 32;
 pub(crate) const DEFAULT_ROUND_ROWS: usize = 16;
@@ -317,6 +319,28 @@ impl EvaluatedMesh {
 }
 
 impl MeshDefinition {
+    pub(crate) fn add_leaf_source(&mut self, name: String) {
+        self.sources.push(MeshSource {
+            name,
+            vertices: self.mesh.vertex_count(),
+            flat_vertices: self.mesh.flat_vertex_count(),
+        });
+    }
+
+    pub(crate) fn repeat_sources(&mut self, count: usize) {
+        for source in &mut self.sources {
+            source.vertices *= count;
+            source.flat_vertices *= count;
+        }
+    }
+
+    pub(crate) fn flatten_normals(&mut self) {
+        self.mesh.flatten_normals();
+        for source in &mut self.sources {
+            source.vertices = source.flat_vertices;
+        }
+    }
+
     pub(crate) fn valid_adjusted_transform(&self) -> bool {
         self.adjust_scale == [1.0; 3] || self.mesh.valid_transform(self.adjust_scale)
     }

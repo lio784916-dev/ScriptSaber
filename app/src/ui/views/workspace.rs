@@ -27,6 +27,12 @@ pub(crate) fn workspace_view(vm: &ViewModel) -> (Node, Option<Node>) {
     (main, overlay)
 }
 
+pub(crate) fn capture_view() -> Node {
+    field(SlotId::Preview)
+        .slant(0.0)
+        .children([slot(SlotId::SourcePreviewContent)])
+}
+
 fn file_menu(vm: &ViewModel) -> Node {
     let s = &THEME.space;
     let menu = panel([

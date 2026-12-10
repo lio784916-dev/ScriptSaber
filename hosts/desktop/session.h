@@ -35,6 +35,7 @@ private:
     JsonObject snapshot();
     const fs::path& folder() const;
     void draw_frame();
+    BgraImage capture_offscreen(uint32_t width, uint32_t height);
 
     HWND window_;
     bool visible_;

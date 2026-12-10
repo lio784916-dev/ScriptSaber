@@ -287,6 +287,19 @@ impl App {
     }
 
     pub(crate) fn layout_for_page(&self, pane: Pane, page: Page) -> ResolvedLayout {
+        if pane == Pane::Main
+            && let Some(size) = self.capture_surface
+        {
+            return ResolvedLayout::new(
+                views::capture_view(),
+                None,
+                crate::ai::capture_rect(size),
+                pane,
+                page,
+                Interaction::default(),
+                Interaction::default(),
+            );
+        }
         let view = self.views[pane as usize];
         let viewport = Rect::new(0.0, 0.0, view.width, view.height);
         let model = ViewModel::new(self, pane, page.for_host(self.host));
@@ -361,11 +374,12 @@ impl App {
             && let Some(studio) = &mut self.studio
         {
             studio.draw_slots(&mut painter, layout, self.settings.language);
-            if layout.page == Page::Source && pane == editor_pane {
+            if layout.page == Page::Source && pane == editor_pane && self.capture_surface.is_none()
+            {
                 studio.draw_detail_tip(&mut painter, layout.slot(SlotId::SourcePanel), tip);
             }
         }
-        if layout.page == Page::Ai {
+        if layout.page == Page::Ai && self.capture_surface.is_none() {
             self.ai
                 .draw(&mut painter, layout, self.host, self.settings.language);
         }

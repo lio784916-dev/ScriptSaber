@@ -1,7 +1,8 @@
 use std::{collections::HashMap, ops::Range};
 
 use crate::{
-    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, SaberAdjustments, TrailDefinition,
+    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, MeshSource, SaberAdjustments,
+    TrailDefinition,
     analysis::{missing_before_statement, token_span},
     build_mesh,
     extrusion::SectionPoint,
@@ -73,6 +74,8 @@ pub struct SceneMesh {
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
     pub material: MeshMaterial,
+    /// Leaf meshes consumed by `merge`, with counts at this evaluation stop.
+    pub sources: Vec<MeshSource>,
 }
 
 /// A completed frame block and its mesh bindings in the evaluated source.
@@ -321,6 +324,7 @@ impl SceneCapture<'_> {
                     uvs: mesh.uvs,
                     indices: mesh.indices,
                     material: definition.material(),
+                    sources: definition.sources.clone(),
                 }
             })
             .collect();

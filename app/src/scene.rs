@@ -302,8 +302,10 @@ impl Bounds {
         }
     }
 
-    fn fit(self, clip: Rect, camera: Option<PreviewCamera>) -> PreviewScene {
+    fn fit(self, scene: Self, clip: Rect, camera: Option<PreviewCamera>) -> PreviewScene {
         const INNER_FRACTION: f64 = 0.84;
+        const MIN_NEAR: f64 = 1e-3;
+        const MIN_HALF_FOV: f64 = 1e-4;
         let fov = 38.0_f64.to_radians();
         let tangent = (fov * 0.5).tan() * INNER_FRACTION;
         let aspect = f64::from(clip.width()) / f64::from(clip.height());
@@ -331,16 +333,38 @@ impl Bounds {
         } else {
             1.0
         };
-        let distance = depth + clearance;
+        let depth_at = |high: bool| {
+            (0..3)
+                .map(|axis| {
+                    let edge = if high == (back[axis] >= 0.0) {
+                        scene.high[axis]
+                    } else {
+                        scene.low[axis]
+                    };
+                    (edge - center[axis]) * back[axis] / extent
+                })
+                .sum::<f64>()
+        };
+        let (front_depth, back_depth) = if scene.extents().is_some() {
+            (depth.max(depth_at(true)), depth.max(-depth_at(false)))
+        } else {
+            (depth, depth)
+        };
+        let base_distance = depth + clearance;
+        let min_clearance = (2.0 * MIN_NEAR).max(front_depth * 8.0 * f64::from(f32::EPSILON));
+        let distance = base_distance.max(front_depth + min_clearance);
+        let half_fov = ((fov * 0.5).tan() / zoom * (base_distance / distance))
+            .atan()
+            .max(MIN_HALF_FOV);
         PreviewScene {
             clip_rect: clip.0,
             eye: back.map(|component| (component * distance) as f32),
             up: up.map(|component| component as f32),
             center_m: center.map(|value| value as f32),
             scale_from_meters: (1.0 / extent) as f32,
-            fov_y_radians: (2.0 * ((fov * 0.5).tan() / zoom).atan()) as f32,
-            near: (clearance * 0.5) as f32,
-            far: (distance + depth + 1.0) as f32,
+            fov_y_radians: (2.0 * half_fov) as f32,
+            near: ((distance - front_depth) * 0.5).max(MIN_NEAR) as f32,
+            far: (distance + back_depth + 1.0) as f32,
             grid_y_ticks: if clip.has_area() {
                 self.grid_y_ticks
             } else {
@@ -368,25 +392,26 @@ impl Default for PreviewCamera {
 
 #[derive(Default)]
 pub(crate) struct PreviewFit {
-    key: Option<(Bounds, Rect, Option<PreviewCamera>)>,
+    key: Option<(Bounds, Bounds, Rect, Option<PreviewCamera>)>,
     view: PreviewScene,
 }
 
 impl PreviewFit {
     pub fn view(&mut self, bounds: Bounds, clip: Rect) -> PreviewScene {
-        self.view_from(bounds, clip, None)
+        self.view_from(bounds, bounds, clip, None)
     }
 
     pub fn view_from(
         &mut self,
         bounds: Bounds,
+        scene: Bounds,
         clip: Rect,
         camera: Option<PreviewCamera>,
     ) -> PreviewScene {
-        let key = Some((bounds, clip, camera));
+        let key = Some((bounds, scene, clip, camera));
         if self.key != key {
             self.key = key;
-            self.view = bounds.fit(clip, camera);
+            self.view = bounds.fit(scene, clip, camera);
         }
         self.view
     }

@@ -126,9 +126,13 @@ try {
 
 `status` には UI・アトラス・プレビューの更新番号、入力フォーカス、現在の設定、直近の I/O 要求の結果が入ります。`batch` と `live` では、座標を使わずにソースタブを操作できます。
 
-`ai capture` は既定で最終ステップを直立停止の 3D で撮影します。`step N|last|PART` で選んだ操作の表示を使い、`mode 3d|section|texture|material` で表示を指定できます。`highlight` を付けると選択箇所を着色し、`swing BPM SECONDS` は直立姿勢から指定秒数だけ進めます。
+`ai capture` は既定で最終ステップを直立停止の 3D で撮影します。`step N|last|PART` では選んだ操作の表示を使います。対象名を指定すると最後の形状操作を優先し、`step PART mode material` では最後の材質操作を選びます。`focus` を指定したときは 3D が既定になり、`mode 3d|section|texture|material` で表示を明示できます。`highlight` を付けると選択箇所を着色し、`swing BPM SECONDS` は直立姿勢から指定秒数だけ進めます。
+
+`size 1024` は 1024×1024、`size 1280x720` は 1280×720 ピクセルで、ウィンドウの寸法や DPI とは独立してプレビューを撮影します。各辺には 256～2048 の整数を指定できます。CLI 応答の `captureSize` に指定寸法が入り、Chat AI でも同じ解像度を指定できます。
 
 `focus all|blade|grip|PART`、`zoom 0.25..16`、`pitch -90..90` で 3D の構図を変えられます。`view front|side|top|bottom|iso` は定型の構図です。`top` は刃先側、`bottom` は柄の底側から見ます。`angle DEG` と `pitch DEG` を明示すると、定型の対応する角度を上書きします。たとえば `ai capture view top focus blade zoom 2 --out blade.png` で、右手の刃を刃先側から撮影します。
+
+`focus z=-200mm` はセイバーの Z 座標で前後 60 mm を構図に収めます。`focus z=-250mm..-150mm` では範囲を直接指定できます。`isolate` を付けた 3D 撮影では、`focus` に一致するメッシュか、`focus all` の場合は `step` の対象メッシュだけを描画します。
 
 ```powershell
 $process = Start-Process -FilePath target/desktop/ScriptSaber.exe -ArgumentList (

@@ -51,28 +51,61 @@ async function main() {
 
   const focus = connectInput(canvas, textarea, runtime, io, advance, report);
 
-  function capturePreview(rect) {
+  function capturePreview(rect, size) {
     if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) {
       throw new Error("Invalid preview rectangle");
     }
-    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-    const [left, top, right, bottom] = rect.map(edge => edge * dpi);
-    const sx = clamp(Math.floor(left), 0, canvas.width - 1);
-    const sy = clamp(Math.floor(top), 0, canvas.height - 1);
-    const sw = clamp(Math.ceil(right), sx + 1, canvas.width) - sx;
-    const sh = clamp(Math.ceil(bottom), sy + 1, canvas.height) - sy;
+    let sx = 0, sy = 0, sw, sh;
+    if (size === undefined) {
+      const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+      const [left, top, right, bottom] = rect.map(edge => edge * dpi);
+      sx = clamp(Math.floor(left), 0, canvas.width - 1);
+      sy = clamp(Math.floor(top), 0, canvas.height - 1);
+      sw = clamp(Math.ceil(right), sx + 1, canvas.width) - sx;
+      sh = clamp(Math.ceil(bottom), sy + 1, canvas.height) - sy;
+    } else {
+      if (!Array.isArray(size) || size.length !== 2
+          || !size.every(n => Number.isInteger(n) && n >= 256 && n <= 2048)) {
+        throw new Error("Invalid capture dimensions");
+      }
+      [sw, sh] = size;
+    }
     const image = document.createElement("canvas");
     image.width = sw;
     image.height = sh;
     const ctx = image.getContext("2d");
     if (!ctx) throw new Error("Unable to allocate a preview image");
 
-    // WebGL may discard the drawing buffer at the end of this turn.
-    const s = runtime.step(0);
-    renderer.update(runtime, s);
-    renderer.draw(width, height);
     invalidated = true;
-    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    const render = (logicalWidth, logicalHeight) => {
+      // WebGL may discard the drawing buffer at the end of this turn.
+      renderer.update(runtime, runtime.step(0));
+      renderer.draw(logicalWidth, logicalHeight);
+      ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    };
+    if (size === undefined) {
+      render(width, height);
+    } else {
+      const originalWidth = canvas.width;
+      const originalHeight = canvas.height;
+      const gl = renderer.gl;
+      const viewport = gl.getParameter(gl.VIEWPORT);
+      runtime.studioCommand("ai-capture-begin", `${sw}x${sh}`);
+      try {
+        canvas.width = sw;
+        canvas.height = sh;
+        if (gl.drawingBufferWidth !== sw || gl.drawingBufferHeight !== sh) {
+          throw new Error("Unable to allocate the requested WebGL capture size");
+        }
+        render(sw, sh);
+      } finally {
+        canvas.width = originalWidth;
+        canvas.height = originalHeight;
+        gl.viewport(...viewport);
+        runtime.studioCommand("ai-capture-done");
+        step = runtime.step(0);
+      }
+    }
     const blob = new Promise((resolve, reject) => {
       image.toBlob(data => data ? resolve(data) : reject(new Error("Unable to encode the preview PNG")), "image/png");
     });

@@ -34,6 +34,7 @@ pub(crate) struct State {
     sequence: u64,
     pending_read: Option<(u32, bool)>,
     pending_capture: Option<u32>,
+    capture_size: Option<[u32; 2]>,
     pending_copy: Option<u32>,
 }
 
@@ -272,9 +273,12 @@ impl App {
                 self.ai.command.replace(String::new());
             }
             CopyResult if self.ai.result_kind == ResultKind::Image => {
-                let rect = self.layout(Pane::Main).slot(SlotId::Preview);
+                let rect = self.ai.capture_size.map_or_else(
+                    || self.layout(Pane::Main).slot(SlotId::Preview),
+                    super::capture_rect,
+                );
                 if rect.has_area() {
-                    self.copy_ai_preview(json!(rect.0));
+                    self.copy_ai_preview(json!(rect.0), self.ai.capture_size);
                 }
             }
             CopyResult if self.ai.has_result() => self.copy_ai_text(self.ai.result.text.clone()),
@@ -313,7 +317,10 @@ impl App {
             Ok(()) => {
                 let reply = response.expect("AI command returned a result");
                 if let Some(rect) = reply.get("capturePreviewRect") {
-                    self.copy_ai_preview(rect.clone());
+                    let size = reply.get("captureSize").map(|size| {
+                        serde_json::from_value(size.clone()).expect("capture size is valid")
+                    });
+                    self.copy_ai_preview(rect.clone(), size);
                 } else {
                     let text = serde_json::to_string_pretty(&reply).expect("AI result serializes");
                     self.ai.result(text.clone(), ResultKind::Text);
@@ -330,17 +337,20 @@ impl App {
         self.ui_dirty = true;
     }
 
-    fn copy_ai_preview(&mut self, rect: serde_json::Value) {
-        if let Some(id) = self.request(
-            ActionKind::CapturePreview,
-            json!({"rect": rect}).to_string().into_bytes(),
-        ) {
+    fn copy_ai_preview(&mut self, rect: serde_json::Value, size: Option<[u32; 2]>) {
+        let mut payload = json!({"rect": rect});
+        if let Some(size) = size {
+            payload["size"] = json!(size);
+        }
+        if let Some(id) = self.request(ActionKind::CapturePreview, payload.to_string().into_bytes())
+        {
             let text = self
                 .settings
                 .language
                 .text("Capturing preview…", "プレビューを撮影中…");
             self.ai.result(text.to_owned(), ResultKind::Capturing);
             self.ai.pending_capture = Some(id);
+            self.ai.capture_size = size;
         }
     }
 

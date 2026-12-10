@@ -308,6 +308,8 @@ pub struct MeshDefinition {
     name: String,
     kind: MeshKind,
     mesh: mesh::EvaluatedMesh,
+    /// Leaf meshes consumed by `merge`, in source order.
+    pub sources: Vec<MeshSource>,
     material: MeshMaterial,
     adjust_scale: [f32; 3],
 }
@@ -318,6 +320,7 @@ impl MeshDefinition {
             name: name.into(),
             kind,
             mesh,
+            sources: Vec::new(),
             material: MeshMaterial::default(),
             adjust_scale,
         }
@@ -337,6 +340,15 @@ impl MeshDefinition {
     pub fn material(&self) -> MeshMaterial {
         self.material
     }
+}
+
+/// A leaf mesh's contribution to the vertex count of a merged mesh.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeshSource {
+    /// The qualified name when the leaf was merged, such as `grip.ring`.
+    pub name: String,
+    pub vertices: usize,
+    flat_vertices: usize,
 }
 
 /// The block containing a visible mesh.

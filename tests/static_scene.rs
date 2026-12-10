@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use scriptsaber_core::{
-    BladeColor, Mesh, MeshKind, MeshMaterial, build, build_handle, build_mesh, open,
+    BladeColor, Mesh, MeshKind, MeshMaterial, build, build_handle, build_mesh, evaluate_geometry,
+    open,
 };
 
 const ETCHED: &[u8] = include_bytes!("../examples/etched-saber.scriptsaber");
@@ -1137,6 +1138,81 @@ fn merge_keeps_argument_order_attributes_and_first_material() {
         BladeColor::FixedSrgb([0xab, 0xcd, 0xef])
     );
     assert_eq!(overridden.meshes()[0].material().emission, 3.0);
+}
+
+#[test]
+fn merge_reports_exact_leaf_vertex_counts_through_patterns_and_flattening() {
+    let inputs = "let a = box(2mm, 3mm, 4mm)
+        let b = box(3mm, 4mm, 5mm, segments = 3)
+        let c = cone(2mm, 3mm)";
+    let original = format!("blade {{ {inputs} }} grip {{}} trail {{}}");
+    let definition = open(original.as_bytes()).unwrap();
+    let counts: Vec<_> = definition
+        .meshes()
+        .iter()
+        .map(|mesh| {
+            assert!(mesh.sources.is_empty());
+            let mesh = build_mesh(mesh);
+            (mesh.positions.len(), mesh.indices.len())
+        })
+        .collect();
+    let [(a, flat_a), (b, flat_b), (c, flat_c)] = counts.try_into().unwrap();
+
+    for (operations, expected) in [
+        ("merge(b, c, a)", [b, c, a]),
+        ("merge(b, c, a).radial(3)", [b * 3, c * 3, a * 3]),
+        ("merge(b, c, a).linear(4, z = 2mm)", [b * 4, c * 4, a * 4]),
+        ("merge(b, c, a).mirror(x)", [b * 2, c * 2, a * 2]),
+        (
+            "merge(b, c, a).radial(2).flat()",
+            [flat_b * 2, flat_c * 2, flat_a * 2],
+        ),
+    ] {
+        let source = format!("blade {{ {inputs} let result = {operations} }} grip {{}} trail {{}}");
+        let geometry = evaluate_geometry(source.as_bytes(), usize::MAX).unwrap();
+        assert!(geometry.halt.is_none(), "{:?}", geometry.halt);
+        let mesh = &geometry.scene.meshes[0];
+        let expected = ["blade.b", "blade.c", "blade.a"]
+            .into_iter()
+            .zip(expected)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            mesh.sources
+                .iter()
+                .map(|s| (s.name.as_str(), s.vertices))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            mesh.sources.iter().map(|s| s.vertices).sum::<usize>(),
+            mesh.positions_m.len()
+        );
+    }
+
+    let nested = format!(
+        "blade {{ {inputs}
+        let pair = merge(a, b).linear(2, x = 3mm).flat()
+        let result = merge(c, pair).mirror(z).flat()
+        }} grip {{}} trail {{}}"
+    );
+    let definition = open(nested.as_bytes()).unwrap();
+    let merged = &definition.meshes()[0];
+    assert_eq!(
+        merged
+            .sources
+            .iter()
+            .map(|s| (s.name.as_str(), s.vertices))
+            .collect::<Vec<_>>(),
+        [
+            ("blade.c", flat_c * 2),
+            ("blade.a", flat_a * 4),
+            ("blade.b", flat_b * 4)
+        ]
+    );
+    assert_eq!(
+        merged.sources.iter().map(|s| s.vertices).sum::<usize>(),
+        build_mesh(merged).positions.len()
+    );
 }
 
 #[test]
