@@ -4,9 +4,49 @@ import { BrowserIo } from "./io.js";
 import { Renderer } from "./renderer.js";
 
 const canvas = document.querySelector("canvas");
+const viewport = document.querySelector(".studio-viewport");
+const frame = document.querySelector(".studio-frame");
 const status = document.querySelector('[role="status"]');
 const textarea = document.querySelector("textarea");
 const picker = document.querySelector('input[type="file"]');
+const languageButton = document.querySelector('[data-action="language"]');
+const fullscreenButton = document.querySelector('[data-action="fullscreen"]');
+const [enterFullscreen, exitFullscreen] = fullscreenButton.children;
+const pageChrome = document.querySelectorAll(".site-header, .distribution-guide, .site-footer");
+const translations = Array.from(document.querySelectorAll("[data-ja]"), element => ({
+  element, en: element.textContent, ja: element.dataset.ja,
+}));
+
+function setLanguage(language) {
+  document.documentElement.lang = language;
+  for (const { element, en, ja } of translations) {
+    element.textContent = language === "ja" ? ja : en;
+  }
+  languageButton.setAttribute("aria-label", language === "ja" ? "英語に切り替え" : "Switch to Japanese");
+}
+
+function setFullscreen(active) {
+  frame.classList.toggle("is-fullscreen", active);
+  document.documentElement.classList.toggle("studio-fullscreen", active);
+  for (const element of pageChrome) element.inert = active;
+  enterFullscreen.hidden = active;
+  exitFullscreen.hidden = !active;
+}
+
+setLanguage(/^ja(?:-|$)/i.test(navigator.language) ? "ja" : "en");
+languageButton.addEventListener("click", () => {
+  setLanguage(document.documentElement.lang === "ja" ? "en" : "ja");
+});
+fullscreenButton.addEventListener("click", () => {
+  setFullscreen(!frame.classList.contains("is-fullscreen"));
+});
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing
+      && event.keyCode !== 229 && frame.classList.contains("is-fullscreen")) {
+    setFullscreen(false);
+    fullscreenButton.focus({ preventScroll: true });
+  }
+});
 
 let statusTimer;
 function report(message, timeout = 8000) {
@@ -34,7 +74,8 @@ async function main() {
   let stopped = false;
 
   function resize() {
-    const bounds = canvas.getBoundingClientRect();
+    if (stopped) return;
+    const bounds = viewport.getBoundingClientRect();
     const w = Math.max(1, Math.min(16_384, bounds.width));
     const h = Math.max(1, Math.min(16_384, bounds.height));
     const cap = renderer.gl.getParameter(renderer.gl.MAX_RENDERBUFFER_SIZE);
@@ -151,9 +192,14 @@ async function main() {
     report("");
     request = requestAnimationFrame(draw);
   });
+  const resizeObserver = new ResizeObserver(resize);
+  resizeObserver.observe(viewport);
+  window.addEventListener("resize", resize);
   window.addEventListener("pagehide", event => {
     if (!event.persisted) {
       stopped = true;
+      resizeObserver.disconnect();
+      window.removeEventListener("resize", resize);
       cancelAnimationFrame(request);
       runtime.dispose();
     }

@@ -73,7 +73,7 @@ try {
   const origin = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 },
-    deviceScaleFactor: 1.25, acceptDownloads: true });
+    deviceScaleFactor: 1.25, acceptDownloads: true, locale: "ja-JP" });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   page = await context.newPage();
   await page.addInitScript(installProbe);
@@ -88,11 +88,28 @@ try {
   const state = () => page.evaluate(() => scriptSaberTest.read());
   const wait = (test, arg) => page.waitForFunction(test, arg, { timeout: 6000 });
   const ready = () => wait(() => scriptSaberTest.calls.preview_material > 0);
-  const reload = async () => { await page.reload(); await ready(); };
-  const screenshot = async name => {
+  const fullscreen = page.locator('[data-action="fullscreen"]');
+  const canvas = page.locator("canvas");
+  const waitForFullscreen = async () => {
+    await wait(({ width, height }) => {
+      const canvas = document.querySelector("canvas");
+      const box = canvas.getBoundingClientRect();
+      return box.x === 0 && box.y === 0 && box.width === width && box.height === height
+        && canvas.width === width * devicePixelRatio && canvas.height === height * devicePixelRatio;
+    }, page.viewportSize());
+    return canvas.boundingBox();
+  };
+  const reload = async () => {
+    await page.reload();
+    await ready();
+    await fullscreen.click();
+    await waitForFullscreen();
+  };
+  const screenshot = async (name, fullPage = false) => {
     // A release can update the runtime state before the next WebGL frame.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const png = await page.locator("canvas").screenshot({ path: fileURLToPath(new URL(name, output)) });
+    const path = fileURLToPath(new URL(name, output));
+    const png = fullPage ? await page.screenshot({ path, fullPage }) : await canvas.screenshot({ path });
     result.screenshots.push(name);
     return png;
   };
@@ -171,9 +188,64 @@ try {
     throw new Error(`Unexpected browser storage for ${key}`);
   };
 
-  stage = "layout";
+  stage = "distribution-landing-frame";
   await page.goto(origin + prefix);
   await ready();
+  const framed = await canvas.boundingBox();
+  const headerVisible = await page.getByRole("heading", { name: "ScriptSaber", exact: true }).isVisible();
+  const links = page.locator(".site-header a.download-link");
+  const downloadsVisible = await links.count() === 2
+    && await links.nth(0).isVisible() && await links.nth(1).isVisible();
+  const releaseLinks = await links.evaluateAll(links => links.map(link => [link.href, link.target, link.rel]));
+  const landingState = () => page.evaluate(() => ({
+    language: document.documentElement.lang,
+    timeOrigin: performance.timeOrigin,
+    wasmLoads: performance.getEntriesByType("resource").filter(entry => entry.name.endsWith("/scriptsaber.wasm")).length,
+  }));
+  const japanese = await landingState();
+  const japaneseChrome = await page.getByRole("heading", { name: "ダウンロードと導入", exact: true }).isVisible()
+    && await page.getByRole("link", { name: "Windows アプリ", exact: true }).isVisible()
+    && await page.getByRole("button", { name: "全画面", exact: true }).isVisible();
+  await screenshot("landing-page-ja.png", true);
+  await page.getByRole("button", { name: "英語に切り替え", exact: true }).click();
+  const english = await landingState();
+  const englishChrome = await page.getByRole("heading", { name: "Download & Setup", exact: true }).isVisible()
+    && await page.getByRole("link", { name: "Windows App", exact: true }).isVisible()
+    && await page.getByRole("link", { name: "PC Mod (1.40.8)", exact: true }).isVisible()
+    && await page.getByRole("button", { name: "Fullscreen", exact: true }).isVisible();
+  await screenshot("landing-page-en.png", true);
+
+  await page.mouse.move(5, 100);
+  await page.mouse.wheel(0, 160);
+  await wait(() => window.scrollY > 0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await fullscreen.click();
+  const full1280 = await waitForFullscreen();
+  const exitVisible = await page.getByRole("button", { name: "Exit fullscreen", exact: true }).isVisible();
+  await page.setViewportSize({ width: 960, height: 600 });
+  const full960 = await waitForFullscreen();
+  await fullscreen.click();
+  assert.ok(await page.getByRole("button", { name: "Fullscreen", exact: true }).isVisible());
+  await fullscreen.click();
+  await waitForFullscreen();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const restoredFrame = await canvas.boundingBox();
+  check("distribution-landing-frame", {
+    headerVisible, downloadsVisible, releaseLinks, japanese, english, japaneseChrome, englishChrome,
+    framed, full1280, full960, exitVisible, restoredFrame,
+  }, headerVisible && downloadsVisible && releaseLinks.every(([href, target, rel]) =>
+    href === "https://github.com/lio784916-dev/ScriptSaber/releases/latest" && target === "_blank"
+    && rel.split(/\s+/).includes("noopener") && rel.split(/\s+/).includes("noreferrer"))
+    && japanese.language === "ja" && english.language === "en" && japaneseChrome && englishChrome
+    && english.timeOrigin === japanese.timeOrigin && english.wasmLoads === 1 && japanese.wasmLoads === 1
+    && framed?.y >= 40 && framed.y < 160 && framed.width >= 960 && framed.height >= 500
+    && framed.width < 1280 && framed.y + framed.height <= 720 && exitVisible
+    && restoredFrame?.y === framed.y && restoredFrame.width === framed.width && restoredFrame.height === framed.height);
+
+  stage = "layout";
+  await fullscreen.click();
+  await waitForFullscreen();
   const initial = await state();
   const builtinCount = initial.catalog.length;
   const defaultBuiltinId = initial.catalog[0]?.id;
@@ -185,6 +257,7 @@ try {
     if (lang === "ja") await language(lang);
     for (const [width, height] of [[1280, 720], [960, 600]]) {
       await page.setViewportSize({ width, height });
+      await waitForFullscreen();
       await wait(width => scriptSaberTest.read().clip[2] > width * 0.45
         && scriptSaberTest.read().clip[2] < width * 0.49, width);
       const label = `${width}x${height}-${lang}`;
@@ -212,6 +285,7 @@ try {
 
   stage = "file-menu";
   await page.setViewportSize({ width: 1280, height: 720 });
+  await waitForFullscreen();
   await language("en");
   const openPicker = async () => {
     await fileMenu();

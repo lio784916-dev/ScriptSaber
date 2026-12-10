@@ -47,6 +47,7 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   canvas.addEventListener("pointerdown", event => {
     if (!event.isPrimary || event.button !== 0 || pointer !== null) return;
     event.preventDefault();
+    if (document.activeElement !== textarea) canvas.focus({ preventScroll: true });
     pointer = event.pointerId;
     canvas.setPointerCapture(pointer);
     textarea.style.left = `${event.clientX}px`;

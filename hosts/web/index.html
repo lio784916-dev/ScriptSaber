@@ -7,11 +7,65 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <canvas aria-label="ScriptSaber viewer and Studio"></canvas>
-  <textarea aria-label="ScriptSaber text input" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" tabindex="-1"></textarea>
-  <input type="file" accept=".scriptsaber" multiple hidden>
-  <div role="status">Loading ScriptSaber…</div>
-  <noscript>Enable JavaScript to run ScriptSaber.</noscript>
+  <header class="site-header">
+    <div class="page-width header-content">
+      <div class="brand">
+        <h1>ScriptSaber</h1>
+        <p data-ja="テキスト1本でつくる Beat Saber カスタムセイバー">Text-only custom sabers for Beat Saber</p>
+      </div>
+      <nav class="header-actions" aria-label="Downloads and language">
+        <a class="download-link primary" href="https://github.com/lio784916-dev/ScriptSaber/releases/latest" target="_blank" rel="noopener noreferrer">PC Mod (1.40.8)</a>
+        <a class="download-link" href="https://github.com/lio784916-dev/ScriptSaber/releases/latest" target="_blank" rel="noopener noreferrer" data-ja="Windows アプリ">Windows App</a>
+        <button type="button" class="language-button" data-action="language" aria-label="Switch to Japanese"><span lang="ja">JP</span> / <span lang="en">EN</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page-width">
+    <section class="studio-frame" aria-labelledby="studio-title">
+      <div class="studio-toolbar">
+        <h2 id="studio-title">Web Studio</h2>
+        <span class="studio-hint" data-ja="ドラッグで回転 / ホイールでズーム">Drag to rotate, scroll to zoom</span>
+        <button type="button" class="fullscreen-button" data-action="fullscreen" aria-controls="studio-viewport">
+          <span data-ja="全画面">Fullscreen</span>
+          <span data-ja="全画面を終了" hidden>Exit fullscreen</span>
+        </button>
+      </div>
+      <div class="studio-viewport" id="studio-viewport">
+        <canvas aria-label="ScriptSaber viewer and Studio" tabindex="-1"></canvas>
+        <textarea aria-label="ScriptSaber text input" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" tabindex="-1"></textarea>
+        <input type="file" accept=".scriptsaber" multiple hidden>
+        <div role="status"><span data-ja="ScriptSaber を読み込み中…">Loading ScriptSaber…</span></div>
+        <noscript><p class="script-notice">Enable JavaScript to run ScriptSaber.</p></noscript>
+      </div>
+    </section>
+
+    <div class="distribution-guide">
+      <section class="guide-card" aria-labelledby="setup-title">
+        <h2 id="setup-title" data-ja="ダウンロードと導入">Download &amp; Setup</h2>
+        <ol>
+          <li data-ja="Windows x64 版 Beat Saber 1.40.8 に BSIPA と BSML を導入し、ScriptSaber Mod の ZIP をゲームフォルダーに展開します。">Install BSIPA and BSML for Beat Saber 1.40.8 on Windows x64, then extract the ScriptSaber Mod ZIP into the Beat Saber folder.</li>
+          <li>
+            <span data-ja="内蔵作例（Pro、Astral Hilt、Crimson Katana、Moonflower、Pulse Reactor）から選べます。">Choose a built-in saber (Pro, Astral Hilt, Crimson Katana, Moonflower, or Pulse Reactor).</span>
+            <span data-ja="自作する場合は、上の Studio で .scriptsaber を編集または新規作成し、保存（Save）でダウンロードします。">To make your own, edit or create a .scriptsaber in the Studio above and click Save to download it.</span>
+          </li>
+          <li><span data-ja="ファイルは ">Place your file in </span><code>UserData/ScriptSaber/</code><span data-ja=" に置き、Beat Saber の ScriptSaber メニューから選びます。"> and select it from the ScriptSaber menu in Beat Saber.</span></li>
+        </ol>
+      </section>
+      <section class="guide-card" aria-labelledby="ai-title">
+        <h2 id="ai-title" data-ja="AI でつくる">Create with AI</h2>
+        <p><strong>Chat AI</strong> <span data-ja="は上の Web Studio の AI タブで使えます。ガイドをコピーして普段のチャット AI に渡し、返ってきたコマンドを Studio に貼り付けて実行します。">is available in the Web Studio’s AI tab. Copy the guide into your chat AI, then paste and run its commands in the Studio.</span></p>
+        <p><strong>Agent AI</strong> <span data-ja="は Windows アプリで使えます。ライブプレビューを見ながら、エージェントが作品を自動で調整できます。">uses the Windows app’s live preview to refine your saber automatically.</span></p>
+        <a href="https://github.com/lio784916-dev/ScriptSaber/releases/latest" target="_blank" rel="noopener noreferrer" data-ja="GitHub Releases で Windows アプリを入手">Get the Windows app on GitHub Releases</a>
+      </section>
+    </div>
+  </main>
+
+  <footer class="page-width site-footer">
+    <a href="./LICENSE" data-ja="MIT ライセンス">MIT License</a>
+    <a href="./OFL-1.1.txt" data-ja="フォントライセンス（OFL 1.1）">Font License (OFL 1.1)</a>
+    <a href="https://github.com/lio784916-dev/ScriptSaber" target="_blank" rel="noopener noreferrer" data-ja="開発者向け / GitHub">For Developers / GitHub</a>
+  </footer>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
