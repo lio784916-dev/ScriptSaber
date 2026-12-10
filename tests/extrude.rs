@@ -4,7 +4,7 @@ use scriptsaber_core::{
     BladeColor, GeometryChange, Mesh, MeshMaterial, build, build_handle, geometry_steps, open,
 };
 
-const SAMPLE: &str = include_str!("../examples/etched-blade.scriptsaber");
+const SAMPLE: &str = include_str!("fixtures/etched-blade.scriptsaber");
 const CONCAVE: &str = "path2(1mm, 1mm).lineTo(4mm, 1mm).lineTo(4mm, 2mm)\
     .lineTo(2mm, 2mm).lineTo(2mm, 4mm).lineTo(1mm, 4mm).close()";
 

@@ -7,38 +7,10 @@ use scriptsaber_core::{Diagnostic, SaberDefinition, open};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{AppError, LABEL_LIMIT, editor::single_line, read_json, valid_catalog_id};
-
-pub(crate) const DEFAULT_SOURCE: &str = "builtin/compact-prism-core";
-pub(crate) const SAMPLE_SOURCE: &[u8] =
-    include_bytes!("../../examples/compact-prism-core.scriptsaber");
-const BUILTINS: [(&str, &str, &[u8]); 5] = [
-    (
-        DEFAULT_SOURCE,
-        "compact-prism-core.scriptsaber",
-        SAMPLE_SOURCE,
-    ),
-    (
-        "builtin/blade-and-grip",
-        "blade-and-grip.scriptsaber",
-        include_bytes!("../../examples/blade-and-grip.scriptsaber"),
-    ),
-    (
-        "builtin/etched-blade",
-        "etched-blade.scriptsaber",
-        include_bytes!("../../examples/etched-blade.scriptsaber"),
-    ),
-    (
-        "builtin/etched-saber",
-        "etched-saber.scriptsaber",
-        include_bytes!("../../examples/etched-saber.scriptsaber"),
-    ),
-    (
-        "builtin/cone-and-rotate",
-        "cone-and-rotate.scriptsaber",
-        include_bytes!("../../examples/cone-and-rotate.scriptsaber"),
-    ),
-];
+use crate::{
+    AppError, LABEL_LIMIT, authoring::builtin_examples, editor::single_line, read_json,
+    valid_catalog_id,
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -148,11 +120,11 @@ impl Catalog {
     pub fn new() -> Result<Self, AppError> {
         let mut entries = Vec::new();
         let mut builtins = Vec::new();
-        for (id, name, bytes) in BUILTINS {
-            let work = Work::read(bytes).map_err(|_| AppError::Internal)?;
+        for example in builtin_examples() {
+            let work = Work::read(example.source.as_bytes()).map_err(|_| AppError::Internal)?;
             let mut entry = Entry {
-                id: id.into(),
-                name: name.into(),
+                id: example.id(),
+                name: example.filename(),
                 title: String::new(),
                 author: String::new(),
                 content_id: String::new(),

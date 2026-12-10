@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="../../examples/compact-prism-core.scriptsaber" Link="compact-prism-core.scriptsaber" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../ScriptSaber/Interop/ScriptSaberNative.cs" Link="ScriptSaberNative.cs" />
     <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber.dll" CopyToOutputDirectory="Always" />
   </ItemGroup>
 

@@ -1,0 +1,65 @@
+// Etched Saber の全体作例。PC 版 Beat Saber 1.40.8 で動作する。
+// まず下の bodyRest の色を変えると、静止した刃の色をプレビューで確認できる。
+// この例では cylinder(半径, 長さ) とし、円柱の中心をローカル原点に置く。
+
+let grain = texture.noise(scale = 1.5mm, seed = 7)
+let bodyRest = #2863AD
+let bodyFast = #52F4FF
+let etchedSteel = material()
+    .color(bodyRest)
+    .metallic(0.2)
+    .roughness(0.4)
+    .fresnel(0.08)
+    .texture(grain.range(0.82, 1.0))
+    .normalMap(grain.toNormal(height = 0.08mm))
+
+let wrapStripes = texture.stripes(along = v, repeat = 12, colors = (#FFFFFF, #808080))
+let wrappedGrip = material()
+    .color(#465369)
+    .texture(wrapStripes)
+
+let ribRest = #275D88
+let ribFast = #80E8F2
+
+blade {
+    let guide = box(40mm, 12mm, 700mm).move(z = 350mm)
+
+    let section = path2(-20mm, 0mm)
+        .cubicTo(control1 = (-15mm, 8mm), control2 = (15mm, 8mm), end = (20mm, 0mm))
+        .lineTo(0mm, -5mm)
+        .close()
+
+    let body = section.extrude(700mm, endScale = 0.15).material(etchedSteel)
+        .onFrame {
+            let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+            self.color(mix(bodyRest, bodyFast, t))
+        }
+
+    // リブは独立した円柱。刃の上面と重なるのは刃元付近。
+    let rib = cylinder(1.5mm, 680mm)
+        .move(y = 7mm, z = 350mm)
+        .material(etchedSteel)
+        .color(ribRest)
+        .emission(1.5)
+        .onFrame {
+            let t = (saber.speed / (8m / 1s)).clamp(0, 1)
+            self.color(mix(ribRest, ribFast, t))
+        }
+
+    delete guide
+}
+
+grip {
+    let handle = cylinder(20mm, 150mm)
+        .move(z = -75mm)
+        .material(wrappedGrip)
+
+    let collar = cylinder(22mm, 8mm)
+        .move(z = -6mm)
+        .material(etchedSteel)
+        .color(#C7A67A)
+}
+
+trail {
+    let standard = stock
+}

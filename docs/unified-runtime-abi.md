@@ -52,7 +52,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 `source_length` は `open`、`ai-host`、`ai write` で指定し、その他の操作では 0 にします。上限は 65,536 バイトです。Desktop の `ScriptSaber.exe ai-guide` は `ai-guide`、`live ai` と `batch ai` は `ai <コマンド>` に対応します。Chat AI は同じコマンドを画面から実行し、テキスト結果には `WriteClipboard`、撮影には `CapturePreview` を要求します。
 
-`scriptsaber_sync_catalog_v1` に UTF-8 JSON 配列 `[{"id":"saber.scriptsaber","name":"日本語の剣"}]` を渡します。`id` はホストが割り当てる一意の識別子で、最大 4096 バイトです。`name` は一覧表示で使用し、最大 512 バイトの 1 行に整えます。登録順で表示し、先頭に内蔵作例 5 本が入ります。`builtin/` で始まる ID は本体が管理します。外部作品は最大 4096 件、入力 JSON は最大 2 MiB です。
+`scriptsaber_sync_catalog_v1` に UTF-8 JSON 配列 `[{"id":"saber.scriptsaber","name":"日本語の剣"}]` を渡します。`id` はホストが割り当てる一意の識別子で、最大 4096 バイトです。`name` は一覧表示で使用し、最大 512 バイトの 1 行に整えます。内蔵作例が一覧の先頭に並び、その後に外部作品が登録順で続きます。内蔵カタログの先頭を既定で選択します。`builtin/` で始まる ID は本体が管理します。外部作品は最大 4096 件、入力 JSON は最大 2 MiB です。
 
 外部作品の本文を `scriptsaber_register_catalog_source_v1` に渡すと、`meta` の `title` と `author`、Content ID を一覧に反映します。本文が無効な場合は `InvalidSource` が返り、ファイル名で行を表示します。`scriptsaber_catalog_list_v1` は `id`、`name`、`title`、`author`、`contentId`、`builtin` の配列を UTF-8 JSON で返します。タイトルが空なら表示には `name` を使います。作品 ID を `scriptsaber_select_source_v1` で指定すると、その 1 本を選択します。
 
@@ -67,7 +67,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
   "version": 1,
   "enabled": true,
   "language": "en",
-  "selected": "builtin/compact-prism-core",
+  "selected": "saber.scriptsaber",
   "events": [true, true, true, true, true]
 }
 ```

@@ -20,6 +20,7 @@ mod scene;
 mod snapshot;
 
 pub(crate) use authoring::diagnostic_value;
+pub(crate) use examples::NEW_SOURCE_TEMPLATE;
 pub use examples::{Example, builtin_examples};
 use preview::{Changes, Preview};
 pub use scene::{
@@ -977,7 +978,7 @@ mod tests {
 
     use super::*;
 
-    const ETCHED: &str = include_str!("../../../examples/etched-saber.scriptsaber");
+    const ETCHED: &str = include_str!("../../../tests/fixtures/etched-saber.scriptsaber");
 
     #[test]
     fn stale_commands_and_failed_changes_preserve_the_active_drag() {
@@ -1053,7 +1054,7 @@ mod tests {
 
     #[test]
     fn failed_steps_preserve_the_position_and_an_incomplete_whole_edit_keeps_the_old_view() {
-        let text = include_str!("../../../examples/compact-prism-core.scriptsaber");
+        let text = include_str!("../../../tests/fixtures/compact-prism-core.scriptsaber");
         let mut session = Session::new("working.scriptsaber", text).unwrap();
         let mut out = Vec::new();
         let final_stop = session.steps().steps.len();

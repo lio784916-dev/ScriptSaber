@@ -1,9 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    authoring::{MIN_TEMPO, valid_tempo},
-    catalog::DEFAULT_SOURCE,
-};
+use crate::authoring::{MIN_TEMPO, builtin_examples, valid_tempo};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -39,7 +36,7 @@ impl Default for Settings {
             version: 1,
             enabled: true,
             language: Language::En,
-            selected: DEFAULT_SOURCE.to_owned(),
+            selected: builtin_examples()[0].id(),
             events: [true; 5],
             swing_bpm: MIN_TEMPO,
         }

@@ -948,7 +948,7 @@ function Open-InstanceLock([string] $Path, [int] $TimeoutSeconds = 0, [switch] $
 
 function Get-HarnessInputPath([string] $Path) {
     if ([string]::IsNullOrWhiteSpace($Path)) {
-        return (Join-Path (Get-HarnessRepository) 'examples\compact-prism-core.scriptsaber')
+        return (Join-Path $PSScriptRoot 'fixtures/default.scriptsaber')
     }
     Resolve-FileSystemPath $Path
 }

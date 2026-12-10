@@ -79,7 +79,7 @@ impl App {
                 || Ok(self.studio_copy_name("saber.scriptsaber")),
                 ai_filename,
             )?;
-            let studio = Studio::new(String::new(), file, STARTER.into(), None)?;
+            let studio = Studio::new(String::new(), file, NEW_SOURCE_TEMPLATE.into(), None)?;
             let mut reply = json!({"file": studio.file.text, "created": true});
             if self
                 .studio
@@ -145,9 +145,6 @@ impl App {
         Ok(())
     }
 }
-
-const STARTER: &str =
-    "blade {\n    let body = box(20mm, 20mm, 1m).move(z = 500mm)\n}\ngrip {}\ntrail {}\n";
 
 fn ai_filename(name: &str) -> Result<String> {
     let mut filename = name.to_owned();

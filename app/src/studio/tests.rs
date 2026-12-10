@@ -95,6 +95,7 @@ fn source_editor_and_filename_fit_at_supported_sizes() {
     for host in [HostKind::Desktop, HostKind::Web] {
         let mut app = App::new().unwrap();
         app.set_host(host);
+        let mesh_count = app.active_saber(FrameHand::Right).mesh_count;
         for (width, height) in [(960.0, 600.0), (1280.0, 720.0)] {
             app.set_viewport(
                 Pane::Main,
@@ -127,7 +128,7 @@ fn source_editor_and_filename_fit_at_supported_sizes() {
                     app.preview_scene().clip_rect,
                     layout.slot(SlotId::SourcePreviewContent).0
                 );
-                assert_eq!(app.preview_scene().mesh_count, 2);
+                assert_eq!(app.preview_scene().mesh_count, mesh_count * 2);
                 workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));
             }
         }
@@ -212,7 +213,7 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
         studio_click(&mut app, Pane::Main, control);
         assert_eq!(session(&app).selected_step().0, expected);
     }
-    let before = app.preview_mesh(0).unwrap().vertices[0].position;
+    let before = app.preview_mesh(0).unwrap().vertices.clone();
     for event in [
         Input::Press([0.3, 0.5]),
         Input::Move([0.5, 0.5]),
@@ -221,7 +222,14 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
         app.push_input(Pane::Main, event).unwrap();
     }
     app.step(0.0).unwrap();
-    assert_ne!(app.preview_mesh(0).unwrap().vertices[0].position, before);
+    assert!(
+        app.preview_mesh(0)
+            .unwrap()
+            .vertices
+            .iter()
+            .zip(before)
+            .any(|(after, before)| after.position != before.position)
+    );
 
     tab(&mut app, WorkspacePage::Adjustments);
     assert!(
@@ -360,7 +368,7 @@ fn material_mode_shows_the_selected_step_on_one_sphere() {
     }
 
     let mut app = App::new().unwrap();
-    let source = include_str!("../../../examples/etched-saber.scriptsaber");
+    let source = include_str!("../../../tests/fixtures/etched-saber.scriptsaber");
     command(&mut app, "open", source);
     let step = session(&app)
         .steps()
@@ -426,7 +434,7 @@ fn preview_modes_follow_the_selected_step_and_ignore_label_clicks() {
     let mut app = App::new().unwrap();
     app.studio_command(
         "open",
-        include_str!("../../../examples/etched-saber.scriptsaber"),
+        include_str!("../../../tests/fixtures/etched-saber.scriptsaber"),
         |_| true,
     );
     app.step(0.0).unwrap();
@@ -513,7 +521,7 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
     run(
         &mut app,
         "open",
-        include_str!("../../../examples/blade-and-grip.scriptsaber"),
+        include_str!("../../../tests/fixtures/blade-and-grip.scriptsaber"),
     );
     let capture = run(
         &mut app,
@@ -1681,6 +1689,7 @@ fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
 #[test]
 fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_success() {
     let mut app = App::new().unwrap();
+    let original_mesh_count = app.active_saber(FrameHand::Right).mesh_count;
     app.set_viewport(
         Pane::Main,
         Viewport {
@@ -1735,7 +1744,10 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
             Input::Text("queued after save".into()),
         ],
     );
-    assert_eq!(app.active_saber(FrameHand::Right).mesh_count, 1);
+    assert_eq!(
+        app.active_saber(FrameHand::Right).mesh_count,
+        original_mesh_count
+    );
     complete(
         &mut app,
         ActionKind::SaveSource,
@@ -1743,7 +1755,10 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
         b"write failed",
     );
     assert_eq!(app.studio.as_ref().unwrap().session.current(), source);
-    assert_eq!(app.active_saber(FrameHand::Right).mesh_count, 1);
+    assert_eq!(
+        app.active_saber(FrameHand::Right).mesh_count,
+        original_mesh_count
+    );
     hit(&mut app, StudioAction::Save);
     let payload = complete(&mut app, ActionKind::SaveSource, IoResult::Success, &[]);
     let saved: Value = serde_json::from_slice(&payload).unwrap();
@@ -1775,7 +1790,11 @@ fn unsaved_source_drafts_survive_switches_and_revert_to_saved_text() {
     workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));
     open_source(&mut app);
     assert_eq!(session(&app).current(), broken);
-    app.select_source("builtin/etched-blade").unwrap();
+    app.sync_catalog(br#"[{"id":"other","name":"Other"}]"#)
+        .unwrap();
+    app.register_catalog_source("other", SECTION.as_bytes())
+        .unwrap();
+    app.select_source("other").unwrap();
     open_source(&mut app);
     assert_eq!(source_status(&app)["dirty"], false);
     app.select_source(&first).unwrap();
@@ -1800,6 +1819,7 @@ fn unsaved_source_drafts_survive_switches_and_revert_to_saved_text() {
 #[test]
 fn new_source_uses_a_separate_workspace_and_keeps_the_work_draft() {
     let mut app = App::new().unwrap();
+    let original_id = app.settings.selected.clone();
     open_source(&mut app);
     let original = session(&app).current_source();
     let edited = format!("// unsaved work draft\n{original}");
@@ -1808,13 +1828,14 @@ fn new_source_uses_a_separate_workspace_and_keeps_the_work_draft() {
         [Input::Key(Key::SelectAll), Input::Text(edited.clone())],
     );
     workspace_hit(&mut app, WorkspaceAction::NewSource);
+    assert_eq!(session(&app).current(), NEW_SOURCE_TEMPLATE);
     assert_ne!(session(&app).current(), edited);
     assert!(app.studio.as_ref().unwrap().origin.is_empty());
     assert!(app.next_action().is_none());
 
     workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));
     let layout = app.layout(Pane::Main);
-    let index = app.catalog.index(crate::catalog::DEFAULT_SOURCE).unwrap();
+    let index = app.catalog.index(&original_id).unwrap();
     click(
         &mut app,
         layout.action_rect(UiAction::Catalog(index)).unwrap(),
@@ -2588,7 +2609,7 @@ fn ai_trials_step_rotate_and_capture_the_live_preview() {
         json!({"swing":null,"previewTime":0.25})
     );
 
-    let source = include_str!("../../../examples/etched-saber.scriptsaber");
+    let source = include_str!("../../../tests/fixtures/etched-saber.scriptsaber");
     assert_eq!(
         chat_result(&mut app, &format!("write\n{source}"))["diagnostics"],
         json!([])

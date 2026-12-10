@@ -7,7 +7,7 @@ ScriptSaber のメッシュは `scriptsaber-core` が生成する。PC Mod は U
 v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,536 バイト。
 
 - セイバーのローカル座標は XY が断面、+Z が刃先方向。位置は m（`mm` は 1/1000 m、`cm` は 1/100 m）。頂点は `f32` の位置・外向き法線・無次元の UV を持つ。インデックスは 0 始まりの `u32` で、3 個ずつ三角形を作る。表面の巻き順は Unity の時計回り。以下の頂点順と外向き法線をそのまま Unity に渡す。[メッシュ生成](../src/mesh.rs) · [Unity 変換](../mod/ScriptSaber/Unity/UnityMeshAdapter.cs)
-- `path2` の始点は 1 点、`lineTo` は終点を 1 点追加する。`cubicTo` は de Casteljau 法で `t = i/segments`（`i = 1…segments`）を等間隔に評価する。補間は `f64`、出力は `f32`。既存の始点を含め、閉鎖処理前のサンプルは断面ごとに最大 512 点。[断面の構文](../src/syntax.rs) · [曲線の分割](../src/extrusion.rs)
+- `path2` の始点と各 `lineTo` の終点はそれぞれ 1 点。`cubicTo` は `t = i/segments`（`i = 1…segments`）で等間隔に評価し、`f64` の結果を `f32` に丸める。閉鎖前の上限は始点を含めて断面ごとに 512 点。[断面の構文](../src/syntax.rs) · [曲線の分割](../src/extrusion.rs)
 - `blade` と `grip` の合計で、同時に存在できるメッシュは片手あたり 32 個、頂点は合計 20,000 個。`delete` は個数と頂点数の枠を戻す。`merge` は結合元を 1 個にまとめ、頂点数の合計を保つ。生成・展開前に必要頂点数を検査し、`.radial`、`.linear`、`.mirror`、`.flat()` の上限超過時には必要数の内訳とほかの生存メッシュの使用数を診断に含める。Studio の `ai get` と `ai bounds` は右手の使用数と、16,000 頂点以上で有効になる警告を返す。[頂点予算の仕様](geometry-dsl.md#5-頂点予算の検査と可視化)
 
 ## 形状と UV
@@ -69,7 +69,7 @@ v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,5
 
 ### 円柱
 
-`cylinder(r, L, segments = 32)` は原点中心で、Z は `±L/2`。リングは +X から +Y に向けて等角間隔で `s = segments` 点を取る。`θ = 2πi/s`、断面位置は `r(cos θ, sin θ)`。実装は象限内の `sin` と `cos` を `f64` で求め、入れ替えと符号反転で各象限の値を作り、半径を掛けて `f32` にする。[円柱のメッシュ生成](../src/mesh.rs)
+`cylinder(r, L, segments = 32)` は原点中心で、Z は `±L/2`。リングは +X から +Y に向けて等角間隔の `s = segments` 点とし、`θ = 2πi/s` における断面位置は `r(cos θ, sin θ)`。[円柱のメッシュ生成](../src/mesh.rs)
 
 - 両端面の中心 UV は `(0.5, 0.5)`、リングは `(0.5 + cos θ/2, 0.5 + sin θ/2)`。中心を `c`、連続するリング頂点を `i, j` として、−Z 面は `(c,j,i)`、+Z 面は `(c,i,j)` の三角形ファン。法線は各面の ±Z。
 - 側面は `U = i/s`、V は −Z 端で 0、+Z 端で 1。+X の継ぎ目に `U = 0` と `U = 1` の頂点を置く。法線は `(cos θ, sin θ, 0)`。一面の頂点を「−Z の i、−Z の j、+Z の j、+Z の i」とし、箱と同じ面内インデックスを使う。
@@ -96,7 +96,7 @@ v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,5
 
 ### 押し出し
 
-`close()` は末尾が始点と一致する場合に末尾を除き、隣接点の間にある一直線上の余分な点を除く。面積が 0 でない単純多角形を使い、符号付き面積が負なら始点を残して残りの点順を反転する。端面は耳切り法で三角形化する。最初は先頭から探索し、辺上を含めて他の点を含まない最初の凸角を切り取る。次の探索は削除した位置から続ける。Z = 0 の端面では各三角形の後ろ 2 頂点を交換する。[輪郭の確定と三角形化](../src/extrusion.rs)
+`close()` は重複する終点と直線上の余分な中間点を除き、面積が 0 でない単純多角形を確定する。負の符号付き面積は始点を保って点順を反転する。端面は決定的に三角形化し、Z = 0 側の巻き順を反転する。[輪郭の確定と三角形化](../src/extrusion.rs)
 
 - `section.extrude(L, endScale = s, segments = 1)` は元の断面を Z = 0 に置き、XY 原点を基準に一様に `s` 倍した断面を Z = L に置く。`0 < s ≤ 1` で既定値は 1。両端面の UV は元の断面の XY 最小値と最大値で各軸を 0〜1 に正規化した同じ値を使う。法線は Z = 0 で −Z、Z = L で +Z。[押し出しの既定値](../src/syntax/static_scene.rs) · [端面の生成](../src/extrusion.rs)
 - 側面の U は元の断面の先頭からの累積辺長を全周長で割った値。先頭点の継ぎ目で U = 0 と U = 1 を使い、側面を Z 方向に `segments` 分割し、各リングの倍率を 1 から `endScale` まで線形補間する。V も 0 から 1 まで線形補間する。隣接する側面間で頂点を分け、側面内では分割の境界の頂点を共有する。根元の辺を `(dx,dy)`、その辺の始点から先端への XY 差を `(tx,ty)` とすると、面の法線は `(dy·L, -dx·L, dx·ty - dy·tx)` を正規化したもの。三次ベジェの区間内部の点では、隣り合う側面の単位法線の和が非ゼロなら正規化して使う。`path2` の始点、直線の終点、三次ベジェの終点では各側面の法線を使う。[側面と法線の生成](../src/extrusion.rs)
@@ -121,7 +121,7 @@ v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,5
 
 コアの `update_trail_geometry` は `plane` と `line` の姿勢履歴を更新し、記録時間に基づいて刃元を三次 Hermite、刃の単位方向を球面三次 Bézier で補間する。各断面の位置は刃元から刃の単位方向へ指定の距離を進めて求める。最新の断面は実測姿勢を使う。鋭い切り返しでは節点の接線を抑え、観測間隔が 100 ms 以上の区間や刃の向きがほぼ正反対になった区間では帯を分ける。
 
-コアは帯の両端（`line` は中心線）を区間の中央と 4 分点で評価し、ホストの行列とビューポートで投影して弦からのずれが 0.75 px を超える区間を二分する。画面に投影できない場合はワールド座標で 1 mm を目安にする。1 区間の分割は最大 8 個で、観測履歴は最大 240 件。表示期限まで補間し、断面ごとに年齢と強度を返す。PC は `Camera.main` の投影情報を C ABI に渡し、容量不足時には必要件数まで作業領域を拡張して同じフレームを再試行する。確保した領域を再利用し、断面の年齢でコアの色をサンプリングして Unity の Mesh に書き込む。Studio は合成姿勢を古い順に同じ Rust API に渡し、相対時刻と原点基準の軸で計算した断面に f64 の平行移動を足す。断面の接続情報から共有頂点と三角形を作り、プレビュー ABI を通じて各ホストへ渡す。[共通の断面生成](../src/trail.rs) · [Windows ABI](unified-runtime-abi.md#トレイル断面と色) · [PC のトレイル描画](../mod/ScriptSaber/SaberTrailVisual.cs)
+コアは帯の両端（`line` は中心線）を中央と 4 分点で評価し、弦からの投影誤差が 0.75 px を超える区間を二分する。投影できない場合はワールド空間で 1 mm を目安にする。1 区間の分割は最大 8 個、姿勢履歴は最大 240 件。表示期限まで補間し、断面ごとに接続情報・年齢・強度を返す。年齢で色を評価する。PC は `Camera.main` の投影情報を渡し、容量不足時は同じフレームを再試行する。Studio は時系列の合成姿勢を相対時刻・原点基準で評価し、`f64` の平行移動を反映したメッシュをプレビュー ABI で渡す。[共通の断面生成](../src/trail.rs) · [Windows ABI](unified-runtime-abi.md#トレイル断面と色) · [PC のトレイル描画](../mod/ScriptSaber/SaberTrailVisual.cs)
 
 静的および更新のトレイル グラデーションは、各描画サンプルの年齢 `age`（新しい側 0、古い側 1）で sRGB バイトの停止色を補間する。`newness = 1 - age`、`intensity = newness * opacity` とし、サンプル色は Linear に変換してから頂点色として補間する。Bloom アルファは停止色ごとの色取得元と `emission` から決め、色と同じく補間して `intensity` を掛ける。停止色の位置が等しい場合は後ろの色を優先し、範囲外の `age` は端の色へクランプする。更新の動的な位置は評価時に 0〜1 に収め、前の位置より小さければ前の位置にそろえる。サンプル間は頂点補間のため、厳密なピクセル単位の sRGB 補間ではない。[トレイル色のサンプル](../src/lib.rs) · [Studio のトレイル](../app/src/authoring/session/scene.rs) · [PC のトレイル描画](../mod/ScriptSaber/SaberTrailVisual.cs)
 
@@ -159,7 +159,7 @@ f < 1024 かつ abs(p) < 4194304 のとき
 
 ### シード付き 3D 格子ノイズ
 
-`position / scale` を格子座標とする。`position` は `.move(...)` と左手の鏡映を反映したセイバーのローカル位置、`scale` は正の格子間隔 (m)。PC と Web はともに鏡映後の位置で色と法線のノイズを評価するため、ノイズ自体は左右の鏡像とは限らない。各成分の絶対値が `4194304` 未満なら `floor` で格子セル、`fract` でセル内位置 `f` を得る。範囲外は値 0.5、勾配 0。`seed` は `u32` で、PC では下位・上位 16 bit を渡してシェーダーで再結合する。[ノイズの設定](../src/surface.rs) · [PC のシード設定](../mod/ScriptSaber/SaberShaders.cs) · [Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
+`position / scale` が格子座標。`position` は移動と左手の鏡映を反映したセイバーのローカル位置、`scale` は正の格子間隔 (m)。PC と Web は鏡映後の位置を使うため、左右のノイズはそれぞれの座標から決まる。絶対値が全成分で `4194304` 未満なら `floor` がセル、`fract` がセル内位置 `f`。範囲外は値 0.5、勾配 0。`seed` は `u32`。[ノイズの設定](../src/surface.rs) · [PC のシード設定](../mod/ScriptSaber/SaberShaders.cs) · [Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
 
 格子点 `(x,y,z)` のハッシュは符号付き座標を 32 bit のビット列として扱い、乗算を `2^32` で折り返す。`>>` は論理右シフト。
 
@@ -179,7 +179,7 @@ h ^= h >> 16
 
 ローカル法線を正規化した `n`、ノイズの格子勾配を `g` とし、接平面への射影 `t = g - n * dot(n,g)` を作る。摂動の高さ `height` と格子間隔 `scale` は m。`d = max(scale, height)`、`q = n*(scale/d) - t*(height/d)` とし、`dot(q,q) > 1e-30` なら `normalize(q)`、それ以外は `n` を使う。[Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
 
-照明の視点空間は +X が右、+Y が上、+Z がカメラ方向。PC は `UnityObjectToWorldNormal` と `UNITY_MATRIX_V` の 3×3 部分を順に適用する。Windows と Web のカメラは同じ注視点・視点・上方向と透視投影を使う。Web では注視点から視点への単位方向を `B`、指定された上方向を `U₀` として、`R = normalize(cross(U₀, B))`、`U = cross(B, R)` を作る。ローカル法線を `R`、`U`、`B` に射影し、結果を正規化する。[Unity の法線変換](../mod/ScriptSaber/Shaders/Surface.shader) · [Windows の描画](../hosts/desktop/renderer.cpp) · [Web の視点行列](../hosts/web/src/renderer.js)
+照明の視点空間は +X が右、+Y が上、+Z がカメラ方向。PC はワールド法線を各カメラの視点空間へ変換する。Windows と Web は共通の注視点・視点・上方向による透視投影を使い、視点空間に変換した法線を正規化する。[Unity の法線変換](../mod/ScriptSaber/Shaders/Surface.shader) · [Windows の描画](../hosts/desktop/renderer.cpp) · [Web の視点行列](../hosts/web/src/renderer.js)
 
 照明は、二つの白色方向光 `normalize((-0.35, 0.65, 0.75))` と `normalize((0.65, -0.4, 0.15))` を各カメラ・眼の視点空間に置く。Linear 強度は順に 2.0 と 0.55。非金属成分の環境項は `0.12 * (1 - metallic) * B`。反射モデルは GGX、相関 Smith、Schlick を使う。視線方向 `V = (0, 0, 1)` を固定し、ステージ照明と光源までの距離は入力に含めない。
 
@@ -222,13 +222,13 @@ Studio はセルの中心をサンプルする。UV 縞の積分幅は軸方向�
 
 Web ではトレイルを両面描画し、メッシュに対して深度テストする。深度への書き込みは行わない。`additive` は `rgb * intensity` をシーンへ、`rgb * intensity * bloomAlpha` を Bloom へ加算する。`alpha` は前者を `intensity` で source-over 合成し、後者を Bloom へ加算する。`RGBA8` 経路はシーン側で sRGB に変換した RGB を使う。[WebGL2 の材質とトレイル](../hosts/web/src/shaders.js) · [WebGL2 の描画パス](../hosts/web/src/renderer.js)
 
-PC の `plane` は各サンプルの刃元・刃先を結ぶ `bottom`・`top` の Z 位置を頂点にし、隣接サンプル間を四角形にする。`line` は追跡点を結び、各断面の 2 頂点をどちらも中心に置いて、接線方向を接線ベクトル、符号付きの半幅をその `w` に載せる。`ScriptSaber/Trail` の頂点シェーダーが `normalize(cross(接線, _WorldSpaceCameraPos - 中心)) * w` だけ頂点をずらすため、帯は描画するカメラと眼ごとに正面を向き、ワールド空間で一定幅のまま遠いほど細く見える。外積が退化するときは世界の上方向、次に +X を使う。メッシュの境界は幅だけ広げる。トレイル材質の `_Color` の RGB に `emission` 倍率を適用する（`ApplyEmission`）。単色の `additive` では `_Color.a` に Bloom 用アルファを設定する。Linear モードでは Unity の色プロパティを経由して描画時の RGB を線形化する。`additive` の頂点色には `opacity` と古い側から 0 への時間フェードだけを `(intensity, intensity, intensity, intensity)` として書き込み、`Blend One One` で加算する。`alpha` の Color パスでは `_Color.a = 1` を設定し、固定色や `.onFrame` の単色更新でも頂点色のアルファ `coverage = newness * opacity` を使って RGB を `One OneMinusSrcAlpha` で上に重ねる。Bloom 用のアルファは別の UV 成分に載せ、`ColorMask A` のパスで `bloom_alpha * coverage` を加算する。固定色は Bloom 用アルファ 0、プレイヤー色は `clamp(emission, 0, 1)` とする。履歴は 1 トレイルあたり 240 サンプルまで。[PC のトレイル描画](../mod/ScriptSaber/SaberTrailVisual.cs) · [PC の材質と発光](../mod/ScriptSaber/SaberVisual.cs)
+PC の `plane` は各姿勢で `bottom`・`top` の位置を取り、隣接する断面を四角形でつなぐ。`line` は中心線の接線と視線の外積方向に半幅ずつ広げ、カメラと眼ごとにワールド空間で一定幅を保つ。外積が退化する場合は世界の上方向、次に +X を使う。トレイルの RGB は `emission` を掛け、Linear モードでは線形色で合成する。`additive` は RGB を `intensity` で重み付けして加算し、`alpha` は `coverage = (1 - age) * opacity` で source-over 合成する。固定色の Bloom アルファは 0、プレイヤー色は `clamp(emission, 0, 1)`。`alpha` の Bloom は `bloomAlpha * coverage` を別に加算する。履歴は 1 トレイルにつき最大 240 サンプル。[PC のトレイル描画](../mod/ScriptSaber/SaberTrailVisual.cs) · [PC の材質と発光](../mod/ScriptSaber/SaberVisual.cs)
 
-PC のプレイ中は、トレイルのメッシュ AABB の中心からカメラまでの距離が遠い順に描く。距離が等しいときは左手、次に `trail` 内の定義順とし、Unity の `sortingOrder` に明示する。1 本の帯は古いサンプルから新しいサンプルへ描く。重ね合わせの結果は視点と距離に依存する。[PC の並べ替え](../mod/ScriptSaber/Plugin.cs)
+PC のプレイ中は、トレイルの AABB 中心とカメラの距離が遠い順に描く。同距離では左手、次に定義順。帯の内部は古いサンプルから描く。[PC の並べ替え](../mod/ScriptSaber/Plugin.cs)
 
 ### ビューワーと Studio のプレビュー
 
-ビューワーと Studio は同じスイングで各手を X 軸まわりに ±60° 振る。ビューワーは選択作品を両手に適用する。片道は `30 / BPM` 秒で、1 拍で 1 往復する。120 BPM・刃長 1 m なら 0.125 秒で中央を約 13.16 m/s で通過し、0.25 秒で反対側に達し、0.5 秒で元の端に戻る。トレイルは同じ ease-in-out の位相を使い、最大 1/120 秒間隔で最大 240 サンプルを取り、短い寿命でも少なくとも 2 姿勢を使う。スイングの停止中は振り角を 0°、速度を 0 m/s とし、スイングのトレイルは描かない。Studio の試射効果はホストの実時間で進む。ビューワーはゲームプレイと独立した空のイベント履歴を使う。投影サイズは指定せず、コアのワールド誤差を使う。`stock` の上端は刃先の Z（Studio では表示メッシュの Z の最大値、得られなければ 1 m）とし、刃の全長の `plane` として扱う。[Studio のスイング](../app/src/authoring/session/scene.rs)
+ビューワーと Studio は、各手を X 軸まわりに ±60° 振る共通のスイングを使う。片道は `30 / BPM` 秒で、1 拍に 1 往復する。120 BPM・刃長 1 m では 0.125 秒で中央を約 13.16 m/s で通過する。トレイルは同じ ease-in-out の位相で、1/120 秒以下の間隔で 2〜240 姿勢をサンプルし、ワールド空間の誤差で分割する。停止中は振り角・速度とも 0 でトレイルを表示しない。ビューワーは両手に選択作品を適用し、ゲームプレイから独立した空のイベント履歴を使う。Studio の試射は実時間で進む。プレビューの `stock` は刃元から刃先 Z までの `plane` とする。Studio の刃先は表示メッシュの最大 Z、取得できなければ 1 m。[Studio のスイング](../app/src/authoring/session/scene.rs)
 
 背景は 3D・XY 断面・テクスチャ・材質で共通の暗い灰色とする。Desktop と Web のセイバー 3D 表示では、X = 0 の YZ 面に 10 cm 間隔のグリッドを置き、根元の Z = 0 と刃方向の Z = 1 m を太く明るい線とラベルで示す。グリッドは両手の Y 位置を覆い、スイングや長軸回転に追従しない。アプリが共通カメラで投影した線を UI メッシュとして描画矩形内に描き、ホストはその上にセイバーとトレイルを合成する。
 

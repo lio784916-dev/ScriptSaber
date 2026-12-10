@@ -8,7 +8,8 @@ $runId = [guid]::NewGuid().ToString('N')
 $output = "target/desktop/runs/$runId"
 $fixture = "$output/library"
 $sample = 'sample.scriptsaber'
-$original = 'examples/compact-prism-core.scriptsaber'
+$original = 'tests/fixtures/compact-prism-core.scriptsaber'
+$studioFixture = 'tests/fixtures/etched-saber.scriptsaber'
 
 function Invoke-Desktop {
     param([string]$Arguments, [string]$Name, [string]$Commands, [string]$InputPath)
@@ -120,7 +121,7 @@ function Test-AiCommands {
     $captureArgs = if ($Label -eq 'batch-ai') { "$destination $captureOptions" } else { "$captureOptions $destination" }
     $commands = @(
         'ai get',
-        'ai write --file examples/etched-saber.scriptsaber',
+        "ai write --file $studioFixture",
         'ai complete 1 1',
         'ai step grain',
         'ai rotate 25',
@@ -186,11 +187,13 @@ function Test-AiCommands {
 Push-Location $repo
 try {
     New-Item -ItemType Directory -Path $fixture -Force | Out-Null
+    $batch = "batch --folder $fixture"
+    $builtinCount = (Invoke-Desktop $batch 'builtins' 'list').sources.Count
+    if ($builtinCount -lt 1) { throw 'Expected at least one built-in source' }
     $source = (Get-Content -LiteralPath $original -Raw -Encoding UTF8).Replace(
         'blade {', "blade {`r`n    event hit = when events.bombCut.count > 0")
     Set-Content -LiteralPath "$fixture/$sample" -Value $source -Encoding Ascii -NoNewline
     $sourceHash = (Get-FileHash -LiteralPath "$fixture/$sample").Hash
-    $batch = "batch --folder $fixture"
     $initial = [ordered]@{ version = 1; enabled = $false; language = 'en'; selected = $sample; events = @($true) * 5; swing_bpm = 15 }
     $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$fixture/runtime-state.json" -Encoding Ascii
     Test-AiGuide
@@ -230,12 +233,12 @@ try {
         'state'
     ) -join ' --then '
     $restored = @(Invoke-Desktop $batch 'adjusted-reset' $commands)
-    if (!$restored[0].status.viewer.adjusted -or $restored[0].sources.Count -ne 6 -or
+    if (!$restored[0].status.viewer.adjusted -or $restored[0].sources.Count -ne ($builtinCount + 1) -or
         $restored[-1].status.viewer.adjusted -or $restored[-1].status.viewer.contentId -ne $parent -or
         (Test-Path -LiteralPath $derived) -or $restored[-1].saved.events -contains $false) {
         throw 'Adjusted reload or Reset failed'
     }
-    $commands = 'studio open examples/etched-saber.scriptsaber --then studio diagnostics --then studio steps ' +
+    $commands = "studio open $studioFixture --then studio diagnostics --then studio steps " +
         '--then studio step 1 --then studio step 2 --then studio step 17 --then studio step last ' +
         "--then capture $output/source-preview.png"
     $source = @(Invoke-Desktop $batch 'source' $commands)

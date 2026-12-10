@@ -1,5 +1,10 @@
 use super::*;
-use crate::{authoring::TempoChange, catalog::SAMPLE_SOURCE, ui::theme::THEME};
+use crate::{
+    authoring::{TempoChange, builtin_examples},
+    ui::theme::THEME,
+};
+
+const PRISM: &[u8] = include_bytes!("../../tests/fixtures/compact-prism-core.scriptsaber");
 
 fn point(view: Viewport, x: f32, y: f32) -> [f32; 2] {
     [x / view.width, y / view.height]
@@ -134,6 +139,9 @@ fn retained_ui_has_valid_indices_catalog_clips_and_stable_atlas_pages() {
     ));
     app.sync_catalog(r#"[{"id":"jp","name":"日本語の剣"}]"#.as_bytes())
         .unwrap();
+    let list = app.layout(Pane::Main).list(SlotId::RowsList);
+    let scroll = list.max_scroll();
+    app.scroll[Page::Sabers as usize] = scroll;
     let step = app.step(0.0).unwrap();
     assert!(step.flags == 3);
     assert_eq!(step.atlas_pages, 1);
@@ -154,7 +162,7 @@ fn retained_ui_has_valid_indices_catalog_clips_and_stable_atlas_pages() {
     );
     let row = layout
         .list(SlotId::RowsList)
-        .row(5, 0.0)
+        .row(app.catalog.index("jp").unwrap(), scroll)
         .intersect(layout.list(SlotId::RowsList).rect);
     assert!(
         ui.batches
@@ -182,7 +190,7 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
     app.select_source("parameters").unwrap();
     app.register_catalog_source(
         "parameters",
-        include_bytes!("../../examples/parameter-lab.scriptsaber"),
+        include_bytes!("../../tests/fixtures/parameter-lab.scriptsaber"),
     )
     .unwrap();
     app.adjust_widget(&Widget::TrailColor, None);
@@ -356,7 +364,7 @@ pub(crate) fn assert_disjoint_regions(viewport: ui::Rect, regions: &[ui::Rect]) 
 }
 
 fn select_parameter_lab(app: &mut App) {
-    let source = include_str!("../../examples/parameter-lab.scriptsaber").replace(
+    let source = include_str!("../../tests/fixtures/parameter-lab.scriptsaber").replace(
         "blade {",
         "blade {\n    event hit = when events.noteCut.count > 0",
     );
@@ -669,7 +677,11 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
         },
     )
     .unwrap();
-    app.sync_catalog(br#"[{"id":"a","name":"A"},{"id":"b","name":"B"},{"id":"c","name":"C"},{"id":"d","name":"D"},{"id":"e","name":"E"},{"id":"f","name":"F"}]"#).unwrap();
+    let external: Vec<_> = ('a'..='j')
+        .map(|id| serde_json::json!({"id": id, "name": id.to_ascii_uppercase()}))
+        .collect();
+    app.sync_catalog(&serde_json::to_vec(&external).unwrap())
+        .unwrap();
     let scroll_list = |app: &mut App, delta_y| {
         let rect = app.layout(Pane::Main).list(SlotId::RowsList).rect;
         app.push_input(
@@ -686,22 +698,24 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
         .unwrap();
         app.step(0.0).unwrap();
     };
-    scroll_list(&mut app, 59.0);
+    let index = app.catalog.index("a").unwrap();
+    let list = app.layout(Pane::Main).list(SlotId::RowsList);
+    let catalog_scroll = list.row(index, 0.0).top() - list.rect.top();
+    scroll_list(&mut app, catalog_scroll);
     let list = app.layout(Pane::Main).list(SlotId::RowsList);
     let layout = app.layout(Pane::Main);
     let p = [list.rect.left() + 20.0, list.rect.top() + 10.0];
-    assert_eq!(layout.hit(p), Some(UiAction::Catalog(1)));
+    assert_eq!(layout.hit(p), Some(UiAction::Catalog(index)));
     assert_eq!(layout.hit([p[0], list.rect.top() - 1.0]), None);
     assert!(
         layout
             .action_rect(UiAction::Catalog(app.catalog.entries.len()))
             .is_none()
     );
-    let index = app.catalog.index("a").unwrap();
-    click(&mut app, list.row(index, 59.0));
+    click(&mut app, list.row(index, catalog_scroll));
     app.register_catalog_source(
         "a",
-        include_bytes!("../../examples/parameter-lab.scriptsaber"),
+        include_bytes!("../../tests/fixtures/parameter-lab.scriptsaber"),
     )
     .unwrap();
     app.adjust_widget(&Widget::TrailColor, None);
@@ -723,7 +737,7 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
     click_control(&mut app, UiAction::Page(Page::Sabers));
     assert_eq!(app.settings.selected, selected);
     assert_eq!(app.catalog_focus, focus);
-    assert_eq!(app.scroll[Page::Sabers as usize], 59.0);
+    assert_eq!(app.scroll[Page::Sabers as usize], catalog_scroll);
     click_control(&mut app, UiAction::Page(Page::Adjustments));
     assert_eq!(app.scroll[Page::Adjustments as usize], adjustment_scroll);
 }
@@ -1116,8 +1130,8 @@ fn extreme_viewports_keep_meshes_and_scene_finite() {
 fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
     let mut app = App::new().unwrap();
     let title = "長い作品名と作者の詳細".repeat(32);
-    app.catalog.entries[1].title = title.clone();
-    app.catalog.entries[1].author = title;
+    app.catalog.entries[0].title = title.clone();
+    app.catalog.entries[0].author = title;
     for (width, height) in WORKSPACE_SIZES {
         app.set_viewport(
             Pane::Main,
@@ -1129,7 +1143,7 @@ fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
         )
         .unwrap();
         let layout = app.layout(Pane::Main);
-        let row = layout.list(SlotId::RowsList).row(1, 0.0);
+        let row = layout.list(SlotId::RowsList).row(0, 0.0);
         let pointer = point(
             app.views[Pane::Main as usize],
             row.left() + 12.0,
@@ -1147,7 +1161,7 @@ fn viewer_long_catalog_labels_have_a_scrollable_tooltip_outside_the_preview() {
         app.push_input(Pane::Main, Input::Move([-1.0; 2])).unwrap();
         app.step(0.0).unwrap();
         assert_eq!(tip_bounds(&app), Some(popup));
-        assert_eq!(app.catalog_focus, Some(1));
+        assert_eq!(app.catalog_focus, Some(0));
         let previous = app.ui_mesh(Pane::Main).unwrap().vertices.clone();
         app.push_input(
             Pane::Main,
@@ -1231,19 +1245,20 @@ fn viewer(app: &App) -> serde_json::Value {
 #[test]
 fn settings_are_saved_only_on_confirmed_changes() {
     let mut app = App::new().unwrap();
+    let default_id = builtin_examples()[0].id();
     assert!(app.next_action().is_none());
     app.load_state(br#"{"enabled":false}"#).unwrap();
     assert_eq!(
         viewer(&app)["settings"],
         serde_json::json!({
             "enabled": false, "language": "en", "version": 1,
-            "selected": catalog::DEFAULT_SOURCE, "events": [true, true, true, true, true],
+            "selected": default_id, "events": [true, true, true, true, true],
             "swing_bpm": 15.0,
         })
     );
     assert_eq!(app.active_saber(FrameHand::Right).enabled, 0);
     app.set_enabled(false).unwrap();
-    app.select_source(catalog::DEFAULT_SOURCE).unwrap();
+    app.select_source(&default_id).unwrap();
     assert!(app.next_action().is_none());
 
     app.set_host(HostKind::VrSolo);
@@ -1262,11 +1277,15 @@ fn settings_are_saved_only_on_confirmed_changes() {
         complete_action(&mut app, ActionKind::SaveState)["language"],
         "ja"
     );
-    app.select_source("builtin/etched-blade").unwrap();
+    app.sync_catalog(br#"[{"id":"other","name":"Other"}]"#)
+        .unwrap();
+    app.select_source("other").unwrap();
     assert_eq!(
         complete_action(&mut app, ActionKind::SaveState)["selected"],
-        "builtin/etched-blade"
+        "other"
     );
+    let (id, _) = action(&mut app, ActionKind::ReadSource);
+    app.complete_io(id, IoResult::Success, PRISM).unwrap();
 
     assert!(app.next_action().is_none());
 }
@@ -1289,15 +1308,13 @@ fn source_reads_only_apply_to_the_current_selection() {
         app.complete_io(new, IoResult::Success, b"broken"),
         Err(AppError::InvalidSource)
     );
-    app.complete_io(old, IoResult::Success, SAMPLE_SOURCE)
-        .unwrap();
+    app.complete_io(old, IoResult::Success, PRISM).unwrap();
     app.step(0.0).unwrap();
     assert_eq!(app.preview_scene().mesh_count, 0);
 
     app.select_source("b").unwrap();
     let retry = action(&mut app, ActionKind::ReadSource).0;
-    app.complete_io(retry, IoResult::Success, SAMPLE_SOURCE)
-        .unwrap();
+    app.complete_io(retry, IoResult::Success, PRISM).unwrap();
     app.step(0.0).unwrap();
     assert!(app.preview_scene().mesh_count > 0);
 }
@@ -1881,7 +1898,7 @@ trail {}",
 
 #[test]
 fn studio_grid_appears_only_in_the_saber_preview_below_the_mode_row() {
-    let source = include_str!("../../examples/etched-saber.scriptsaber");
+    let source = include_str!("../../tests/fixtures/etched-saber.scriptsaber");
     for host in [HostKind::Desktop, HostKind::Vr] {
         let mut app = App::new().unwrap();
         app.set_host(host);
@@ -2020,7 +2037,10 @@ let edge = line(z = 1.6m, width = 60mm, duration = 150ms)
 #[test]
 fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation() {
     let mut app = App::new().unwrap();
-    app.load_state(br#"{"events":[true,true,true,true,false]}"#)
+    app.sync_catalog(br#"[{"id":"prism","name":"Prism"},{"id":"other","name":"Other"}]"#)
+        .unwrap();
+    app.register_catalog_source("prism", PRISM).unwrap();
+    app.load_state(br#"{"selected":"prism","events":[true,true,true,true,false]}"#)
         .unwrap();
     let vertex = |app: &App| app.preview_mesh(0).unwrap().vertices[0].position;
     let rest = vertex(&app);
@@ -2083,8 +2103,8 @@ fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation()
     assert_eq!(vertex(&app), rest);
 
     send(&mut app, &[Input::Press, Input::Release], &[a, b]);
-    app.select_source("builtin/etched-blade").unwrap();
-    app.select_source(catalog::DEFAULT_SOURCE).unwrap();
+    app.select_source("other").unwrap();
+    app.select_source("prism").unwrap();
     app.step(0.0).unwrap();
     assert_eq!(vertex(&app), rest);
 }
@@ -2137,7 +2157,9 @@ fn preview_pitch_and_wheel_zoom_update_only_the_active_3d_clip() {
     assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
     assert_eq!(app.preview_scene(), baseline);
     scroll(&mut app, center, -120.0);
-    app.select_source("builtin/etched-blade").unwrap();
+    app.sync_catalog(br#"[{"id":"other","name":"Other"}]"#)
+        .unwrap();
+    app.select_source("other").unwrap();
     assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
 }
 
@@ -2323,7 +2345,7 @@ fn slanted_buttons_hit_the_visible_overhang_and_sliders_hold_capture() {
 #[test]
 fn unselected_invalid_catalog_source_does_not_overwrite_global_status() {
     let mut app = App::new().unwrap();
-    let valid = include_bytes!("../../examples/blade-and-grip.scriptsaber");
+    let valid = include_bytes!("../../tests/fixtures/blade-and-grip.scriptsaber");
     app.sync_catalog(br#"[{"id":"valid","name":"Valid"},{"id":"broken","name":"Broken"}]"#)
         .unwrap();
     app.register_catalog_source("valid", valid).unwrap();
@@ -2362,7 +2384,7 @@ fn ai_camera_fits_the_right_hand_target_and_handles_pole_views() {
     run(
         &mut app,
         "ai write",
-        include_str!("../../examples/blade-and-grip.scriptsaber"),
+        include_str!("../../tests/fixtures/blade-and-grip.scriptsaber"),
     );
     run(&mut app, "ai capture focus all", "");
     let all = app.preview_scene();

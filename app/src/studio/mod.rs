@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::{
     ActionKind, App, AppError, Direction, FrameHand, Input, IoResult, Key, Pane, PreviewMesh,
     PreviewScene, PreviewTrail,
-    authoring::{Result, Session, ViewSettings},
+    authoring::{NEW_SOURCE_TEMPLATE, Result, Session, ViewSettings},
     catalog::{Entry, Work},
     editor::{Editor, LABEL_LIMIT, TEXT_ROW, single_line},
     font::Atlas,
@@ -899,10 +899,12 @@ impl App {
             return Err("Save or revert the current new source first".into());
         }
         let name = self.studio_copy_name("saber.scriptsaber");
-        let source = Arc::from(include_str!(
-            "../../../examples/compact-prism-core.scriptsaber"
-        ));
-        self.install_studio(Studio::new(String::new(), name, source, None)?);
+        self.install_studio(Studio::new(
+            String::new(),
+            name,
+            NEW_SOURCE_TEMPLATE.into(),
+            None,
+        )?);
         Ok(())
     }
 

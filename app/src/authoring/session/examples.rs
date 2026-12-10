@@ -7,6 +7,19 @@ pub struct Example {
     pub source: &'static str,
 }
 
+impl Example {
+    pub(crate) fn id(&self) -> String {
+        format!("builtin/{}", self.name)
+    }
+
+    pub(crate) fn filename(&self) -> String {
+        format!("{}.scriptsaber", self.name)
+    }
+}
+
+pub(crate) const NEW_SOURCE_TEMPLATE: &str =
+    "blade {\n    let body = box(20mm, 20mm, 1m).move(z = 500mm)\n}\ngrip {}\ntrail {}\n";
+
 macro_rules! example {
     ($name:literal) => {
         Example {
@@ -32,6 +45,6 @@ impl Session {
             .iter()
             .find(|example| example.name == name)
             .ok_or_else(|| format!("unknown built-in example: {name}"))?;
-        Self::new(format!("{}.scriptsaber", example.name), example.source)
+        Self::new(example.filename(), example.source)
     }
 }

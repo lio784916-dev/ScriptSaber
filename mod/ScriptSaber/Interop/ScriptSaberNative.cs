@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace ScriptSaber.Interop
 {
     internal enum Status : uint { Ok, BufferTooSmall, InvalidSource, InvalidState, InvalidArgument, InternalError, NotFound }
-    internal enum HostKind : uint { Vr = 0, VrSolo = 3 }
+    internal enum HostKind : uint { Vr = 0, Desktop = 1, Web = 2, VrSolo = 3 }
     internal enum Pane : uint { Main = 0, Left = 1, Right = 2 }
     internal enum InputKind : uint { Move, Press, Release, Scroll, Key, Text, Preedit, FocusLost, RotationAxis, ZoomAxis = 9 }
     internal enum ActionKind : uint { ChooseFolder = 1, ReadSource, SaveState, ReadClipboard, WriteClipboard, SaveSource, SaveAdjusted = 7, CapturePreview = 8 }
@@ -261,7 +261,9 @@ namespace ScriptSaber.Interop
     {
         private IntPtr library;
 
-        internal NativeMethods(string path)
+        internal static NativeMethods Load(string path) => new NativeMethods(path);
+
+        private NativeMethods(string path)
         {
             // The managed plugin and native library have the same case-insensitive basename.
             // Bind every export to the explicit native module, independent of Mono's search path.
@@ -280,6 +282,7 @@ namespace ScriptSaber.Interop
                 RegisterAdjustedSource = Bind<RegisterSourceFn>("scriptsaber_register_adjusted_source_v1");
                 CatalogList = Bind<CatalogListFn>("scriptsaber_catalog_list_v1");
                 ViewerState = Bind<ViewerStateFn>("scriptsaber_viewer_state_v1");
+                StudioCommand = Bind<StudioCommandFn>("scriptsaber_studio_command_v1");
                 PollAction = Bind<PollActionFn>("scriptsaber_poll_action_v1");
                 CompleteIo = Bind<CompleteIoFn>("scriptsaber_complete_io_v1");
                 PushInput = Bind<PushInputFn>("scriptsaber_push_input_v1");
@@ -298,6 +301,7 @@ namespace ScriptSaber.Interop
                 ActiveName = Bind<ActiveNameFn>("scriptsaber_active_name_v1");
                 NotifyGame = Bind<NotifyGameFn>("scriptsaber_notify_game_v1");
                 ResetSong = Bind<ResetSongFn>("scriptsaber_reset_song_v1");
+                SongTime = Bind<SongTimeFn>("scriptsaber_song_time_v1");
                 SongContext = Bind<SongContextFn>("scriptsaber_song_context_v1");
                 EvaluateFrame = Bind<EvaluateFrameFn>("scriptsaber_evaluate_frame_v1");
                 ResetTrails = Bind<ResetTrailsFn>("scriptsaber_reset_trails_v1");
@@ -376,6 +380,11 @@ namespace ScriptSaber.Interop
         internal readonly ViewerStateFn ViewerState;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status StudioCommandFn(uint handle, byte* command, uint commandLength,
+            byte* source, uint sourceLength, byte* json, uint capacity, out uint count);
+        internal readonly StudioCommandFn StudioCommand;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status PollActionFn(uint handle, byte* bytes, uint capacity, out ActionInfo info);
         internal readonly PollActionFn PollAction;
 
@@ -448,6 +457,10 @@ namespace ScriptSaber.Interop
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status ResetSongFn(uint handle);
         internal readonly ResetSongFn ResetSong;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SongTimeFn(uint handle, out double time);
+        internal readonly SongTimeFn SongTime;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status SongContextFn(uint handle, in FrameSample frame, out FrameContext context);

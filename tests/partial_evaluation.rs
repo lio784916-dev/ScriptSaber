@@ -71,7 +71,7 @@ fn merge_transfers_path_provenance_and_a_rejected_merge_keeps_all_sources() {
     assert_eq!(halt.operation.unwrap().name, "mirror");
 }
 
-const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("fixtures/etched-saber.scriptsaber");
 
 #[test]
 fn complete_geometry_uses_the_strict_steps_and_selected_scenes() {

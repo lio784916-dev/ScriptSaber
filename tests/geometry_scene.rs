@@ -3,7 +3,7 @@ use scriptsaber_core::{
     geometry_steps, open,
 };
 
-const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("fixtures/etched-saber.scriptsaber");
 
 #[test]
 fn primitive_steps_do_not_produce_path_sections() {
@@ -188,7 +188,7 @@ fn sources_each_coordinate_from_the_original_signed_literal() {
 fn final_meshes_match_the_production_mesh_builder() {
     for source in [
         ETCHED.as_bytes(),
-        include_bytes!("../examples/blade-and-grip.scriptsaber"),
+        include_bytes!("fixtures/blade-and-grip.scriptsaber"),
         b"blade { let part = box(1m, 1m, 1m).move(z = 2m).move(z = 3m) }
           grip { let part = box(1m, 1m, 1m) delete part let part = cylinder(1m, 1m) }
           trail { let ribbon = plane(bottom = 0mm, top = 1m) }",

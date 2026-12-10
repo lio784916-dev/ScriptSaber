@@ -6,7 +6,7 @@ use scriptsaber_core::{
     open,
 };
 
-const ETCHED: &[u8] = include_bytes!("../examples/etched-saber.scriptsaber");
+const ETCHED: &[u8] = include_bytes!("fixtures/etched-saber.scriptsaber");
 
 #[test]
 fn blade_and_grip_share_the_live_vertex_budget() {

@@ -175,8 +175,11 @@ try {
   await page.goto(origin + prefix);
   await ready();
   const initial = await state();
-  check("viewer-sdf-webgl2", { atlas: initial.bufferSizes, catalog: initial.catalog.length, meshes: initial.scene[0] },
-    initial.catalog.length === 5 && initial.viewer.source === null && initial.scene[0] >= 2
+  const builtinCount = initial.catalog.length;
+  const defaultBuiltinId = initial.catalog[0]?.id;
+  check("viewer-sdf-webgl2", { atlas: initial.bufferSizes, catalog: builtinCount, meshes: initial.scene[0] },
+    builtinCount >= 1 && initial.catalog.every(source => source.builtin)
+    && initial.viewer.source === null && initial.scene[0] >= 2
     && initial.bufferSizes.includes(1024 * 1024));
   for (const lang of ["en", "ja"]) {
     if (lang === "ja") await language(lang);
@@ -223,10 +226,12 @@ try {
   await picker.setFiles({ name: fixtureName, mimeType: "application/octet-stream", buffer: Buffer.from(fixture) });
   await selected(fixtureName);
   await waitForStorage("", value => value && JSON.parse(value).selected === fixtureName);
-  const original = (await state()).viewer.contentId;
+  const importedFixture = await state();
+  const original = importedFixture.viewer.contentId;
   const databaseState = JSON.parse(await stored(""));
   check("import-and-automatic-selection-save", databaseState, databaseState.selected === fixtureName
-    && databaseState.version === 1 && databaseState.language === "en" && await stored(fixtureName) === fixture);
+    && databaseState.version === 1 && databaseState.language === "en" && await stored(fixtureName) === fixture
+    && importedFixture.catalog.length === builtinCount + 1);
 
   stage = "events";
   await stored("", { ...databaseState, enabled: false });
@@ -270,7 +275,7 @@ try {
   const restored = await state();
   check("reload-settings-and-adjustment", { contentId: restored.viewer.contentId, settings: restored.viewer.settings },
     restored.viewer.adjusted && restored.viewer.contentId === derivedId
-    && restored.calls.register_adjusted_source === 1 && restored.catalog.length === 6
+    && restored.calls.register_adjusted_source === 1 && restored.catalog.length === builtinCount + 1
     && !restored.viewer.settings.enabled && !restored.viewer.settings.events[0]);
   await tab("adjustments");
   await workClick(0.5, bodyTop + 32 / 2);
@@ -307,8 +312,18 @@ try {
     draft.dirty && draft.source === edited.source && await stored(fixtureName) === fixture);
   await tab("sabers");
   await workClick(0.3, rowCenter(bodyTop, 59, 0));
-  await selected("builtin/compact-prism-core");
-  await workClick(0.3, rowCenter(bodyTop, 59, 5));
+  await selected(defaultBuiltinId);
+  const importedRow = rowCenter(bodyTop, 59, builtinCount);
+  let catalogScroll = (await state()).viewer.scroll;
+  const { height } = page.viewportSize();
+  if (importedRow - catalogScroll >= height - 30) {
+    const { left, right } = workArea();
+    await page.mouse.move(left + 0.3 * (right - left), height - 54);
+    await page.mouse.wheel(0, importedRow);
+    await wait(previous => scriptSaberTest.read().viewer.scroll > previous, catalogScroll);
+    catalogScroll = (await state()).viewer.scroll;
+  }
+  await workClick(0.3, importedRow - catalogScroll);
   await selected(fixtureName);
   await tab("source");
   check("source-draft-survives-work-switch", { dirty: (await state()).viewer.source?.dirty },

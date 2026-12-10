@@ -2,7 +2,7 @@ use scriptsaber_app::authoring::{RenderHand, RenderMesh, Session, Swing};
 use scriptsaber_core::{FrameEvaluationError, FrameEvent, FrameHand, FrameNotification};
 use serde_json::json;
 
-const ETCHED: &str = include_str!("../../examples/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("../../tests/fixtures/etched-saber.scriptsaber");
 
 fn mesh<'a>(hand: &'a RenderHand<'_>, name: &str) -> &'a RenderMesh<'a> {
     hand.meshes

@@ -104,7 +104,7 @@ namespace ScriptSaber.TestHarness
 
         internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels)
         {
-            var native = new NativeMethods(Path.Combine(IPA.Utilities.UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
+            var native = NativeMethods.Load(Path.Combine(IPA.Utilities.UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
             RuntimeSession? runtime = null;
             bool transferred = false;
             try

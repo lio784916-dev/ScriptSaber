@@ -1,8 +1,8 @@
 use scriptsaber_core::{BladeColor, Mesh, MeshKind, MeshMaterial, build, build_handle, open};
 
-const SAMPLE: &[u8] = include_bytes!("../examples/compact-prism-core.scriptsaber");
+const SAMPLE: &[u8] = include_bytes!("fixtures/compact-prism-core.scriptsaber");
 const FIXED_BLADE: &str = "blade {\n    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)\n}\n\ngrip {}\n\ntrail {\n    let ribbon = plane(bottom = 0mm, top = 700mm, emission = 1.5)\n}\n";
-const BLADE_AND_GRIP: &[u8] = include_bytes!("../examples/blade-and-grip.scriptsaber");
+const BLADE_AND_GRIP: &[u8] = include_bytes!("fixtures/blade-and-grip.scriptsaber");
 
 #[test]
 fn sample_builds_the_expected_bounds_and_owns_its_data() {

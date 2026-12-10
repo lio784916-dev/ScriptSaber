@@ -1,6 +1,6 @@
 use scriptsaber_core::analysis::{Dimension, Scope, ValueType, analyze};
 
-const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("fixtures/etched-saber.scriptsaber");
 
 #[test]
 fn merge_analysis_resolves_and_consumes_sources_at_the_closing_parenthesis() {

@@ -57,7 +57,7 @@ fn rejects_invalid_parameter_definitions_and_overrides() {
         assert!(open_with_parameters(text.as_bytes(), values).is_err());
     }
     assert!(
-        open(include_bytes!("../examples/compact-prism-core.scriptsaber"))
+        open(include_bytes!("fixtures/compact-prism-core.scriptsaber"))
             .unwrap()
             .parameters()
             .is_empty()
@@ -103,7 +103,7 @@ fn frame_color_uses_parameter_override() {
 #[test]
 fn parameter_lab_each_type_changes_the_expected_output() {
     use scriptsaber_core::{FramePaint, FrameTarget, FrameUpdate, analysis::analyze};
-    let source = include_str!("../examples/parameter-lab.scriptsaber");
+    let source = include_str!("fixtures/parameter-lab.scriptsaber");
     let base = open(source.as_bytes()).unwrap();
     assert_eq!(
         base.parameters()

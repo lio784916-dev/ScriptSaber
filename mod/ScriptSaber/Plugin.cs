@@ -63,7 +63,7 @@ namespace ScriptSaber
         {
             try
             {
-                native = new NativeMethods(Path.Combine(UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
+                native = NativeMethods.Load(Path.Combine(UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
                 files = new ViewerFiles(Path.Combine(UnityGame.UserDataPath, "ScriptSaber"), message => logger.Warn(message));
                 menu = new ViewerMenu(native, files, shaders, logger);
                 menu.Patch(harmony);

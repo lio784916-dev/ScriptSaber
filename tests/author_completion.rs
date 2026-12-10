@@ -3,7 +3,7 @@ use scriptsaber_core::analysis::{
     completion::{Completion, CompletionKind, ParameterForm},
 };
 
-const ETCHED: &str = include_str!("../examples/etched-saber.scriptsaber");
+const ETCHED: &str = include_str!("fixtures/etched-saber.scriptsaber");
 
 fn complete(source: &str) -> Completion {
     let cursor = source.find('|').unwrap();

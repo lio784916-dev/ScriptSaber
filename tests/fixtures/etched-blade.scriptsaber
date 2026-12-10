@@ -1,0 +1,18 @@
+let etchedSteel = material()
+    .color(#A4ADB9)
+    .emission(1.15)
+
+blade {
+    let section = path2(-20mm, 0mm)
+        .cubicTo(control1 = (-15mm, 8mm), control2 = (15mm, 8mm), end = (20mm, 0mm))
+        .lineTo(0mm, -5mm)
+        .close()
+
+    let body = section.extrude(700mm, endScale = 0.15).material(etchedSteel)
+}
+
+grip {}
+
+trail {
+    let standard = stock
+}
