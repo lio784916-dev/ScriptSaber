@@ -1,0 +1,37 @@
+meta {
+    "title": "Pro",
+    "author": "ScriptSaber",
+    "description": "Clean 1m tapered cone blade with three floating player-color rings"
+}
+
+let core = material().bloom(1)
+
+let silver = material()
+    .color(#D8DCE3)
+    .metallic(0.35)
+    .roughness(0.25)
+    .fresnel(0.5)
+    .emission(1.6)
+
+blade {
+    // 細長い円錐ブレード（根元 z=0 から先端 z=1m）
+    let body = cone(8mm, 1000mm, segments = 48).move(z = 500mm).material(core)
+}
+
+grip {
+    // シルバーで光沢のある円柱グリップ
+    let handle = cylinder(10mm, 195mm, segments = 48).move(z = -97.5mm).material(silver)
+    // ブレードとグリップの境目(z=0)に浮かぶ同心円の細いリング×3（1cm間隔）（ノーツと同じプレイヤーカラー）
+    let ring = torus(38mm, 2.5mm, segments = 64).material(core).color(context.playerColor)
+    let ring2 = torus(48mm, 2.5mm, segments = 64).material(core).color(context.playerColor)
+    let ring3 = torus(58mm, 2.5mm, segments = 64).material(core).color(context.playerColor)
+}
+
+trail {
+    // 根元から先端までのリボン（ノーツの色・不透明度0.1）
+    let ribbon = plane(duration = 100ms, bottom = 0mm, top = 1000mm, color = context.playerColor, opacity = 0.1)
+    let ribbon2 = plane(duration = 30ms, bottom = 0mm, top = 1000mm, color = #CCCCCC, opacity = 0.3)
+
+    // 先端の白いライン
+    let tipLine = line(duration = 200ms, z = 1000mm, width = 6mm, color = #FFFFFF)
+}

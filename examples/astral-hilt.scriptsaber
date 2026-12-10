@@ -1,0 +1,136 @@
+meta {
+    "title": "Astral Hilt",
+    "author": "ScriptSaber",
+    "description": "Lathed sci-fi saber hilt with emitter shrouds, cooling fins, and dual-core 1m plasma blade"
+}
+
+let gunmetal = material()
+    .color(#525B6B)
+    .metallic(0.55)
+    .roughness(0.32)
+    .fresnel(0.45)
+    .emission(1.15)
+    .normalMap(texture.noise(scale = 10mm, seed = 17).toNormal(height = 1.2mm))
+
+let chrome = material()
+    .color(#DCE3EE)
+    .metallic(0.48)
+    .roughness(0.22)
+    .fresnel(0.6)
+    .emission(1.35)
+
+let brass = material()
+    .color(#D8B268)
+    .metallic(0.5)
+    .roughness(0.28)
+    .fresnel(0.5)
+    .emission(1.25)
+
+let plasmaCore = material()
+    .color(#F6FBFF)
+    .emission(2.8)
+    .bloom(1.0)
+
+let plasmaAura = material()
+    .color(context.playerColor)
+    .emission(2.2)
+    .fresnel(0.6)
+    .bloom(0.95)
+
+blade {
+    // 1m レーザーブレード（芯＋外周エッジの 2 層＋丸い先端）
+    let bladeProfile = path2(0mm, 0mm)
+        .lineTo(9.5mm, 0mm)
+        .lineTo(8.5mm, 920mm)
+        .cubicTo(control1 = (8.0mm, 975mm), control2 = (4.5mm, 1000mm), end = (0mm, 1000mm), segments = 12)
+    let core = bladeProfile.lathe(segments = 24).material(plasmaAura)
+
+    let innerTip = path2(0mm, 10mm)
+        .lineTo(4.2mm, 10mm)
+        .lineTo(3.4mm, 945mm)
+        .cubicTo(control1 = (3.0mm, 980mm), control2 = (1.8mm, 996mm), end = (0mm, 996mm), segments = 8)
+    let innerCore = innerTip.lathe(segments = 16).move(x = 0mm).material(plasmaCore)
+
+    // エミッター直上に伸びる細身のエネルギー収束ブレードフィン（4 方向）
+    let finOutline = path2(-1.6mm, 0mm)
+        .lineTo(1.6mm, 0mm)
+        .lineTo(0.7mm, 46mm)
+        .lineTo(-0.7mm, 46mm)
+        .close()
+    let focusFin = finOutline
+        .extrude(3mm, endScale = 0.5)
+        .rotate(x = 90deg)
+        .move(y = 13mm, z = 4mm)
+        .radial(4)
+        .material(plasmaAura)
+}
+
+grip {
+    // 多段くびれのメインヒルト（lathe）
+    let hiltProfile = path2(0mm, -225mm)
+        .lineTo(14mm, -225mm)
+        .lineTo(18mm, -214mm)
+        .lineTo(18mm, -198mm)
+        .lineTo(13.5mm, -192mm)
+        .lineTo(13.5mm, -108mm)
+        .lineTo(16.5mm, -102mm)
+        .lineTo(16.5mm, -84mm)
+        .lineTo(12mm, -78mm)
+        .lineTo(12mm, -48mm)
+        .lineTo(19mm, -40mm)
+        .lineTo(20mm, -18mm)
+        .lineTo(16mm, -10mm)
+        .lineTo(16mm, 2mm)
+        .lineTo(0mm, 2mm)
+    let body = hiltProfile.lathe(segments = 32).material(gunmetal)
+
+    // 金属リング＆エミッター冠・ポンメル装飾（chrome へ結合）
+    let crown = tube(21.5mm, 16.2mm, 14mm, segments = 32).move(z = -12mm).material(chrome)
+    let waistBand = torus(17mm, 1.8mm, segments = 32, tubeSegments = 10).move(z = -93mm).material(chrome)
+    let pommelRing = torus(18.5mm, 2.2mm, segments = 32, tubeSegments = 10).move(z = -206mm).material(chrome)
+    let gripRibs = box(3.2mm, 3.2mm, 68mm)
+        .move(y = 13.8mm, z = -150mm)
+        .radial(6)
+        .material(chrome)
+    let clawOutline = path2(-4.2mm, 0mm)
+        .lineTo(4.2mm, 0mm)
+        .lineTo(2.0mm, 52mm)
+        .lineTo(-2.0mm, 52mm)
+        .close()
+    let shroudClaw = clawOutline
+        .extrude(3.6mm, endScale = 0.65)
+        .rotate(x = 90deg)
+        .move(y = 19.5mm, z = -12mm)
+        .radial(4, start = 45deg)
+        .material(chrome)
+    let chromeHardware = merge(crown, waistBand, pommelRing, gripRibs, shroudClaw)
+
+    // 放熱フィン群（真鍮アクセント）
+    let coolingFins = torus(16.2mm, 1.4mm, axialRadius = 1.1mm, segments = 32, tubeSegments = 8)
+        .move(z = -72mm)
+        .linear(5, z = 6mm)
+        .material(brass)
+    let pommelCap = cone(11mm, 14mm, segments = 24)
+        .rotate(x = 180deg)
+        .move(z = -232mm)
+        .material(brass)
+    let brassAccents = merge(coolingFins, pommelCap)
+
+    // プレイヤーカラーの発光エネルギー窓
+    let neckGlow = torus(13.2mm, 1.5mm, segments = 32, tubeSegments = 8)
+        .move(z = -44mm)
+        .material(plasmaAura)
+    let emitterGlow = torus(16.6mm, 1.8mm, segments = 32, tubeSegments = 8)
+        .move(z = 2mm)
+        .material(plasmaAura)
+    let pommelGlow = sphere(5.5mm, segments = 16, rings = 10)
+        .move(z = -227mm)
+        .material(plasmaAura)
+    let energyVents = merge(neckGlow, emitterGlow, pommelGlow)
+}
+
+trail {
+    let outer = plane(duration = 160ms, bottom = 20mm, top = 1000mm, color = context.playerColor, opacity = 0.28, emission = 1.4, blend = additive)
+    let coreTrail = plane(duration = 55ms, bottom = 40mm, top = 995mm, color = #EAF4FF, opacity = 0.45, emission = 1.8, blend = additive)
+    let tip = line(duration = 190ms, z = 998mm, width = 7mm, color = #FFFFFF, opacity = 0.85, emission = 2.0, blend = additive)
+}

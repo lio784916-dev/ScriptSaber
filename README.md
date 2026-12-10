@@ -108,11 +108,13 @@ $attempt = .\tools\ai-log.ps1 -Start -Harness codex -Backend CodexSubagent -Kind
 
 ## 動作する記述例
 
-左右のセイバーを緑色の角柱にする、現行実装の作例の `blade` ブロックです。柄は含みません。[サンプルファイル](examples/blade-and-grip.scriptsaber)
+細身の 1 m 円錐ブレードと 3 重の浮遊プレイヤーカラーリングを持つ基準作例です。[Pro](examples/pro.scriptsaber)
 
 ```text
+let core = material().bloom(1)
+
 blade {
-    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)
+    let body = cone(8mm, 1000mm, segments = 48).move(z = 500mm).material(core)
 }
 ```
 
@@ -123,14 +125,7 @@ blade {
 - [Studio の編集・解析とセッション共有](docs/studio-architecture.md)
 - [Web 版のビルド・使い方・実ブラウザー検証](hosts/web/README.md)
 - [Windows 版のビルド・保存・ライブ操作](hosts/desktop/README.md)
-- [PC 版 Mod で角柱の色と発光を指定する](docs/pc-mod.md#角柱の色と発光)
-- [刃と柄に個別の形状・材質を指定する](docs/pc-mod.md#刃と柄を組み合わせる) · [2 部品の DSL サンプル](examples/blade-and-grip.scriptsaber)
-- [Etched Saber の先細りの刃を作る](docs/pc-mod.md#輪郭を押し出して先細りの刃を作る) · [動作する刃の作例](examples/etched-blade.scriptsaber)
-- [Etched Saber の部品を組み合わせる](docs/pc-mod.md#名前付きの部品を組み合わせる) · [動作する全体作例](examples/etched-saber.scriptsaber)
-- [円錐を回転して刃先に置く](docs/pc-mod.md#円錐を回転して刃先に置く) · [動作する全体作例](examples/cone-and-rotate.scriptsaber)
-- [作者や分類を JSON メタデータに記録する](docs/pc-mod.md#メタデータを添える)
-- [Etched Saber のリブと刃本体の色を左右の速度で変える](docs/pc-mod.md#左右の速度でリブの色を更新する) · [動作する全体作例](examples/etched-saber.scriptsaber)
-- [Etched Saber の模様と材質の照明を組み合わせる](docs/pc-mod.md#模様と材質の照明を組み合わせる) · [動作する全体作例](examples/etched-saber.scriptsaber)
+- [公式内蔵作例一覧](examples)：[Pro](examples/pro.scriptsaber) · [Astral Hilt](examples/astral-hilt.scriptsaber) · [Crimson Katana](examples/crimson-katana.scriptsaber) · [Moonflower](examples/moonflower.scriptsaber) · [Pulse Reactor](examples/pulse-reactor.scriptsaber)
 
 ## 今後の予定
 

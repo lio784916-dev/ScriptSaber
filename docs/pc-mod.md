@@ -67,21 +67,20 @@ AI タブと File メニューのセッション TOML は、Desktop と Web の�
 
 `stock` を宣言した作品にもトレイルの項目を適用する。標準トレイルの色を指定した間は白い先端も指定色になる。共通調整は外観に作用し、ゲームの当たり判定やスコアは Beat Saber が元の形状で処理する。
 
-選択・Mod の有効状態・表示言語・イベント設定・最後に再生したスイングの BPM は `UserData/ScriptSaber/runtime-state.json` に自動保存する。再起動後は停止中のテンポ表示に保存した BPM を表示する。初期状態では Mod が有効で、内蔵の Compact Prism Core を選ぶ。選択したファイルが消えたか無効になった場合はゲーム標準のセイバーを使う。
+選択・Mod の有効状態・表示言語・イベント設定・最後に再生したスイングの BPM は `UserData/ScriptSaber/runtime-state.json` に自動保存する。再起動後は停止中のテンポ表示に保存した BPM を表示する。初期状態では Mod が有効で、内蔵の先頭作例（Pro）を選ぶ。選択したファイルが消えたか無効になった場合はゲーム標準のセイバーを使う。
 
 調整タブの共通調整と作者 `param` の変更は、親作品を保ったまま `adjusted/<親 Content ID>.scriptsaber` に自動保存する。Content ID は BOM を除き、改行を LF にそろえ、末尾に LF を 1 つだけ残した UTF-8 の SHA-256 である。派生ファイルの `meta.adjustedFrom` に親の ID を記録する。対応する派生版は起動時や一覧の再読み込み後に自動適用される。**Reset** は選択中の派生ファイルを削除して親作品へ戻し、イベントをすべて有効にして長軸回転を初期化する。スイング速度・選択タブ・表示言語は維持する。
 
-### 全 5 型を試す作例
+### 調整パラメーターを試す内蔵作例
 
-[parameter-lab.scriptsaber](../examples/parameter-lab.scriptsaber) を `UserData/ScriptSaber/` に置き、ゲーム内の **ScriptSaber** で選ぶ。各パラメーターを調整タブで変えると、次のソロプレイに自動で適用される。
+内蔵の [Pulse Reactor](../examples/pulse-reactor.scriptsaber) をゲーム内の **ScriptSaber** で選ぶと、調整タブから作者定義のパラメーターをそのまま試せる。各値を変えると次のソロプレイに自動で適用される。
 
 | 表示名 | 型 | 変わるもの |
 | --- | --- | --- |
-| Trail opacity | 単位なし | トレイルの透明度 |
-| Blade width | 長さ | 刃の幅 |
-| Finish angle | 角度 | 刃の粗さ（角度を 360° で割った値） |
+| Blade radius | 長さ | 六角クリスタル刃の太さ |
+| Guard size | 単位なし | ガードと発光フィンの拡大率 |
 | Trail duration | 時間 | トレイルが残る時間 |
-| Color speed | 速度 | 刃が最も明るい水色に達する振りの速さ |
+| Pulse speed | 速度 | 発光とトレイルグラデーションが最大化する振りの速さ |
 
 ### 作者が調整値を公開する
 
@@ -134,7 +133,7 @@ adjust {
 
 ### 角柱の色と発光
 
-左右の角柱を同じ緑にして発光倍率を 1.5 にするには、次のように書く。[サンプルファイル](../examples/blade-and-grip.scriptsaber)
+左右の角柱を同じ緑にして発光倍率を 1.5 にするには、次のように書く。
 
 ```text
 blade {
@@ -144,13 +143,13 @@ blade {
 
 `color` を省略するか `context.playerColor` を指定すると、それぞれの手のゲーム設定色を使う。固定色は不透明な sRGB の6桁の16進数で指定する。
 
-`emission` は描画する面の Linear RGB に掛ける一定倍率。0〜8 の整数または小数を指定でき、省略時は 1。0 では面が黒くなり、Bloom への色の寄与もなくなる。メッシュの Bloom は `material().bloom(重み)` で指定する。固定色、プレイヤー色、フレーム更新色に同じ重みが適用され、省略時は 0。[Compact Prism Core](../examples/compact-prism-core.scriptsaber) は `.bloom(1)` を指定する。
+`emission` は描画する面の Linear RGB に掛ける一定倍率。0〜8 の整数または小数を指定でき、省略時は 1。0 では面が黒くなり、Bloom への色の寄与もなくなる。メッシュの Bloom は `material().bloom(重み)` で指定する。固定色、プレイヤー色、フレーム更新色に同じ重みが適用され、省略時は 0。[Pro](../examples/pro.scriptsaber) は `.bloom(1)` を指定する。
 
 ### 刃と柄を組み合わせる
 
 `blade` と同じ階層に `grip` を書くと、左右それぞれに刃と柄が表示される。`box` の中心は原点なので、刃を長さの半分だけ +Z に、柄を長さの半分だけ −Z に移すと刃元（Z = 0）で接する。各メッシュの色と発光倍率を個別に指定できる。材質を省略した部品には、その手のプレイヤー色と倍率 1 が適用される。
 
-たとえば緑の刃に次のブロックを加えると、長さ 150 mm の橙色の柄が付く。柄を省略すると刃だけを表示する。[刃と柄を含むサンプル](../examples/blade-and-grip.scriptsaber)
+たとえば緑の刃に次のブロックを加えると、長さ 150 mm の橙色の柄が付く。柄を省略すると刃だけを表示する。[基本作例（Pro）](../examples/pro.scriptsaber)
 
 ```text
 grip {
@@ -160,7 +159,7 @@ grip {
 
 ### 輪郭を押し出して先細りの刃を作る
 
-Etched Saber の刃を表示できる。[動作する刃の作例](../examples/etched-blade.scriptsaber)
+閉じた 2D 断面を押し出して先細りの刃を表示できる。[日本刀の作例（Crimson Katana）](../examples/crimson-katana.scriptsaber)
 
 ```text
 let etchedSteel = material().color(#A4ADB9).emission(1.15)
@@ -181,7 +180,7 @@ blade {
 
 ### 名前付きの部品を組み合わせる
 
-Etched Saber の全体作例は、刃本体とリブを `blade`、柄と口金を `grip` に記述する。各ブロックに `let` で複数のメッシュと断面を宣言できる。`delete guide` は先に宣言した仮メッシュを取り除く。残ったメッシュは宣言順に使われる。[動作する全体作例](../examples/etched-saber.scriptsaber)
+複数の部品を `blade` と `grip` に並べて 1 本のセイバーを組み立てられる。各ブロックに `let` で複数のメッシュと断面を宣言でき、`delete 名前` は先に宣言した仮メッシュを取り除く。残ったメッシュは宣言順に使われる。[SF 回転体の作例（Astral Hilt）](../examples/astral-hilt.scriptsaber) · [装飾作例（Moonflower）](../examples/moonflower.scriptsaber)
 
 基本図形は部品原点を中心に生成する。`box(x, y, z)` は各軸の全幅を取る。`cylinder(radius, length)` と `cone(radius, length)` の軸は Z。円錐は −Z 側を閉じ、+Z 側に先端を置く。`sphere(radius)` は球、`tube(outerRadius, innerRadius, length)` は Z 軸に沿う中空円柱。Z 軸を主軸とする `torus(majorRadius, tubeRadius, axialRadius = tubeRadius)` は、中心円の半径と、管断面の半径方向・Z 方向の半径を取る。
 
@@ -226,7 +225,7 @@ blade {
 }
 ```
 
-`cone` の寸法には正の長さ、または先に宣言した数値名から始まる長さの式を使う。`.rotate()` は少なくとも一軸を `x`、`y`、`z` から選び、角度を指定する。角度には `deg` と、参照可能な `let` や `param` を含む式を使える。未指定の軸は 0 度で、一つの呼び出しは X、Y、Z の順に適用する。各操作は左から順に適用する。回転の既定中心はセイバー原点。`pivot = center` を指定すると、その時点の頂点の AABB 中心が基準になる。この例の円錐は移動後の `(6mm, 0mm, 640mm)` を中心に傾く。`.scale(2)` は全軸を、`.scale(x = 2, z = 0.5)` は指定軸をセイバー原点基準で拡大・縮小する。右手を基準に作り、左手は完成形を X 軸方向に鏡映する。[動作する全体作例](../examples/cone-and-rotate.scriptsaber) · [形状と変換の規約](rendering-contract.md#部品の移動と回転)
+`cone` の寸法には正の長さ、または先に宣言した数値名から始まる長さの式を使う。`.rotate()` は少なくとも一軸を `x`、`y`、`z` から選び、角度を指定する。角度には `deg` と、参照可能な `let` や `param` を含む式を使える。未指定の軸は 0 度で、一つの呼び出しは X、Y、Z の順に適用する。各操作は左から順に適用する。回転の既定中心はセイバー原点。`pivot = center` を指定すると、その時点の頂点の AABB 中心が基準になる。この例の円錐は移動後の `(6mm, 0mm, 640mm)` を中心に傾く。`.scale(2)` は全軸を、`.scale(x = 2, z = 0.5)` は指定軸をセイバー原点基準で拡大・縮小する。右手を基準に作り、左手は完成形を X 軸方向に鏡映する。[SF 回転体の作例（Astral Hilt）](../examples/astral-hilt.scriptsaber) · [形状と変換の規約](rendering-contract.md#部品の移動と回転)
 
 `.material(名前)` は先に宣言した材質の設定をそのメッシュにコピーする。続く `.color(名前または色)` や `.emission(倍率)` の変更はそのメッシュに適用される。色には `#RRGGBB`、名前付きの固定色、`context.playerColor` を指定できる。既定の材質は各手のプレイヤー色、発光倍率 1、無照明、Bloom 0。
 
@@ -305,7 +304,7 @@ blade {
 }
 ```
 
-全体作例では、刃本体のハンドラも速度を使い、静止時の濃い青から 8 m/s 以上で明るい水色に変わる。同じフレームに複数の色更新を書くと、最後の色が適用される。[動作する全体作例](../examples/etched-saber.scriptsaber)
+同じフレームに複数の色更新を書くと、最後の色が適用される。[イベント・速度連動の作例（Pulse Reactor）](../examples/pulse-reactor.scriptsaber)
 
 ### 曲中イベントで色を切り替える
 
@@ -344,7 +343,7 @@ blade {
 
 ### 模様と材質の照明を組み合わせる
 
-Etched Saber の柄には UV 縞、刃と鍔には色ノイズ・法線摂動・光学設定を使う。柄の `texture.stripes(along = v, repeat = 12, colors = (#FFFFFF, #808080))` は UV の V 方向に 2 色の組を 12 回繰り返す。`along = u` も指定でき、端面にもその面の UV に沿って縞が入る。[Etched Saber の全体作例](../examples/etched-saber.scriptsaber)
+[Pulse Reactor](../examples/pulse-reactor.scriptsaber) の柄には UV 縞、ガードと装甲には色ノイズ・法線摂動・光学設定を使う。柄の `texture.stripes(along = v, repeat = 10, colors = (#DCE4F0, #465064))` は UV の V 方向に 2 色の組を 10 回繰り返す。`along = u` も指定でき、端面にもその面の UV に沿って縞が入る。
 
 `texture.noise(scale = 1.5mm, seed = 7)` はセイバーのローカル座標に固定した 3D ノイズを宣言する。`.range(0.82, 1.0)` はノイズを表面色へ掛ける範囲を決め、`.toNormal(height = 0.08mm)` は照明に使う表面法線を変化させる。同じシードと座標から同じ模様を計算する。
 

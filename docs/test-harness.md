@@ -124,7 +124,7 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Righ
 ```powershell
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -RequirePixels blade.body
 & .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId `
-    -InputPath .\examples\blade-and-grip.scriptsaber -RequirePixels blade.body,grip.body
+    -InputPath .\examples\pro.scriptsaber -RequirePixels blade.body,grip.handle
 ```
 
 結果 JSON の `frames[].left.parts` と `frames[].right.parts` には、部品ごとに `pixels`（`sampleCount`、`whitePixelCount`、`meanRgb`、`meanLuma`）が入る。`meanLuma` は PNG の RGB コード値から求める 0〜1 の明るさ指標。`whitePixelCount` は全チャンネルが 255 に達したサンプル数で、`sampleCount` と併せて読む。

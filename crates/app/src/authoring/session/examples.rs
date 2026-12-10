@@ -31,11 +31,11 @@ macro_rules! example {
 
 pub fn builtin_examples() -> &'static [Example] {
     &[
-        example!("compact-prism-core"),
-        example!("blade-and-grip"),
-        example!("etched-blade"),
-        example!("etched-saber"),
-        example!("cone-and-rotate"),
+        example!("pro"),
+        example!("astral-hilt"),
+        example!("crimson-katana"),
+        example!("moonflower"),
+        example!("pulse-reactor"),
     ]
 }
 

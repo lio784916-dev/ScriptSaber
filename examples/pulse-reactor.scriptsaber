@@ -1,0 +1,130 @@
+meta {
+    "title": "Pulse Reactor",
+    "author": "ScriptSaber",
+    "description": "Faceted hexagonal 1m reactor saber demonstrating tunable params, textures, and speed/cut/combo events"
+}
+
+param bladeRadius = 11mm range(7mm, 16mm) step(1mm) label("Blade radius")
+param guardScale = 1.0 range(0.7, 1.4) step(0.1) label("Guard size")
+param trailDuration = 0.16s range(0.06s, 0.30s) step(0.02s) label("Trail duration")
+param pulseSpeed = 11m / 1s range(4m / 1s, 18m / 1s) step(1m / 1s) label("Pulse speed")
+
+let armor = material()
+    .color(#546072)
+    .metallic(0.48)
+    .roughness(0.32)
+    .fresnel(0.5)
+    .emission(1.15)
+    .texture(texture.noise(scale = 12mm, seed = 42).range(0.72, 1.0))
+    .normalMap(texture.noise(scale = 9mm, seed = 42).toNormal(height = 1.6mm))
+
+let stripeShell = material()
+    .color(#D4DCE8)
+    .metallic(0.42)
+    .roughness(0.28)
+    .fresnel(0.55)
+    .emission(1.25)
+    .texture(texture.stripes(along = v, repeat = 10, colors = (#DCE4F0, #465064)))
+
+let reactorCore = material()
+    .color(context.playerColor)
+    .emission(2.2)
+    .fresnel(0.65)
+    .bloom(1.0)
+
+let flashAccent = material()
+    .color(#FFFFFF)
+    .emission(2.8)
+    .bloom(1.0)
+
+blade {
+    event milestone = when events.combo > 0 && events.combo % 100 == 0
+
+    // 六角クリスタル 1m ブレード（フラットシェーディングで多面体の輝き）
+    let mainShaft = cylinder(bladeRadius, 860mm, segments = 6)
+        .flat()
+        .move(z = 430mm)
+        .material(reactorCore)
+    let tipCone = cone(bladeRadius, 140mm, segments = 6)
+        .flat()
+        .move(z = 930mm)
+        .material(reactorCore)
+    let crystalCore = merge(mainShaft, tipCone)
+
+    // 速度・ノーツカット・100 コンボ・ミスに反応するエッジリブ
+    let rail = box(3.2mm, 4.4mm, 840mm)
+        .move(x = 12.5mm, z = 430mm)
+        .radial(2)
+        .material(flashAccent)
+        .onFrame {
+            let t = (saber.speed / pulseSpeed).clamp(0, 1)
+            let ok = if milestone.elapsed < 600ms {
+                #FFF6B0
+            } else {
+                if events.noteCut.elapsed < 160ms { #FFE66D } else { mix(#5CE1E6, #FFFFFF, t) }
+            }
+            self.color(if events.bombCut.elapsed < 450ms || events.wrongDirection.elapsed < 350ms { #FF3B5C } else { ok })
+        }
+}
+
+grip {
+    // 六角形リアクターグリップ（ストライプ外装＋ノイズ装甲）
+    let hexShaft = cylinder(14mm, 178mm, segments = 6)
+        .flat()
+        .move(z = -112mm)
+        .material(stripeShell)
+
+    let collarProfile = path2(0mm, -26mm)
+        .lineTo(22mm, -26mm)
+        .lineTo(25mm, -14mm)
+        .lineTo(19mm, 2mm)
+        .lineTo(0mm, 2mm)
+    let collar = collarProfile
+        .lathe(segments = 6)
+        .flat()
+        .scale(x = guardScale, y = guardScale, z = 1.0)
+        .material(armor)
+
+    let pommelProfile = path2(0mm, -228mm)
+        .lineTo(15mm, -216mm)
+        .lineTo(19mm, -198mm)
+        .lineTo(0mm, -198mm)
+    let pommel = pommelProfile
+        .lathe(segments = 6)
+        .flat()
+        .material(armor)
+    let chassis = merge(collar, pommel)
+
+    // 外装から伸びる鋭角リアクター発光フィン＋ポンメルコア（イベント連動）
+    let wingOutline = path2(-2.4mm, 0mm)
+        .lineTo(2.4mm, 0mm)
+        .lineTo(1.2mm, 34mm)
+        .lineTo(-1.2mm, 34mm)
+        .close()
+    let wingBase = wingOutline
+        .extrude(7mm, endScale = 0.45)
+        .flat()
+        .rotate(x = 74deg)
+        .move(y = 22mm, z = -20mm)
+        .radial(6)
+        .scale(x = guardScale, y = guardScale, z = 1.0)
+        .material(flashAccent)
+    let pommelCore = sphere(6.5mm, segments = 6, rings = 6)
+        .flat()
+        .move(z = -229mm)
+        .material(flashAccent)
+    let guardWing = merge(wingBase, pommelCore)
+        .onFrame {
+            let t = (saber.speed / pulseSpeed).clamp(0, 1)
+            self.color(if events.noteCut.elapsed < 140ms { #FFFFFF } else { mix(#38B6FF, #A855F7, t) })
+        }
+}
+
+trail {
+    let energyRibbon = plane(duration = trailDuration, bottom = 10mm, top = 1000mm, opacity = 0.42, emission = 1.8, blend = additive)
+        .onFrame {
+            let split = (saber.speed / pulseSpeed).clamp(0.25, 0.85)
+            self.color(gradient(0 context.playerColor, split context.playerColor, 1 #FFFFFF))
+        }
+    let tipStreak = line(duration = trailDuration, z = 998mm, width = 7mm, color = #FFFFFF, opacity = 0.88, emission = 2.1, blend = additive)
+}

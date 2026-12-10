@@ -1,0 +1,145 @@
+meta {
+    "title": "Crimson Katana",
+    "author": "ScriptSaber",
+    "description": "Curved 1m katana with shinogi ridge, glowing ha edge, pierced tsuba guard, and diamond-wrapped tsuka"
+}
+
+let steel = material()
+    .color(#D4DBE6)
+    .metallic(0.45)
+    .roughness(0.24)
+    .fresnel(0.65)
+    .emission(1.3)
+
+let darkIron = material()
+    .color(#2E323D)
+    .metallic(0.45)
+    .roughness(0.42)
+    .fresnel(0.35)
+    .emission(1.05)
+
+let gold = material()
+    .color(#DFB65C)
+    .metallic(0.48)
+    .roughness(0.26)
+    .fresnel(0.55)
+    .emission(1.3)
+
+let silkWrap = material()
+    .color(#3A2A48)
+    .roughness(0.75)
+    .fresnel(0.2)
+    .emission(1.0)
+
+let edgeGlow = material()
+    .color(context.playerColor)
+    .emission(2.5)
+    .fresnel(0.6)
+    .bloom(0.95)
+
+blade {
+    // 鎬（しのぎ）付きの日本刀断面を 1m 押し出して緩やかに反らせる
+    // +Y が刃（は）、-Y が棟（むね）
+    let bladeSection = path2(0mm, 14mm)
+        .lineTo(3.6mm, 2mm)
+        .lineTo(2.4mm, -10mm)
+        .lineTo(0mm, -11.5mm)
+        .lineTo(-2.4mm, -10mm)
+        .lineTo(-3.6mm, 2mm)
+        .close()
+    let steelBody = bladeSection
+        .extrude(1009mm, endScale = 0.24, segments = 32)
+        .bend(-14deg, axis = y)
+        .material(steel)
+
+    // 刃縁（+Y 側）に沿って走るプレイヤーカラー発光エッジ（左右識別＋斬撃の華）
+    let hamonSection = path2(0mm, 15.2mm)
+        .lineTo(1.7mm, 9.5mm)
+        .lineTo(0mm, 8.2mm)
+        .lineTo(-1.7mm, 9.5mm)
+        .close()
+    let glowingEdge = hamonSection
+        .extrude(1009mm, endScale = 0.22, segments = 32)
+        .bend(-14deg, axis = y)
+        .material(edgeGlow)
+
+    // 鎺（はばき：刃元の金金具）
+    let habakiSection = path2(0mm, 16mm)
+        .lineTo(5.8mm, 2mm)
+        .lineTo(4.6mm, -12mm)
+        .lineTo(0mm, -13.5mm)
+        .lineTo(-4.6mm, -12mm)
+        .lineTo(-5.8mm, 2mm)
+        .close()
+    let habaki = habakiSection.extrude(26mm, endScale = 0.94).material(gold)
+}
+
+grip {
+    // 鍔（つば）：楕円ベースの鉄鍔＋金の縁輪＋透かし装飾
+    let tsubaCore = cylinder(34mm, 5.5mm, segments = 32)
+        .scale(x = 0.82, y = 1.0, z = 1.0)
+        .move(z = -3mm)
+        .material(darkIron)
+
+    let tsubaRim = torus(34mm, 2.2mm, axialRadius = 3.2mm, segments = 36, tubeSegments = 10)
+        .scale(x = 0.82, y = 1.0, z = 1.0)
+        .move(z = -3mm)
+        .material(gold)
+    let fuchi = cylinder(14.5mm, 14mm, segments = 24)
+        .scale(x = 0.72, y = 1.0, z = 1.0)
+        .move(z = -13mm)
+        .material(gold)
+    let kashiraProfile = path2(0mm, -238mm)
+        .cubicTo(control1 = (11mm, -238mm), control2 = (14.5mm, -230mm), end = (14.5mm, -220mm), segments = 10)
+        .lineTo(0mm, -220mm)
+    let kashira = kashiraProfile
+        .lathe(segments = 24)
+        .scale(x = 0.72, y = 1.0, z = 1.0)
+        .material(gold)
+    let tsubaPetals = box(2.4mm, 14mm, 6.2mm)
+        .move(y = 18mm, z = -3mm)
+        .radial(8)
+        .scale(x = 0.82, y = 1.0, z = 1.0)
+        .material(gold)
+    let fittings = merge(tsubaRim, fuchi, kashira, tsubaPetals)
+
+    // 柄（つか）：楕円断面の黒鉄芯
+    let tsukaCore = cylinder(12.5mm, 206mm, segments = 24)
+        .scale(x = 0.7, y = 1.0, z = 1.0)
+        .move(z = -120mm)
+        .material(darkIron)
+
+    // 柄巻き（いとまき）：斜め帯を交互に並べて菱目を表現
+    let wrapA = torus(13.2mm, 2.1mm, axialRadius = 3.4mm, segments = 24, tubeSegments = 8)
+        .scale(x = 0.74, y = 1.04, z = 1.0)
+        .rotate(x = 22deg, pivot = center)
+        .move(z = -205mm)
+        .linear(9, z = 20mm)
+        .material(silkWrap)
+    let wrapB = torus(13.2mm, 2.1mm, axialRadius = 3.4mm, segments = 24, tubeSegments = 8)
+        .scale(x = 0.74, y = 1.04, z = 1.0)
+        .rotate(x = -22deg, pivot = center)
+        .move(z = -205mm)
+        .linear(9, z = 20mm)
+        .material(silkWrap)
+    let tsukaWrap = merge(wrapA, wrapB)
+
+    // 目貫（めぬき）と鍔内側の発光アクセント
+    let menuki = sphere(4.2mm, segments = 12, rings = 8)
+        .scale(x = 0.7, y = 1.5, z = 2.0)
+        .move(x = 9.5mm, z = -112mm)
+        .mirror(x)
+        .material(edgeGlow)
+    let tsubaGlow = torus(22mm, 1.4mm, axialRadius = 3.2mm, segments = 32, tubeSegments = 8)
+        .scale(x = 0.82, y = 1.0, z = 1.0)
+        .move(z = -3mm)
+        .material(edgeGlow)
+    let accents = merge(menuki, tsubaGlow)
+}
+
+trail {
+    // 刀身の軌道を描く鋭い斬撃トレイル
+    let slash = plane(duration = 140ms, bottom = 30mm, top = 995mm, color = context.playerColor, opacity = 0.34, emission = 1.6, blend = additive)
+    let steelFlash = plane(duration = 45ms, bottom = 120mm, top = 998mm, color = #F0F6FF, opacity = 0.42, emission = 1.9, blend = additive)
+    let kissaki = line(duration = 180ms, z = 995mm, width = 6mm, color = #FFFFFF, opacity = 0.9, emission = 2.2, blend = additive)
+}

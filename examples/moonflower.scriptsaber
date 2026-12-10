@@ -1,0 +1,109 @@
+meta {
+    "title": "Moonflower",
+    "author": "ScriptSaber",
+    "description": "Blooming botanical saber with double-tiered curved petals, twisted gold vines, and a 1m luminous crystal blade"
+}
+
+let pearl = material()
+    .color(#EEF1F8)
+    .metallic(0.28)
+    .roughness(0.22)
+    .fresnel(0.65)
+    .emission(1.4)
+
+let gold = material()
+    .color(#E4C06C)
+    .metallic(0.45)
+    .roughness(0.24)
+    .fresnel(0.55)
+    .emission(1.35)
+
+let jadeStem = material()
+    .color(#2E5A4C)
+    .metallic(0.2)
+    .roughness(0.38)
+    .fresnel(0.4)
+    .emission(1.1)
+
+let bloomCore = material()
+    .color(context.playerColor)
+    .emission(2.4)
+    .fresnel(0.65)
+    .bloom(1.0)
+
+blade {
+    // 優美な細身の 1m クリスタル光刃（先端に向けて緩やかに細くなる）
+    let bladeProfile = path2(0mm, 0mm)
+        .lineTo(10mm, 0mm)
+        .cubicTo(control1 = (9.5mm, 240mm), control2 = (6.2mm, 760mm), end = (0mm, 1000mm), segments = 16)
+    let crystalBlade = bladeProfile.lathe(segments = 24).material(bloomCore)
+
+    // 刃元から伸びる 3 本の螺旋光リボン（控えめな装飾）
+    let vineBlade = box(2.2mm, 2.2mm, 160mm, segments = 24)
+        .move(y = 11.5mm, z = 80mm)
+        .twist(180deg)
+        .radial(3)
+        .material(gold)
+}
+
+grip {
+    // 茎と花托・蕾のポンメル（lathe で滑らかに造形）
+    let stemProfile = path2(0mm, -232mm)
+        .cubicTo(control1 = (12mm, -232mm), control2 = (16mm, -214mm), end = (11.5mm, -196mm), segments = 10)
+        .cubicTo(control1 = (8.5mm, -182mm), control2 = (9.5mm, -110mm), end = (10.5mm, -48mm), segments = 12)
+        .cubicTo(control1 = (12mm, -26mm), control2 = (22mm, -12mm), end = (21mm, 0mm), segments = 10)
+        .lineTo(0mm, 0mm)
+    let stem = stemProfile.lathe(segments = 28).material(jadeStem)
+
+    // 外側の花びら（6 枚：反り返る立体花弁）
+    let outerPetal = sphere(20mm, segments = 12, rings = 8)
+        .scale(x = 0.62, y = 0.16, z = 1.65)
+        .move(z = 26mm)
+        .bend(-28deg, axis = y)
+        .rotate(x = -56deg)
+        .move(y = 14mm, z = -6mm)
+        .radial(6)
+        .material(pearl)
+
+    // 内側の花びら（6 枚：30° ずらして立ち上がるプレイヤーカラー発光花弁）
+    let innerPetal = sphere(16mm, segments = 12, rings = 8)
+        .scale(x = 0.56, y = 0.15, z = 1.45)
+        .move(z = 20mm)
+        .bend(-18deg, axis = y)
+        .rotate(x = -34deg)
+        .move(y = 12mm, z = 0mm)
+        .radial(6, start = 30deg)
+        .material(bloomCore)
+
+    // 蕾の芯（ポンメル先端のプレイヤーカラー宝玉）
+    let budGem = sphere(8mm, segments = 16, rings = 10)
+        .scale(x = 0.85, y = 0.85, z = 1.3)
+        .move(z = -236mm)
+        .material(bloomCore)
+    let luminousParts = merge(innerPetal, budGem)
+
+    // 茎に巻きつく二重の金の螺旋蔦＋おしべリング＋ポンメル萼（がく）
+    let vine = box(2.4mm, 2.4mm, 148mm, segments = 28)
+        .move(y = 11.2mm, z = -122mm)
+        .twist(540deg)
+        .radial(2)
+        .material(gold)
+    let stamenRing = torus(17mm, 1.8mm, segments = 28, tubeSegments = 8)
+        .move(z = 4mm)
+        .material(gold)
+    let calyxLeaf = sphere(10mm, segments = 10, rings = 6)
+        .scale(x = 0.55, y = 0.16, z = 1.35)
+        .move(z = 12mm)
+        .bend(-18deg, axis = y)
+        .rotate(x = -146deg)
+        .move(y = 13mm, z = -205mm)
+        .radial(6)
+        .material(gold)
+    let goldOrnament = merge(vine, stamenRing, calyxLeaf)
+}
+
+trail {
+    let petalVeil = plane(duration = 170ms, bottom = 20mm, top = 1000mm, color = context.playerColor, opacity = 0.24, emission = 1.5, blend = additive)
+    let pearlRibbon = plane(duration = 65ms, bottom = 0mm, top = 990mm, color = #F6EFFF, opacity = 0.3, emission = 1.4, blend = alpha)
+    let moonTip = line(duration = 210ms, z = 1000mm, width = 7mm, color = #FFF4D2, opacity = 0.9, emission = 2.0, blend = additive)
+}

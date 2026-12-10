@@ -65,7 +65,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Test.ps1
 $exe = (Resolve-Path target/desktop/ScriptSaber.exe).Path
 New-Item -ItemType Directory -Force target/desktop/fixture | Out-Null
 $args = 'batch --folder target/desktop/fixture --size 960 600 --json target/desktop/batch.json ' +
-    'save sample.scriptsaber examples/cone-and-rotate.scriptsaber --then select sample.scriptsaber ' +
+    'save sample.scriptsaber examples/astral-hilt.scriptsaber --then select sample.scriptsaber ' +
     '--then capture target/desktop/preview.png --then click 0.93 0.06 --then capture target/desktop/source.png'
 $process = Start-Process -FilePath $exe -ArgumentList $args -WindowStyle Hidden -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw (Get-Content target/desktop/batch.json -Raw -Encoding UTF8) }
@@ -85,7 +85,7 @@ $server = Start-Process -FilePath $exe -ArgumentList "gui --hidden --pipe $pipe 
     -WindowStyle Hidden -PassThru
 try {
     $command = "live --pipe $pipe --json target/desktop/live.json " +
-        'save example.scriptsaber examples/cone-and-rotate.scriptsaber --then list ' +
+        'save example.scriptsaber examples/astral-hilt.scriptsaber --then list ' +
         '--then select example.scriptsaber --then capture target/desktop/live.png'
     $process = Start-Process -FilePath $exe -ArgumentList $command -WindowStyle Hidden -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw (Get-Content target/desktop/live.json -Raw -Encoding UTF8) }
@@ -136,7 +136,7 @@ try {
 
 ```powershell
 $process = Start-Process -FilePath target/desktop/ScriptSaber.exe -ArgumentList (
-    'batch --json target/desktop/studio.json studio open examples/etched-saber.scriptsaber ' +
+    'batch --json target/desktop/studio.json studio open examples/pulse-reactor.scriptsaber ' +
     '--then studio diagnostics --then studio steps --then studio step last ' +
     '--then capture target/desktop/studio.png --then status'
 ) -WindowStyle Hidden -Wait -PassThru
