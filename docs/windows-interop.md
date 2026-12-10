@@ -1,6 +1,6 @@
 # Windows DLL と C# の接続
 
-PC Mod と Windows デスクトップは、`ffi/` からビルドした同じ `scriptsaber.dll` をロードする。PC Mod はゲーム直下の `Libs/Native/scriptsaber.dll` をパスで指定してロードし、C ABI の公開関数を解決する。プラグイン本体の `Plugins/ScriptSaber.dll` は別ディレクトリへ配置する。[統合ランタイム C ABI v1](unified-runtime-abi.md)
+PC Mod と Windows デスクトップは、`crates/ffi/` からビルドした同じ `scriptsaber.dll` をロードする。PC Mod はゲーム直下の `Libs/Native/scriptsaber.dll` をパスで指定してロードし、C ABI の公開関数を解決する。プラグイン本体の `Plugins/ScriptSaber.dll` は別ディレクトリへ配置する。[統合ランタイム C ABI v1](unified-runtime-abi.md)
 
 ## 検証
 

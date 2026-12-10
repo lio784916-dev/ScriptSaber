@@ -33,5 +33,5 @@ cpSync(new URL("src/", import.meta.url), new URL("src/", output), { recursive: t
 copyFileSync(new URL("../../target/wasm32-unknown-unknown/release/scriptsaber.wasm", import.meta.url),
   new URL("scriptsaber.wasm", output));
 copyFileSync(new URL("../../LICENSE", import.meta.url), new URL("LICENSE", output));
-copyFileSync(new URL("../../app/assets/OFL-1.1.txt", import.meta.url), new URL("OFL-1.1.txt", output));
+copyFileSync(new URL("../../crates/app/assets/OFL-1.1.txt", import.meta.url), new URL("OFL-1.1.txt", output));
 console.log(fileURLToPath(output));

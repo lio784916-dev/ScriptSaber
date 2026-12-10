@@ -11,7 +11,7 @@ if (!$vs) { throw 'Visual Studio C++ x64 build tools were not found.' }
 Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
 $cppwinrt = Join-Path $env:WindowsSdkDir "Include/$($env:WindowsSDKVersion.TrimEnd('\'))/cppwinrt"
-$includes = Join-Path $repo 'ffi/include'
+$includes = Join-Path $repo 'crates/ffi/include'
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cpp' | ForEach-Object FullName
 
 Push-Location $repo

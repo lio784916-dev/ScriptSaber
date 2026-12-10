@@ -1,13 +1,4 @@
-[package]
-name = "scriptsaber-core"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.88"
-
-[lib]
-crate-type = ["rlib"]
-
 [workspace]
-members = ["app", "ffi"]
-default-members = [".", "app", "ffi"]
+members = ["crates/core", "crates/app", "crates/ffi"]
+default-members = ["crates/core", "crates/app", "crates/ffi"]
 resolver = "3"

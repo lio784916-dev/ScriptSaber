@@ -56,7 +56,7 @@ trail {
 - 大小比較は同次元の数値、等価比較は同次元の数値同士・真偽値同士・イベント種別同士で行う。`true`・`false` と論理演算は真偽型。論理積・論理和は短絡し、数値との暗黙変換は行わない。
 - `if 条件 { 式 } else { 式 }` は真偽条件と同型・同次元の両枝を取り、選んだ枝の値を返す。短絡する式や分岐も全体を読み込み時に型検査する。網羅的な `match`、`mix`、`clamp` は従来の規則を使う。
 
-Rust コアでは `FrameProgram::history()` で曲開始時の履歴を作る。別作品のパーツを組み合わせるときは、各パーツの選択元の `FrameProgram::history_for(FramePart)` を使う。曲内時刻と `FrameNotification` を `notify` に渡し、`evaluate` で手と曲内時刻を指定して描画用の更新を得る。シーク時は `reset` して指定時刻までの通知を再適用する。対象インデックスは選択元のメッシュまたはトレイル配列を指す。[履歴 API](../src/frame_events.rs)
+Rust コアでは `FrameProgram::history()` で曲開始時の履歴を作る。別作品のパーツを組み合わせるときは、各パーツの選択元の `FrameProgram::history_for(FramePart)` を使う。曲内時刻と `FrameNotification` を `notify` に渡し、`evaluate` で手と曲内時刻を指定して描画用の更新を得る。シーク時は `reset` して指定時刻までの通知を再適用する。対象インデックスは選択元のメッシュまたはトレイル配列を指す。[履歴 API](../crates/core/src/frame_events.rs)
 
 ## コアとホストの責務境界
 

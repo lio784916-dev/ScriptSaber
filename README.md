@@ -31,9 +31,9 @@ PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイ�
 
 | 構成 | 役割 |
 | --- | --- |
-| [`scriptsaber-core`](src/lib.rs) | PC Mod と Studio が共通で使う Rust の言語処理系。 |
+| [`scriptsaber-core`](crates/core/src/lib.rs) | PC Mod と Studio が共通で使う Rust の言語処理系。 |
 | [PC 版 Mod](mod/ScriptSaber) | Windows x64 の Beat Saber 1.40.8 のソロプレイでセイバーの外観を置き換える。 [ビルドと導入](docs/pc-mod.md) |
-| [共通ランタイム](app) | ビューワー・Studio・セイバー評価を担当する。[統合ランタイム C ABI](docs/unified-runtime-abi.md) |
+| [共通ランタイム](crates/app) | ビューワー・Studio・セイバー評価を担当する。[統合ランタイム C ABI](docs/unified-runtime-abi.md) |
 | [Web 版](hosts/web) と [Windows 版](hosts/desktop) | 作品を選び、同じ画面のソースタブで編集する。 Web は WebGL2、Windows は Direct3D 11 で描画する。 |
 | [仕様・文書](docs) と [公式作例](examples) | 使い方とビルド手順を案内し、現行の形状・表面・色・発光を再現する規則を記録する。 [描画・形状の再現契約](docs/rendering-contract.md) |
 
@@ -46,7 +46,7 @@ PC Mod の対象は Windows x64 の Beat Saber 1.40.8 の通常ソロプレイ�
 | [TestHarness](tools/TestHarness) | Beat Saber の FPFC ソロプレイで PC Mod を計測し、ゲーム画面を取得する。 [検証手順](docs/test-harness.md) |
 | [Web の実ブラウザーテスト](hosts/web/tests) | 本番用の静的ビルドを Chromium で操作して計測する。[検証手順](hosts/web/README.md#chromium-での検証) |
 | [InteropSmoke](mod/InteropSmoke) | Windows のネイティブ DLL と C# の接続を検証する。 [検証手順](docs/windows-interop.md) |
-| Rust テスト | [コアの言語処理](tests)、[Studio の編集・復元・描画シーン](app/tests)、[統合 ABI](ffi/src/tests.rs) を検証する。 |
+| Rust テスト | [コアの言語処理](crates/core/tests)、[Studio の編集・復元・描画シーン](crates/app/tests)、[統合 ABI](crates/ffi/src/tests.rs) を検証する。 |
 | [シェーダービルド用ツール](tools/BuildShaderBundle.ps1) | Unity Editor で PC Mod が使うシェーダーを 1 つのバンドルへビルドする。 [ビルド手順](docs/pc-mod.md) |
 
 [検証コマンドの一覧](docs/commands.md) · [公開・配布と互換性保証の範囲](docs/development-roadmap.md#公開製品と開発検証用コードの境界)

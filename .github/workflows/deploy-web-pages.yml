@@ -5,9 +5,7 @@ on:
     branches:
       - main
     paths:
-      - "src/**"
-      - "app/**"
-      - "ffi/**"
+      - "crates/**"
       - "hosts/web/**"
       - ".cargo/config.toml"
       - "Cargo.toml"

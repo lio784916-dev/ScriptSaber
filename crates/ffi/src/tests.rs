@@ -323,7 +323,7 @@ fn host_can_load_mesh_and_save_source_through_actions() {
     let (mut handle, mut action_id) = (0, 0);
     let id = b"custom.scriptsaber";
     let catalog = br#"[{"id":"custom.scriptsaber","name":"Custom"}]"#;
-    let source = include_bytes!("../../tests/fixtures/compact-prism-core.scriptsaber");
+    let source = include_bytes!("../../core/tests/fixtures/compact-prism-core.scriptsaber");
     unsafe {
         assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);
         assert_eq!(

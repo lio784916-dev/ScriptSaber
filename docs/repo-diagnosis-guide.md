@@ -13,10 +13,10 @@
 ## 診断の 6 つの観点（コード・文書横断）
 
 1. **重複（Duplication）**
-   - `scriptsaber-core`・`app/`・`ffi/`・各ホスト（`mod/`、`hosts/`）間で二重実装されている計算・定数・上限・変換ロジック。
+   - `scriptsaber-core`・`crates/app/`・`crates/ffi/`・各ホスト（`mod/`、`hosts/`）間で二重実装されている計算・定数・上限・変換ロジック。
    - 同じ役割の型・ヘルパー・テストシナリオ・フィクスチャ・文書セクション。
 2. **矛盾・ドリフト（Contradictions & Drift）**
-   - コード（構文・既定値・C ABI・CLI 引数・上限）と文書（`README.md`・`docs/*.md`・`app/src/authoring/session/dsl-reference.txt`）の食い違い。
+   - コード（構文・既定値・C ABI・CLI 引数・上限）と文書（`README.md`・`docs/*.md`・`crates/app/src/authoring/session/dsl-reference.txt`）の食い違い。
    - 文書同士の記述矛盾。
 3. **過剰なドキュメント（コードから分かる記述）と不足する意図**
    - コードを読めば分かる実装詳細を書き写している文書（削減候補）。
@@ -24,7 +24,7 @@
 4. **古いデータ・残骸（Stale Artifacts & Dead Code）**
    - 未リリース内部形式の旧互換コード・移行分岐。
    - 未使用の関数・型・モジュール・シェーダー・アセット・フィクスチャ・作例・スクリプト。
-   - コメントアウト、`TODO`/`FIXME`、デバッグ出力、所定外（ルートや `src/`）の一時ファイル。
+   - コメントアウト、`TODO`/`FIXME`、デバッグ出力、所定外（ルートや `crates/core/src/`）の一時ファイル。
 5. **消せる機能・過剰な仕組み（Removable Features）**
    - スコープ外の先行実装・過剰な抽象化、使われていない CLI/UI 機能、製品 Mod 側の過剰なテスト用接点。
    - ※削除してよいか人の判断が必要なため、**自動タスクにせず必ず `.local-notes/questions.md` に切り出す**。

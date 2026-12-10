@@ -4,7 +4,7 @@ use crate::{
     ui::theme::THEME,
 };
 
-const PRISM: &[u8] = include_bytes!("../../tests/fixtures/compact-prism-core.scriptsaber");
+const PRISM: &[u8] = include_bytes!("../../core/tests/fixtures/compact-prism-core.scriptsaber");
 
 fn point(view: Viewport, x: f32, y: f32) -> [f32; 2] {
     [x / view.width, y / view.height]
@@ -190,7 +190,7 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
     app.select_source("parameters").unwrap();
     app.register_catalog_source(
         "parameters",
-        include_bytes!("../../tests/fixtures/parameter-lab.scriptsaber"),
+        include_bytes!("../../core/tests/fixtures/parameter-lab.scriptsaber"),
     )
     .unwrap();
     app.adjust_widget(&Widget::TrailColor, None);
@@ -364,7 +364,7 @@ pub(crate) fn assert_disjoint_regions(viewport: ui::Rect, regions: &[ui::Rect]) 
 }
 
 fn select_parameter_lab(app: &mut App) {
-    let source = include_str!("../../tests/fixtures/parameter-lab.scriptsaber").replace(
+    let source = include_str!("../../core/tests/fixtures/parameter-lab.scriptsaber").replace(
         "blade {",
         "blade {\n    event hit = when events.noteCut.count > 0",
     );
@@ -715,7 +715,7 @@ fn viewer_tabs_keep_their_scroll_and_selection_and_only_hit_active_rows() {
     click(&mut app, list.row(index, catalog_scroll));
     app.register_catalog_source(
         "a",
-        include_bytes!("../../tests/fixtures/parameter-lab.scriptsaber"),
+        include_bytes!("../../core/tests/fixtures/parameter-lab.scriptsaber"),
     )
     .unwrap();
     app.adjust_widget(&Widget::TrailColor, None);
@@ -902,7 +902,7 @@ fn event_tab_shows_the_localized_empty_state_in_each_host() {
 }
 
 fn hundred_combo_source() -> &'static str {
-    include_str!("../../docs/part-events.md")
+    include_str!("../../../docs/part-events.md")
         .split_once("```text")
         .unwrap()
         .1
@@ -1898,7 +1898,7 @@ trail {}",
 
 #[test]
 fn studio_grid_appears_only_in_the_saber_preview_below_the_mode_row() {
-    let source = include_str!("../../tests/fixtures/etched-saber.scriptsaber");
+    let source = include_str!("../../core/tests/fixtures/etched-saber.scriptsaber");
     for host in [HostKind::Desktop, HostKind::Vr] {
         let mut app = App::new().unwrap();
         app.set_host(host);
@@ -2345,7 +2345,7 @@ fn slanted_buttons_hit_the_visible_overhang_and_sliders_hold_capture() {
 #[test]
 fn unselected_invalid_catalog_source_does_not_overwrite_global_status() {
     let mut app = App::new().unwrap();
-    let valid = include_bytes!("../../tests/fixtures/blade-and-grip.scriptsaber");
+    let valid = include_bytes!("../../core/tests/fixtures/blade-and-grip.scriptsaber");
     app.sync_catalog(br#"[{"id":"valid","name":"Valid"},{"id":"broken","name":"Broken"}]"#)
         .unwrap();
     app.register_catalog_source("valid", valid).unwrap();
@@ -2384,7 +2384,7 @@ fn ai_camera_fits_the_right_hand_target_and_handles_pole_views() {
     run(
         &mut app,
         "ai write",
-        include_str!("../../tests/fixtures/blade-and-grip.scriptsaber"),
+        include_str!("../../core/tests/fixtures/blade-and-grip.scriptsaber"),
     );
     run(&mut app, "ai capture focus all", "");
     let all = app.preview_scene();

@@ -67,11 +67,10 @@ function Get-LineCount([string]$fullPath) {
 }
 
 function Get-Area([string]$rel) {
-    if ($rel -like 'src/*' -or $rel -eq 'Cargo.toml') { return 'core (Rust)' }
-    if ($rel -like 'tests/*') { return 'core-tests (Rust)' }
+    if ($rel -like 'crates/core/*') { return 'crates/core (Rust)' }
     if ($rel -like 'mod/*') { return 'mod (C#)' }
-    if ($rel -like 'app/*') { return 'app (Rust)' }
-    if ($rel -like 'ffi/*') { return 'ffi (Rust/C)' }
+    if ($rel -like 'crates/app/*') { return 'crates/app (Rust)' }
+    if ($rel -like 'crates/ffi/*') { return 'crates/ffi (Rust/C)' }
     if ($rel -like 'hosts/desktop/*') { return 'desktop host (C++)' }
     if ($rel -like 'hosts/web/*') { return 'web host (JS)' }
     if ($rel -like 'tools/TestHarness/*') { return 'test-harness (PS)' }
@@ -488,7 +487,7 @@ function Build-PublicApiMd($infos) {
     [void]$sb.AppendLine('# Public API & Module Surface (Bodies Stripped)')
     [void]$sb.AppendLine('')
 
-    # Rust (exclude tests/ and **/tests/**)
+    # Rust (exclude test modules)
     [void]$sb.AppendLine('## Rust')
     [void]$sb.AppendLine('')
     foreach ($info in ($infos | Where-Object {
@@ -516,7 +515,7 @@ function Build-PublicApiMd($infos) {
         [void]$sb.AppendLine('')
     }
 
-    # TypeScript / JS (exclude tests/)
+    # TypeScript / JS (exclude test directories)
     [void]$sb.AppendLine('## TypeScript / JavaScript')
     [void]$sb.AppendLine('')
     foreach ($info in ($infos | Where-Object {

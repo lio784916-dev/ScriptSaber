@@ -368,7 +368,7 @@ fn material_mode_shows_the_selected_step_on_one_sphere() {
     }
 
     let mut app = App::new().unwrap();
-    let source = include_str!("../../../tests/fixtures/etched-saber.scriptsaber");
+    let source = include_str!("../../../core/tests/fixtures/etched-saber.scriptsaber");
     command(&mut app, "open", source);
     let step = session(&app)
         .steps()
@@ -434,7 +434,7 @@ fn preview_modes_follow_the_selected_step_and_ignore_label_clicks() {
     let mut app = App::new().unwrap();
     app.studio_command(
         "open",
-        include_str!("../../../tests/fixtures/etched-saber.scriptsaber"),
+        include_str!("../../../core/tests/fixtures/etched-saber.scriptsaber"),
         |_| true,
     );
     app.step(0.0).unwrap();
@@ -521,7 +521,7 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
     run(
         &mut app,
         "open",
-        include_str!("../../../tests/fixtures/blade-and-grip.scriptsaber"),
+        include_str!("../../../core/tests/fixtures/blade-and-grip.scriptsaber"),
     );
     let capture = run(
         &mut app,
@@ -2609,7 +2609,7 @@ fn ai_trials_step_rotate_and_capture_the_live_preview() {
         json!({"swing":null,"previewTime":0.25})
     );
 
-    let source = include_str!("../../../tests/fixtures/etched-saber.scriptsaber");
+    let source = include_str!("../../../core/tests/fixtures/etched-saber.scriptsaber");
     assert_eq!(
         chat_result(&mut app, &format!("write\n{source}"))["diagnostics"],
         json!([])

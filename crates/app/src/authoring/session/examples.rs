@@ -24,7 +24,7 @@ macro_rules! example {
     ($name:literal) => {
         Example {
             name: $name,
-            source: include_str!(concat!("../../../../examples/", $name, ".scriptsaber")),
+            source: include_str!(concat!("../../../../../examples/", $name, ".scriptsaber")),
         }
     };
 }

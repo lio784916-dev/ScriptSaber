@@ -425,7 +425,7 @@ mod tests {
     use scriptsaber_core::{GeometryChange, geometry_steps};
 
     fn etched_textures() -> [TextureValue; 4] {
-        let source = include_bytes!("../../../tests/fixtures/etched-saber.scriptsaber");
+        let source = include_bytes!("../../../core/tests/fixtures/etched-saber.scriptsaber");
         geometry_steps(source)
             .unwrap()
             .into_iter()

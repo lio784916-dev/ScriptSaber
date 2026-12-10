@@ -24,9 +24,9 @@ ScriptSaber は、**作品の選択・調整・ソース編集を 1 つの Rust 
 ```mermaid
 flowchart TD
     subgraph Body["ScriptSaber 本体（唯一の公開窓口）"]
-        Facade["ffi/ (scriptsaber / cdylib)<br/>唯一の公開窓口（単一 ABI / 契約）<br/>Windows: scriptsaber.dll / Web: scriptsaber.wasm"]
-        App["app/ (scriptsaber-app / rlib)<br/>作品の選択・調整・ソース編集・セイバー実行<br/>宣言 UI・2D メッシュ・SDF アトラス・3D シーン"]
-        Core["src/ (scriptsaber-core / rlib)<br/>純粋な言語処理系（外部依存ゼロ・内部専用）"]
+        Facade["crates/ffi/ (scriptsaber / cdylib)<br/>唯一の公開窓口（単一 ABI / 契約）<br/>Windows: scriptsaber.dll / Web: scriptsaber.wasm"]
+        App["crates/app/ (scriptsaber-app / rlib)<br/>作品の選択・調整・ソース編集・セイバー実行<br/>宣言 UI・2D メッシュ・SDF アトラス・3D シーン"]
+        Core["crates/core/ (scriptsaber-core / rlib)<br/>純粋な言語処理系（外部依存ゼロ・内部専用）"]
         Facade --> App
         App --> Core
     end
@@ -42,16 +42,16 @@ flowchart TD
 
 | 層 | パス / クレート | 責務と制約 |
 | --- | --- | --- |
-| 言語処理系 | `src/` (`scriptsaber-core`) | 構文解析・回復・補完・静的検証・メッシュ/材質/トレイル/フレーム評価。外部クレート依存ゼロ・`rlib` 専用を維持する。 |
-| アプリ本体 | `app/` (`scriptsaber-app`) | 作品の選択・調整、ソース編集、セイバー実行（イベント個別 ON/OFF・フレーム評価・トレイル断面生成）を担当する。ソースの編集状態と評価は `app/src/authoring/`、宣言 UI は `app/src/ui/` に置く。`wasm32` 対応・OS/Unity 非依存。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
-| 唯一の公開窓口 | `ffi/` (`scriptsaber`) | `cdylib`。`scriptsaber-app` のみに依存し、Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
+| 言語処理系 | `crates/core/` (`scriptsaber-core`) | 構文解析・回復・補完・静的検証・メッシュ/材質/トレイル/フレーム評価。外部クレート依存ゼロ・`rlib` 専用を維持する。 |
+| アプリ本体 | `crates/app/` (`scriptsaber-app`) | 作品の選択・調整、ソース編集、セイバー実行（イベント個別 ON/OFF・フレーム評価・トレイル断面生成）を担当する。ソースの編集状態と評価は `crates/app/src/authoring/`、宣言 UI は `crates/app/src/ui/` に置く。`wasm32` 対応・OS/Unity 非依存。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
+| 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。`scriptsaber-app` のみに依存し、Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
 | VR ホスト | `mod/ScriptSaber/` | `Libs/Native/scriptsaber.dll` をロードし、BSML の `MenuButtons` で左の Mod 一覧に専用画面の入口を、`GameplaySetup` で Solo の Mods 内にタブを登録する。UI は共通の本体から受け取る。レーザー入力転送、`Ui.shader` による 2D UI 描画、本物の 3D セイバー＆トレイル描画のみを行う。 |
 | Desktop ホスト | `hosts/desktop/` | `scriptsaber.dll` をロードする Direct3D 11 の exe（`ScriptSaber.exe`）。Beat Saber フォルダの `UserData/ScriptSaber/` だけでなく、ユーザーが指定した任意ディレクトリの `.scriptsaber` も一覧・読み込み・保存できる。GUI 起動に加え、**コマンドで同じ exe を操作するライブ操作モード（名前付きパイプ）とヘッドレスバッチモード（オフスクリーン GPU 描画＋PNG/JSON 出力）**を備える。 |
 | Web ホスト | `hosts/web/` | HTML と JavaScript による静的サイト。`scriptsaber.wasm` をロードし、WebGL2 で 2D UI と 3D プレビューを描画する。日本語 IME・クリップボードは隠し `<textarea>` 経由の最小ブリッジで渡し、ファイルは D&D とダウンロードで扱う。 |
 
 ## アプリの画面構成
 
-`app/src/ui/` は、色・傾き・角丸・余白・文字サイズと同梱フォントを定義する `theme.rs`、表示モデルから画面構造と操作を宣言する `views/*.rs`、それをレイアウト・ヒット判定・描画メッシュへ変換する `engine.rs` / `painter.rs` の 3 層で構成する。画面定義は座標計算やホスト描画を持たず、フォルダー型のメインタブ、連結セグメントバー、見出し付きの `group(...)` を共通部品として組み合わせる。
+`crates/app/src/ui/` は、色・傾き・角丸・余白・文字サイズと同梱フォントを定義する `theme.rs`、表示モデルから画面構造と操作を宣言する `views/*.rs`、それをレイアウト・ヒット判定・描画メッシュへ変換する `engine.rs` / `painter.rs` の 3 層で構成する。画面定義は座標計算やホスト描画を持たず、フォルダー型のメインタブ、連結セグメントバー、見出し付きの `group(...)` を共通部品として組み合わせる。
 
 ### Desktop と Web のワークスペース
 

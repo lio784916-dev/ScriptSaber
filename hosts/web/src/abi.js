@@ -2,7 +2,7 @@ export const encode = new TextEncoder();
 export const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 export const MAX_SOURCE_BYTES = 65_536;
 
-// These layouts are defined by ffi/include/scriptsaber.h. Offsets below are words.
+// These layouts are defined by crates/ffi/include/scriptsaber.h. Offsets below are words.
 const INPUT = 24;
 const STEP = 40;
 const ACTION = 12;

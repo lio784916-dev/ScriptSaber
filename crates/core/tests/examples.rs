@@ -4,7 +4,7 @@ use scriptsaber_core::{analysis::analyze, open};
 
 #[test]
 fn official_examples_parse_and_evaluate_without_diagnostics() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     for entry in fs::read_dir(examples).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("scriptsaber") {
