@@ -19,7 +19,7 @@ try {
     & cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber
     if ($LASTEXITCODE -ne 0) { throw "Rust build failed ($LASTEXITCODE)." }
     $managed = Join-Path $build 'dotnet'
-    & dotnet build mod/ScriptSaber/ScriptSaber.csproj -c Release "-p:BeatSaberDir=$game" "-p:ArtifactsPath=$managed"
+    & dotnet build mod/ScriptSaber/ScriptSaber.csproj -c Release -m:1 --disable-build-servers "-p:BeatSaberDir=$game" "-p:ArtifactsPath=$managed"
     if ($LASTEXITCODE -ne 0) { throw "Mod build failed ($LASTEXITCODE)." }
     $product = Join-Path $managed 'bin/ScriptSaber/release'
 

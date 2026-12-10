@@ -965,7 +965,7 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
         $Phase.Value = 'build-rust'
         Invoke-Build 'cargo.exe' @('build', '--offline', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc', '-p', 'scriptsaber') (Join-Path $LogDirectory 'cargo.log')
         $Phase.Value = 'build-dotnet'
-        Invoke-Build 'dotnet.exe' @('build', 'ScriptSaber.sln', '-c', 'Release', "-p:BeatSaberDir=$($Instance.directory)") (Join-Path $LogDirectory 'dotnet.log')
+        Invoke-Build 'dotnet.exe' @('build', 'ScriptSaber.sln', '-c', 'Release', '-m:1', '--disable-build-servers', "-p:BeatSaberDir=$($Instance.directory)") (Join-Path $LogDirectory 'dotnet.log')
     } finally {
         $env:PATHEXT = $pathExtBefore
         Pop-Location
