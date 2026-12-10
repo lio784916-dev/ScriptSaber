@@ -145,7 +145,7 @@ impl Preview {
             self.update_bounds(session, fit_stopped_trails);
             self.bounds
         };
-        if !focused && camera.is_none() {
+        if !focused {
             let settings = session.view_settings();
             bounds = bounds.with_grid(PreviewGrid::for_hands([settings.left, settings.right]));
         }

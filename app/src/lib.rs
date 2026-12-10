@@ -840,10 +840,7 @@ impl App {
             SlotId::Preview
         });
         let fit_trails = self.host.uses_world_preview() || matches!(self.swing, Swing::Playing(_));
-        let mut bounds = self.assembly.bounds[usize::from(fit_trails)];
-        if self.axial_drag.camera().fit_override().is_none() {
-            bounds = bounds.with_grid(viewer_grid());
-        }
+        let bounds = self.assembly.bounds[usize::from(fit_trails)].with_grid(viewer_grid());
         self.assembly.build_preview(
             self.swing,
             &self.axial_drag,

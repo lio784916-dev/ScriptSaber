@@ -551,6 +551,8 @@ namespace ScriptSaber.TestHarness
                     target = null;
                 }
             }
+            yield return null;
+            yield return null;
             Vector3[] rotated = mesh.vertices;
             target = main.gameObject;
             aim = World(main, 0.5f, 0.5f);
@@ -566,9 +568,12 @@ namespace ScriptSaber.TestHarness
                 } while (zoomed.Scale < baseline.Scale * 3.9999f && Time.realtimeSinceStartup < until);
 
                 result.ZoomScaleRatio = zoomed.Scale / baseline.Scale;
+                float zoomTravel = MeshTravel(rotated, mesh.vertices);
                 if (Mathf.Abs(result.ZoomScaleRatio - 4f) > 0.0001f || zoomed.GridMinYTick < zoomed.GridMaxYTick
-                    || MeshTravel(rotated, mesh.vertices) > 0.00001f)
-                    throw new InvalidDataException("Vertical stick did not reach maximum zoom without rotating the exhibit.");
+                    || zoomTravel > 0.00001f)
+                    throw new InvalidDataException(
+                        $"Vertical stick did not reach maximum zoom without rotating the exhibit " +
+                        $"(ratio={result.ZoomScaleRatio}, grid=[{zoomed.GridMinYTick},{zoomed.GridMaxYTick}], travel={zoomTravel}).");
                 result.ZoomClearance = PanelClearance(main, main);
                 if (!(result.ZoomClearance > 0.01f))
                     throw new InvalidDataException($"Maximum zoom left only {result.ZoomClearance} m of panel clearance.");

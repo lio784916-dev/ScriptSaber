@@ -368,7 +368,7 @@ impl Bounds {
             fov_y_radians: (2.0 * half_fov) as f32,
             near: (((distance - front_depth) * 0.5).max(MIN_NEAR) * zoom) as f32,
             far: ((distance + back_depth + 1.0) * zoom) as f32,
-            grid_y_ticks: if clip.has_area() {
+            grid_y_ticks: if clip.has_area() && camera == PreviewCamera::default() {
                 self.grid_y_ticks
             } else {
                 [0; 2]
@@ -476,10 +476,9 @@ impl AxialDrag {
         if !clip.has_area() {
             return false;
         }
+        const MIN_PITCH_DRAG_PX: f64 = 0.25;
         let released = matches!(input, Input::Release(_));
-        if !released {
-            self.previous = previous.map(|_| point);
-        } else if !inside {
+        if released && !inside {
             return false;
         }
         let Some([x, y]) = previous else {
@@ -491,9 +490,14 @@ impl AxialDrag {
         if dx != 0.0 {
             self.turn(dx / f64::from(clip.width()));
         }
-        if dy != 0.0 {
+        // Ignore sub-pixel vertical raycast jitter from curved VR panels while preserving slow drags.
+        let pitched = dy.abs() >= MIN_PITCH_DRAG_PX;
+        if pitched {
             self.camera.pitch =
                 (pitch + (dy / f64::from(clip.height()) * 180.0) as f32).clamp(-89.0, 89.0);
+        }
+        if !released {
+            self.previous = Some([point[0], if pitched { point[1] } else { y }]);
         }
         dx != 0.0 || self.camera.pitch != pitch
     }
