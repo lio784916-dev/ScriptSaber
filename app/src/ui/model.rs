@@ -64,6 +64,7 @@ pub(crate) struct EventRow {
 pub(crate) struct SourceView {
     pub display: DisplayMode,
     pub step: String,
+    pub isolated: bool,
     pub status: String,
     pub status_color: u32,
     pub shortcuts: Vec<&'static str>,

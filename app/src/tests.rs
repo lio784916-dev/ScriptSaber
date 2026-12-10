@@ -2024,6 +2024,7 @@ fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation()
         .unwrap();
     let vertex = |app: &App| app.preview_mesh(0).unwrap().vertices[0].position;
     let rest = vertex(&app);
+    let framing = app.preview_scene();
     let a = preview_point(&app, 0.125, 0.5);
     let b = preview_point(&app, 0.375, 0.5);
     let out = preview_point(&app, 0.125, 1.1);
@@ -2049,6 +2050,9 @@ fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation()
         (x + (rest[1] - 0.12)).abs() < 1e-6 && ((y - 0.12) - rest[0]).abs() < 1e-6 && z == rest[2]
     );
     let rotated = vertex(&app);
+    assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
+    assert_eq!(app.preview_scene(), framing);
+    assert!(!grid_vertices(&app).is_empty());
     for event in [Input::Press(b), Input::FocusLost, Input::Move(a)] {
         app.push_input(Pane::Main, event).unwrap();
     }
@@ -2083,6 +2087,113 @@ fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation()
     app.select_source(catalog::DEFAULT_SOURCE).unwrap();
     app.step(0.0).unwrap();
     assert_eq!(vertex(&app), rest);
+}
+
+#[test]
+fn preview_pitch_and_wheel_zoom_update_only_the_active_3d_clip() {
+    let mut app = App::new().unwrap();
+    app.step(0.0).unwrap();
+    let baseline = app.preview_scene();
+    let center = preview_point(&app, 0.5, 0.5);
+    let down = preview_point(&app, 0.5, 0.75);
+    let send = |app: &mut App, input: Input| {
+        app.push_input(Pane::Main, input).unwrap();
+        app.step(0.0).unwrap()
+    };
+    let scroll = |app: &mut App, position, delta_y| {
+        send(app, Input::Scroll { position, delta_y });
+    };
+    send(&mut app, Input::Press(center));
+    send(&mut app, Input::Move(down));
+    assert!((app.axial_drag.camera().pitch - 45.0).abs() < 1e-4);
+    assert!(app.preview_scene().eye[2] > 0.0);
+    assert!(grid_vertices(&app).is_empty());
+    send(&mut app, Input::Move([down[0], 2.0]));
+    assert_eq!(app.axial_drag.camera().pitch, 89.0);
+    send(&mut app, Input::Move([down[0], -2.0]));
+    assert_eq!(app.axial_drag.camera().pitch, -89.0);
+    send(&mut app, Input::Release([-1.0; 2]));
+    click_control(&mut app, UiAction::ResetPreviewView);
+    assert_eq!(app.preview_scene(), baseline);
+
+    let rows = app.layout(Pane::Main).slot(SlotId::RowsList);
+    let outside = point(app.views[0], rows.left() + 5.0, rows.center_y());
+    scroll(&mut app, outside, -120.0);
+    assert_eq!(app.axial_drag.camera().zoom, 1.0);
+    click_control(&mut app, UiAction::FileMenu);
+    scroll(&mut app, center, -120.0);
+    assert_eq!(app.axial_drag.camera().zoom, 1.0);
+    send(&mut app, Input::Key(Key::Escape));
+    scroll(&mut app, center, -120.0);
+    assert!((app.axial_drag.camera().zoom - 1.12).abs() < 1e-6);
+    assert!(app.preview_scene().scale_from_meters > baseline.scale_from_meters);
+    assert!(app.preview_scene().fov_y_radians < baseline.fov_y_radians);
+    assert!(grid_vertices(&app).is_empty());
+    scroll(&mut app, center, -100_000.0);
+    assert_eq!(app.axial_drag.camera().zoom, 16.0);
+    scroll(&mut app, center, 100_000.0);
+    assert_eq!(app.axial_drag.camera().zoom, 0.25);
+    app.load_state(b"{}").unwrap();
+    assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
+    assert_eq!(app.preview_scene(), baseline);
+    scroll(&mut app, center, -120.0);
+    app.select_source("builtin/etched-blade").unwrap();
+    assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
+}
+
+#[test]
+fn vr_zoom_axis_uses_the_latest_main_sample_and_stays_in_range() {
+    for host in [
+        HostKind::Vr,
+        HostKind::VrSolo,
+        HostKind::Desktop,
+        HostKind::Web,
+    ] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        app.step(0.0).unwrap();
+        let sample = |axis| Input::ZoomAxis {
+            position: [0.5; 2],
+            axis,
+        };
+        let send = |app: &mut App, pane, input, dt| {
+            app.push_input(pane, input).unwrap();
+            app.step(dt).unwrap()
+        };
+        if host == HostKind::Vr {
+            for pane in [Pane::Left, Pane::Right] {
+                send(&mut app, pane, sample(1.0), 1.0);
+            }
+        }
+        for axis in [-0.2, 0.1, 0.2] {
+            send(&mut app, Pane::Main, sample(axis), 1.0);
+            assert_eq!(app.axial_drag.camera().zoom, 1.0);
+        }
+        app.push_input(Pane::Main, sample(1.0)).unwrap();
+        send(&mut app, Pane::Main, Input::FocusLost, 1.0);
+        assert_eq!(app.axial_drag.camera().zoom, 1.0);
+        if !host.uses_world_preview() {
+            send(&mut app, Pane::Main, sample(1.0), 1.0);
+            assert_eq!(app.axial_drag.camera().zoom, 1.0);
+            continue;
+        }
+        let fit = app.preview_scene();
+        send(&mut app, Pane::Main, sample(1.0), 0.5);
+        let zoom = app.axial_drag.camera().zoom;
+        assert!((zoom - 2.0_f32.powf(0.6)).abs() < 1e-6);
+        assert!(app.preview_scene().scale_from_meters > fit.scale_from_meters);
+        assert_eq!(app.preview_scene().grid_y_ticks, [0; 2]);
+        app.step(1.0).unwrap();
+        assert_eq!(app.axial_drag.camera().zoom, zoom);
+        send(&mut app, Pane::Main, sample(-1.0), 0.25);
+        assert!(app.axial_drag.camera().zoom < zoom);
+        send(&mut app, Pane::Main, sample(1.0), 60.0);
+        assert_eq!(app.axial_drag.camera().zoom, 4.0);
+        send(&mut app, Pane::Main, sample(-1.0), 60.0);
+        assert_eq!(app.axial_drag.camera().zoom, 0.5);
+        click_control(&mut app, UiAction::ResetPreviewView);
+        assert_eq!(app.preview_scene(), fit);
+    }
 }
 
 #[test]
@@ -2276,11 +2387,11 @@ fn ai_camera_fits_the_right_hand_target_and_handles_pole_views() {
 
     for (preset, sign) in [("top", 1.0_f32), ("bottom", -1.0)] {
         let result = run(&mut app, &format!("ai capture view {preset}"), "");
-        assert_eq!(result["pitchDeg"], 90.0 * sign);
+        assert_eq!(result["pitchDeg"], 89.0 * sign);
         let scene = app.preview_scene();
         assert!(scene.eye.into_iter().chain(scene.up).all(f32::is_finite));
-        assert!(scene.eye[0].abs() < 1e-6 && scene.eye[2] * sign > 0.0);
-        assert!((scene.up[0] - sign).abs() < 1e-6);
+        assert!(scene.eye[0] < 0.0 && scene.eye[2] * sign > -45.0 * scene.eye[0]);
+        assert!((scene.up[0] - sign * 89.0_f32.to_radians().sin()).abs() < 1e-6);
         assert_eq!(scene.grid_y_ticks, [0; 2]);
     }
     let side = run(&mut app, "ai capture view side", "");

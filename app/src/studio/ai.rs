@@ -55,6 +55,8 @@ impl App {
         let layout = self.layout_for_page(Pane::Main, page);
         let mut controls = Controls {
             angle: self.axial_drag.angle() as f32,
+            camera: self.axial_drag.camera(),
+            vr: self.host.uses_world_preview(),
             swing: self.swing,
             default_bpm: self.settings.swing_bpm,
         };
@@ -90,6 +92,7 @@ impl App {
             self.archive_source_workspace();
             self.attach_studio(studio);
             controls.angle = 0.0;
+            controls.camera = PreviewCamera::default();
             controls.swing = Swing::Stopped;
         } else {
             let mut new_studio = if self.studio.is_none() {
@@ -128,6 +131,9 @@ impl App {
         if controls.angle != self.axial_drag.angle() as f32 {
             self.axial_drag.set_angle(controls.angle);
         }
+        if controls.camera != self.axial_drag.camera() {
+            self.axial_drag.set_camera(controls.camera);
+        }
         self.swing = controls.swing;
         if changes_preview && self.active_source().is_some() {
             self.step_source_preview();
@@ -159,6 +165,8 @@ fn ai_filename(name: &str) -> Result<String> {
 
 struct Controls {
     angle: f32,
+    camera: PreviewCamera,
+    vr: bool,
     swing: Swing,
     default_bpm: f64,
 }
@@ -294,7 +302,7 @@ impl Studio {
     fn ai_fields(&self, fields: &[&str], controls: &Controls) -> Value {
         let (stop, count, _) = self.session.selected_step();
         let capture = self.preview.capture.as_ref();
-        let camera = capture.map_or_else(PreviewCamera::default, |view| view.camera);
+        let camera = controls.camera;
         let geometry = fields
             .iter()
             .any(|&field| matches!(field, "meshes" | "totalVertices" | "vertexBudgetWarning"))
@@ -456,10 +464,11 @@ impl Studio {
             }
         };
         let angle = options.angle.unwrap_or_default();
-        let camera = PreviewCamera {
-            pitch: options.pitch.unwrap_or_default(),
-            zoom: options.zoom.unwrap_or(1.0),
-        };
+        let camera = PreviewCamera::clamped(
+            options.pitch.unwrap_or_default(),
+            options.zoom.unwrap_or(1.0),
+            controls.vr,
+        );
         let mut focus = options.focus.unwrap_or_default();
         let (mut swing, seconds) = options.swing.unwrap_or((Swing::Stopped, 0.0));
         let time = self.advanced_time(seconds)?;
@@ -518,13 +527,13 @@ impl Studio {
         self.preview.capture = Some(CaptureView {
             mode: preview_mode,
             focus,
-            camera,
             isolated: options.isolate,
         });
         self.preview.highlight = options.highlight;
         self.session.advance_preview(seconds, swing);
         controls.swing = swing;
         controls.angle = angle;
+        controls.camera = camera;
         Ok(())
     }
 }

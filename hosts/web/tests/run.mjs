@@ -472,7 +472,24 @@ try {
   check("drag-rotates-with-fixed-framing", turned, turned.changed > 100
     && JSON.stringify((await state()).framing) === JSON.stringify(still.framing));
   const swingY = page.viewportSize().height - 36;
-  const swingButton = index => page.mouse.click(cell([1, 1, 1, 1.1], index, 22, previewWidth() - 20), swingY);
+  const swingButton = index => page.mouse.click(cell([0.85, 0.95, 0.85, 0.85, 1.5], index, 22, previewWidth() - 20), swingY);
+  const x = (left + right) / 2;
+  await page.mouse.move(x, top + (bottom - top) * 0.25);
+  await page.mouse.down();
+  await page.mouse.move(x, top + (bottom - top) * 0.5, { steps: 5 });
+  await page.mouse.up();
+  await wait(() => scriptSaberTest.read().framing[2] > 0);
+  const pitched = await state();
+  await page.mouse.wheel(0, -120);
+  await wait(scale => scriptSaberTest.read().framing[9] > scale, pitched.framing[9]);
+  const zoomed = await state();
+  check("preview-pitch-and-wheel-zoom", { eyeZ: zoomed.framing[2], scale: zoomed.framing[9] },
+    zoomed.framing[2] > 0 && zoomed.framing[10] < pitched.framing[10]
+    && zoomed.scene[3] === zoomed.scene[4]);
+  await swingButton(4);
+  await wait(framing => JSON.stringify(scriptSaberTest.read().framing) === JSON.stringify(framing), still.framing);
+  check("reset-view-restores-framing-and-grid", (await state()).framing,
+    (await state()).scene[3] === still.scene[3] && (await state()).scene[4] === still.scene[4]);
   await swingButton(1);
   await wait(() => scriptSaberTest.read().draws.alpha > 0 && scriptSaberTest.read().draws.additive > 0);
   const swing = await state();

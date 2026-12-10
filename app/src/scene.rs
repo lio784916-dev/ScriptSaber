@@ -257,6 +257,12 @@ impl Bounds {
         self.low[0].is_finite().then_some([self.low, self.high])
     }
 
+    pub fn include_preview_trails(&mut self, trails: &[PreviewTrail]) {
+        for vertex in trails.iter().flat_map(|trail| &trail.vertices) {
+            self.include_point(vertex.position.map(f64::from));
+        }
+    }
+
     pub fn include_trail(&mut self, saber: SaberView, settings: TrailSettings, width: f32) {
         if settings.kind == TrailKind::Line as u32 {
             self.include_sweep(saber, [f64::from(settings.z); 2], f64::from(width) * 0.5);
@@ -319,13 +325,9 @@ impl Bounds {
         };
         let extent = half_spans.into_iter().fold(1e-6_f64, f64::max);
         let [x, width, z] = half_spans.map(|half| half / extent);
-        let (back, up, zoom) = match camera {
-            Some(camera) => {
-                let (sin, cos) = f64::from(camera.pitch).to_radians().sin_cos();
-                ([-cos, 0.0, sin], [sin, 0.0, cos], f64::from(camera.zoom))
-            }
-            None => ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0),
-        };
+        let camera = camera.unwrap_or_default();
+        let (back, up) = camera.basis();
+        let zoom = f64::from(camera.zoom);
         let depth = x * back[0].abs() + z * back[2].abs();
         let height = x * up[0].abs() + z * up[2].abs();
         let clearance = if aspect > 0.0 && aspect.is_finite() {
@@ -356,15 +358,16 @@ impl Bounds {
         let half_fov = ((fov * 0.5).tan() / zoom * (base_distance / distance))
             .atan()
             .max(MIN_HALF_FOV);
+        // Keep the camera and clip planes in the same scaled units as the model.
         PreviewScene {
             clip_rect: clip.0,
-            eye: back.map(|component| (component * distance) as f32),
+            eye: back.map(|component| (component * distance * zoom) as f32),
             up: up.map(|component| component as f32),
             center_m: center.map(|value| value as f32),
-            scale_from_meters: (1.0 / extent) as f32,
+            scale_from_meters: (zoom / extent) as f32,
             fov_y_radians: (2.0 * half_fov) as f32,
-            near: ((distance - front_depth) * 0.5).max(MIN_NEAR) as f32,
-            far: (distance + back_depth + 1.0) as f32,
+            near: (((distance - front_depth) * 0.5).max(MIN_NEAR) * zoom) as f32,
+            far: ((distance + back_depth + 1.0) * zoom) as f32,
             grid_y_ticks: if clip.has_area() {
                 self.grid_y_ticks
             } else {
@@ -375,7 +378,7 @@ impl Bounds {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PreviewCamera {
     pub pitch: f32,
     pub zoom: f32,
@@ -387,6 +390,25 @@ impl Default for PreviewCamera {
             pitch: 0.0,
             zoom: 1.0,
         }
+    }
+}
+
+impl PreviewCamera {
+    pub fn clamped(pitch: f32, zoom: f32, vr: bool) -> Self {
+        let (min, max) = if vr { (0.5, 4.0) } else { (0.25, 16.0) };
+        Self {
+            pitch: pitch.clamp(-89.0, 89.0),
+            zoom: zoom.clamp(min, max),
+        }
+    }
+
+    pub fn fit_override(self) -> Option<Self> {
+        (self != Self::default()).then_some(self)
+    }
+
+    pub fn basis(self) -> ([f64; 3], [f64; 3]) {
+        let (sin, cos) = f64::from(self.pitch).to_radians().sin_cos();
+        ([-cos, 0.0, sin], [sin, 0.0, cos])
     }
 }
 
@@ -439,40 +461,86 @@ fn orbit_extent(a: f64, b: f64) -> [f64; 2] {
 #[derive(Default)]
 pub(crate) struct AxialDrag {
     radians: f64,
-    previous_x: Option<f32>,
+    camera: PreviewCamera,
+    previous: Option<[f32; 2]>,
 }
 
 impl AxialDrag {
     pub fn pointer(&mut self, input: &Input, clip: Rect, point: [f32; 2]) -> bool {
         let inside = clip.contains(point);
         if matches!(input, Input::Press(_)) {
-            self.previous_x = inside.then_some(point[0]);
+            self.previous = inside.then_some(point);
             return false;
         }
-        let previous = self.previous_x.take();
+        let previous = self.previous.take();
+        if !clip.has_area() {
+            return false;
+        }
         let released = matches!(input, Input::Release(_));
         if !released {
-            self.previous_x = previous.map(|_| point[0]);
+            self.previous = previous.map(|_| point);
         } else if !inside {
             return false;
         }
-        let Some(x) = previous.filter(|&x| x != point[0]) else {
+        let Some([x, y]) = previous else {
             return false;
         };
-        let delta = (f64::from(point[0]) - f64::from(x)) / f64::from(clip.width());
-        self.turn(delta);
-        true
+        let dx = f64::from(point[0]) - f64::from(x);
+        let dy = f64::from(point[1]) - f64::from(y);
+        let pitch = self.camera.pitch;
+        if dx != 0.0 {
+            self.turn(dx / f64::from(clip.width()));
+        }
+        if dy != 0.0 {
+            self.camera.pitch =
+                (pitch + (dy / f64::from(clip.height()) * 180.0) as f32).clamp(-89.0, 89.0);
+        }
+        dx != 0.0 || self.camera.pitch != pitch
     }
 
     pub fn axis(&mut self, axis: f32, dt: f32) -> bool {
-        const DEAD_ZONE: f32 = 0.2;
-        let magnitude = axis.abs().min(1.0);
-        if dt == 0.0 || magnitude <= DEAD_ZONE {
+        let amount = Self::axis_amount(axis) * f64::from(dt);
+        if amount == 0.0 {
             return false;
         }
-        let amount = (magnitude - DEAD_ZONE) / (1.0 - DEAD_ZONE);
-        self.turn(0.5 * f64::from(amount * axis.signum()) * f64::from(dt));
+        self.turn(0.5 * amount);
         true
+    }
+
+    fn axis_amount(axis: f32) -> f64 {
+        const DEAD_ZONE: f32 = 0.2;
+        let amount = (axis.abs().clamp(DEAD_ZONE, 1.0) - DEAD_ZONE) / (1.0 - DEAD_ZONE);
+        f64::from(amount * axis.signum())
+    }
+
+    pub fn zoom_axis(&mut self, axis: f32, dt: f32) -> bool {
+        self.zoom_by(
+            2.0_f64.powf(1.2 * Self::axis_amount(axis) * f64::from(dt)),
+            true,
+        )
+    }
+
+    pub fn wheel(&mut self, delta_y: f32, vr: bool) -> bool {
+        self.zoom_by(1.12_f64.powf(-f64::from(delta_y) / 120.0), vr)
+    }
+
+    fn zoom_by(&mut self, factor: f64, vr: bool) -> bool {
+        let previous = self.camera;
+        self.camera = PreviewCamera::clamped(
+            previous.pitch,
+            (f64::from(previous.zoom) * factor) as f32,
+            vr,
+        );
+        self.camera != previous
+    }
+
+    pub fn camera(&self) -> PreviewCamera {
+        self.camera
+    }
+
+    pub fn set_camera(&mut self, camera: PreviewCamera) {
+        self.camera = camera;
+        self.cancel();
     }
 
     fn turn(&mut self, turns: f64) {
@@ -490,7 +558,7 @@ impl AxialDrag {
     }
 
     pub fn cancel(&mut self) {
-        self.previous_x = None;
+        self.previous = None;
     }
 
     pub fn rotation(&self, pose: SaberView) -> Rotation {

@@ -29,7 +29,7 @@ capture [focus <all|blade|grip|part.name|z=<len>|z=<min>..<max>>] [zoom <0.25..1
     Defaults to completed 3D with both hands, an upright stopped pose, and regular materials. With step alone, the operation sets the mode. A named step defaults to the last geometry operation, or the last operation if it has no geometry steps. Use step <part.name> mode material to select its latest material step. With a non-3D mode alone, capture the latest step with that data.
     Explicit focus defaults to 3D and fits the right-hand target while showing its surrounding parts. Use capture focus grip.ring zoom 0.8 to frame the ring with more of its surroundings. A zoom below 1 widens the framing. Use focus z=-250mm for a slab extending 60mm either side, or focus z=-280mm..-180mm for explicit limits in saber coordinates. Lengths use mm, cm, or m and allow negative values and zero. An empty slab returns an error.
     Use isolate in 3D to draw only the focused meshes, or the step's target mesh if focus is all. Use size 1024 for a 1024px square or size 1280x720 for a rectangle. Each dimension is 256..=2048 pixels, independent of the window.
-    Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 90), bottom (0, -90), iso (35, 30). Explicit angle and pitch override the preset. Swing starts upright and advances by the given seconds.";
+    Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 89), bottom (0, -89), iso (35, 30). Explicit angle and pitch override the preset. The live camera clamps pitch to ±89° and keeps the framing after capture. Swing starts upright and advances by the given seconds.";
 
 pub(crate) fn chat_guide(language: Language) -> String {
     let intro = language.text(
@@ -488,8 +488,8 @@ fn parse_capture<'a>(mut fields: &[&'a str]) -> Result<Capture<'a>> {
                 preset = Some(match *view {
                     "front" => (0.0, 0.0),
                     "side" => (90.0, 0.0),
-                    "top" => (0.0, 90.0),
-                    "bottom" => (0.0, -90.0),
+                    "top" => (0.0, 89.0),
+                    "bottom" => (0.0, -89.0),
                     "iso" => (35.0, 30.0),
                     _ => return Err("view must be front, side, top, bottom, or iso".into()),
                 });

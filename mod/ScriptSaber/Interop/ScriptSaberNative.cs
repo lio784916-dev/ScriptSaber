@@ -8,7 +8,7 @@ namespace ScriptSaber.Interop
     internal enum Status : uint { Ok, BufferTooSmall, InvalidSource, InvalidState, InvalidArgument, InternalError, NotFound }
     internal enum HostKind : uint { Vr = 0, VrSolo = 3 }
     internal enum Pane : uint { Main = 0, Left = 1, Right = 2 }
-    internal enum InputKind : uint { Move, Press, Release, Scroll, Key, Text, Preedit, FocusLost, RotationAxis }
+    internal enum InputKind : uint { Move, Press, Release, Scroll, Key, Text, Preedit, FocusLost, RotationAxis, ZoomAxis = 9 }
     internal enum ActionKind : uint { ChooseFolder = 1, ReadSource, SaveState, ReadClipboard, WriteClipboard, SaveSource, SaveAdjusted = 7, CapturePreview = 8 }
     [Flags]
     internal enum StepFlags : uint { MainUi = 1, Scene = 2, LeftUi = 4, RightUi = 8 }

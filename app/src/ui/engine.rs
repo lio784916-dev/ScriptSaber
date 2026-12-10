@@ -283,6 +283,7 @@ pub(crate) struct Node {
     padding: [f32; 2],
     gap: f32,
     grow: f32,
+    control_text_size: f32,
     align: Align,
     slant: f32,
     surface: Option<ButtonStyle>,
@@ -309,6 +310,7 @@ impl Node {
             padding: [0.0; 2],
             gap: 0.0,
             grow: 1.0,
+            control_text_size: THEME.text.control,
             align: Align::Left,
             slant: THEME.slant.ui,
             surface: None,
@@ -330,6 +332,10 @@ impl Node {
     }
     pub fn grow(mut self, weight: f32) -> Self {
         self.grow = weight;
+        self
+    }
+    pub fn control_text_size(mut self, size: f32) -> Self {
+        self.control_text_size = size;
         self
     }
     pub fn padding(self, px: f32) -> Self {
@@ -1077,7 +1083,7 @@ impl ResolvedLayout {
     ) {
         let slant = node.slant;
         let style = TextStyle {
-            size: THEME.text.control,
+            size: node.control_text_size,
             color,
             align: node.align,
             slant,

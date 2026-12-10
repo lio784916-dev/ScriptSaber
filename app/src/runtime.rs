@@ -16,7 +16,8 @@ use crate::{
     authoring::{SaberView, Swing, TrailAppearance, build_trail},
     catalog::Work,
     render_data::{EvaluatedPaint, PaintInfo, SaberInfo, TrailColorSample, TrailInfo, rgb},
-    scene::{AxialDrag, Bounds, PreviewMesh, PreviewScene, PreviewTrail, build},
+    scene::{AxialDrag, Bounds, PreviewFit, PreviewMesh, PreviewScene, PreviewTrail, build},
+    ui::Rect,
 };
 
 pub(crate) const PARTS: [FramePart; 3] = [FramePart::Blade, FramePart::Grip, FramePart::Trail];
@@ -277,23 +278,23 @@ impl Assembly {
         swing: Swing,
         axial_drag: &AxialDrag,
         player_colors: [[u8; 3]; 2],
-        mut scene: PreviewScene,
+        bounds: Bounds,
+        clip: Rect,
         preview: &mut ViewerPreview,
     ) {
         preview.meshes.clear();
         preview.trails.clear();
+        let camera = axial_drag.camera().fit_override();
+        let visible = clip.has_area();
+        let mut speed_mps = 0.0;
+        let mut rendered_bounds = Bounds::default();
         let mut ribbons = Vec::new();
         for hand in [FrameHand::Left, FrameHand::Right] {
             let saber = viewer_pose(hand);
             let pose = swing.pose(saber, self.blade_length);
-            scene.speed_mps = pose.speed_mps;
+            speed_mps = pose.speed_mps;
             let paints = self
-                .paints(
-                    hand,
-                    self.trial_time.unwrap_or_default(),
-                    scene.speed_mps,
-                    true,
-                )
+                .paints(hand, self.trial_time.unwrap_or_default(), speed_mps, true)
                 .unwrap_or_default();
             let player_color = player_colors[hand as usize];
             let rotation = axial_drag.rotation(pose);
@@ -304,6 +305,9 @@ impl Assembly {
                     let position = rotation.apply(vertex.position.map(f64::from));
                     vertex.position =
                         std::array::from_fn(|axis| (position[axis] + pose.position_m[axis]) as f32);
+                    if camera.is_some() {
+                        rendered_bounds.include_point(vertex.position.map(f64::from));
+                    }
                     vertex.normal = rotation
                         .apply(vertex.normal.map(f64::from))
                         .map(|v| v as f32);
@@ -326,7 +330,7 @@ impl Assembly {
                 }
             }
             if let Swing::Playing(cycle) = swing
-                && scene.visible != 0
+                && visible
             {
                 ribbons.extend(self.trails.iter().enumerate().filter_map(|(index, trail)| {
                     let info = trail.info;
@@ -360,14 +364,21 @@ impl Assembly {
                 }));
             }
         }
-        let eye = scene.eye.map(f64::from);
-        let up = scene.up.map(f64::from);
+        let (eye, up) = axial_drag.camera().basis();
         ribbons.sort_by(|a, b| b.depth().total_cmp(&a.depth()));
         preview.trails.extend(
             ribbons
                 .iter()
                 .map(|ribbon| PreviewTrail::from_ribbon(ribbon, eye, up)),
         );
+        let mut scene = if camera.is_some() {
+            rendered_bounds.include_preview_trails(&preview.trails);
+            preview.fit.view_from(bounds, rendered_bounds, clip, camera)
+        } else {
+            preview.fit.view(bounds, clip)
+        };
+        scene.visible = u32::from(visible);
+        scene.speed_mps = speed_mps;
         scene.mesh_count = preview.meshes.len() as u32;
         scene.trail_count = preview.trails.len() as u32;
         preview.scene = scene;
@@ -672,6 +683,7 @@ pub(crate) struct ViewerPreview {
     pub scene: PreviewScene,
     pub meshes: Vec<PreviewMesh>,
     pub trails: Vec<PreviewTrail>,
+    fit: PreviewFit,
 }
 
 fn trail_paint(paints: &[(u32, u32, FramePaint)], index: u32) -> Option<TrailColor> {

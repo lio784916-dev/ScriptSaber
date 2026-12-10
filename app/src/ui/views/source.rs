@@ -22,10 +22,21 @@ pub(super) fn preview_controls(vm: &ViewModel) -> Node {
         vm.tr("Step execution", "ステップ実行"),
         [
             steps,
-            action(vm, StepSource, caption)
-                .style(ButtonStyle::Ghost)
-                .align_x(Align::Left)
-                .height(26.0),
+            row([
+                action(vm, StepSource, caption)
+                    .style(ButtonStyle::Ghost)
+                    .control_text_size(THEME.text.small)
+                    .align_x(Align::Left),
+                toggle(
+                    vm.tr("Isolate", "対象のみ"),
+                    vm.source.as_ref().is_some_and(|source| source.isolated),
+                )
+                .width(136.0)
+                .action(UiAction::Studio(IsolateStep))
+                .disabled(vm.source.is_none() || vm.saving),
+            ])
+            .gap(s.xs)
+            .height(26.0),
         ],
     )
     .height(88.0)

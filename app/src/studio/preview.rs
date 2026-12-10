@@ -10,7 +10,7 @@ use crate::{
     ai::Focus,
     authoring::{SaberView, Session, Swing, blade_length, preview_trail_settings},
     render_data::rgb,
-    scene::{AxialDrag, Bounds, PreviewCamera, PreviewFit, PreviewGrid},
+    scene::{AxialDrag, Bounds, PreviewFit, PreviewGrid},
     ui::{Rect, theme::THEME},
 };
 
@@ -32,7 +32,6 @@ pub(super) struct Preview {
 pub(super) struct CaptureView {
     pub mode: DisplayMode,
     pub focus: Focus,
-    pub camera: PreviewCamera,
     pub isolated: bool,
 }
 
@@ -77,15 +76,22 @@ pub(super) fn focus_points<'a>(
 }
 
 impl Preview {
+    pub fn display_mode(&self, session: &Session) -> DisplayMode {
+        self.capture
+            .as_ref()
+            .map_or_else(|| DisplayMode::for_step(session), |capture| capture.mode)
+    }
+
     pub fn rebuild(
         &mut self,
         session: &Session,
         clip: Rect,
-        mode: DisplayMode,
+        isolate_step: bool,
         axial_drag: &AxialDrag,
         player_colors: [[u8; 3]; 2],
         fit_stopped_trails: bool,
     ) {
+        let mode = self.display_mode(session);
         if mode == DisplayMode::Material
             && let Some(material) = session.step_material()
         {
@@ -93,17 +99,35 @@ impl Preview {
             return;
         }
         let scene = session.render_scene_with_player_colors(player_colors);
+        let right = &scene.hands[1];
         let framing = self
             .capture
             .as_ref()
             .filter(|view| view.mode == DisplayMode::Preview);
-        let focus = framing.map_or(&Focus::All, |view| &view.focus);
-        let camera = framing.map(|view| view.camera);
+        let step_focus = if mode == DisplayMode::Preview
+            && self.capture.is_none()
+            && isolate_step
+            && let Some(operation) = session.selected_operation()
+            && right.pose.visible
+            && right
+                .meshes
+                .iter()
+                .any(|item| item.mesh.name == operation.target.as_ref())
+        {
+            Some(Focus::Part(operation.target.to_string()))
+        } else {
+            None
+        };
+        let focus = framing
+            .map(|view| &view.focus)
+            .or(step_focus.as_ref())
+            .unwrap_or(&Focus::All);
+        let camera = axial_drag.camera().fit_override();
         let focused = *focus != Focus::All;
-        let isolated = framing.is_some_and(|view| view.isolated);
+        let isolated = step_focus.is_some() || framing.is_some_and(|view| view.isolated);
+        let track_rendered_bounds = focused || camera.is_some();
         let show_hand = |index| !focused || index == 1;
         let mut bounds = if focused {
-            let right = &scene.hands[1];
             let rotation = axial_drag.rotation(right.pose);
             let mut bounds = Bounds::default();
             for point in right
@@ -121,11 +145,17 @@ impl Preview {
             self.update_bounds(session, fit_stopped_trails);
             self.bounds
         };
-        if !focused && camera.is_none_or(|camera| camera == PreviewCamera::default()) {
+        if !focused && camera.is_none() {
             let settings = session.view_settings();
             bounds = bounds.with_grid(PreviewGrid::for_hands([settings.left, settings.right]));
         }
-        let isolation = self.capture.as_ref().filter(|_| isolated);
+        let isolation = if isolated {
+            step_focus
+                .as_ref()
+                .or_else(|| self.capture.as_ref().map(|view| &view.focus))
+        } else {
+            None
+        };
         let mut rendered_bounds = Bounds::default();
         self.meshes.clear();
         self.trails.clear();
@@ -146,7 +176,7 @@ impl Preview {
             let rotation = axial_drag.rotation(hand.pose);
             for item in &hand.meshes {
                 let mesh = item.mesh;
-                if isolation.is_some_and(|view| focus_points(&view.focus, mesh).next().is_none()) {
+                if isolation.is_some_and(|focus| focus_points(focus, mesh).next().is_none()) {
                     continue;
                 }
                 let vertices = mesh
@@ -159,7 +189,7 @@ impl Preview {
                         let position = std::array::from_fn(|axis| {
                             (position[axis] + hand.pose.position_m[axis]) as f32
                         });
-                        if camera.is_some() {
+                        if track_rendered_bounds {
                             rendered_bounds.include_point(position.map(f64::from));
                         }
                         MeshVertex {
@@ -200,9 +230,7 @@ impl Preview {
                 self.frame_error = Some(error.to_string());
             }
         }
-        let mut view = self.fit.view_from(bounds, rendered_bounds, clip, camera);
-        let eye = view.eye.map(f64::from);
-        let up = view.up.map(f64::from);
+        let (eye, up) = axial_drag.camera().basis();
         let mut ribbons: Vec<_> = hands()
             .filter(|_| !isolated)
             .flat_map(|hand| &hand.trails)
@@ -213,6 +241,10 @@ impl Preview {
                 .into_iter()
                 .map(|ribbon| PreviewTrail::from_ribbon(ribbon, eye, up)),
         );
+        if track_rendered_bounds {
+            rendered_bounds.include_preview_trails(&self.trails);
+        }
+        let mut view = self.fit.view_from(bounds, rendered_bounds, clip, camera);
         view.mesh_count = self.meshes.len() as u32;
         view.visible =
             u32::from(mode == DisplayMode::Preview && clip.width() > 0.0 && clip.height() > 0.0);
@@ -237,7 +269,10 @@ impl Preview {
         self.meshes.clear();
         self.trails.clear();
         self.frame_error = None;
-        let mut view = self.fit.view(Bounds::centered(RADIUS_M), clip);
+        let bounds = Bounds::centered(RADIUS_M);
+        let mut view = self
+            .fit
+            .view_from(bounds, bounds, clip, axial_drag.camera().fit_override());
         view.studio = 1;
         let sphere = SPHERE.get_or_init(|| build_sphere(RADIUS_M));
         let rotation = axial_drag.rotation(SaberView {

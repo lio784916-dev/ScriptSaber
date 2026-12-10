@@ -47,6 +47,11 @@ impl From<AppError> for Status {
 
 type Result<T = ()> = std::result::Result<T, Status>;
 
+#[repr(u32)]
+enum InputKind {
+    ZoomAxis = 9,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct InputEvent {
@@ -396,6 +401,10 @@ unsafe extern "C" fn scriptsaber_push_input_v1(
             }
             7 => Input::FocusLost,
             8 => Input::RotationAxis {
+                position: point,
+                axis: event.value,
+            },
+            kind if kind == InputKind::ZoomAxis as u32 => Input::ZoomAxis {
                 position: point,
                 axis: event.value,
             },

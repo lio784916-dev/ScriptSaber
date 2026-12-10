@@ -98,6 +98,7 @@ pub(crate) struct Studio {
     file: Editor,
     source: SourceEditor,
     step_scroll_pending: bool,
+    isolate_step: bool,
     preview: Preview,
     texture: TexturePreview,
     refresh_preview: bool,
@@ -139,6 +140,7 @@ impl Studio {
             file: editor,
             source,
             step_scroll_pending: false,
+            isolate_step: false,
             preview: Preview::default(),
             texture: TexturePreview::default(),
             refresh_preview: true,
@@ -166,6 +168,13 @@ impl Studio {
         self.refresh_preview = true;
     }
 
+    pub(crate) fn clear_preview_capture(&mut self) {
+        if self.preview.capture.take().is_some() {
+            self.preview.highlight = true;
+            self.invalidate_preview();
+        }
+    }
+
     pub(crate) fn standalone_name(&self) -> Option<&str> {
         self.origin.is_empty().then_some(&self.file.text)
     }
@@ -189,6 +198,7 @@ impl Studio {
             "candidates": self.source.completion.as_ref().map_or(0, |list| list.candidates.len()),
             "stop": stop, "steps": count, "stale": stale,
             "displayMode": self.display_mode().key(),
+            "isolateStep": self.isolate_step,
             "sectionPoints": section.as_ref().map_or(0, |section| section.points_m.len()),
             "sectionHandles": section.as_ref().map_or(0, |path| path.handles.len()),
             "combo": self.session.combo(),
@@ -209,10 +219,7 @@ impl Studio {
     }
 
     fn display_mode(&self) -> DisplayMode {
-        self.preview.capture.as_ref().map_or_else(
-            || DisplayMode::for_step(&self.session),
-            |capture| capture.mode,
-        )
+        self.preview.display_mode(&self.session)
     }
 
     pub(crate) fn rotation_clip(&self, layout: &ResolvedLayout) -> Rect {
@@ -221,6 +228,13 @@ impl Studio {
         } else {
             Rect::default()
         }
+    }
+
+    pub(crate) fn blocks_preview_scroll(&self, layout: &ResolvedLayout, point: [f32; 2]) -> bool {
+        self.diagnostic_tip.keeps_hover(point)
+            || [SlotId::CodeEditor, SlotId::DetailsPanel]
+                .into_iter()
+                .any(|slot| layout.slot(slot).contains(point))
     }
 
     pub(crate) fn trail(&self, index: u32) -> Option<&PreviewTrail> {
@@ -471,7 +485,7 @@ impl Studio {
                 self.source
                     .reveal(&self.session, layout.slot(SlotId::CodeEditor), atlas);
             }
-            Input::Select(_) | Input::RotationAxis { .. } => {}
+            Input::Select(_) | Input::RotationAxis { .. } | Input::ZoomAxis { .. } => {}
         }
         Ok(Intent::None)
     }
@@ -710,6 +724,11 @@ impl Studio {
                 };
                 self.select_step(next, layout, atlas, |_| Ok(()))?;
             }
+            IsolateStep if !self.is_saving() => {
+                self.isolate_step = !self.isolate_step;
+                self.clear_preview_capture();
+                self.invalidate_preview();
+            }
             StepSource if !stale => {
                 if let Some(operation) = self.session.selected_operation() {
                     self.reveal_range(operation.call_span.clone(), layout, atlas);
@@ -719,7 +738,7 @@ impl Studio {
                     }
                 }
             }
-            Source | File | StepSource => {}
+            Source | File | StepSource | IsolateStep => {}
         }
         Ok(Intent::None)
     }
@@ -921,6 +940,7 @@ impl App {
 
     fn install_studio(&mut self, studio: Studio) {
         self.archive_source_workspace();
+        self.reset_preview_view();
         self.set_page(Page::Source);
         self.attach_studio(studio);
     }
@@ -1106,7 +1126,7 @@ impl App {
             studio.preview.rebuild(
                 &studio.session,
                 clip,
-                studio.display_mode(),
+                studio.isolate_step,
                 &self.axial_drag,
                 self.preview_player_colors,
                 self.host.uses_world_preview(),

@@ -89,6 +89,7 @@ pub(crate) enum StudioAction {
     StepNext,
     StepEnd,
     StepSource,
+    IsolateStep,
     File,
 }
 
@@ -106,6 +107,7 @@ pub(crate) enum UiAction {
     MenuBackground,
     NewSource,
     SwingPlayback,
+    ResetPreviewView,
     Trial(usize),
     TrialCombo(i32),
     Tempo(TempoChange),

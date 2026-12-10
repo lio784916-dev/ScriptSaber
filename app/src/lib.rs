@@ -24,8 +24,9 @@ use catalog::{Catalog, Work};
 use editor::{LABEL_LIMIT, single_line};
 use font::Atlas;
 use runtime::{Assembly, VIEWER_PLAYER_COLORS, ViewerPreview, viewer_grid};
-use scene::{AxialDrag, PreviewFit, ProjectedGrid};
+use scene::{AxialDrag, ProjectedGrid};
 use settings::{Language, Settings};
+use ui::Rect;
 use ui::{
     ResolvedLayout,
     views::{Page, SlotId, UiAction},
@@ -97,6 +98,7 @@ pub enum Input {
     Release([f32; 2]),
     Scroll { position: [f32; 2], delta_y: f32 },
     RotationAxis { position: [f32; 2], axis: f32 },
+    ZoomAxis { position: [f32; 2], axis: f32 },
     Key(Key),
     Select(Direction),
     Text(String),
@@ -172,7 +174,6 @@ pub struct App {
     swing: Swing,
     file_menu_open: bool,
     axial_drag: AxialDrag,
-    preview_fit: PreviewFit,
     projected_grid: Option<ProjectedGrid>,
     preview_player_colors: [[u8; 3]; 2],
     preview: ViewerPreview,
@@ -223,7 +224,6 @@ impl App {
             swing: Swing::default(),
             file_menu_open: false,
             axial_drag: AxialDrag::default(),
-            preview_fit: PreviewFit::default(),
             projected_grid: None,
             preview_player_colors: VIEWER_PLAYER_COLORS,
             preview: ViewerPreview::default(),
@@ -414,8 +414,9 @@ impl App {
         }
         let parent = self.known_work(&settings.selected);
         self.commit_settings(settings, parent, false)?;
-        self.axial_drag = AxialDrag::default();
         self.archive_source_workspace();
+        self.reset_preview_view();
+        self.refresh_viewer_preview();
         self.request_missing()
     }
 
@@ -439,6 +440,8 @@ impl App {
         self.commit_settings(settings, self.catalog.work(row), true)?;
         if replace_workspace {
             self.archive_source_workspace();
+            self.reset_preview_view();
+            self.refresh_viewer_preview();
         }
         self.scroll[Page::Adjustments as usize] = 0.0;
         if should_read {
@@ -600,7 +603,9 @@ impl App {
         let valid = match &input {
             Input::Move(point) | Input::Press(point) | Input::Release(point) => valid_point(point),
             Input::Scroll { position, delta_y } => valid_point(position) && delta_y.is_finite(),
-            Input::RotationAxis { position, axis } => valid_point(position) && axis.is_finite(),
+            Input::RotationAxis { position, axis } | Input::ZoomAxis { position, axis } => {
+                valid_point(position) && axis.is_finite()
+            }
             Input::Text(text) | Input::Preedit(text) => {
                 text.len() <= scriptsaber_core::MAX_SOURCE_BYTES
             }
@@ -640,6 +645,7 @@ impl App {
         }
         self.advance_source_preview(preview_dt);
         let mut rotation_axis = None;
+        let mut zoom_axis = None;
         while let Some((pane, input)) = self.inputs.pop_front() {
             if let Input::RotationAxis { position, axis } = input {
                 if pane == Pane::Main {
@@ -647,8 +653,15 @@ impl App {
                 }
                 continue;
             }
-            if matches!(input, Input::FocusLost) && pane == Pane::Main {
+            if let Input::ZoomAxis { position, axis } = input {
+                if pane == Pane::Main && !self.file_menu_open {
+                    zoom_axis = Some((position, axis));
+                }
+                continue;
+            }
+            if pane == Pane::Main && matches!(input, Input::FocusLost) {
                 rotation_axis = None;
+                zoom_axis = None;
             }
             let layout = self.layout(pane);
             if self.file_menu_open && self.handle_file_menu(&input, &layout, pane) {
@@ -673,14 +686,22 @@ impl App {
             }
             self.ensure_source_workspace();
         }
-        if let Some((position, axis)) = rotation_axis
-            && !self.file_menu_open
-            && position.iter().all(|value| (0.0..1.0).contains(value))
-            && self
-                .active_source()
-                .is_none_or(|studio| studio.rotation_clip(&self.layout(Pane::Main)).height() > 0.0)
-        {
-            self.scene_dirty |= self.axial_drag.axis(axis, dt);
+        if (rotation_axis.is_some() || zoom_axis.is_some()) && !self.file_menu_open {
+            let visible = self.preview_clip(&self.layout(Pane::Main)).has_area();
+            let active =
+                |point: [f32; 2]| visible && point.iter().all(|value| (0.0..1.0).contains(value));
+            if let Some((position, axis)) = rotation_axis
+                && active(position)
+            {
+                self.scene_dirty |= self.axial_drag.axis(axis, dt);
+            }
+            if let Some((position, axis)) = zoom_axis
+                && self.host.uses_world_preview()
+                && active(position)
+                && self.axial_drag.zoom_axis(axis, dt)
+            {
+                self.preview_view_changed();
+            }
         }
         self.advance_source_preview(0.0);
         if self.active_source().is_some() {
@@ -752,6 +773,31 @@ impl App {
             .filter(|_| self.page.for_host(self.host).uses_studio())
     }
 
+    fn preview_clip(&self, layout: &ResolvedLayout) -> Rect {
+        self.active_source()
+            .map_or(layout.slot(SlotId::Preview), |studio| {
+                studio.rotation_clip(layout)
+            })
+    }
+
+    fn preview_view_changed(&mut self) {
+        if self.page.uses_studio()
+            && let Some(studio) = &mut self.studio
+        {
+            studio.invalidate_preview();
+        }
+        self.scene_dirty = true;
+    }
+
+    fn reset_preview_view(&mut self) {
+        self.axial_drag = AxialDrag::default();
+        if let Some(studio) = &mut self.studio {
+            studio.clear_preview_capture();
+        }
+        self.preview_view_changed();
+        self.ui_dirty = true;
+    }
+
     pub fn preview_scene(&self) -> PreviewScene {
         let mut scene = self
             .active_source()
@@ -794,14 +840,16 @@ impl App {
             SlotId::Preview
         });
         let fit_trails = self.host.uses_world_preview() || matches!(self.swing, Swing::Playing(_));
-        let bounds = self.assembly.bounds[usize::from(fit_trails)].with_grid(viewer_grid());
-        let mut scene = self.preview_fit.view(bounds, clip);
-        scene.visible = u32::from(clip.width() > 0.0 && clip.height() > 0.0);
+        let mut bounds = self.assembly.bounds[usize::from(fit_trails)];
+        if self.axial_drag.camera().fit_override().is_none() {
+            bounds = bounds.with_grid(viewer_grid());
+        }
         self.assembly.build_preview(
             self.swing,
             &self.axial_drag,
             self.preview_player_colors,
-            scene,
+            bounds,
+            clip,
             &mut self.preview,
         );
     }
@@ -996,12 +1044,10 @@ impl App {
                 let [u, v] = point;
                 let point = [u * view.width, v * view.height];
                 if pane == Pane::Main {
-                    let clip = self
-                        .active_source()
-                        .map_or(layout.slot(SlotId::Preview), |studio| {
-                            studio.rotation_clip(layout)
-                        });
-                    self.scene_dirty |= self.axial_drag.pointer(input, clip, point);
+                    let clip = self.preview_clip(layout);
+                    if self.axial_drag.pointer(input, clip, point) {
+                        self.preview_view_changed();
+                    }
                 }
                 if matches!(input, Input::Move(_))
                     && self.pointers[index].captured.is_none()
@@ -1073,6 +1119,16 @@ impl App {
                 }
                 if list.rect.contains(point) {
                     self.scroll[page] = list.clamp(scroll + delta_y);
+                } else if pane == Pane::Main
+                    && self.preview_clip(layout).contains(point)
+                    && self
+                        .active_source()
+                        .is_none_or(|studio| !studio.blocks_preview_scroll(layout, point))
+                    && self
+                        .axial_drag
+                        .wheel(delta_y, self.host.uses_world_preview())
+                {
+                    self.preview_view_changed();
                 }
                 self.pointers[index].hover = self
                     .layout(pane)
@@ -1203,6 +1259,7 @@ impl App {
                     Err(error) => self.report_change_error(error),
                 }
             }
+            UiAction::ResetPreviewView => self.reset_preview_view(),
             UiAction::FileMenu => self.set_file_menu(true),
             UiAction::ExportSession => self.export_session(),
             UiAction::ImportSession => {

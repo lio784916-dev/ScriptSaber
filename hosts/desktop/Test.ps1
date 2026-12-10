@@ -251,8 +251,10 @@ try {
     if ($colors.status.previewMeshes[0].color -ne 4278387201 -or
         $colors.status.previewMeshes[1].color -ne 4278584580) { throw 'Preview player colors failed' }
 
-    $play = Click 169 564 960 600
-    $faster = Click 268 564 960 600
+    # Preview swing row: [Slower 0.85, Play 0.95, Faster 0.85, Tempo 0.85, Reset view 1.5] with 4 px gaps.
+    $swingUnit = ((960 - 36) * 0.48 - 20 - 16) / 5.0
+    $play = Click (22 + 0.85 * $swingUnit + 4 + 0.475 * $swingUnit) 564 960 600
+    $faster = Click (22 + 1.8 * $swingUnit + 8 + 0.425 * $swingUnit) 564 960 600
     $swing = @(Invoke-Desktop $batch 'swing-save' "$play --then $faster --then $play --then state")
     $reopened = @(Invoke-Desktop $batch 'swing-restore' "status --then $play --then status")
     if ($null -ne $swing[-1].status.viewer.swingPlayback -or $swing[-1].saved.swing_bpm -ne 30 -or

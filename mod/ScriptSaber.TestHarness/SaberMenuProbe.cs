@@ -34,7 +34,7 @@ namespace ScriptSaber.TestHarness
         private static SaberMenuProbe? active;
 
         private readonly Harmony harmony = new Harmony("ScriptSaber.TestHarness.ViewerInput");
-        private readonly Func<VRController, float> readHorizontalStick;
+        private readonly Func<VRController, Vector2> readStick;
         private GameObject? target;
         private VRController? controller;
         private Vector3 position;
@@ -43,7 +43,7 @@ namespace ScriptSaber.TestHarness
         private Vector3 hitPosition;
         private bool down;
         private float scroll;
-        private float horizontalStick;
+        private Vector2 stickAxis;
         private int hits;
         private string lastRay = "no pointer frame";
         private bool laserPreserved = true;
@@ -107,16 +107,18 @@ namespace ScriptSaber.TestHarness
             public float RightTravel { get; set; }
             public float? DeadZoneTravel { get; set; }
             public float MainTravel { get; set; }
+            public float ZoomScaleRatio { get; set; }
+            public float ZoomClearance { get; set; }
         }
 
         internal SaberMenuProbe()
         {
             if (active != null) throw new InvalidOperationException("A menu probe is already active.");
-            readHorizontalStick = ViewerMenu.ReadHorizontalStick;
+            readStick = ViewerMenu.ReadStick;
             try
             {
                 active = this;
-                ViewerMenu.ReadHorizontalStick = ReadHorizontalStick;
+                ViewerMenu.ReadStick = ReadStick;
                 GameplaySetup.Instance.AddTab(Peer, "ScriptSaber.TestHarness.ProbeTab.bsml", this, MenuType.Solo);
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(VRInputModule), nameof(VRInputModule.Process)),
                     prefix: new HarmonyMethod(typeof(SaberMenuProbe), nameof(AimController)),
@@ -443,13 +445,17 @@ namespace ScriptSaber.TestHarness
                 throw new InvalidDataException("The Source strip stayed visible after changing tabs.");
         }
 
+        private static float SwingControlX(ViewerPanel panel, int index)
+        {
+            float previewWidth = panel.IsSoloTab ? 0.48f * (Width(panel) - 36f) : Width(panel) - 24f;
+            float[] weights = { 0.85f, 0.95f, 0.85f, 0.85f, 1.5f };
+            float unit = (previewWidth - 20f - 4f * (weights.Length - 1)) / weights.Sum();
+            return 22f + 4f * index + unit * (weights.Take(index).Sum() + weights[index] * 0.5f);
+        }
+
         private IEnumerable ProbeSwing(ViewerPanel panel, ScreenMeasurement screen)
         {
-
-            float previewWidth = panel.IsSoloTab ? 0.48f * (Width(panel) - 36f) : Width(panel) - 24f;
-            // Three buttons and a tempo label with grow(1.1), inside 10 px padding and 4 px gaps.
-            float cell = (previewWidth - 20f - 12f) / 4.1f;
-            float slower = 22f + cell * 0.5f, faster = 30f + cell * 2.5f;
+            float slower = SwingControlX(panel, 0), faster = SwingControlX(panel, 2);
             float y = Height(panel) - 36f;
             if (State(panel)["swingPlayback"]?.Type != JTokenType.Null)
                 throw new InvalidDataException("Viewer did not start stopped.");
@@ -517,19 +523,22 @@ namespace ScriptSaber.TestHarness
         {
             Mesh mesh = Exhibit(main).GetComponentInChildren<MeshFilter>().sharedMesh;
             Vector3[] before = mesh.vertices;
+            PreviewScene baseline = main.Runtime.Preview();
             foreach (ViewerPanel panel in new[] { left, right, main, main })
             {
                 bool deadZone = panel == main && result.DeadZoneTravel == null;
                 target = panel.gameObject;
                 aim = World(panel, 0.5f, 0.5f);
                 int previousHits = hits;
-                horizontalStick = deadZone ? 0.1f : 1f;
+                stickAxis = deadZone ? Vector2.one * 0.1f : panel == main ? Vector2.right : Vector2.one;
                 try
                 {
                     float until = Time.realtimeSinceStartup + 0.2f;
                     do { yield return null; } while (Time.realtimeSinceStartup < until);
                     if (hits == previousHits)
                         throw new InvalidDataException($"The stick check did not hit {panel.name}: {lastRay}.");
+                    if (main.Runtime.Preview().Scale != baseline.Scale)
+                        throw new InvalidDataException($"Unexpected zoom from the stick check on {panel.name}.");
                     float travel = MeshTravel(before, mesh.vertices);
                     if (panel == left) result.LeftTravel = travel;
                     else if (panel == right) result.RightTravel = travel;
@@ -538,10 +547,42 @@ namespace ScriptSaber.TestHarness
                 }
                 finally
                 {
-                    horizontalStick = 0f;
+                    stickAxis = Vector2.zero;
                     target = null;
                 }
             }
+            Vector3[] rotated = mesh.vertices;
+            target = main.gameObject;
+            aim = World(main, 0.5f, 0.5f);
+            stickAxis = Vector2.up;
+            try
+            {
+                PreviewScene zoomed;
+                float until = Time.realtimeSinceStartup + 4f;
+                do
+                {
+                    yield return null;
+                    zoomed = main.Runtime.Preview();
+                } while (zoomed.Scale < baseline.Scale * 3.9999f && Time.realtimeSinceStartup < until);
+
+                result.ZoomScaleRatio = zoomed.Scale / baseline.Scale;
+                if (Mathf.Abs(result.ZoomScaleRatio - 4f) > 0.0001f || zoomed.GridMinYTick < zoomed.GridMaxYTick
+                    || MeshTravel(rotated, mesh.vertices) > 0.00001f)
+                    throw new InvalidDataException("Vertical stick did not reach maximum zoom without rotating the exhibit.");
+                result.ZoomClearance = PanelClearance(main, main);
+                if (!(result.ZoomClearance > 0.01f))
+                    throw new InvalidDataException($"Maximum zoom left only {result.ZoomClearance} m of panel clearance.");
+            }
+            finally
+            {
+                stickAxis = Vector2.zero;
+                target = null;
+            }
+            foreach (object? step in Click(main, SwingControlX(main, 4), Height(main) - 36f)) yield return step;
+            PreviewScene reset = main.Runtime.Preview();
+            if (reset.Scale != baseline.Scale || reset.Fov != baseline.Fov || reset.EyeX != baseline.EyeX
+                || !Grid(main).gameObject.activeInHierarchy || MeshTravel(before, mesh.vertices) > 0.00001f)
+                throw new InvalidDataException("Reset view did not restore the exhibit's starting framing, rotation and grid.");
         }
 
         private static float MeshTravel(Vector3[] before, Vector3[] current)
@@ -825,30 +866,8 @@ namespace ScriptSaber.TestHarness
             float radius = panel.Surface.Radius;
             float Radial(Vector3 point) => new Vector2(point.x, point.z + radius).magnitude;
             float meshError = mesh.vertices.Max(vertex => Mathf.Abs(Radial(vertex) - radius));
-            Rect rect = panel.Bounds.rect;
             var parts = ExhibitRenderers(main);
-            float clearance = float.PositiveInfinity;
-            foreach (MeshRenderer part in parts)
-            {
-                foreach (Vector3 vertex in part.GetComponent<MeshFilter>().sharedMesh.vertices)
-                {
-                    Vector3 world = part.transform.TransformPoint(vertex);
-                    Vector3 local = panel.Bounds.InverseTransformPoint(world);
-                    float distance;
-                    if (main == panel)
-                    {
-                        distance = (radius - Radial(local)) * Mathf.Abs(panel.Bounds.lossyScale.x);
-                    }
-                    else
-                    {
-                        Vector2 flat = panel.Surface.Unbend(local);
-                        Vector3 surface = panel.Surface.Bend(Mathf.Clamp(flat.x, rect.xMin, rect.xMax),
-                            Mathf.Clamp(flat.y, rect.yMin, rect.yMax));
-                        distance = Vector3.Distance(world, panel.Bounds.TransformPoint(surface));
-                    }
-                    clearance = Mathf.Min(clearance, distance);
-                }
-            }
+            float clearance = PanelClearance(panel, main);
             Vector3 panelCenter = World(panel, 0.5f, 0.5f);
             var result = new ScreenMeasurement
             {
@@ -894,6 +913,26 @@ namespace ScriptSaber.TestHarness
             finally { Object.Destroy(shot); }
 
             return result;
+        }
+
+        private static float PanelClearance(ViewerPanel panel, ViewerPanel main)
+        {
+            Rect rect = panel.Bounds.rect;
+            float radius = panel.Surface.Radius;
+            float scale = Mathf.Abs(panel.Bounds.lossyScale.x);
+            return ExhibitRenderers(main).SelectMany(part => part.GetComponent<MeshFilter>().sharedMesh.vertices
+                .Select(vertex => Distance(part.transform.TransformPoint(vertex)))).DefaultIfEmpty(0f).Min();
+
+            float Distance(Vector3 world)
+            {
+                Vector3 local = panel.Bounds.InverseTransformPoint(world);
+                if (main == panel)
+                    return (radius - new Vector2(local.x, local.z + radius).magnitude) * scale;
+                Vector2 flat = panel.Surface.Unbend(local);
+                Vector3 surface = panel.Surface.Bend(Mathf.Clamp(flat.x, rect.xMin, rect.xMax),
+                    Mathf.Clamp(flat.y, rect.yMin, rect.yMax));
+                return Vector3.Distance(world, panel.Bounds.TransformPoint(surface));
+            }
         }
 
         private static void MeasureGrid(ViewerPanel panel, MeshRenderer[] parts, ScreenMeasurement result)
@@ -954,8 +993,8 @@ namespace ScriptSaber.TestHarness
             if (active?.controller == __instance) __result = active.down ? 1f : 0f;
         }
 
-        private float ReadHorizontalStick(VRController selected) =>
-            selected == controller ? horizontalStick : readHorizontalStick(selected);
+        private Vector2 ReadStick(VRController selected) =>
+            selected == controller ? stickAxis : readStick(selected);
 
         private static void ScrollInput(object __result)
         {
@@ -1042,7 +1081,7 @@ namespace ScriptSaber.TestHarness
         public void Dispose()
         {
             RestoreController();
-            ViewerMenu.ReadHorizontalStick = readHorizontalStick;
+            ViewerMenu.ReadStick = readStick;
             harmony.UnpatchSelf();
             GameplaySetup.Instance.RemoveTab(Peer);
             active = null;

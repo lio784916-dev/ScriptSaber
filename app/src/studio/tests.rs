@@ -184,12 +184,13 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
                             | StudioAction::StepNext
                             | StudioAction::StepEnd
                             | StudioAction::StepSource
+                            | StudioAction::IsolateStep
                     ),
                     pane == Pane::Main
                 );
             }
             if pane == Pane::Main {
-                assert_eq!(studio_controls, 5);
+                assert_eq!(studio_controls, 6);
                 assert_eq!(
                     app.preview_scene().clip_rect,
                     layout.slot(SlotId::SourcePreviewContent).0
@@ -495,6 +496,141 @@ fn preview_modes_follow_the_selected_step_and_ignore_label_clicks() {
         app.preview_scene().clip_rect,
         layout.slot(SlotId::Preview).0
     );
+}
+
+#[test]
+fn capture_camera_stays_live_through_manual_input_and_reset() {
+    let mut app = App::new().unwrap();
+    let run = |app: &mut App, command: &str, source: &str| {
+        let mut result = Value::Null;
+        app.studio_command(command, source, |reply| {
+            assert_eq!(reply["ok"], true, "{reply}");
+            result = reply["result"].clone();
+            true
+        });
+        result
+    };
+    run(
+        &mut app,
+        "open",
+        include_str!("../../../examples/blade-and-grip.scriptsaber"),
+    );
+    let capture = run(
+        &mut app,
+        "ai capture view iso focus grip.body zoom 2 isolate",
+        "",
+    );
+    let captured = app.preview_scene();
+    assert_eq!(captured.mesh_count, 1);
+    assert_eq!(captured.grid_y_ticks, [0; 2]);
+    let fields = "ai get --fields angleDeg,pitchDeg,zoom,focus";
+    assert_eq!(
+        run(&mut app, fields, ""),
+        json!({"angleDeg": 35.0, "pitchDeg": 30.0, "zoom": 2.0, "focus": "grip.body"})
+    );
+    assert_eq!(capture["zoom"], 2.0);
+
+    let a = crate::tests::preview_point(&app, 0.25, 0.25);
+    let b = crate::tests::preview_point(&app, 0.50, 0.50);
+    input(
+        &mut app,
+        [
+            Input::Press(a),
+            Input::Move(b),
+            Input::Release(b),
+            Input::Scroll {
+                position: b,
+                delta_y: -120.0,
+            },
+        ],
+    );
+    let changed = run(&mut app, fields, "");
+    assert!((changed["angleDeg"].as_f64().unwrap() - 125.0).abs() < 1e-4);
+    assert!((changed["pitchDeg"].as_f64().unwrap() - 75.0).abs() < 1e-4);
+    assert!((changed["zoom"].as_f64().unwrap() - 2.24).abs() < 1e-6);
+    assert_eq!(changed["focus"], "grip.body");
+    let live = app.preview_scene();
+    assert_ne!(live.eye, captured.eye);
+    assert_ne!(live.fov_y_radians, captured.fov_y_radians);
+    assert_eq!(live.mesh_count, 1);
+
+    workspace_hit(&mut app, UiAction::ResetPreviewView);
+    assert_eq!(
+        run(&mut app, fields, ""),
+        json!({"angleDeg": 0.0, "pitchDeg": 0.0, "zoom": 1.0, "focus": "all"})
+    );
+    assert!(app.studio.as_ref().unwrap().preview.capture.is_none());
+    let reset = app.preview_scene();
+    assert_eq!(reset.mesh_count, 4);
+    assert_ne!(reset.grid_y_ticks, [0; 2]);
+    assert_eq!(reset.eye[2], 0.0);
+}
+
+#[test]
+fn isolate_tracks_the_selected_mesh_step_and_falls_back_for_other_steps() {
+    let mut app = App::new().unwrap();
+    app.studio_command(
+        "open",
+        "blade { let body = box(20mm, 20mm, 700mm).move(z = 350mm) }\n\
+         grip { let body = box(40mm, 40mm, 150mm).move(z = -75mm) }\n\
+         trail { let tip = line(z = 700mm, width = 8mm, color = #40C080) }",
+        |reply| {
+            assert_eq!(reply["ok"], true, "{reply}");
+            true
+        },
+    );
+    app.step(0.0).unwrap();
+    let step = |app: &mut App, target| {
+        app.studio_command(&format!("ai step {target}"), "", |reply| {
+            assert_eq!(reply["ok"], true, "{reply}");
+            true
+        });
+    };
+    step(&mut app, "grip.body");
+    let full = app.preview_scene();
+    assert_eq!(full.mesh_count, 4);
+    app.studio_command(
+        "ai capture step grip.body focus blade isolate",
+        "",
+        |reply| {
+            assert_eq!(reply["ok"], true, "{reply}");
+            true
+        },
+    );
+    assert!(app.studio.as_ref().unwrap().preview.capture.is_some());
+    assert_eq!(app.preview_mesh(0).unwrap().name, "blade.body");
+
+    hit(&mut app, StudioAction::IsolateStep);
+    assert_eq!(app.studio.as_ref().unwrap().status()["isolateStep"], true);
+    assert!(app.studio.as_ref().unwrap().preview.capture.is_none());
+    let grip = app.preview_scene();
+    assert_eq!(grip.mesh_count, 1);
+    assert_eq!(grip.trail_count, 0);
+    assert_eq!(grip.grid_y_ticks, [0; 2]);
+    assert_eq!(app.preview_mesh(0).unwrap().name, "grip.body");
+    assert!((grip.center_m[2] + 0.075).abs() < 1e-6);
+    assert!(grip.scale_from_meters > full.scale_from_meters);
+
+    hit(&mut app, StudioAction::StepSource);
+    input(&mut app, [Input::Key(Key::Home)]);
+    assert_eq!(app.preview_scene(), grip);
+    while session(&app).selected_operation().unwrap().target.as_ref() == "grip.body" {
+        hit(&mut app, StudioAction::StepBack);
+    }
+    assert_eq!(app.preview_mesh(0).unwrap().name, "blade.body");
+    assert_eq!(app.preview_scene().mesh_count, 1);
+    assert!(app.preview_scene().center_m[2] > grip.center_m[2]);
+    hit(&mut app, StudioAction::StepStart);
+    assert_eq!(app.preview_scene().mesh_count, 0);
+    hit(&mut app, StudioAction::StepEnd);
+    assert_eq!(app.preview_scene().mesh_count, 4);
+    assert_ne!(app.preview_scene().grid_y_ticks, [0; 2]);
+
+    step(&mut app, "grip.body");
+    assert_eq!(app.preview_scene().mesh_count, 1);
+    hit(&mut app, StudioAction::IsolateStep);
+    assert_eq!(app.studio.as_ref().unwrap().status()["isolateStep"], false);
+    assert_eq!(app.preview_scene(), full);
 }
 
 #[test]

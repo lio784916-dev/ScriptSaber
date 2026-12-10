@@ -735,7 +735,10 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
         assert_eq!(preview(), upright);
         click(653.0, 36.0);
         assert!(state().contains(r#""page":"adjustments""#));
-        click(280.0, 561.0);
+        let unit = (right - left - 16.0) / 5.0;
+        let faster = left + 8.0 + (0.85 + 0.95 + 0.85 * 0.5) * unit;
+        let playback = left + 4.0 + (0.85 + 0.95 * 0.5) * unit;
+        click(faster, 561.0);
         assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.25}"#));
         step(0.25);
         assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
@@ -746,7 +749,7 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
         assert!(source.contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
         assert!(source.contains(r#""page":"source""#));
 
-        click(176.0, 561.0);
+        click(playback, 561.0);
         assert!(state().contains(r#""swingPlayback":null"#));
         click(526.0, 36.0);
         let stopped = state();
@@ -849,7 +852,7 @@ fn ai_command_and_capture_actions_round_trip_through_the_c_abi() {
         let (_, tail) = agent.split_once(r#""capturePreviewRect":"#).unwrap();
         let (rect, _) = tail.split_once(']').unwrap();
         assert!(agent.contains(r#""angleDeg":90.0"#));
-        assert!(agent.contains(r#""pitchDeg":90.0"#));
+        assert!(agent.contains(r#""pitchDeg":89.0"#));
         assert!(agent.contains(r#""focus":"blade.probe""#));
         assert!(agent.contains(r#""diagnostics":[]"#));
 

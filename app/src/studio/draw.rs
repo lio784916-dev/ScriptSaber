@@ -109,6 +109,7 @@ impl Studio {
         SourceView {
             display: self.display_mode(),
             step: self.step_caption(language),
+            isolated: self.isolate_step,
             status: single_line(&status, LABEL_LIMIT),
             status_color: if frame_error.is_some() { ERROR } else { MUTED },
             shortcuts: if editor {

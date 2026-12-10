@@ -93,15 +93,25 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
     let s = &THEME.space;
     let swing = row([
         button(TempoChange::Slower.caption(vm.language))
+            .grow(0.85)
+            .control_text_size(THEME.text.small)
             .action(UiAction::Tempo(TempoChange::Slower)),
         button(vm.playback)
+            .grow(0.95)
+            .control_text_size(THEME.text.small)
             .style(ButtonStyle::Primary)
             .action(UiAction::SwingPlayback),
         button(TempoChange::Faster.caption(vm.language))
+            .grow(0.85)
+            .control_text_size(THEME.text.small)
             .action(UiAction::Tempo(TempoChange::Faster)),
         label(&vm.tempo, THEME.text.small, THEME.palette.accent)
-            .grow(1.1)
+            .grow(0.85)
             .slot(SlotId::TempoLabel),
+        button(vm.tr("Reset view", "視点リセット"))
+            .grow(1.5)
+            .control_text_size(THEME.text.small)
+            .action(UiAction::ResetPreviewView),
     ])
     .gap(s.xs)
     .height(36.0);

@@ -21,7 +21,7 @@ namespace ScriptSaber
         private const string Title = "ScriptSaber";
         private static ViewerMenu? active;
 
-        internal static Func<VRController, float> ReadHorizontalStick { get; set; } = ReadXrHorizontalStick;
+        internal static Func<VRController, Vector2> ReadStick { get; set; } = ReadXrStick;
 
         private readonly NativeMethods native;
         private readonly ViewerFiles files;
@@ -143,15 +143,15 @@ namespace ScriptSaber
             {
                 VRController controller = __instance.lastSelectedVrController;
                 if (controller != null && controller.active && panel.CanReceivePointer)
-                    active?.Try(() => panel.Hover(__0, panel.ReadsStick ? ReadHorizontalStick(controller) : (float?)null));
+                    active?.Try(() => panel.Hover(__0, panel.ReadsStick ? ReadStick(controller) : (Vector2?)null));
             }
         }
 
-        private static float ReadXrHorizontalStick(VRController controller)
+        private static Vector2 ReadXrStick(VRController controller)
         {
             // The game's deviceless thumbstick also reports the mouse wheel on its X axis.
             InputDevice device = InputDevices.GetDeviceAtXRNode(controller.node);
-            return device.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 axis) ? axis.x : 0f;
+            return device.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 axis) ? axis : Vector2.zero;
         }
 
         private void Try(Action action)

@@ -32,7 +32,7 @@ namespace ScriptSaber
         private uint meshGeneration, sceneGeneration;
         private bool layoutReady, viewportSet, pressed, hovered;
         private Vector2 last;
-        private (int Frame, Vector2 Point, float Axis) stick = (-1, Vector2.zero, 0f);
+        private (int Frame, Vector2 Point, Vector2 Axis) stick = (-1, Vector2.zero, Vector2.zero);
         private string preedit = "";
 
         internal bool IsVisible => isActiveAndEnabled && (menuGroup == null || menuGroup.alpha > 0f);
@@ -158,7 +158,10 @@ namespace ScriptSaber
                 viewportSet = true;
             }
             if (ReadsStick && stick.Frame == Time.frameCount && CanReceivePointer)
-                Send(InputKind.RotationAxis, stick.Point, stick.Axis);
+            {
+                Send(InputKind.RotationAxis, stick.Point, stick.Axis.x);
+                Send(InputKind.ZoomAxis, stick.Point, stick.Axis.y);
+            }
             if (TargetPane == Pane.Right && textFocused && CanReceivePointer)
                 ForwardText();
         }
@@ -253,7 +256,9 @@ namespace ScriptSaber
                 gridSight = towardEye;
                 gridClip = showsGrid ? clip : default;
             }
-            float clearance = rect.width * 0.035f;
+            float panelMetres = Mathf.Min(transform.TransformVector(Vector3.right).magnitude,
+                transform.TransformVector(Vector3.forward).magnitude);
+            float clearance = Mathf.Max(rect.width * 0.035f, GridClearanceMetres / panelMetres);
             float offset = 0f;
             if (showsGrid)
             {
@@ -262,11 +267,8 @@ namespace ScriptSaber
                 float halfDepth = Mathf.Max(0f, viewDistance - 2f * scene.Near) / scene.Scale;
                 float aspect = (scene.Right - scene.Left) / (scene.Bottom - scene.Top);
                 float halfWidth = 2f * scene.Near * halfFovTangent * aspect / scene.Scale;
-                float panelMetres = Mathf.Min(transform.TransformVector(Vector3.right).magnitude,
-                    transform.TransformVector(Vector3.forward).magnitude);
                 float depthMetres = transform.TransformVector(rotation * Vector3.right * scale).magnitude;
                 float gridDepth = center.x + halfDepth + GridClearanceMetres / depthMetres;
-                clearance = Mathf.Max(clearance, GridClearanceMetres / panelMetres);
 
                 exhibitGrid ??= new PreviewGridVisual(transform, shaders);
                 float pixelsPerMetre = (scene.Bottom - scene.Top) * scene.Scale / viewportHeight;
@@ -433,7 +435,7 @@ namespace ScriptSaber
             return new Vector2((local.x - rect.xMin) / rect.width, (rect.yMax - local.y) / rect.height);
         }
 
-        internal void Hover(PointerEventData data, float? horizontalStick = null)
+        internal void Hover(PointerEventData data, Vector2? thumbstick = null)
         {
             if (!CanReceivePointer) return;
             Vector2 point = Point(data.pointerCurrentRaycast.worldPosition);
@@ -441,7 +443,8 @@ namespace ScriptSaber
                 Send(InputKind.Move, point);
             hovered = true;
             last = point;
-            if (ReadsStick && horizontalStick is float axis && !float.IsNaN(axis) && !float.IsInfinity(axis))
+            if (ReadsStick && thumbstick is Vector2 axis && !float.IsNaN(axis.x) && !float.IsInfinity(axis.x)
+                && !float.IsNaN(axis.y) && !float.IsInfinity(axis.y))
                 stick = (Time.frameCount, point, axis);
         }
 
