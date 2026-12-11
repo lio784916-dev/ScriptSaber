@@ -82,6 +82,31 @@ impl App {
             self.ui_dirty = true;
             return Ok(());
         }
+        if let Some(rest) = command.strip_prefix("language ") {
+            if !source.is_empty() {
+                return Err("The language command does not take source text".into());
+            }
+            let parts: Vec<_> = rest.split_ascii_whitespace().collect();
+            let (code, save) = match parts.as_slice() {
+                [code] => (*code, true),
+                [code, "nosave"] => (*code, false),
+                _ => return Err("Expected language <en|ja> [nosave]".into()),
+            };
+            let language = match code {
+                "en" => crate::settings::Language::En,
+                "ja" => crate::settings::Language::Ja,
+                _ => return Err("Language must be en or ja".into()),
+            };
+            publish(json!({"language": code}))?;
+            if self.settings.language != language {
+                let mut settings = self.settings.clone();
+                settings.language = language;
+                if let Err(error) = self.commit_settings(settings, self.parent.clone(), save) {
+                    self.report_change_error(error);
+                }
+            }
+            return Ok(());
+        }
         if let Some(command) = command
             .strip_prefix("ai")
             .filter(|rest| rest.starts_with(char::is_whitespace))

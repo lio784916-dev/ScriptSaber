@@ -39,23 +39,31 @@ pub(crate) fn capture_view() -> Node {
 
 fn file_menu(vm: &ViewModel) -> Node {
     let s = &THEME.space;
-    let menu = panel([
-        folder(vm),
-        language(vm),
+    let mut items = vec![folder(vm)];
+    if vm.host != HostKind::Web {
+        items.push(language(vm));
+    }
+    items.extend([
         reset(vm),
         button(vm.tr("Export session TOML", "セッション TOML を出力"))
             .action(UiAction::ExportSession),
         button(vm.tr("Import session TOML", "セッション TOML を読込"))
             .action(UiAction::ImportSession)
             .disabled(vm.saving),
-    ])
-    .width(250.0)
-    .height(208.0)
-    .gap(s.xs)
-    .padding_xy(s.lg, s.sm)
-    .slot(SlotId::FileMenu)
-    .action(UiAction::MenuBackground);
-    column([spacer().height(42.0), stack([menu]).height(208.0)]).padding(s.md + 2.0)
+    ]);
+    let height = if vm.host == HostKind::Web {
+        168.0
+    } else {
+        208.0
+    };
+    let menu = panel(items)
+        .width(250.0)
+        .height(height)
+        .gap(s.xs)
+        .padding_xy(s.lg, s.sm)
+        .slot(SlotId::FileMenu)
+        .action(UiAction::MenuBackground);
+    column([spacer().height(42.0), stack([menu]).height(height)]).padding(s.md + 2.0)
 }
 
 pub(super) fn title(vm: &ViewModel) -> Node {

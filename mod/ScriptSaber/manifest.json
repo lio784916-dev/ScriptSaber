@@ -2,7 +2,7 @@
   "id": "ScriptSaber",
   "name": "ScriptSaber",
   "author": "ScriptSaber contributors",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "gameVersion": "1.40.8",
   "description": "Browse and configure ScriptSaber sabers for standard solo play.",
   "dependsOn": {

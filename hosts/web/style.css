@@ -67,6 +67,15 @@ button:focus-visible {
   letter-spacing: -.02em;
 }
 
+.brand-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.brand-link:hover {
+  color: var(--accent);
+}
+
 .brand p,
 .studio-hint {
   color: var(--muted);
@@ -271,6 +280,232 @@ html.studio-fullscreen {
   overflow-wrap: anywhere;
 }
 
+.card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.card-title-row h2 {
+  margin: 0;
+}
+
+.inline-downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.muted-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.card-footer-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+  margin-top: 12px !important;
+  margin-bottom: 0 !important;
+}
+
+.preview-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.version-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: #17344a;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.version-badge.subtle {
+  border-color: var(--border);
+  background: #202e3e;
+  color: var(--muted);
+}
+
+.guide-main {
+  padding-block: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.install-download-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+}
+
+.install-download-bar .inline-downloads {
+  margin-bottom: 0;
+}
+
+.step-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.step-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.step-box {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #121c27;
+}
+
+.step-box p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #101720;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.compact-details {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.releases-details {
+  margin-top: 0;
+  border-top: 1px solid var(--border);
+  padding: 16px 24px;
+}
+
+.compact-details > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.compact-details > summary:hover {
+  color: var(--accent);
+}
+
+.details-body {
+  margin-top: 12px;
+}
+
+.folder-tree {
+  margin: 8px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #101720;
+  color: #d8e6f5;
+  font: 13px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-x: auto;
+}
+
+.optional-card {
+  padding-block: 16px;
+}
+
+.optional-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.optional-info h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.optional-info p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.optional-row .inline-downloads {
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
+
+.subtle-link {
+  font-size: 12px;
+}
+
+.release-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.release-item {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #121c27;
+}
+
+.release-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.release-item-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.release-notes {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.release-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .site-footer {
   flex-wrap: wrap;
   gap: 16px;
@@ -284,8 +519,15 @@ html.studio-fullscreen {
     display: block;
   }
 
-  .distribution-guide {
+  .distribution-guide,
+  .step-grid,
+  .step-grid-2 {
     grid-template-columns: 1fr;
+  }
+
+  .optional-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 

@@ -243,13 +243,18 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
                     app.set_file_menu(true);
                     let menu = app.layout(Pane::Main);
                     assert_resolved_ui(&app, &menu);
-                    for action in [
+                    let mut actions = vec![
                         UiAction::OpenFolder,
-                        UiAction::Language,
                         UiAction::Reset,
                         UiAction::ExportSession,
                         UiAction::ImportSession,
-                    ] {
+                    ];
+                    if host == HostKind::Web {
+                        assert!(menu.action_rect(UiAction::Language).is_none());
+                    } else {
+                        actions.push(UiAction::Language);
+                    }
+                    for action in actions {
                         let item = menu.action_rect(action).unwrap();
                         assert_eq!(item.intersect(menu.slot(SlotId::FileMenu)), item);
                     }
@@ -792,11 +797,39 @@ fn file_menu_dismisses_and_routes_only_its_items() {
         let (id, payload) = action(&mut app, ActionKind::ChooseFolder);
         assert!(payload.is_empty());
         app.complete_io(id, IoResult::Canceled, &[]).unwrap();
-        click_control(&mut app, UiAction::Language);
-        let settings = complete_action(&mut app, ActionKind::SaveState);
-        assert_eq!(settings["language"], "ja");
-        assert_eq!(settings["enabled"], false);
-        assert!(!app.file_menu_open);
+        if host == HostKind::Web {
+            click(&mut app, file);
+            assert!(
+                app.layout(Pane::Main)
+                    .action_rect(UiAction::Language)
+                    .is_none()
+            );
+            click(&mut app, file);
+            let mut reply = serde_json::Value::Null;
+            app.studio_command("language ja", "", |value| {
+                reply = value;
+                true
+            });
+            assert_eq!(reply["ok"], true);
+            assert_eq!(reply["result"]["language"], "ja");
+            let settings = complete_action(&mut app, ActionKind::SaveState);
+            assert_eq!(settings["language"], "ja");
+            assert_eq!(settings["enabled"], false);
+            let mut nosave_reply = serde_json::Value::Null;
+            app.studio_command("language en nosave", "", |value| {
+                nosave_reply = value;
+                true
+            });
+            assert_eq!(nosave_reply["ok"], true);
+            assert!(app.settings.language == Language::En);
+            assert!(app.next_action().is_none());
+        } else {
+            click_control(&mut app, UiAction::Language);
+            let settings = complete_action(&mut app, ActionKind::SaveState);
+            assert_eq!(settings["language"], "ja");
+            assert_eq!(settings["enabled"], false);
+            assert!(!app.file_menu_open);
+        }
     }
 }
 

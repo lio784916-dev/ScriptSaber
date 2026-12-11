@@ -1,0 +1,38 @@
+{
+  "repository": "lio784916-dev/ScriptSaber",
+  "latest": "0.1.0",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "tag": "v0.1.0",
+      "status": "preview",
+      "mods": [
+        {
+          "gameVersion": "1.40.8",
+          "platform": "Windows x64",
+          "requirements": [
+            "BSIPA 4.3.6+",
+            "BSML 1.12.5+"
+          ],
+          "asset": "ScriptSaber-0.1.0-BeatSaber-1.40.8-win-x64.zip"
+        }
+      ],
+      "desktop": {
+        "platform": "Windows 10/11 x64",
+        "asset": "ScriptSaber-0.1.0-Desktop-win-x64.zip"
+      },
+      "notes": {
+        "en": [
+          "Initial v0.x preview release (before v1.0 specification freeze).",
+          "Includes 5 built-in sabers: Pro, Astral Hilt, Crimson Katana, Moonflower, and Pulse Reactor.",
+          "Supports in-game VR preview and editing, Windows Desktop Studio (Agent AI), and Web Studio (Chat AI)."
+        ],
+        "ja": [
+          "初回先行公開版（v0.x、v1.0 正式版での仕様確定前）。",
+          "内蔵作例 5 本（Pro、Astral Hilt、Crimson Katana、Moonflower、Pulse Reactor）を同梱。",
+          "VR 内プレビュー・編集、Windows アプリ（Agent AI）、Web Studio（Chat AI）に対応。"
+        ]
+      }
+    }
+  ]
+}

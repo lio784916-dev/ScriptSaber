@@ -1,6 +1,7 @@
 import { Runtime } from "./abi.js";
 import { connectInput } from "./input.js";
 import { BrowserIo } from "./io.js";
+import { assetUrl, getLatestRelease, loadReleases } from "./releases.js";
 import { Renderer } from "./renderer.js";
 
 const canvas = document.querySelector("canvas");
@@ -13,16 +14,94 @@ const languageButton = document.querySelector('[data-action="language"]');
 const fullscreenButton = document.querySelector('[data-action="fullscreen"]');
 const [enterFullscreen, exitFullscreen] = fullscreenButton.children;
 const pageChrome = document.querySelectorAll(".site-header, .distribution-guide, .site-footer");
+const headerModDownload = document.querySelector('[data-role="header-mod-download"]');
+const versionBadge = document.querySelector('[data-role="version-badge"]');
+const inlineModDownloads = document.getElementById("inline-mod-downloads");
+const inlineDesktopDownloads = document.getElementById("inline-desktop-downloads");
 const translations = Array.from(document.querySelectorAll("[data-ja]"), element => ({
   element, en: element.textContent, ja: element.dataset.ja,
 }));
 
-function setLanguage(language) {
+const LANG_STORAGE_KEY = "scriptsaber.pageLang";
+let releaseManifest = null;
+let syncRuntimeLanguage = null;
+let userSelectedLanguage = false;
+
+function readSavedSessionLanguage() {
+  try {
+    const saved = sessionStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === "ja" || saved === "en") return saved;
+  } catch {
+    // Ignore storage restrictions.
+  }
+  return null;
+}
+
+const initialSessionLanguage = readSavedSessionLanguage();
+
+function renderInlineDownloads(language) {
+  const latest = getLatestRelease(releaseManifest);
+  if (!latest) return;
+  const isJa = language === "ja";
+  if (versionBadge) {
+    versionBadge.textContent = latest.status === "preview"
+      ? (isJa ? `v${latest.version} 先行公開` : `v${latest.version} Preview`)
+      : `v${latest.version}`;
+  }
+  if (headerModDownload && latest.mods.length > 0) {
+    const primaryMod = latest.mods[0];
+    headerModDownload.href = assetUrl(releaseManifest.repository, latest.tag, primaryMod.asset);
+    headerModDownload.title = primaryMod.asset;
+    headerModDownload.textContent = `PC Mod (${primaryMod.gameVersion})`;
+  }
+  if (inlineModDownloads) {
+    inlineModDownloads.replaceChildren();
+    for (const mod of latest.mods) {
+      const link = document.createElement("a");
+      link.className = "download-link primary";
+      link.href = assetUrl(releaseManifest.repository, latest.tag, mod.asset);
+      link.title = mod.asset;
+      link.setAttribute("download", "");
+      link.textContent = isJa
+        ? `PC Mod をダウンロード (BS ${mod.gameVersion})`
+        : `Download PC Mod (BS ${mod.gameVersion})`;
+      inlineModDownloads.append(link);
+    }
+  }
+  if (inlineDesktopDownloads && latest.desktop) {
+    inlineDesktopDownloads.replaceChildren();
+    const link = document.createElement("a");
+    link.className = "download-link";
+    link.href = assetUrl(releaseManifest.repository, latest.tag, latest.desktop.asset);
+    link.title = latest.desktop.asset;
+    link.setAttribute("download", "");
+    link.textContent = isJa
+      ? `Windows アプリ (v${latest.version})`
+      : `Windows App (v${latest.version})`;
+    inlineDesktopDownloads.append(link);
+  }
+}
+
+function initialLanguage() {
+  return initialSessionLanguage ?? (/^ja(?:-|$)/i.test(navigator.language) ? "ja" : "en");
+}
+
+function setLanguage(language, persist = false) {
   document.documentElement.lang = language;
   for (const { element, en, ja } of translations) {
     element.textContent = language === "ja" ? ja : en;
   }
   languageButton.setAttribute("aria-label", language === "ja" ? "英語に切り替え" : "Switch to Japanese");
+  if (persist) {
+    userSelectedLanguage = true;
+    try {
+      sessionStorage.setItem(LANG_STORAGE_KEY, language);
+    } catch {
+      // Ignore storage restrictions.
+    }
+    syncRuntimeLanguage?.(language, true);
+  }
+  renderInlineDownloads(language);
 }
 
 function setFullscreen(active) {
@@ -33,9 +112,13 @@ function setFullscreen(active) {
   exitFullscreen.hidden = !active;
 }
 
-setLanguage(/^ja(?:-|$)/i.test(navigator.language) ? "ja" : "en");
+setLanguage(initialLanguage());
+loadReleases().then(data => {
+  releaseManifest = data;
+  renderInlineDownloads(document.documentElement.lang);
+}).catch(() => {});
 languageButton.addEventListener("click", () => {
-  setLanguage(document.documentElement.lang === "ja" ? "en" : "ja");
+  setLanguage(document.documentElement.lang === "ja" ? "en" : "ja", true);
 });
 fullscreenButton.addEventListener("click", () => {
   setFullscreen(!frame.classList.contains("is-fullscreen"));
@@ -61,8 +144,9 @@ async function main() {
   const io = new BrowserIo(runtime, picker, report, capturePreview);
   let renderer = new Renderer(canvas);
   let restoreMessage = "";
+  let restoredLanguage = null;
   try {
-    await io.restore();
+    restoredLanguage = await io.restore();
   } catch (error) {
     restoreMessage = `Unable to restore browser data (${error.message || String(error)})`;
   }
@@ -162,6 +246,21 @@ async function main() {
     step = runtime.step(dt);
     focus(step.focused);
     if (step.pending) io.drain(clipboard, () => advance()).catch(error => report(error.message));
+  }
+
+  syncRuntimeLanguage = (language, save) => {
+    if (stopped) return;
+    runtime.studioCommand(save ? `language ${language}` : `language ${language} nosave`);
+    advance();
+  };
+  if (userSelectedLanguage) {
+    syncRuntimeLanguage(document.documentElement.lang, true);
+  } else if (initialSessionLanguage) {
+    syncRuntimeLanguage(initialSessionLanguage, false);
+  } else if (restoredLanguage) {
+    setLanguage(restoredLanguage, false);
+  } else {
+    syncRuntimeLanguage(document.documentElement.lang, false);
   }
 
   function draw() {

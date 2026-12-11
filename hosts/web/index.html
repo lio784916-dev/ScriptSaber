@@ -13,9 +13,9 @@
         <h1>ScriptSaber</h1>
         <p data-ja="テキスト1本でつくる Beat Saber カスタムセイバー">Text-only custom sabers for Beat Saber</p>
       </div>
-      <nav class="header-actions" aria-label="Downloads and language">
-        <a class="download-link primary" href="https://github.com/lio784916-dev/ScriptSaber/releases/latest" target="_blank" rel="noopener noreferrer">PC Mod (1.40.8)</a>
-        <a class="download-link" href="https://github.com/lio784916-dev/ScriptSaber/releases/latest" target="_blank" rel="noopener noreferrer" data-ja="Windows アプリ">Windows App</a>
+      <nav class="header-actions" aria-label="Downloads, guide, and language">
+        <a class="download-link primary" data-role="header-mod-download" href="https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-BeatSaber-1.40.8-win-x64.zip" download>PC Mod (1.40.8)</a>
+        <a class="download-link" href="./guide.html" data-ja="導入・使い方">Install &amp; Guide</a>
         <button type="button" class="language-button" data-action="language" aria-label="Switch to Japanese"><span lang="ja">JP</span> / <span lang="en">EN</span></button>
       </nav>
     </div>
@@ -42,26 +42,32 @@
 
     <div class="distribution-guide">
       <section class="guide-card" aria-labelledby="setup-title">
-        <h2 id="setup-title" data-ja="ダウンロードと導入">Download &amp; Setup</h2>
-        <ol>
-          <li data-ja="Windows x64 版 Beat Saber 1.40.8 に BSIPA と BSML を導入し、ScriptSaber Mod の ZIP をゲームフォルダーに展開します。">Install BSIPA and BSML for Beat Saber 1.40.8 on Windows x64, then extract the ScriptSaber Mod ZIP into the Beat Saber folder.</li>
-          <li>
-            <span data-ja="内蔵作例（Pro、Astral Hilt、Crimson Katana、Moonflower、Pulse Reactor）から選べます。">Choose a built-in saber (Pro, Astral Hilt, Crimson Katana, Moonflower, or Pulse Reactor).</span>
-            <span data-ja="自作する場合は、上の Studio で .scriptsaber を編集または新規作成し、保存（Save）でダウンロードします。">To make your own, edit or create a .scriptsaber in the Studio above and click Save to download it.</span>
-          </li>
-          <li><span data-ja="ファイルは ">Place your file in </span><code>UserData/ScriptSaber/</code><span data-ja=" に置き、Beat Saber の ScriptSaber メニューから選びます。"> and select it from the ScriptSaber menu in Beat Saber.</span></li>
-        </ol>
+        <div class="card-title-row">
+          <h2 id="setup-title" data-ja="ダウンロードと導入">Download &amp; Setup</h2>
+          <span class="version-badge" data-role="version-badge">v0.1.0</span>
+        </div>
+        <div class="inline-downloads" id="inline-mod-downloads">
+          <a class="download-link primary" href="https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-BeatSaber-1.40.8-win-x64.zip" download>PC Mod — Beat Saber 1.40.8</a>
+        </div>
+        <p data-ja="BSManager の Mod タブへ ZIP をドラッグ＆ドロップしてください。内蔵 5 本がすぐ使え、自作ファイルは UserData/ScriptSaber/ に置きます。">Drag and drop the ZIP onto BSManager’s Mods tab. Five built-in sabers work right away; place your own files in UserData/ScriptSaber/.</p>
+        <p class="card-footer-note">
+          <a href="./guide.html" data-ja="詳しいインストール方法・使い方 →">Detailed install &amp; usage guide →</a>
+          <span class="preview-note" data-ja="v0.x 先行公開版（v1.0 まで仕様変更の可能性あり）">v0.x preview (specs may change before v1.0)</span>
+        </p>
       </section>
       <section class="guide-card" aria-labelledby="ai-title">
         <h2 id="ai-title" data-ja="AI でつくる">Create with AI</h2>
-        <p><strong>Chat AI</strong> <span data-ja="は上の Web Studio の AI タブで使えます。ガイドをコピーして普段のチャット AI に渡し、返ってきたコマンドを Studio に貼り付けて実行します。">is available in the Web Studio’s AI tab. Copy the guide into your chat AI, then paste and run its commands in the Studio.</span></p>
-        <p><strong>Agent AI</strong> <span data-ja="は Windows アプリで使えます。ライブプレビューを見ながら、エージェントが作品を自動で調整できます。">uses the Windows app’s live preview to refine your saber automatically.</span></p>
-        <a href="https://github.com/lio784916-dev/ScriptSaber/releases/latest" target="_blank" rel="noopener noreferrer" data-ja="GitHub Releases で Windows アプリを入手">Get the Windows app on GitHub Releases</a>
+        <p><strong>Chat AI</strong> <span data-ja="は上の Web Studio の AI タブで使えます。ほとんどの制作・編集はブラウザー版だけで完結します。">works right inside the Web Studio’s AI tab. Almost everything can be done directly in your browser.</span></p>
+        <p class="muted-note"><strong data-ja="Windows アプリ（任意）：">Windows App (optional):</strong> <span data-ja="ローカルフォルダーを直接編集したい場合や、Agent AI を使う場合のみご利用ください。">Only needed for direct local folder access or Agent AI automation.</span></p>
+        <div class="inline-downloads" id="inline-desktop-downloads">
+          <a class="download-link" href="https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-Desktop-win-x64.zip" download data-ja="Windows アプリ (v0.1.0)">Windows App (v0.1.0)</a>
+        </div>
       </section>
     </div>
   </main>
 
   <footer class="page-width site-footer">
+    <a href="./guide.html" data-ja="導入・使い方">Install &amp; Guide</a>
     <a href="./LICENSE" data-ja="MIT ライセンス">MIT License</a>
     <a href="./OFL-1.1.txt" data-ja="フォントライセンス（OFL 1.1）">Font License (OFL 1.1)</a>
     <a href="https://github.com/lio784916-dev/ScriptSaber" target="_blank" rel="noopener noreferrer" data-ja="開発者向け / GitHub">For Developers / GitHub</a>

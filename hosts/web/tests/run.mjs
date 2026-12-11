@@ -34,7 +34,7 @@ const fixture = [
   '',
 ].join("\r\n");
 
-const types = { html: "text/html", css: "text/css", js: "text/javascript", wasm: "application/wasm" };
+const types = { html: "text/html", css: "text/css", js: "text/javascript", json: "application/json", wasm: "application/wasm" };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
   const relative = path === prefix ? "index.html" : path.slice(prefix.length);
@@ -147,9 +147,24 @@ try {
   };
   const fileMenu = () => page.mouse.click(64, 30);
   const language = async lang => {
-    await fileMenu();
-    await page.mouse.click(117, 118);
-    await wait(lang => scriptSaberTest.read().viewer.settings.language === lang, lang);
+    const isFullscreen = await page.evaluate(() => document.querySelector(".studio-frame").classList.contains("is-fullscreen"));
+    if (isFullscreen) {
+      await fullscreen.click();
+      await wait(() => !document.querySelector(".studio-frame").classList.contains("is-fullscreen"));
+    }
+    const current = await page.evaluate(() => document.documentElement.lang);
+    if (current !== lang) {
+      await page.locator('[data-action="language"]').click();
+      await wait(lang => document.documentElement.lang === lang
+        && scriptSaberTest.read().viewer.settings.language === lang, lang);
+      await waitForStorage("", value => value && JSON.parse(value).language === lang);
+      await wait(() => scriptSaberTest.read().viewer.status === "Settings saved"
+        || scriptSaberTest.read().viewer.status === "設定を保存しました");
+    }
+    if (isFullscreen) {
+      await fullscreen.click();
+      await waitForFullscreen();
+    }
   };
   const drop = (name, bytes) => page.evaluate(({ name, bytes }) => {
     const transfer = new DataTransfer();
@@ -196,21 +211,29 @@ try {
   const links = page.locator(".site-header a.download-link");
   const downloadsVisible = await links.count() === 2
     && await links.nth(0).isVisible() && await links.nth(1).isVisible();
-  const releaseLinks = await links.evaluateAll(links => links.map(link => [link.href, link.target, link.rel]));
+  const releaseLinks = await links.evaluateAll(links => links.map(link => [link.getAttribute("href"), link.href]));
+  const inlineModLinks = await page.locator("#inline-mod-downloads a.download-link").evaluateAll(
+    items => items.map(link => ({ href: link.href, hasDownload: link.hasAttribute("download") })),
+  );
+  const inlineDesktopLinks = await page.locator("#inline-desktop-downloads a.download-link").evaluateAll(
+    items => items.map(link => ({ href: link.href, hasDownload: link.hasAttribute("download") })),
+  );
   const landingState = () => page.evaluate(() => ({
     language: document.documentElement.lang,
+    studioLanguage: scriptSaberTest.read().viewer.settings.language,
     timeOrigin: performance.timeOrigin,
     wasmLoads: performance.getEntriesByType("resource").filter(entry => entry.name.endsWith("/scriptsaber.wasm")).length,
   }));
   const japanese = await landingState();
   const japaneseChrome = await page.getByRole("heading", { name: "ダウンロードと導入", exact: true }).isVisible()
-    && await page.getByRole("link", { name: "Windows アプリ", exact: true }).isVisible()
+    && await page.locator(".site-header").getByRole("link", { name: "導入・使い方", exact: true }).isVisible()
     && await page.getByRole("button", { name: "全画面", exact: true }).isVisible();
   await screenshot("landing-page-ja.png", true);
   await page.getByRole("button", { name: "英語に切り替え", exact: true }).click();
+  await wait(() => scriptSaberTest.read().viewer.settings.language === "en");
   const english = await landingState();
   const englishChrome = await page.getByRole("heading", { name: "Download & Setup", exact: true }).isVisible()
-    && await page.getByRole("link", { name: "Windows App", exact: true }).isVisible()
+    && await page.locator(".site-header").getByRole("link", { name: "Install & Guide", exact: true }).isVisible()
     && await page.getByRole("link", { name: "PC Mod (1.40.8)", exact: true }).isVisible()
     && await page.getByRole("button", { name: "Fullscreen", exact: true }).isVisible();
   await screenshot("landing-page-en.png", true);
@@ -231,13 +254,19 @@ try {
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1280, height: 720 });
   const restoredFrame = await canvas.boundingBox();
+  const expectedModUrl = "https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-BeatSaber-1.40.8-win-x64.zip";
+  const expectedDesktopUrl = "https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-Desktop-win-x64.zip";
   check("distribution-landing-frame", {
-    headerVisible, downloadsVisible, releaseLinks, japanese, english, japaneseChrome, englishChrome,
+    headerVisible, downloadsVisible, releaseLinks, inlineModLinks, inlineDesktopLinks,
+    japanese, english, japaneseChrome, englishChrome,
     framed, full1280, full960, exitVisible, restoredFrame,
-  }, headerVisible && downloadsVisible && releaseLinks.every(([href, target, rel]) =>
-    href === "https://github.com/lio784916-dev/ScriptSaber/releases/latest" && target === "_blank"
-    && rel.split(/\s+/).includes("noopener") && rel.split(/\s+/).includes("noreferrer"))
-    && japanese.language === "ja" && english.language === "en" && japaneseChrome && englishChrome
+  }, headerVisible && downloadsVisible
+    && releaseLinks[0]?.[1] === expectedModUrl
+    && releaseLinks[1]?.[0] === "./guide.html"
+    && inlineModLinks[0]?.href === expectedModUrl && inlineModLinks[0]?.hasDownload
+    && inlineDesktopLinks[0]?.href === expectedDesktopUrl && inlineDesktopLinks[0]?.hasDownload
+    && japanese.language === "ja" && japanese.studioLanguage === "ja"
+    && english.language === "en" && english.studioLanguage === "en" && japaneseChrome && englishChrome
     && english.timeOrigin === japanese.timeOrigin && english.wasmLoads === 1 && japanese.wasmLoads === 1
     && framed?.y >= 40 && framed.y < 160 && framed.width >= 960 && framed.height >= 500
     && framed.width < 1280 && framed.y + framed.height <= 720 && exitVisible
@@ -293,11 +322,17 @@ try {
     await page.mouse.click(117, 78);
     return chooser;
   };
-  await openPicker();
-  await page.locator('input[type="file"]').dispatchEvent("cancel");
-  await wait(() => scriptSaberTest.read().viewer.status === "Canceled");
-  const picker = await openPicker();
-  await picker.setFiles({ name: fixtureName, mimeType: "application/octet-stream", buffer: Buffer.from(fixture) });
+  const keepChooserIntercept = () => {};
+  page.on("filechooser", keepChooserIntercept);
+  try {
+    await openPicker();
+    await page.locator('input[type="file"]').dispatchEvent("cancel");
+    await wait(() => scriptSaberTest.read().viewer.status === "Canceled");
+    const picker = await openPicker();
+    await picker.setFiles({ name: fixtureName, mimeType: "application/octet-stream", buffer: Buffer.from(fixture) });
+  } finally {
+    page.off("filechooser", keepChooserIntercept);
+  }
   await selected(fixtureName);
   await waitForStorage("", value => value && JSON.parse(value).selected === fixtureName);
   const importedFixture = await state();
@@ -561,7 +596,7 @@ try {
 
   stage = "session-toml";
   await fileMenu();
-  await page.mouse.click(117, 198);
+  await page.mouse.click(117, 158);
   await wait(async () => (await navigator.clipboard.readText()).startsWith('format = "scriptsaber-studio-state"'));
   const session = await clipboardText();
   const exportedStop = (await state()).viewer.source.stop;
@@ -569,7 +604,7 @@ try {
   assert.equal((await state()).viewer.source.stop, 0);
   await page.evaluate(text => navigator.clipboard.writeText(text), session);
   await fileMenu();
-  await page.mouse.click(117, 238);
+  await page.mouse.click(117, 198);
   await wait(() => scriptSaberTest.read().viewer.status === "Session imported");
   const imported = (await state()).viewer;
   check("file-menu-session-toml-round-trip", { bytes: Buffer.byteLength(session), stop: imported.source.stop },
@@ -703,6 +738,44 @@ trail {}
     check("desktop-surface-mean-srgb", cases,
       cases.every(sample => sample.count > 40_000 && sample.delta.every(channel => channel <= 2 / 255)));
   }
+  stage = "distribution-guide-page";
+  const guideContext = await browser.newContext({
+    viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.25, locale: "ja-JP",
+  });
+  const guidePage = await guideContext.newPage();
+  guidePage.on("pageerror", error => result.errors.push(`guide: ${error.message}`));
+  guidePage.on("console", msg => { if (msg.type() === "error") result.errors.push(`guide: ${msg.text()}`); });
+  guidePage.on("response", response => {
+    if (!response.ok()) result.errors.push(`guide HTTP ${response.status()} ${response.url()}`);
+  });
+  await guidePage.goto(origin + prefix + "guide.html");
+  await guidePage.locator("#guide-mod-downloads a.download-link").first().waitFor({ state: "visible", timeout: 6000 });
+  const modDirectLinks = await guidePage.locator("#guide-mod-downloads a.download-link").evaluateAll(
+    items => items.map(link => ({ href: link.href, text: link.textContent, hasDownload: link.hasAttribute("download") })),
+  );
+  const desktopDirectLinks = await guidePage.locator("#guide-desktop-downloads a.download-link").evaluateAll(
+    items => items.map(link => ({ href: link.href, text: link.textContent, hasDownload: link.hasAttribute("download") })),
+  );
+  const guideJaVisible = await guidePage.getByRole("heading", { name: "PC Mod のインストール", exact: true }).isVisible()
+    && await guidePage.getByRole("heading", { name: "使い方", exact: true }).isVisible()
+    && await guidePage.getByText("ZIP をドロップ", { exact: true }).isVisible();
+  await guidePage.screenshot({ path: fileURLToPath(new URL("guide-page-ja.png", output)), fullPage: true });
+  result.screenshots.push("guide-page-ja.png");
+  await guidePage.getByRole("button", { name: "英語に切り替え", exact: true }).click();
+  const guideEnVisible = await guidePage.getByRole("heading", { name: "Install PC Mod", exact: true }).isVisible()
+    && await guidePage.getByRole("heading", { name: "How to Use", exact: true }).isVisible()
+    && await guidePage.getByText("Drop the ZIP", { exact: true }).isVisible();
+  await guidePage.screenshot({ path: fileURLToPath(new URL("guide-page-en.png", output)), fullPage: true });
+  result.screenshots.push("guide-page-en.png");
+  await guideContext.close();
+  check("distribution-guide-page", {
+    modDirectLinks, desktopDirectLinks, guideJaVisible, guideEnVisible,
+  }, guideJaVisible && guideEnVisible
+    && modDirectLinks.length >= 1
+    && modDirectLinks[0].href === expectedModUrl && modDirectLinks[0].hasDownload
+    && desktopDirectLinks.length === 1
+    && desktopDirectLinks[0].href === expectedDesktopUrl && desktopDirectLinks[0].hasDownload);
+
   const glError = await page.locator("canvas").evaluate(canvas => canvas.getContext("webgl2").getError());
   check("no-browser-or-webgl-errors", { glError, errors: result.errors }, glError === 0 && !result.errors.length);
   result.outcome = "passed";

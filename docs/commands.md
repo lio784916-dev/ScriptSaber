@@ -19,9 +19,9 @@ Web のビルドは Node.js 20 以降と `wasm32-unknown-unknown` を追加済�
 
 ## 配布ファイルを作る
 
-PC Mod の ZIP は Windows PowerShell で `./tools/PackMod.ps1 -BeatSaberDir <検証用ゲームフォルダー>` を実行して作る。Unity Editor でシェーダーを生成し、共通 DLL と Mod を Release ビルドする。ZIP はゲームフォルダー直下に展開できる。
+PC Mod の ZIP は Windows PowerShell で `./tools/PackMod.ps1 -BeatSaberDir <検証用ゲームフォルダー>` を実行して作る。Unity Editor でシェーダーを生成し、共通 DLL と Mod を Release ビルドする。出力名は `ScriptSaber-<version>-BeatSaber-<gameVersion>-win-x64.zip` で、ゲームフォルダー直下に展開できる。
 
-Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を同じフォルダーに収めて配布する。Web 版は `target/web/dist/` を静的サイトとして配信する。対象版で動作を確認した成果物を、承認後に GitHub Releases と Pages へ公開する。[Windows のビルド](../hosts/desktop/README.md#ビルドと起動) · [Pages の公開確認](../hosts/web/README.md#github-pages-で公開する)
+Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を同じフォルダーに収めて `ScriptSaber-<version>-Desktop-win-x64.zip` としてまとめる。Web 版は `target/web/dist/` を静的サイトとして配信する。公開時は `hosts/web/releases.json` のタグ・ファイル名と GitHub Releases のアセット名を一致させ、対象版で動作を確認した成果物を承認後に GitHub Releases（通常 Release）と Pages へ公開する。Pages のトップページと導入ガイド（`guide.html`）から直ダウンロード URL で配布し、対応ゲーム版別 Mod と Windows 版のダウンロード数は GitHub Releases 側で集計する。[Windows のビルド](../hosts/desktop/README.md#ビルドと起動) · [Pages の公開確認](../hosts/web/README.md#github-pages-で公開する)
 
 ## Rust ワークスペース
 

@@ -7,6 +7,6 @@
   "description": "Runs ScriptSaber's opt-in gameplay capture and assertions.",
   "dependsOn": {
     "BSIPA": "^4.3.6",
-    "ScriptSaber": "=1.0.0"
+    "ScriptSaber": "=0.1.0"
   }
 }

@@ -1,5 +1,5 @@
 **Beat Saber プレイヤー・セイバー制作者の方へ**\
-[配布・Web Studio ページ](https://lio784916-dev.github.io/ScriptSaber/) または [GitHub Releases](https://github.com/lio784916-dev/ScriptSaber/releases/latest) からご利用ください。
+[Web Studio・ダウンロード](https://lio784916-dev.github.io/ScriptSaber/) · [導入・使い方ガイド](https://lio784916-dev.github.io/ScriptSaber/guide.html) からご利用ください。
 
 # ScriptSaber 開発ガイド
 

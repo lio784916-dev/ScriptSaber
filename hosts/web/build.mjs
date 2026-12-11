@@ -26,7 +26,7 @@ execFileSync(cargo, args, {
 
 rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
-for (const name of ["index.html", "style.css"]) {
+for (const name of ["index.html", "guide.html", "releases.json", "style.css"]) {
   copyFileSync(new URL(name, import.meta.url), new URL(name, output));
 }
 cpSync(new URL("src/", import.meta.url), new URL("src/", output), { recursive: true });

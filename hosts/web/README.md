@@ -1,8 +1,10 @@
 # ScriptSaber Web
 
-Beat Saber プレイヤーとセイバー制作者向けの配布ページです。上部の枠内で WebGL2 の Studio が起動し、ダウンロードリンクと導入手順を周囲に表示します。Studio はツールバーの **全画面 / Fullscreen** で広げ、**全画面を終了 / Exit fullscreen** または Esc で枠内へ戻せます。960×600 以上を想定し、1280×720 以上を推奨します。
+Beat Saber プレイヤーとセイバー制作者向けの配布ページです。トップページ（`index.html`）の上部枠内で WebGL2 の Studio が起動し、下部のカード内から `releases.json` に基づく直ダウンロードリンクで PC Mod ZIP（Beat Saber 対応バージョン別）と Windows アプリ ZIP を直接入手できます。Studio はツールバーの **全画面 / Fullscreen** で広げ、**全画面を終了 / Exit fullscreen** または Esc で枠内へ戻せます。960×600 以上を想定し、1280×720 以上を推奨します。
 
-配布ページの表示言語はブラウザーの設定から選ばれ、ヘッダーの **JP / EN** で切り替えられます。Studio 内の表示言語は **File（ファイル）** メニューで設定します。3D プレビュー内のドラッグで視点を動かし、ホイールで拡大・縮小できます。作品一覧などではホイールでリストが、枠の外ではページ全体がスクロールします。
+導入・使い方ガイド（`guide.html`）には BSManager への ZIP ドロップ導入手順、使い方、任意の Windows アプリ案内、折りたたみ式の更新履歴をまとめています。アクセス解析（訪問数カウント）は組み込まず、ダウンロード数の集計は GitHub Releases 側で行います。
+
+配布ページと Studio 内の表示言語はブラウザーの設定から選ばれ、ヘッダーの **JP / EN** で一括して切り替えられます。3D プレビュー内のドラッグで視点を動かし、ホイールで拡大・縮小できます。作品一覧などではホイールでリストが、枠の外ではページ全体がスクロールします。
 
 作品はドラッグ＆ドロップ、または **File → Import files（ファイルを開く）** で取り込めます。**Source（ソース）** の **Save（保存）** は UTF-8 の `.scriptsaber` を IndexedDB に保存してダウンロードします。設定や調整した作品は配信 URL のディレクトリーごとに復元されます。[Studio の保存と復元](../../docs/studio-architecture.md)
 
@@ -31,7 +33,7 @@ node hosts/web/build.mjs --offline
 node hosts/web/tests/run.mjs
 ```
 
-本番成果物を `/preview/scriptsaber/` で配信し、日英の配布ページと全画面切替を確認します。960×600 と 1280×720 の Studio でレイアウト、描画、ブラウザー入出力、保存と復元を検証します。結果の JSON と `landing-page-en.png`、`landing-page-ja.png` などの画像は `target/web/runs/<runId>/` に出力します。
+本番成果物を `/preview/scriptsaber/` で配信し、日英のトップページ、導入・使い方ガイド（`guide.html`）、全画面切替を確認します。960×600 と 1280×720 の Studio でレイアウト、描画、ブラウザー入出力、保存と復元を検証します。結果の JSON と `landing-page-en.png`、`landing-page-ja.png`、`guide-page-en.png`、`guide-page-ja.png` などの画像は `target/web/runs/<runId>/` に出力します。
 
 環境変数 `SCRIPTSABER_PC_SURFACE_RESULTS` に材質検証済みの TestHarness の `result.json` を指定すると、実機と Web の色を照合できます。複数パスは OS の PATH 区切り文字で連結します。
 

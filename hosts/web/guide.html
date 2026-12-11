@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ScriptSaber — Install &amp; Guide</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="page-width header-content">
+      <div class="brand">
+        <h1><a class="brand-link" href="./">ScriptSaber</a></h1>
+        <p data-ja="テキスト1本でつくる Beat Saber カスタムセイバー">Text-only custom sabers for Beat Saber</p>
+      </div>
+      <nav class="header-actions" aria-label="Navigation and language">
+        <a class="download-link" href="./" data-ja="Web Studio を開く">Open Web Studio</a>
+        <button type="button" class="language-button" data-action="language" aria-label="Switch to Japanese"><span lang="ja">JP</span> / <span lang="en">EN</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page-width guide-main">
+    <section class="guide-card" id="install" aria-labelledby="install-title">
+      <div class="card-title-row">
+        <h2 id="install-title" data-ja="PC Mod のインストール">Install PC Mod</h2>
+        <span class="version-badge" id="guide-version-badge">v0.1.0</span>
+      </div>
+      <div class="install-download-bar">
+        <div class="inline-downloads" id="guide-mod-downloads">
+          <a class="download-link primary" href="https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-BeatSaber-1.40.8-win-x64.zip" download>Download PC Mod (BS 1.40.8)</a>
+        </div>
+        <span class="preview-note" data-ja="v0.x 先行公開版 — v1.0 までは仕様が変わる場合があります">v0.x preview — specifications may change before v1.0</span>
+      </div>
+
+      <div class="step-grid step-grid-2">
+        <div class="step-box">
+          <div class="step-head"><span class="step-num">1</span><strong data-ja="ZIP をドロップ">Drop the ZIP</strong></div>
+          <p data-ja="BSManager の「Mod」タブへ ZIP をドラッグ＆ドロップしてください（右上の ⋮ → モッドをインポート でも可）。">Drag and drop the downloaded ZIP onto BSManager’s Mods tab (or use ⋮ → Import mods).</p>
+        </div>
+        <div class="step-box">
+          <div class="step-head"><span class="step-num">2</span><strong data-ja="起動して開く">Launch &amp; open</strong></div>
+          <p data-ja="Beat Saber を起動すると自動で配置されます。左メニューの ScriptSaber から内蔵 5 本をすぐ選べます。">Launch Beat Saber to finish setup automatically, then open ScriptSaber from the left menu.</p>
+        </div>
+      </div>
+
+      <details class="compact-details">
+        <summary data-ja="BSManager を使わず手動で入れる場合">Manual install without BSManager</summary>
+        <div class="details-body">
+          <p data-ja="BSIPA・BSML 導入済みの Beat Saber を閉じた状態で、ZIP の中身をゲームフォルダー直下に展開します。">Close Beat Saber (with BSIPA and BSML installed) and extract the ZIP directly into your Beat Saber folder:</p>
+          <pre class="folder-tree">Beat Saber/
+├── Plugins/
+│   └── ScriptSaber.dll
+├── Libs/Native/
+│   └── scriptsaber.dll
+└── UserData/ScriptSaber/   ← .scriptsaber</pre>
+        </div>
+      </details>
+    </section>
+
+    <section class="guide-card" id="usage" aria-labelledby="usage-title">
+      <h2 id="usage-title" data-ja="使い方">How to Use</h2>
+      <div class="step-grid">
+        <div class="step-box">
+          <div class="step-head"><span class="step-num">1</span><strong data-ja="選ぶ・調整する">Pick &amp; adjust</strong></div>
+          <p data-ja="メインメニューの ScriptSaber（または Solo 選曲の Mods → ScriptSaber）で作品を選び、太さ・長さ・軌跡を調整できます。">Choose a saber in the <strong>ScriptSaber</strong> menu (or Solo → <strong>Mods → ScriptSaber</strong>) and tweak thickness, length, or trail.</p>
+        </div>
+        <div class="step-box">
+          <div class="step-head"><span class="step-num">2</span><strong data-ja="つくる・保存する">Create &amp; save</strong></div>
+          <p><a href="./" data-ja="Web Studio">Web Studio</a><span data-ja=" で内蔵作例を編集したり、AI タブの Chat AI で作成し、Source → Save で .scriptsaber を保存します。"> lets you edit sabers or create with Chat AI in the AI tab, then save a <code>.scriptsaber</code> from Source → Save.</span></p>
+        </div>
+        <div class="step-box">
+          <div class="step-head"><span class="step-num">3</span><strong data-ja="自作を追加する">Add your saber</strong></div>
+          <p><span data-ja="保存した ">Place your </span><code>.scriptsaber</code><span data-ja=" を "> file in </span><code>UserData/ScriptSaber/</code><span data-ja=" に置くだけで、ゲーム内の一覧に表示されます。"> and it appears in your in-game list.</span></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-card optional-card" id="desktop" aria-labelledby="desktop-title">
+      <div class="optional-row">
+        <div class="optional-info">
+          <h2 id="desktop-title" data-ja="Windows アプリ（任意）">Windows App (Optional)</h2>
+          <p><span data-ja="ほとんどの操作は ">Most tasks work directly in </span><a href="./" data-ja="Web Studio">Web Studio</a><span data-ja=" で完結します。ローカルフォルダーを直接編集したい場合や、Agent AI を使う場合のみご利用ください（ZIP を展開して ScriptSaber.exe を起動）。">. Only needed for direct local folder access or Agent AI (extract the ZIP and run ScriptSaber.exe).</span></p>
+        </div>
+        <div class="inline-downloads" id="guide-desktop-downloads">
+          <a class="download-link" href="https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-Desktop-win-x64.zip" download data-ja="Windows アプリ (v0.1.0)">Windows App (v0.1.0)</a>
+        </div>
+      </div>
+    </section>
+
+    <details class="guide-card compact-details releases-details" id="releases">
+      <summary data-ja="更新履歴・過去のバージョン">Release history &amp; older versions</summary>
+      <div class="details-body">
+        <div id="release-list" class="release-list" aria-live="polite"></div>
+        <p class="card-footer-note">
+          <a class="subtle-link" href="https://github.com/lio784916-dev/ScriptSaber/releases" target="_blank" rel="noopener noreferrer" data-ja="GitHub Releases（開発者向け）">GitHub Releases (for developers)</a>
+        </p>
+      </div>
+    </details>
+  </main>
+
+  <footer class="page-width site-footer">
+    <a href="./" data-ja="Web Studio">Web Studio</a>
+    <a href="./LICENSE" data-ja="MIT ライセンス">MIT License</a>
+    <a href="./OFL-1.1.txt" data-ja="フォントライセンス（OFL 1.1）">Font License (OFL 1.1)</a>
+    <a href="https://github.com/lio784916-dev/ScriptSaber" target="_blank" rel="noopener noreferrer" data-ja="開発者向け / GitHub">For Developers / GitHub</a>
+  </footer>
+  <script type="module" src="./src/guide.js"></script>
+</body>
+</html>

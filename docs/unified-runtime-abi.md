@@ -42,6 +42,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 | `step` | 選択後の `stop`。 |
 | `ai-guide` | DSL リファレンスと CLI 操作を含む `guide`。 |
 | `ai-host` | `{"exe":"…","pipe":"…"}` を `source` で受け取り、ガイドと Agent AI のプロンプトに使うホスト情報を設定する。 |
+| `language en\|ja [nosave]` | 表示言語を `en` または `ja` に切り替える。`nosave` を省略すると `SaveState` も要求する（Web ホストのページ側言語切替と同期）。 |
 | `ai get [--fields CSV]` | ファイル名、本文、診断、ステップ数、プレビューの状態。ステップ一覧は `--fields steps` で取得する。 |
 | `ai diagnostics` | `file`、`dirty`、`diagnostics`。 |
 | `ai bounds [TARGET]` | 最終ステップの右手メッシュの `minMm`、`maxMm`、`sizeMm` とパーツ別の `parts`。 |

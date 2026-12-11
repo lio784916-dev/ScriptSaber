@@ -75,7 +75,14 @@ export class BrowserIo {
   async restore() {
     this.db = await openDatabase();
     const settings = await this.sync();
-    if (settings) this.runtime.restore(settings);
+    if (!settings) return null;
+    this.runtime.restore(settings);
+    try {
+      const parsed = JSON.parse(utf8.decode(settings));
+      return parsed.language === "ja" || parsed.language === "en" ? parsed.language : null;
+    } catch {
+      return null;
+    }
   }
 
   async sync() {
