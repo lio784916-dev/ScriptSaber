@@ -1,6 +1,6 @@
 # Subagent Model Routing Guide
 
-Last updated: 2026-12-04
+Last updated: 2026-12-12
 
 ## 目的
 
@@ -45,7 +45,9 @@ Relative costは同一トークン数における標準単価の比率であり�
 | 単純なユニットテスト生成 | Luna | high |
 | スクリーンショット・UI調査 | Terra | medium |
 | 独立した軽量機能の実装 | Terra | medium |
+| 精読予算内の 1 クレートに閉じた実装 | Sol | low |
 | 複数ファイルにまたがる機能実装 | Sol | medium |
+| クレート分割・クレートをまたぐ実装（契約は親が確定） | Sol | medium〜high |
 | 既存コードの仕様解読 | Sol | medium |
 | 通常のバグ原因調査と修正 | Sol | medium |
 | 複雑なテストケースの設計 | Sol | high |
@@ -157,6 +159,7 @@ Lunaを独立した調査・実装エージェントとして使用する場合�
 - Explorer: gpt-6-luna / high
 - Lightweight coder: gpt-6-luna / high
 - Visual inspector: gpt-6.1-terra / medium
+- Crate-bounded coder: gpt-6.2-sol / low（精読予算内の 1 クレートに閉じた実装。失敗時は medium）
 - General coder: gpt-6.2-sol / medium
 - Reviewer: gpt-6.2-sol / medium
 - Deep investigator: gpt-6.2-sol / high
