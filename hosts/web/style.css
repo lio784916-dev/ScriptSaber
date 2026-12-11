@@ -464,10 +464,6 @@ html.studio-fullscreen {
   flex-shrink: 0;
 }
 
-.subtle-link {
-  font-size: 12px;
-}
-
 .release-list {
   display: flex;
   flex-direction: column;
