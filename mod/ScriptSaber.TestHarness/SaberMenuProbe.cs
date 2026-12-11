@@ -22,13 +22,15 @@ using Object = UnityEngine.Object;
 
 namespace ScriptSaber.TestHarness
 {
-    internal sealed class SaberMenuProbe : IDisposable
+    internal sealed partial class SaberMenuProbe : IDisposable
     {
         private const string Source = "active.scriptsaber";
         private static readonly string UserDirectory = Path.Combine(UnityGame.UserDataPath, "ScriptSaber");
         internal static readonly string[] ImageNames = {
             "menu-left.png", "menu-mods.png", "viewer-left.png", "viewer-main.png", "viewer-right.png",
-            "viewer-solo.png", "source-main.png", "source-right.png", "gameplay-mod-off.png"
+            "viewer-solo.png", "viewer-main-model.png", "viewer-solo-model.png", "source-main.png",
+            "source-right.png", "source-section.png", "source-texture.png", "source-material.png", "gameplay-mod-off.png",
+            "surface-reflection-menu-model.png"
         };
         private const string Peer = "Harness";
         private static SaberMenuProbe? active;
@@ -68,6 +70,7 @@ namespace ScriptSaber.TestHarness
             public bool LaserPreserved { get; set; }
             public int Hits { get; set; }
             public int SourceSteps { get; set; }
+            public Dictionary<string, int> SourcePaneVertices { get; } = new Dictionary<string, int>(StringComparer.Ordinal);
             public ScreenMeasurement? Left { get; set; }
             public ScreenMeasurement? Main { get; set; }
             public ScreenMeasurement? Right { get; set; }
@@ -75,6 +78,8 @@ namespace ScriptSaber.TestHarness
             public ScreenMeasurement? SourceMain { get; set; }
             public ScreenMeasurement? SourceRight { get; set; }
             public StickMeasurement? Stick { get; set; }
+            public StickMeasurement? SoloStick { get; set; }
+            public HandheldMeasurements? Handheld { get; set; }
         }
 
         internal sealed class ScreenMeasurement
@@ -87,9 +92,11 @@ namespace ScriptSaber.TestHarness
             public float Radius { get; set; }
             public float CurveError { get; set; }
             public float MaxPointerError { get; set; }
-            public float ClearanceMetres { get; set; }
+            public float? ModelDistanceMetres { get; set; }
+            public float? ModelBaseHeightMetres { get; set; }
+            public float? BladeTipHeightMetres { get; set; }
+            public float? ModelProjectionGap { get; set; }
             public bool? GridActive { get; set; }
-            public float? GridPanelClearanceMetres { get; set; }
             public float? GridExhibitClearanceMetres { get; set; }
             public float[] PanelCenter { get; set; } = Array.Empty<float>();
             public float[] PanelForward { get; set; } = Array.Empty<float>();
@@ -108,7 +115,7 @@ namespace ScriptSaber.TestHarness
             public float? DeadZoneTravel { get; set; }
             public float MainTravel { get; set; }
             public float ZoomScaleRatio { get; set; }
-            public float ZoomClearance { get; set; }
+            public float MinZoomScaleRatio { get; set; }
         }
 
         internal SaberMenuProbe()
@@ -138,7 +145,8 @@ namespace ScriptSaber.TestHarness
         }
 
 
-        internal IEnumerable Run(string mode, byte[] input, float deadline, Measurements measured, Action<string, byte[]> write)
+        internal IEnumerable Run(string mode, byte[] input, float deadline, Measurements measured, Action<string, byte[]> write,
+            SurfaceReflectionProbe? reflections)
         {
             measured.Mode = mode;
             string parentHash = Hash(input);
@@ -165,6 +173,13 @@ namespace ScriptSaber.TestHarness
             ViewerPanel right = panes.Single(panel => panel.TargetPane == Pane.Right);
             if (panes.Any(panel => panel.Runtime != main.Runtime))
                 throw new InvalidDataException("The flow panes do not share a viewer session.");
+
+            if (mode == "handheld")
+            {
+                foreach (object? step in VerifyHandheld(mainMenu, flow, panes, main, right, input, deadline, measured, write, reflections))
+                    yield return step;
+                yield break;
+            }
 
             if (mode == "save")
             {
@@ -197,7 +212,7 @@ namespace ScriptSaber.TestHarness
             measured.LeftToggleVerified = true;
             foreach (object? step in SelectPage(right, "sabers")) yield return step;
             var stick = new StickMeasurement();
-            foreach (object? step in ProbeStick(main, left, right, stick)) yield return step;
+            foreach (object? step in ProbeStick(main, stick, left, right)) yield return step;
             measured.Stick = stick;
             foreach (object? step in Measure(left, main, "viewer-left.png", write, value => measured.Left = value)) yield return step;
             foreach (object? step in Measure(main, main, "viewer-main.png", write, value => measured.Main = value)) yield return step;
@@ -211,8 +226,8 @@ namespace ScriptSaber.TestHarness
                 CheckDeadline(deadline, "return from the dedicated viewer");
                 yield return null;
             }
-            if (Grid(main).gameObject.activeInHierarchy)
-                throw new InvalidDataException("Leaving the dedicated viewer did not hide the world grid.");
+            if (Exhibit(main).gameObject.activeInHierarchy || Grid(main).gameObject.activeInHierarchy)
+                throw new InvalidDataException("Leaving the dedicated viewer did not hide the model and its grid.");
 
             ViewerPanel compact = null!;
             Tab mods = null!, peer = null!, soloEntry = null!;
@@ -258,6 +273,9 @@ namespace ScriptSaber.TestHarness
             }
             VerifySelection(compact, applied, adjusted: mode != "reset");
             foreach (object? step in SelectPage(compact, "sabers")) yield return step;
+            var soloStick = new StickMeasurement();
+            foreach (object? step in ProbeStick(compact, soloStick)) yield return step;
+            measured.SoloStick = soloStick;
             foreach (object? step in Measure(compact, compact, "viewer-solo.png", write, value => measured.Solo = value)) yield return step;
             foreach (object? step in ProbeSwing(compact, measured.Solo!)) yield return step;
 
@@ -433,10 +451,41 @@ namespace ScriptSaber.TestHarness
             PreviewScene after = main.Runtime.Preview();
             if ((string?)State(main)["source"]?["displayMode"] != "preview" || after.Top <= before.Top || after.MeshCount == 0)
                 throw new InvalidDataException("The final line step did not show the 3D preview below the Source strip.");
-            // The mode labels sit in the 24 px band above the 3D clip; 90 px in is the XY section label in both languages.
-            foreach (object? step in Click(main, 22f + 90f, after.Top - 12f)) yield return step;
+            bool japanese = (string?)State(main)["settings"]?["language"] == "ja";
+            float modeY = after.Top - 12f;
+            float sectionX = japanese ? 115f : 148f;
+            foreach (object? step in Click(main, 139.5f, stepY)) yield return step;
+            foreach (object? step in Click(main, sectionX, modeY)) yield return step;
             if ((string?)State(main)["source"]?["displayMode"] != "preview")
-                throw new InvalidDataException("Clicking the display mode labels changed the mode.");
+                throw new InvalidDataException("The unavailable section mode accepted a laser click.");
+
+            // Check each pane display available in this source.
+            for (int stop = 1; stop <= steps; stop++)
+            {
+                foreach (object? step in Click(main, 593.5f, stepY)) yield return step;
+                JToken? selected = State(main)["source"];
+                if ((int?)selected?["stop"] != stop)
+                    throw new InvalidDataException("The next-step button did not advance the Source preview.");
+                string? display = (string?)selected?["displayMode"];
+                float modeX = display switch
+                {
+                    "section" => sectionX,
+                    "texture" => japanese ? 188f : 221f,
+                    "material" => japanese ? 252f : 287f,
+                    _ => 0f,
+                };
+                if (modeX == 0f || display == null || measured.SourcePaneVertices.ContainsKey(display)) continue;
+                foreach (object? step in Click(main, japanese ? 53f : 64f, modeY)) yield return step;
+                if ((string?)State(main)["source"]?["displayMode"] != "preview")
+                    throw new InvalidDataException($"The laser could not switch from {display} to 3D.");
+                foreach (object? step in Click(main, modeX, modeY)) yield return step;
+                selected = State(main)["source"];
+                if ((string?)selected?["displayMode"] != display || (int?)selected?["stop"] != stop)
+                    throw new InvalidDataException($"The laser could not restore {display} at stop {stop}.");
+                measured.SourcePaneVertices.Add(display, MeasureSourcePane(main, display));
+                foreach (object? step in CaptureEntry(main, $"source-{display}.png", write)) yield return step;
+            }
+            foreach (object? step in Click(main, 820.5f, stepY)) yield return step;
             measured.SourceSteps = steps;
             foreach (object? step in Measure(main, main, "source-main.png", write, value => measured.SourceMain = value)) yield return step;
             foreach (object? step in Measure(right, main, "source-right.png", write, value => measured.SourceRight = value)) yield return step;
@@ -445,10 +494,55 @@ namespace ScriptSaber.TestHarness
                 throw new InvalidDataException("The Source strip stayed visible after changing tabs.");
         }
 
+        private static int MeasureSourcePane(ViewerPanel panel, string mode)
+        {
+            PreviewScene scene = panel.Runtime.Preview();
+            if (Exhibit(panel).gameObject.activeInHierarchy || Grid(panel).gameObject.activeInHierarchy)
+                throw new InvalidDataException($"Source {mode} left a world model active.");
+
+            var preview = panel.transform.Find("ScriptSaber vector UI/ScriptSaber pane material");
+            if (mode == "material")
+            {
+                if (scene.Visible == 0 || preview == null || !preview.gameObject.activeInHierarchy)
+                    throw new InvalidDataException("Source material did not render onto the pane.");
+                var surface = preview.GetComponent<MeshFilter>().sharedMesh;
+                float radius = panel.Surface.Radius;
+                if (surface.vertices.Any(vertex =>
+                    Mathf.Abs(new Vector2(vertex.x, vertex.z + radius).magnitude - radius) > 0.11f))
+                    throw new InvalidDataException("The material image escaped the pane surface.");
+
+                var texture = (RenderTexture)preview.GetComponent<MeshRenderer>().sharedMaterial.mainTexture;
+                RenderTexture previous = RenderTexture.active;
+                var readback = new Texture2D(texture.width, texture.height, TextureFormat.RGBA32, false);
+                try
+                {
+                    RenderTexture.active = texture;
+                    readback.ReadPixels(new Rect(0f, 0f, texture.width, texture.height), 0, 0);
+                    Color32[] pixels = readback.GetPixels32();
+                    if (!pixels.Any(pixel => pixel.a == 255) || !pixels.Any(pixel => pixel.a == 0))
+                        throw new InvalidDataException("The material image has no rendered sample over a transparent background.");
+                }
+                finally
+                {
+                    RenderTexture.active = previous;
+                    Object.Destroy(readback);
+                }
+                return surface.vertexCount;
+            }
+
+            if (scene.Visible != 0 || (preview != null && preview.gameObject.activeInHierarchy))
+                throw new InvalidDataException($"Source {mode} did not use the vector UI pane.");
+            Rect clip = Rect.MinMaxRect(scene.Left, scene.Top, scene.Right, scene.Bottom);
+            int vertices = panel.Runtime.UiMesh(Pane.Main).Vertices.Count(vertex =>
+                vertex.Kind == 0 && clip.Contains(new Vector2(vertex.X, vertex.Y)));
+            if (vertices == 0) throw new InvalidDataException($"Source {mode} did not draw inside the pane.");
+            return vertices;
+        }
+
         private static float SwingControlX(ViewerPanel panel, int index)
         {
             float previewWidth = panel.IsSoloTab ? 0.48f * (Width(panel) - 36f) : Width(panel) - 24f;
-            float[] weights = { 0.85f, 0.95f, 0.85f, 0.85f, 1.5f };
+            float[] weights = { 0.85f, 0.95f, 0.85f, 0.85f, 0.85f, 1.5f };
             float unit = (previewWidth - 20f - 4f * (weights.Length - 1)) / weights.Sum();
             return 22f + 4f * index + unit * (weights.Take(index).Sum() + weights[index] * 0.5f);
         }
@@ -459,21 +553,20 @@ namespace ScriptSaber.TestHarness
             float y = Height(panel) - 36f;
             if (State(panel)["swingPlayback"]?.Type != JTokenType.Null)
                 throw new InvalidDataException("Viewer did not start stopped.");
-            var exhibit = panel.transform.Find("ScriptSaber world exhibit");
             Transform grid = Grid(panel);
             Vector3 gridPosition = grid.localPosition, gridScale = grid.localScale;
             Quaternion gridRotation = grid.localRotation;
-            var mesh = exhibit.GetComponentInChildren<MeshFilter>().sharedMesh;
+            var mesh = ExhibitRenderers(panel).First().GetComponent<MeshFilter>().sharedMesh;
             Vector3[] before = mesh.vertices;
             PreviewScene fit = panel.Runtime.Preview();
-            if (fit.EyeX >= 0f || fit.EyeY != 0f || fit.EyeZ != 0f || fit.UpZ != 1f)
+            if (fit.EyeXM >= fit.TargetXM || fit.EyeYM != fit.TargetYM || fit.EyeZM != fit.TargetZM || fit.UpZ != 1f)
                 throw new InvalidDataException("Viewer did not use the fixed upright view.");
             float left = fit.Left + (fit.Right - fit.Left) * 0.25f;
             float center = (fit.Left + fit.Right) * 0.5f;
             float middle = (fit.Top + fit.Bottom) * 0.5f;
             foreach (object? step in Click(panel, center, middle, left)) yield return step;
             PreviewScene turned = panel.Runtime.Preview();
-            if (MeshTravel(before, mesh.vertices) <= 0.00001f || turned.Scale != fit.Scale || turned.EyeX != fit.EyeX)
+            if (MeshTravel(before, mesh.vertices) <= 0.00001f || turned.ModelScale != fit.ModelScale || turned.EyeXM != fit.EyeXM)
                 throw new InvalidDataException("Viewer laser drag did not turn the saber at a fixed fit.");
             VerifyGridFrame();
             foreach (object? step in Click(panel, left, middle, center)) yield return step;
@@ -493,7 +586,8 @@ namespace ScriptSaber.TestHarness
             screen.SwingTravel = travel;
             if (!(travel > 0.00001f))
                 throw new InvalidDataException($"Viewer playback did not move the selected mesh: {travel}.");
-            MeasureGrid(panel, ExhibitRenderers(panel), screen);
+            screen.GridExhibitClearanceMetres = Mathf.Min(screen.GridExhibitClearanceMetres!.Value,
+                MeasureGrid(panel, ExhibitRenderers(panel)));
             foreach (object? step in Click(panel, faster, y)) yield return step;
             if ((double?)State(panel)["swingPlayback"]?["bpm"] != 30
                 || (double?)SavedSettings()["swing_bpm"] != 30)
@@ -519,12 +613,12 @@ namespace ScriptSaber.TestHarness
         }
 
 
-        private IEnumerable ProbeStick(ViewerPanel main, ViewerPanel left, ViewerPanel right, StickMeasurement result)
+        private IEnumerable ProbeStick(ViewerPanel main, StickMeasurement result, params ViewerPanel[] sidePanes)
         {
-            Mesh mesh = Exhibit(main).GetComponentInChildren<MeshFilter>().sharedMesh;
+            Mesh mesh = ExhibitRenderers(main).First().GetComponent<MeshFilter>().sharedMesh;
             Vector3[] before = mesh.vertices;
             PreviewScene baseline = main.Runtime.Preview();
-            foreach (ViewerPanel panel in new[] { left, right, main, main })
+            foreach (ViewerPanel panel in sidePanes.Concat(new[] { main, main }))
             {
                 bool deadZone = panel == main && result.DeadZoneTravel == null;
                 target = panel.gameObject;
@@ -537,11 +631,11 @@ namespace ScriptSaber.TestHarness
                     do { yield return null; } while (Time.realtimeSinceStartup < until);
                     if (hits == previousHits)
                         throw new InvalidDataException($"The stick check did not hit {panel.name}: {lastRay}.");
-                    if (main.Runtime.Preview().Scale != baseline.Scale)
+                    if (main.Runtime.Preview().ModelScale != baseline.ModelScale)
                         throw new InvalidDataException($"Unexpected zoom from the stick check on {panel.name}.");
                     float travel = MeshTravel(before, mesh.vertices);
-                    if (panel == left) result.LeftTravel = travel;
-                    else if (panel == right) result.RightTravel = travel;
+                    if (panel.TargetPane == Pane.Left) result.LeftTravel = travel;
+                    else if (panel.TargetPane == Pane.Right) result.RightTravel = travel;
                     else if (deadZone) result.DeadZoneTravel = travel;
                     else result.MainTravel = travel;
                 }
@@ -554,40 +648,51 @@ namespace ScriptSaber.TestHarness
             yield return null;
             yield return null;
             Vector3[] rotated = mesh.vertices;
-            target = main.gameObject;
-            aim = World(main, 0.5f, 0.5f);
-            stickAxis = Vector2.up;
-            try
-            {
-                PreviewScene zoomed;
-                float until = Time.realtimeSinceStartup + 4f;
-                do
-                {
-                    yield return null;
-                    zoomed = main.Runtime.Preview();
-                } while (zoomed.Scale < baseline.Scale * 3.9999f && Time.realtimeSinceStartup < until);
+            Vector3 anchor = ModelBase(main, baseline);
+            if (baseline.ModelZoomMin != 0.5f || baseline.ModelZoomMax != 4f)
+                throw new InvalidDataException("The runtime did not supply the VR zoom limits.");
 
-                result.ZoomScaleRatio = zoomed.Scale / baseline.Scale;
-                float zoomTravel = MeshTravel(rotated, mesh.vertices);
-                if (Mathf.Abs(result.ZoomScaleRatio - 4f) > 0.0001f || zoomed.GridMinYTick < zoomed.GridMaxYTick
-                    || zoomTravel > 0.00001f)
-                    throw new InvalidDataException(
-                        $"Vertical stick did not reach maximum zoom without rotating the exhibit " +
-                        $"(ratio={result.ZoomScaleRatio}, grid=[{zoomed.GridMinYTick},{zoomed.GridMaxYTick}], travel={zoomTravel}).");
-                result.ZoomClearance = PanelClearance(main, main);
-                if (!(result.ZoomClearance > 0.01f))
-                    throw new InvalidDataException($"Maximum zoom left only {result.ZoomClearance} m of panel clearance.");
-            }
-            finally
+            foreach (float axis in new[] { 1f, -1f })
             {
-                stickAxis = Vector2.zero;
-                target = null;
+                float limit = axis > 0 ? baseline.ModelZoomMax : baseline.ModelZoomMin;
+                target = main.gameObject;
+                aim = World(main, 0.5f, 0.5f);
+                stickAxis = Vector2.up * axis;
+                try
+                {
+                    float ratio, until = Time.realtimeSinceStartup + 4f;
+                    do
+                    {
+                        yield return null;
+                        ratio = main.Runtime.Preview().ModelScale / baseline.ModelScale;
+                    } while (Mathf.Abs(ratio - limit) > 0.00001f && Time.realtimeSinceStartup < until);
+
+                    yield return null;
+                    PreviewScene zoomed = main.Runtime.Preview();
+                    ratio = Exhibit(main).lossyScale.x / baseline.ModelScale;
+                    float travel = MeshTravel(rotated, mesh.vertices);
+                    float shift = Vector3.Distance(anchor, ModelBase(main, zoomed));
+                    if (Mathf.Abs(ratio - limit) > 0.00001f || zoomed.GridCount != baseline.GridCount
+                        || !Grid(main).gameObject.activeInHierarchy || travel > 0.00001f || shift > 0.00001f)
+                        throw new InvalidDataException(
+                            $"Stick zoom did not stop at {limit} with a fixed pivot and rotation " +
+                            $"(ratio={ratio}, shift={shift}, travel={travel}, gridLines={zoomed.GridCount}).");
+                    if (axis > 0) result.ZoomScaleRatio = ratio;
+                    else result.MinZoomScaleRatio = ratio;
+                    MeasureGrid(main, ExhibitRenderers(main));
+                }
+                finally
+                {
+                    stickAxis = Vector2.zero;
+                    target = null;
+                }
             }
-            foreach (object? step in Click(main, SwingControlX(main, 4), Height(main) - 36f)) yield return step;
+            foreach (object? step in Click(main, SwingControlX(main, 5), Height(main) - 36f)) yield return step;
             PreviewScene reset = main.Runtime.Preview();
-            if (reset.Scale != baseline.Scale || reset.Fov != baseline.Fov || reset.EyeX != baseline.EyeX
-                || !Grid(main).gameObject.activeInHierarchy || MeshTravel(before, mesh.vertices) > 0.00001f)
-                throw new InvalidDataException("Reset view did not restore the exhibit's starting framing, rotation and grid.");
+            if (reset.ModelScale != baseline.ModelScale || Mathf.Abs(Exhibit(main).lossyScale.x - baseline.ModelScale) > 0.00001f
+                || !Grid(main).gameObject.activeInHierarchy || MeshTravel(before, mesh.vertices) > 0.00001f
+                || Vector3.Distance(anchor, ModelBase(main, reset)) > 0.00001f)
+                throw new InvalidDataException("Reset view did not restore the model's starting scale, position and rotation.");
         }
 
         private static float MeshTravel(Vector3[] before, Vector3[] current)
@@ -677,11 +782,12 @@ namespace ScriptSaber.TestHarness
         }
 
 
-        private static Transform Exhibit(ViewerPanel panel) => panel.transform.Find("ScriptSaber world exhibit");
-        private static Transform Grid(ViewerPanel panel) => panel.transform.Find("ScriptSaber world grid");
+        private static readonly System.Reflection.FieldInfo ExhibitField = AccessTools.Field(typeof(ViewerPanel), "exhibit");
+        private static Transform Exhibit(ViewerPanel panel) => ((GameObject)ExhibitField.GetValue(panel)).transform;
+        private static Transform Grid(ViewerPanel panel) => Exhibit(panel).Find("ScriptSaber world grid");
 
         private static MeshRenderer[] ExhibitRenderers(ViewerPanel panel) => Exhibit(panel).GetComponentsInChildren<MeshRenderer>()
-            .Where(part => part.enabled && !part.forceRenderingOff).ToArray();
+            .Where(part => part.transform != Grid(panel) && part.enabled && !part.forceRenderingOff).ToArray();
 
         private static void VerifySelection(ViewerPanel panel, byte[] source, bool adjusted)
         {
@@ -859,6 +965,9 @@ namespace ScriptSaber.TestHarness
                 Camera.onPreCull -= Face;
                 camera.transform.rotation = original;
             }
+            if (image == "viewer-main.png" || image == "viewer-solo.png")
+                foreach (object? step in CaptureModel(panel, camera, image.Replace(".png", "-model.png"), write))
+                    yield return step;
         }
 
         private static ScreenMeasurement Capture(ViewerPanel panel, ViewerPanel main, Camera camera, float pointerError,
@@ -872,14 +981,12 @@ namespace ScriptSaber.TestHarness
             float Radial(Vector3 point) => new Vector2(point.x, point.z + radius).magnitude;
             float meshError = mesh.vertices.Max(vertex => Mathf.Abs(Radial(vertex) - radius));
             var parts = ExhibitRenderers(main);
-            float clearance = PanelClearance(panel, main);
             Vector3 panelCenter = World(panel, 0.5f, 0.5f);
             var result = new ScreenMeasurement
             {
                 Radius = radius,
                 CurveError = meshError,
                 MaxPointerError = pointerError,
-                ClearanceMetres = clearance,
                 PanelCenter = PartObservation.Components(panelCenter),
                 PanelForward = PartObservation.Components(panel.Bounds.forward),
                 CameraPosition = PartObservation.Components(camera.transform.position),
@@ -892,7 +999,7 @@ namespace ScriptSaber.TestHarness
                 R8Pages = atlas.Count(texture => texture is Texture2D page && page.format == TextureFormat.R8),
                 MainExhibitParts = parts.Length,
             };
-            if (panel == main) MeasureGrid(panel, parts, result);
+            if (panel == main) MeasureModel(panel, parts, camera, result);
 
             Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture();
             try
@@ -920,27 +1027,69 @@ namespace ScriptSaber.TestHarness
             return result;
         }
 
-        private static float PanelClearance(ViewerPanel panel, ViewerPanel main)
-        {
-            Rect rect = panel.Bounds.rect;
-            float radius = panel.Surface.Radius;
-            float scale = Mathf.Abs(panel.Bounds.lossyScale.x);
-            return ExhibitRenderers(main).SelectMany(part => part.GetComponent<MeshFilter>().sharedMesh.vertices
-                .Select(vertex => Distance(part.transform.TransformPoint(vertex)))).DefaultIfEmpty(0f).Min();
+        private static Vector3 ModelBase(ViewerPanel panel, PreviewScene scene) => Exhibit(panel).TransformPoint(
+            new Vector3(scene.FitCenterXM, scene.FitCenterYM, scene.FitCenterZM - scene.FitHalfSizeZM));
 
-            float Distance(Vector3 world)
+        private static IEnumerable<Vector3> WorldVertices(MeshRenderer part) =>
+            part.GetComponent<MeshFilter>().sharedMesh.vertices.Select(part.transform.TransformPoint);
+
+        private static IEnumerable<Vector3> PanelEdges(ViewerPanel panel) =>
+            Enumerable.Range(0, 9).SelectMany(i => new[] { World(panel, i / 8f, 0f), World(panel, i / 8f, 1f) });
+
+        private static void MeasureModel(ViewerPanel panel, MeshRenderer[] parts, Camera camera, ScreenMeasurement result)
+        {
+            PreviewScene scene = panel.Runtime.Preview();
+            var player = Object.FindObjectOfType<MenuPlayerController>();
+            Vector3 origin = player != null ? player.transform.position : Vector3.zero;
+            Vector3 head = player != null ? player.headPos : camera.transform.position;
+            Vector3 center = World(panel, 0.5f, 0.5f);
+            Vector3 forward = Vector3.ProjectOnPlane(center - origin, Vector3.up).normalized;
+            Vector3 anchor = ModelBase(panel, scene);
+            Vector3 offset = anchor - origin;
+            Vector3 flat = Vector3.ProjectOnPlane(offset, Vector3.up);
+            float height = 2f * scene.FitHalfSizeZM;
+            float expectedScale = Mathf.Min(1f / 3f, 0.5f / height);
+            var model = Exhibit(panel);
+            if (Mathf.Abs(flat.magnitude - 0.55f) > 0.001f || Mathf.Abs(offset.y - 1f) > 0.001f
+                || Vector3.Angle(flat, forward) > 0.1f
+                || Vector3.Angle(model.TransformDirection(Vector3.forward), Vector3.up) > 0.1f
+                || Vector3.Angle(model.TransformDirection(Vector3.right), forward) > 0.1f
+                || Mathf.Abs(model.lossyScale.x - expectedScale) > 0.00001f
+                || parts.Length == 0)
+                throw new InvalidDataException($"The upright model in {panel.name} has the wrong position, orientation or scale.");
+
+            Vector3[] vertices = parts.SelectMany(WorldVertices).ToArray();
+            float tip = vertices.Max(point => point.y) - origin.y;
+            if (tip > 1.50001f)
+                throw new InvalidDataException($"The model in {panel.name} reaches {tip} m above the floor.");
+
+            Quaternion view = Quaternion.Inverse(Quaternion.LookRotation(center - head));
+            Vector2 Project(Vector3 point)
             {
-                Vector3 local = panel.Bounds.InverseTransformPoint(world);
-                if (main == panel)
-                    return (radius - new Vector2(local.x, local.z + radius).magnitude) * scale;
-                Vector2 flat = panel.Surface.Unbend(local);
-                Vector3 surface = panel.Surface.Bend(Mathf.Clamp(flat.x, rect.xMin, rect.xMax),
-                    Mathf.Clamp(flat.y, rect.yMin, rect.yMax));
-                return Vector3.Distance(world, panel.Bounds.TransformPoint(surface));
+                Vector3 ray = view * (point - head);
+                if (ray.z <= 0f) throw new InvalidDataException($"Cannot project {panel.name} from the player's head.");
+                return new Vector2(ray.x / ray.z, ray.y / ray.z);
             }
+
+            Vector2[] panelProjection = PanelEdges(panel).Select(Project).ToArray();
+            Vector2[] modelProjection = vertices.Select(Project).ToArray();
+            float gap = Mathf.Max(
+                panelProjection.Min(point => point.x) - modelProjection.Max(point => point.x),
+                modelProjection.Min(point => point.x) - panelProjection.Max(point => point.x),
+                panelProjection.Min(point => point.y) - modelProjection.Max(point => point.y),
+                modelProjection.Min(point => point.y) - panelProjection.Max(point => point.y));
+            if (!(gap > 0f))
+                throw new InvalidDataException($"The model overlaps {panel.name} from the player's head (gap {gap}).");
+
+            result.ModelDistanceMetres = flat.magnitude;
+            result.ModelBaseHeightMetres = offset.y;
+            result.BladeTipHeightMetres = tip;
+            result.ModelProjectionGap = gap;
+            result.GridExhibitClearanceMetres = MeasureGrid(panel, parts);
+            result.GridActive = true;
         }
 
-        private static void MeasureGrid(ViewerPanel panel, MeshRenderer[] parts, ScreenMeasurement result)
+        private static float MeasureGrid(ViewerPanel panel, MeshRenderer[] parts)
         {
             Transform grid = Grid(panel);
             if (grid == null || !grid.gameObject.activeInHierarchy || !grid.TryGetComponent(out MeshRenderer renderer)
@@ -950,28 +1099,55 @@ namespace ScriptSaber.TestHarness
             if (gridMesh.vertexCount == 0)
                 throw new InvalidDataException($"The world grid has no geometry in {panel.name}.");
 
-            float radius = panel.Surface.Radius;
-            float panelScale = Mathf.Abs(panel.Bounds.lossyScale.x);
-            float panelClearance = gridMesh.vertices.Min(vertex =>
-            {
-                Vector3 point = panel.Bounds.InverseTransformPoint(grid.TransformPoint(vertex));
-                return (radius - new Vector2(point.x, point.z + radius).magnitude) * panelScale;
-            });
             Vector3 gridPoint = grid.TransformPoint(gridMesh.bounds.center);
-            Vector3 depth = grid.worldToLocalMatrix.transpose.MultiplyVector(Vector3.right).normalized;
-            float exhibitClearance = float.PositiveInfinity;
-            foreach (MeshRenderer part in parts)
-                foreach (Vector3 vertex in part.GetComponent<MeshFilter>().sharedMesh.vertices)
-                    exhibitClearance = Mathf.Min(exhibitClearance,
-                        Vector3.Dot(gridPoint - part.transform.TransformPoint(vertex), depth));
-            if (!(panelClearance > 0.01f) || float.IsInfinity(panelClearance)
-                || !(exhibitClearance > 0.01f) || float.IsInfinity(exhibitClearance))
-                throw new InvalidDataException($"The world grid in {panel.name} needs more than 10 mm clearance "
-                    + $"(panel: {panelClearance} m, exhibit: {exhibitClearance} m).");
+            Vector3 depth = grid.TransformDirection(Vector3.right);
+            Transform model = Exhibit(panel);
+            if (Vector3.Angle(depth, model.TransformDirection(Vector3.right)) > 0.1f
+                || Vector3.Distance(grid.lossyScale, model.lossyScale) > 0.00001f)
+                throw new InvalidDataException($"The world grid in {panel.name} did not follow the model's orientation and scale.");
+            float clearance = parts.SelectMany(WorldVertices)
+                .Min(point => Vector3.Dot(gridPoint - point, depth));
+            if (!(clearance > 0.01f) || float.IsInfinity(clearance))
+                throw new InvalidDataException($"The world grid in {panel.name} is only {clearance} m behind the model.");
+            return clearance;
+        }
 
-            result.GridActive = true;
-            result.GridPanelClearanceMetres = Mathf.Min(result.GridPanelClearanceMetres ?? panelClearance, panelClearance);
-            result.GridExhibitClearanceMetres = Mathf.Min(result.GridExhibitClearanceMetres ?? exhibitClearance, exhibitClearance);
+        private static IEnumerable CaptureModel(ViewerPanel panel, Camera camera, string image, Action<string, byte[]> write)
+        {
+            Vector3[] model = ExhibitRenderers(panel).SelectMany(WorldVertices)
+                .Concat(WorldVertices(Grid(panel).GetComponent<MeshRenderer>())).ToArray();
+            var modelBounds = new Bounds(model[0], Vector3.zero);
+            foreach (Vector3 point in model) modelBounds.Encapsulate(point);
+            Quaternion original = camera.transform.rotation;
+            float fov = camera.fieldOfView;
+            void Face(Camera current)
+            {
+                if (current != camera) return;
+                Vector3 eye = camera.transform.position;
+                Vector3 panelDirection = (World(panel, 0.5f, 0.5f) - eye).normalized;
+                Vector3 modelDirection = (modelBounds.center - eye).normalized;
+                camera.transform.rotation = Quaternion.LookRotation(panelDirection + modelDirection);
+                float extent = PanelEdges(panel).Concat(model).Max(point =>
+                {
+                    Vector3 local = camera.transform.InverseTransformPoint(point);
+                    return Mathf.Max(Mathf.Abs(local.x) / camera.aspect, Mathf.Abs(local.y)) / local.z;
+                });
+                camera.fieldOfView = Mathf.Max(fov, 2f * Mathf.Atan(extent * 1.1f) * Mathf.Rad2Deg);
+            }
+            Camera.onPreCull += Face;
+            try
+            {
+                yield return new WaitForEndOfFrame();
+                Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture();
+                try { write(image, MotionCapture.EncodeDisplayPng(shot, shot.GetPixels32())); }
+                finally { Object.Destroy(shot); }
+            }
+            finally
+            {
+                Camera.onPreCull -= Face;
+                camera.transform.rotation = original;
+                camera.fieldOfView = fov;
+            }
         }
 
         private static void AimController(VRInputModule __instance)
@@ -1026,6 +1202,7 @@ namespace ScriptSaber.TestHarness
                 if (pointer is Component component) laser = component.transform;
             }
             active.laserPreserved &= laser != null && laser.gameObject.activeInHierarchy;
+            active.MeasureHandheldLaser(__instance);
         }
 
         private static IEnumerable VerifyPreviewColorOverride(ViewerPanel main, Measurements measured)

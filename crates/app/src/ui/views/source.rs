@@ -44,43 +44,34 @@ pub(super) fn preview_controls(vm: &ViewModel) -> Node {
 }
 
 pub(super) fn preview_modes(vm: &ViewModel) -> Node {
-    let active = vm
-        .source
-        .as_ref()
-        .map_or(DisplayMode::Preview, |source| source.display);
     let en = vm.language == Language::En;
-    let modes = [
-        (
-            DisplayMode::Preview,
-            vm.tr("3D preview", "3D 表示"),
-            [84.0, 62.0],
-        ),
-        (
-            DisplayMode::Section,
-            vm.tr("XY section", "XY 断面"),
-            [84.0, 62.0],
-        ),
-        (
-            DisplayMode::Texture,
-            vm.tr("Texture", "テクスチャ"),
-            [62.0, 84.0],
-        ),
-        (
-            DisplayMode::Material,
-            vm.tr("Material", "材質"),
-            [70.0, 44.0],
-        ),
-    ];
-    let labels = modes.map(|(mode, caption, [en_width, ja_width])| {
-        let width = if en { en_width } else { ja_width };
-        let color = if mode == active {
-            THEME.palette.accent
-        } else {
-            THEME.palette.muted
-        };
-        label(caption, THEME.text.small, color).width(width)
-    });
-    row(labels.into_iter().chain([slot(SlotId::MaterialCaption)])).height(24.0)
+    let source = vm.source.as_ref();
+    let labels = DisplayMode::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, mode)| {
+            let (caption, [en_width, ja_width]) = match mode {
+                DisplayMode::Preview => (vm.tr("3D preview", "3D 表示"), [84.0, 62.0]),
+                DisplayMode::Section => {
+                    let caption = match source.and_then(|source| source.section_plane) {
+                        Some(scriptsaber_core::SectionPlane::Rz) => vm.tr("RZ section", "RZ 断面"),
+                        _ => vm.tr("XY section", "XY 断面"),
+                    };
+                    (caption, [84.0, 62.0])
+                }
+                DisplayMode::Texture => (vm.tr("Texture", "テクスチャ"), [62.0, 84.0]),
+                DisplayMode::Material => (vm.tr("Material", "材質"), [70.0, 44.0]),
+            };
+            button(caption)
+                .width(if en { en_width } else { ja_width })
+                .slant(0.0)
+                .style(ButtonStyle::Ghost)
+                .control_text_size(THEME.text.small)
+                .selected(source.is_some_and(|source| mode == source.display))
+                .disabled(!source.is_some_and(|source| source.available_modes[index]))
+                .action(UiAction::Studio(StudioAction::PreviewMode(mode)))
+        });
+    row(labels.chain([slot(SlotId::MaterialCaption)])).height(24.0)
 }
 
 pub(super) fn body(vm: &ViewModel) -> Node {

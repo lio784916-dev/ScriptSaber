@@ -23,7 +23,8 @@ pub struct MaterialInfo {
     pub roughness: f32,
     pub fresnel: f32,
     pub bloom: f32,
-    pub lighting: u32,
+    /// 1 for `.unlit()`, 0 for lighting.
+    pub unlit: u32,
     pub texture: u32,
     pub stripe_axis: u32,
     pub stripe_repeat: u32,
@@ -48,7 +49,7 @@ impl From<MeshMaterial> for MaterialInfo {
             roughness: material.roughness,
             fresnel: material.fresnel,
             bloom: material.bloom,
-            lighting: u32::from(material.lighting_enabled),
+            unlit: u32::from(material.unlit),
             ..Self::default()
         };
         match material.texture {

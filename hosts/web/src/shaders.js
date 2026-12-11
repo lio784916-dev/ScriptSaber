@@ -38,7 +38,7 @@ uniform vec3 uNoiseColorParams;
 uniform uint uNoiseColorSeed;
 uniform vec2 uNoiseNormalParams;
 uniform uint uNoiseNormalSeed;
-uniform bool uLightingEnabled;
+uniform bool uUnlit;
 uniform vec3 uOptics;
 
 layout(location = 0) out vec4 sceneColor;
@@ -147,12 +147,31 @@ vec3 directLight(vec3 base, vec3 normal, vec3 light, float intensity, float a2, 
   return (diffuse + distribution * visibility * fresnel) * intensity * noL;
 }
 
+const vec3 SKY = vec3(0.62);
+const vec3 GROUND = vec3(0.32);
+
+vec3 hemisphere(float directionY) {
+  return mix(GROUND, SKY, 0.5 + 0.5 * directionY);
+}
+
+vec3 environmentLight(vec3 base, vec3 normal, vec3 f0) {
+  vec3 view = vec3(0.0, 0.0, 1.0);
+  float noV = clamp(dot(normal, view), 0.0, 1.0);
+  float roughness = uOptics.y;
+  vec3 reflection = reflect(-view, normal);
+  vec3 environment = mix(hemisphere(reflection.y), (SKY + GROUND) * 0.5, roughness);
+  vec4 r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022)
+    + vec4(1.0, 0.0425, 1.04, -0.04);
+  float a004 = min(r.x * r.x, exp2(-9.28 * noV)) * r.x + r.y;
+  vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+  return (1.0 - uOptics.x) * base * hemisphere(normal.y) + environment * (f0 * ab.x + ab.y);
+}
+
 vec3 lightSurface(vec3 base, vec3 normal) {
   float a = max(uOptics.y * uOptics.y, 0.0025);
   float a2 = a * a;
   vec3 f0 = mix(vec3(uOptics.z), base, uOptics.x);
-  vec3 ambient = 0.12 * (1.0 - uOptics.x) * base;
-  return ambient
+  return environmentLight(base, normal, f0)
     + directLight(base, normal, normalize(vec3(-0.35, 0.65, 0.75)), 2.0, a2, f0)
     + directLight(base, normal, normalize(vec3(0.65, -0.4, 0.15)), 0.55, a2, f0);
 }
@@ -170,7 +189,7 @@ vec3 shadeSurface() {
     rgb *= mix(uNoiseColorParams.y, uNoiseColorParams.z, noise.x);
   }
 
-  if (uLightingEnabled) {
+  if (!uUnlit) {
     vec3 normal = normalize(vObjectNormal);
     float normalScale = uNoiseNormalParams.x;
     float normalHeight = uNoiseNormalParams.y;
@@ -196,11 +215,9 @@ void main() {
 
 export const previewPosition = `
 uniform mat4 uViewProjection;
-uniform vec3 uCenter;
-uniform float uScale;
 
 vec4 project(vec3 pos) {
-  return uViewProjection * vec4((pos - uCenter) * uScale, 1.0);
+  return uViewProjection * vec4(pos, 1.0);
 }
 `;
 

@@ -59,7 +59,7 @@ namespace ScriptSaber.TestHarness
             var observation = new SaberObservation();
             observation.Hand = saber.saberType == SaberType.SaberA ? RuntimeSession.Left : RuntimeSession.Right;
             observation.GameBladePoseInput = controllerPoseInput ? "controller" : "saber";
-            SaberVisual? visual = Plugin.GetGameplayBlade(saber);
+            var visual = Plugin.GetGameplayBlade(saber);
             observation.InspectGameBlade(saber, camera, gameUpdatedAtTargetPose);
             SaberModelController? model = visual?.Model ?? stockModel;
             Color? playerColor = null;

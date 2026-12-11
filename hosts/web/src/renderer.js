@@ -45,9 +45,9 @@ function createGeometry(gl, stride, attributes) {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.DYNAMIC_DRAW);
       this.count = data.indices.length;
     },
-    draw(offset = 0, count = this.count) {
+    draw(offset = 0, count = this.count, mode = gl.TRIANGLES) {
       gl.bindVertexArray(vao);
-      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, offset * 4);
+      gl.drawElements(mode, count, gl.UNSIGNED_INT, offset * 4);
     },
     dispose() {
       gl.deleteBuffer(index);
@@ -84,18 +84,18 @@ const normalize = v => {
 };
 
 function matrices(scene, aspect) {
-  const back = normalize(scene.eye);
+  const back = normalize(scene.eyeM.map((value, axis) => value - scene.targetM[axis]));
   const right = normalize(cross(scene.up, back));
   const up = cross(back, right);
   const focal = 1 / Math.tan(scene.fov / 2);
-  const a = (scene.far + scene.near) / (scene.near - scene.far);
-  const b = (2 * scene.far * scene.near) / (scene.near - scene.far);
-  const z = -dot(back, scene.eye);
+  const a = (scene.farM + scene.nearM) / (scene.nearM - scene.farM);
+  const b = (2 * scene.farM * scene.nearM) / (scene.nearM - scene.farM);
+  const z = -dot(back, scene.eyeM);
   const axes = [0, 1, 2];
   return {
     normal: axes.flatMap(i => [right[i], up[i], back[i]]),
     projection: [...axes.flatMap(i => [right[i] * focal / aspect, up[i] * focal, a * back[i], -back[i]]),
-      -dot(right, scene.eye) * focal / aspect, -dot(up, scene.eye) * focal, a * z + b, -z],
+      -dot(right, scene.eyeM) * focal / aspect, -dot(up, scene.eyeM) * focal, a * z + b, -z],
   };
 }
 
@@ -221,6 +221,7 @@ export class Renderer {
       [4, gl.UNSIGNED_BYTE, 32], [2, gl.FLOAT, 36]]);
     this.surfaceAttributes = [[3, gl.FLOAT, 0], [3, gl.FLOAT, 12], [2, gl.FLOAT, 24]];
     this.trailAttributes = [[3, gl.FLOAT, 0], [4, gl.UNSIGNED_BYTE, 12], [1, gl.FLOAT, 16]];
+    this.grid = createGeometry(gl, 20, this.trailAttributes);
     this.atlas = [];
     this.meshes = [];
     this.trails = [];
@@ -257,6 +258,17 @@ export class Renderer {
   updateScene(runtime) {
     const gl = this.gl;
     const scene = this.scene = runtime.scene();
+    const lines = runtime.grid(scene.gridCount).reverse();
+    const gridVertices = new ArrayBuffer(lines.length * 2 * 20);
+    const points = new Float32Array(gridVertices);
+    const colors = new Uint32Array(gridVertices);
+    for (const [index, line] of lines.entries()) {
+      const offset = index * 10;
+      points.set(line.start, offset);
+      points.set(line.end, offset + 5);
+      colors[offset + 3] = colors[offset + 8] = line.color;
+    }
+    this.grid.upload({ vertices: gridVertices, indices: Uint32Array.from({ length: lines.length * 2 }, (_, i) => i) });
     for (let i = 0; i < scene.meshes; i++) {
       const mesh = this.meshes[i] ?? (this.meshes[i] = createGeometry(gl, 32, this.surfaceAttributes));
       const material = runtime.material(i);
@@ -326,8 +338,6 @@ export class Renderer {
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.viewport(0, 0, width, height);
     gl.disable(gl.BLEND);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -336,10 +346,20 @@ export class Renderer {
     const { normal, projection } = matrices(scene, width / height);
     const setCamera = u => {
       gl.uniformMatrix4fv(u.uViewProjection, false, projection);
-      gl.uniform3fv(u.uCenter, scene.center);
-      gl.uniform1f(u.uScale, scene.scale);
       gl.uniform1i(u.uPackedSrgb, Number(target.packed));
     };
+    if (this.grid.count) {
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      const grid = this.trail.use();
+      setCamera(grid);
+      gl.uniform1f(grid.uEmission, 1);
+      gl.uniform1i(grid.uAlpha, 1);
+      this.grid.draw(0, this.grid.count, gl.LINES);
+      gl.depthMask(true);
+    }
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
     const u = this.surface.use();
     setCamera(u);
     gl.uniformMatrix3fv(u.uNormalToUnityView, false, normal);
@@ -350,7 +370,7 @@ export class Renderer {
       gl.uniform3fv(u.uBaseColorLinear, linearRgb(mesh.color));
       gl.uniform1f(u.uEmission, m.emission);
       gl.uniform1f(u.uBloom, m.bloom);
-      gl.uniform1i(u.uLightingEnabled, m.lighting);
+      gl.uniform1i(u.uUnlit, m.unlit);
       gl.uniform3fv(u.uOptics, m.optics);
       gl.uniform2fv(u.uStripeParams, m.stripes);
       gl.uniform3fv(u.uStripeColorA, linearRgb(m.stripeA));

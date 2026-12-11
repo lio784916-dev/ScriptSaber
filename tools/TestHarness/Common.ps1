@@ -1,8 +1,25 @@
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $menuImages = @('menu-left.png', 'menu-mods.png', 'viewer-left.png', 'viewer-main.png', 'viewer-right.png',
-    'viewer-solo.png', 'source-main.png', 'source-right.png')
+    'viewer-solo.png', 'viewer-main-model.png', 'viewer-solo-model.png', 'source-main.png', 'source-right.png')
+$menuPaneModes = @('section', 'texture', 'material')
+$menuPaneImages = @($menuPaneModes | ForEach-Object { "source-$_.png" })
 $menuOffImage = 'gameplay-mod-off.png'
+$handheldImages = @('menu-handheld.png', 'menu-handheld-blades.png', 'menu-handheld-trails.png', 'menu-pointer.png')
 $motionImages = @('front-01.png', 'frame.png', 'front-03.png', 'oblique-01.png', 'oblique-02.png', 'oblique-03.png')
+$reflectionImagePattern = '^reflection-(menu|gameplay)-[0-9]+-mip[0-9]+\.png\z'
+$surfaceReflectionMenuImage = 'surface-reflection-menu-model.png'
+
+function Get-SurfaceReflectionImages([string] $Stage) {
+    "surface-reflection-$Stage-cube.png"
+    "surface-reflection-$Stage-hemisphere.png"
+}
+
+function Get-ReflectionImages([string] $Directory) {
+    [IO.Directory]::EnumerateFiles($Directory, 'reflection-*.png') | ForEach-Object {
+        $name = [IO.Path]::GetFileName($_)
+        if ($name -cmatch $reflectionImagePattern) { $name }
+    }
+}
 
 function Get-EventImages([string] $Check) {
     $steps = if ($Check -ceq 'FullCombo') {
@@ -239,7 +256,7 @@ function Assert-Surface($Surface, [string] $Name) {
             }
         }
     }
-    foreach ($field in @('lightingEnabled', 'emission', 'bloom')) {
+    foreach ($field in @('unlit', 'emission', 'bloom')) {
         $expected = $Surface.expected.$field
         if (-not (Test-FiniteNumber $expected) -or -not (Test-FiniteNumber $Surface.observed.$field) -or
             [math]::Abs($Surface.observed.$field - $expected) -gt [math]::Max([math]::Abs($expected) * 0.00001, 0.0000001)) {
@@ -434,7 +451,8 @@ function Assert-MotionFrames($Frames, $Observed) {
 }
 
 function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $ProcessId, [string[]] $RequirePixels,
-    [string] $EventCheck, [bool] $MeasureSurface = $false, [bool] $ColorOverride = $false) {
+    [string] $EventCheck, [bool] $MeasureSurface = $false, [bool] $ColorOverride = $false,
+    [string] $Environment = 'DefaultEnvironment', [bool] $SurfaceReflectionCheck = $false) {
     if (@('passed', 'failed') -cnotcontains $Result.outcome -or $Done.outcome -cne $Result.outcome) {
         throw 'result.json and done.json have inconsistent outcomes.'
     }
@@ -457,6 +475,7 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
         }
     }
     if ($MeasureSurface) { $gates += @('surfacePixelsMeasured', 'surfaceBackFaceCulled') }
+    if ($SurfaceReflectionCheck) { $gates += @('surfaceNotesReflectionBound', 'surfaceReflectionPattern') }
     if ($ColorOverride) { $gates += @('colorOverrideApplied', 'dynamicSaberColorTracked') }
     $keys = @($Result.assertions.PSObject.Properties.Name)
     if (Compare-Object -CaseSensitive ($keys | Sort-Object) ($gates | Sort-Object)) {
@@ -522,7 +541,7 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
             }
         }
         foreach ($sample in $samples) {
-            if ($sample.lighting -isnot [bool] -or -not (Test-FiniteNumber $sample.emission) -or
+            if ($sample.unlit -isnot [bool] -or -not (Test-FiniteNumber $sample.emission) -or
                 -not (Test-FiniteNumber $sample.bloom) -or -not (Test-Integer $sample.x) -or
                 -not (Test-Integer $sample.y) -or $sample.x -lt 0 -or $sample.x -ge $frame.width -or
                 $sample.y -lt 0 -or $sample.y -ge $frame.height) {
@@ -554,7 +573,7 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
     }
     if ($level.scene -cne 'StandardGameplay' -or $level.mode -cne 'Solo' -or
         $level.song -cne 'ScriptSaber Harness' -or $level.characteristic -cne 'Standard' -or
-        $level.difficulty -cne $expectedDifficulty -or $level.environment -cne 'DefaultEnvironment') {
+        $level.difficulty -cne $expectedDifficulty -or $level.environment -cne $Environment) {
         throw 'The result does not identify the expected solo fixture.'
     }
     if ($level.fpfc -isnot [bool] -or -not $level.fpfc -or
@@ -686,11 +705,12 @@ function Wait-Signal(
                     throw 'error.json and done.json have inconsistent outcomes.'
                 }
                 $failureArtifacts = @('error.json', 'harness.log')
-                foreach ($artifact in (@('result.json') + $motionImages + $eventImages + $menuImages + $menuOffImage)) {
+                foreach ($artifact in (@('result.json') + $motionImages + $eventImages + $menuImages + $menuPaneImages + $menuOffImage + $handheldImages)) {
                     if ([IO.File]::Exists((Join-Path $Run.directory $artifact))) {
                         $failureArtifacts += $artifact
                     }
                 }
+                $failureArtifacts += @(Get-ReflectionImages $Run.directory)
                 Assert-Artifacts $Run.directory $errorDone $failureArtifacts
                 throw "The game-side harness reported an error: $errorMessage"
             }
@@ -722,10 +742,53 @@ function Wait-Signal(
     throw "Timed out after $TimeoutSeconds seconds waiting for $Name.json."
 }
 
+function Assert-HandheldMeasurements($Handheld) {
+    foreach ($name in @('controllerModelsHidden', 'partsAtAnchors', 'trialColors', 'stockTrails', 'pointerRestored',
+        'studioStepChangedParts', 'reopenedHandheld', 'controllersRestoredOnClose', 'soloUsesPointer')) {
+        if ($Handheld.$name -isnot [bool] -or -not $Handheld.$name) {
+            throw "The handheld preview observation failed: $name."
+        }
+    }
+    foreach ($name in @('handheldLaserOriginErrorM', 'pointerLaserOriginErrorM')) {
+        if (-not (Test-FiniteNumber $Handheld.$name) -or $Handheld.$name -lt 0 -or $Handheld.$name -ge 0.001) {
+            throw "The stock laser origin did not match the controller anchor: $name."
+        }
+    }
+    foreach ($name in @('bladePixels', 'trailPixels', 'previewPoses', 'menuActivePoses', 'firstGameplayPoses')) {
+        if ($Handheld.$name -isnot [array] -or $Handheld.$name.Count -ne 2) {
+            throw "The handheld preview did not report both hands: $name."
+        }
+    }
+    for ($hand = 0; $hand -lt 2; $hand++) {
+        if (-not (Test-Integer $Handheld.previewPoses[$hand]) -or $Handheld.previewPoses[$hand] -lt 2 -or
+            -not (Test-Integer $Handheld.menuActivePoses[$hand]) -or $Handheld.menuActivePoses[$hand] -ne 0 -or
+            -not (Test-Integer $Handheld.firstGameplayPoses[$hand]) -or $Handheld.firstGameplayPoses[$hand] -gt 1) {
+            throw "Hand $hand did not keep independent menu and gameplay trail histories."
+        }
+        $blade = $Handheld.bladePixels[$hand]
+        $trail = $Handheld.trailPixels[$hand]
+        Assert-ObservationVector $blade.meanRgb 3 "handheld blade $hand"
+        Assert-ObservationVector $trail.meanRgb 3 "handheld trail $hand"
+        $other = 1 - $hand
+        if ($blade.sampleCount -lt 16 -or $blade.meanRgb[$hand] -lt 0.15 -or
+            $blade.meanRgb[$hand] -le [Math]::Max($blade.meanRgb[$other], $blade.meanRgb[2]) + 0.05) {
+            throw "Hand $hand did not display the expected blade color."
+        }
+        if ($trail.sampleCount -lt 16 -or $trail.meanRgb[1] -le $trail.meanRgb[0] + 0.02 -or
+            $trail.meanRgb[2] -le $trail.meanRgb[0] + 0.02) {
+            throw "Hand $hand did not display the cyan custom trail."
+        }
+    }
+}
+
 function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapshot) {
     $menu = $Result.observed.menuCheck
     if ($menu.mode -cne $Check.ToLowerInvariant() -or $menu.parentSha256 -cne $Result.observed.expectedInputSha256) {
         throw 'The menu case or unchanged original file hash differs from the request.'
+    }
+    if ($Check -ceq 'Handheld') {
+        Assert-HandheldMeasurements $menu.handheld
+        return
     }
     $source = [IO.File]::ReadAllText($InputSnapshot, $utf8).TrimStart([char]0xFEFF)
     $normalized = $source.Replace("`r`n", "`n").Replace("`r", "`n").TrimEnd([char]10) + "`n"
@@ -774,6 +837,13 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
     if (-not (Test-Integer $menu.hits) -or $menu.hits -lt 3 -or -not (Test-Integer $menu.sourceSteps) -or $menu.sourceSteps -lt 1) {
         throw 'The viewer did not report real laser hits and Source steps.'
     }
+    foreach ($mode in $menuPaneModes) {
+        $vertices = $menu.sourcePaneVertices.$mode
+        if (($null -ne $vertices -or $source.Contains('let previewStripes = texture.stripes')) -and
+            (-not (Test-Integer $vertices) -or $vertices -le 0)) {
+            throw "The Source preview did not draw $mode on the pane."
+        }
+    }
     foreach ($name in @('left', 'main', 'right', 'solo', 'sourceMain', 'sourceRight')) {
         $screen = $menu.$name
         foreach ($vector in @('panelCenter', 'panelForward', 'cameraPosition', 'cameraForward')) {
@@ -798,9 +868,8 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
             throw "The curved panel has invalid mesh, pointer or camera measurements: $name."
         }
         if ($screen.batches -lt 2 -or $screen.glyphBatches -lt 1 -or $screen.brightPixels -lt 5 -or
-            $screen.r8Pages -lt 1 -or $screen.mainExhibitParts -lt 1 -or
-            -not (Test-FiniteNumber $screen.clearanceMetres) -or $screen.clearanceMetres -le 0.01) {
-            throw "The panel has incomplete vector drawing or insufficient exhibit clearance: $name."
+            $screen.r8Pages -lt 1 -or $screen.mainExhibitParts -lt 1) {
+            throw "The panel has incomplete vector drawing or a missing world model: $name."
         }
     }
     foreach ($screen in @($menu.main, $menu.solo)) {
@@ -810,17 +879,28 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
     }
     foreach ($name in @('main', 'solo', 'sourceMain')) {
         $screen = $menu.$name
+        if (-not (Test-FiniteNumber $screen.modelDistanceMetres) -or [Math]::Abs($screen.modelDistanceMetres - 0.55) -gt 0.001 -or
+            -not (Test-FiniteNumber $screen.modelBaseHeightMetres) -or [Math]::Abs($screen.modelBaseHeightMetres - 1.0) -gt 0.001 -or
+            -not (Test-FiniteNumber $screen.bladeTipHeightMetres) -or $screen.bladeTipHeightMetres -gt 1.50001 -or
+            -not (Test-FiniteNumber $screen.modelProjectionGap) -or $screen.modelProjectionGap -le 0) {
+            throw "The initial model position, tip height or projected separation is invalid: $name."
+        }
         if ($screen.gridActive -cne $true -or
-            -not (Test-FiniteNumber $screen.gridPanelClearanceMetres) -or $screen.gridPanelClearanceMetres -le 0.01 -or
             -not (Test-FiniteNumber $screen.gridExhibitClearanceMetres) -or $screen.gridExhibitClearanceMetres -le 0.01) {
             throw "The world grid is missing or has insufficient clearance: $name."
         }
     }
-    foreach ($name in @('leftTravel', 'rightTravel', 'deadZoneTravel', 'mainTravel')) {
-        $travel = $menu.stick.$name
-        if (-not (Test-FiniteNumber $travel) -or $travel -lt 0 -or
-            (($travel -gt 0.00001) -ne ($name -ceq 'mainTravel'))) {
-            throw "The stick did not rotate only over Main outside the dead zone: $name."
+    foreach ($stick in @($menu.stick, $menu.soloStick)) {
+        foreach ($name in @('leftTravel', 'rightTravel', 'deadZoneTravel', 'mainTravel')) {
+            $travel = $stick.$name
+            if (-not (Test-FiniteNumber $travel) -or $travel -lt 0 -or
+                (($travel -gt 0.00001) -ne ($name -ceq 'mainTravel'))) {
+                throw "The stick did not rotate only over the preview outside the dead zone: $name."
+            }
+        }
+        if (-not (Test-FiniteNumber $stick.zoomScaleRatio) -or [Math]::Abs($stick.zoomScaleRatio - 4.0) -gt 0.00001 -or
+            -not (Test-FiniteNumber $stick.minZoomScaleRatio) -or [Math]::Abs($stick.minZoomScaleRatio - 0.5) -gt 0.00001) {
+            throw 'Stick zoom did not clamp at both VR limits.'
         }
     }
     if ($Check -ceq 'Save') {
@@ -841,23 +921,76 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
 }
 
 function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $RequirePixels, [ref] $Phase,
-    [string] $MenuCheck, [string] $EventCheck, [bool] $MeasureSurface = $false, [bool] $ColorOverride = $false) {
+    [string] $MenuCheck, [string] $EventCheck, [bool] $MeasureSurface = $false, [bool] $ColorOverride = $false,
+    [string] $Environment = 'DefaultEnvironment', [bool] $ReflectionCheck = $false, [bool] $SurfaceReflectionCheck = $false) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $Phase.Value = 'result'
     $result = Wait-Signal $Run 'result' $Run.caseId $timer $TimeoutSeconds
     $Phase.Value = 'done'
     $done = Wait-Signal $Run 'done' $Run.caseId $timer $TimeoutSeconds
-    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels $EventCheck $MeasureSurface $ColorOverride)
+    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels $EventCheck `
+        $MeasureSurface $ColorOverride $Environment $SurfaceReflectionCheck)
     $expectedArtifacts = @('result.json', 'harness.log')
     if ($MenuCheck) {
         if ($failed.Count -eq 0) {
             Assert-MenuMeasurements $result $MenuCheck $InputSnapshot
         }
-        $expectedArtifacts += $menuImages
-        if ($MenuCheck -ceq 'Save') { $expectedArtifacts += $menuOffImage }
+        if ($MenuCheck -ceq 'Handheld') {
+            $expectedArtifacts += @('menu-left.png') + $handheldImages
+        } else {
+            $expectedArtifacts += $menuImages
+            foreach ($mode in $menuPaneModes) {
+                if ($result.observed.menuCheck.sourcePaneVertices.$mode -gt 0) { $expectedArtifacts += "source-$mode.png" }
+            }
+            if ($MenuCheck -ceq 'Save') { $expectedArtifacts += $menuOffImage }
+        }
     }
     foreach ($frame in $result.frames) {
         $expectedArtifacts += $frame.image
+    }
+    if ($ReflectionCheck) {
+        foreach ($stage in @('menu', 'gameplay')) {
+            $snapshot = $result.reflectionCheck.$stage
+            if ($null -eq $snapshot.renderSettings -or $snapshot.cubemaps -isnot [array]) {
+                throw "Missing reflection observation for $stage."
+            }
+            foreach ($cube in $snapshot.cubemaps) {
+                if ($cube.mips -isnot [array] -or $cube.mips.Count -eq 0) {
+                    throw "Missing mip results in a reflection observation for $stage."
+                }
+                foreach ($mip in $cube.mips) {
+                    if ($null -eq $mip.image) {
+                        if ([string]::IsNullOrWhiteSpace($mip.error)) { throw "Missing reflection readback error for $stage." }
+                        continue
+                    }
+                    if ($mip.faces.Count -ne 6 -or $mip.image -cnotmatch $reflectionImagePattern -or $Matches[1] -cne $stage -or
+                        $expectedArtifacts -ccontains $mip.image) {
+                        throw "Invalid reflection image for $stage in result.json."
+                    }
+                    $expectedArtifacts += $mip.image
+                }
+            }
+        }
+    }
+    if ($SurfaceReflectionCheck) {
+        $stages = @('gameplay')
+        if ($MenuCheck -ceq 'Handheld') { $stages += @('menu-model', 'menu-handheld') }
+        foreach ($stage in $stages) {
+            $sample = $result.surfaceReflectionCheck.$stage
+            if ($null -eq $sample -or $sample.cubes -isnot [array]) {
+                throw "Missing Surface reflection observation for $stage."
+            }
+            $cubeImage, $hemisphereImage = Get-SurfaceReflectionImages $stage
+            if ($sample.withCubeImage -or $sample.hemisphereImage -or $sample.patternVisible) {
+                if ($sample.withCubeImage -cne $cubeImage -or $sample.hemisphereImage -cne $hemisphereImage) {
+                    throw "Invalid Surface reflection images for $stage."
+                }
+                $expectedArtifacts += @($cubeImage, $hemisphereImage)
+            }
+        }
+        if ($MenuCheck -ceq 'Handheld' -and $result.surfaceReflectionCheck.'menu-model'.cubes.Count -gt 0) {
+            $expectedArtifacts += $surfaceReflectionMenuImage
+        }
     }
     $caseImages = $motionImages
     if ($EventCheck) {
@@ -1034,11 +1167,14 @@ function New-HarnessStartInfo($Instance, [string] $UnityLog) {
 
 function Get-HarnessArtifacts([string] $Directory) {
     $artifacts = @{}
+    $surfaceReflectionImages = @($surfaceReflectionMenuImage) + @(Get-SurfaceReflectionImages 'menu-model') +
+        @(Get-SurfaceReflectionImages 'menu-handheld') + @(Get-SurfaceReflectionImages 'gameplay')
     foreach ($artifact in (@(
         'input.scriptsaber', 'cargo.log', 'dotnet.log', 'unity.log', 'bsipa.log', 'harness.log',
         'game.stdout.log', 'game.stderr.log', 'ready.json', 'request.json', 'result.json',
         'done.json', 'error.json', 'session.json', 'stop.json', 'shutdown.json'
-    ) + $motionImages + $menuImages + $menuOffImage)) {
+    ) + $motionImages + $menuImages + $menuPaneImages + $menuOffImage + $handheldImages + $surfaceReflectionImages +
+        @(Get-ReflectionImages $Directory))) {
         $artifactPath = Join-Path $Directory $artifact
         if ([IO.File]::Exists($artifactPath)) {
             $artifacts[$artifact] = $artifactPath

@@ -78,8 +78,6 @@ float4 ps(Pixel input) : SV_Target {
 constexpr char preview_shader[] = R"(
 cbuffer Scene : register(b0) {
     row_major float4x4 viewProjection;
-    float3 center;
-    float scale;
     float4 color;
     row_major float4x4 viewMatrix;
     float4 optics;
@@ -98,7 +96,7 @@ struct Pixel {
 };
 Pixel vs(float3 pos : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0) {
     Pixel output;
-    output.pos = mul(float4((pos - center) * scale, 1), viewProjection);
+    output.pos = mul(float4(pos, 1), viewProjection);
     output.normal = normal;
     output.local = pos;
     output.uv = uv;
@@ -211,13 +209,34 @@ float3 DirectLight(float3 baseColor, float3 normal, float3 light, float intensit
     return (diffuse + distribution * visibility * fresnel) * intensity * noL;
 }
 
+static const float3 SKY = float3(0.62, 0.62, 0.62);
+static const float3 GROUND = float3(0.32, 0.32, 0.32);
+
+float3 Hemisphere(float directionY)
+{
+    return lerp(GROUND, SKY, 0.5 + 0.5 * directionY);
+}
+
+float3 EnvironmentLight(float3 baseColor, float3 normal, float3 f0)
+{
+    float3 view = float3(0.0, 0.0, 1.0);
+    float noV = saturate(dot(normal, view));
+    float roughness = optics.y;
+    float3 reflection = reflect(-view, normal);
+    float3 environment = lerp(Hemisphere(reflection.y), (SKY + GROUND) * 0.5, roughness);
+    float4 r = roughness * float4(-1.0, -0.0275, -0.572, 0.022)
+        + float4(1.0, 0.0425, 1.04, -0.04);
+    float a004 = min(r.x * r.x, exp2(-9.28 * noV)) * r.x + r.y;
+    float2 ab = float2(-1.04, 1.04) * a004 + r.zw;
+    return (1.0 - optics.x) * baseColor * Hemisphere(normal.y) + environment * (f0 * ab.x + ab.y);
+}
+
 float3 LightSurface(float3 baseColor, float3 normal)
 {
     float a = max(optics.y * optics.y, 0.0025);
     float a2 = a * a;
     float3 f0 = lerp(optics.zzz, baseColor, optics.x);
-    float3 ambient = 0.12 * (1.0 - optics.x) * baseColor;
-    return ambient
+    return EnvironmentLight(baseColor, normal, f0)
         + DirectLight(baseColor, normal, normalize(float3(-0.35, 0.65, 0.75)), 2.0, a2, f0)
         + DirectLight(baseColor, normal, normalize(float3(0.65, -0.4, 0.15)), 0.55, a2, f0);
 }
@@ -238,7 +257,7 @@ float4 ps(Pixel input) : SV_Target {
         rgb *= lerp(noiseParams.y, noiseParams.z, noise.x);
     }
 
-    if (optics.w > 0.0) {
+    if (optics.w == 0.0) {
         float3 normal = normalize(input.normal);
         if (normalParams.x > 0.0 && normalParams.y > 0.0) {
             if (normalParams.x != noiseParams.x || noiseSeeds.y != noiseSeeds.x)
@@ -255,11 +274,11 @@ float4 ps(Pixel input) : SV_Target {
 )";
 
 constexpr char trail_shader[] = R"(
-cbuffer Scene : register(b0) { row_major float4x4 viewProjection; float3 center; float scale; };
+cbuffer Scene : register(b0) { row_major float4x4 viewProjection; };
 struct Pixel { float4 pos : SV_Position; float4 color : COLOR; };
 Pixel vs(float3 pos : POSITION, float4 color : COLOR) {
     Pixel output;
-    output.pos = mul(float4((pos - center) * scale, 1), viewProjection);
+    output.pos = mul(float4(pos, 1), viewProjection);
     output.color = color;
     return output;
 }
@@ -268,8 +287,6 @@ float4 ps(Pixel input) : SV_Target { return input.color; }
 
 struct PreviewConstants {
     XMFLOAT4X4 view_projection;
-    float center[3];
-    float scale;
     float color[4];
     XMFLOAT4X4 view_matrix;
     float optics[4];
@@ -552,6 +569,17 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
     scene_ = scene;
     meshes_.clear();
     trails_.clear();
+    grid_ = nullptr;
+    if (scene_.grid_count) {
+        const auto lines = runtime.preview_grid(scene_.grid_count);
+        std::vector<TrailVertex> vertices;
+        vertices.reserve(lines.size() * 2);
+        for (auto line = lines.rbegin(); line != lines.rend(); ++line) {
+            vertices.push_back({XMFLOAT3(line->start_m), line->color});
+            vertices.push_back({XMFLOAT3(line->end_m), line->color});
+        }
+        grid_ = buffer(device_.get(), D3D11_BIND_VERTEX_BUFFER, vertices.size() * sizeof(TrailVertex), vertices.data());
+    }
     saber_ = runtime.saber();
     sample_ = sample;
     for (uint32_t index = 0; index < scene_.mesh_count; ++index) {
@@ -559,7 +587,7 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
         meshes_.push_back({upload(data.vertices.data(), data.vertices.size() * sizeof(ScriptSaberMeshVertex),
                                   data.indices), data.info, runtime.preview_material(index)});
     }
-    if (!scene_.studio && sample.speed_mps >= 0) {
+    if (!scene_.studio && scene_.hand != SCRIPTSABER_PREVIEW_LEFT && sample.speed_mps >= 0) {
         for (const auto& update : runtime.evaluate(sample)) {
             if (update.target == SCRIPTSABER_PAINT_MESH && update.index < saber_.mesh_count
                 && saber_.mesh_count <= meshes_.size()) {
@@ -633,26 +661,38 @@ void Renderer::draw_preview(float dpi, const Surface& surface) {
                             (rect[3] - rect[1]) * dpi, 0.0f, 1.0f};
     auto color = surface.target.get();
     context_->ClearDepthStencilView(surface.depth.get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-    context_->OMSetRenderTargets(1, &color, surface.depth.get());
     context_->RSSetScissorRects(1, &clip);
     context_->RSSetViewports(1, &viewport);
-    context_->IASetInputLayout(preview_layout_.get());
-    context_->VSSetShader(preview_vs_.get(), nullptr, 0);
-    context_->PSSetShader(preview_ps_.get(), nullptr, 0);
     auto cb = preview_constants_.get();
     context_->VSSetConstantBuffers(0, 1, &cb);
     context_->PSSetConstantBuffers(0, 1, &cb);
-    const auto eye = scene_.eye;
+    const auto eye = scene_.eye_m;
+    const auto target = scene_.target_m;
     const auto up = scene_.up;
-    const auto view = XMMatrixLookAtRH(XMVectorSet(eye[0], eye[1], eye[2], 0), XMVectorZero(),
+    const auto view = XMMatrixLookAtRH(XMVectorSet(eye[0], eye[1], eye[2], 0), XMVectorSet(target[0], target[1], target[2], 0),
                                         XMVectorSet(up[0], up[1], up[2], 0));
     const auto projection = XMMatrixPerspectiveFovRH(scene_.fov_y_radians, viewport.Width / viewport.Height,
-                                                      scene_.near_plane, scene_.far_plane);
+                                                      scene_.near_m, scene_.far_m);
     PreviewConstants constants{};
     XMStoreFloat4x4(&constants.view_projection, view * projection);
     XMStoreFloat4x4(&constants.view_matrix, view);
-    std::ranges::copy(scene_.center_m, constants.center);
-    constants.scale = scene_.scale_from_meters;
+    if (grid_) {
+        context_->OMSetRenderTargets(1, &color, nullptr);
+        context_->IASetInputLayout(trail_layout_.get());
+        context_->VSSetShader(trail_vs_.get(), nullptr, 0);
+        context_->PSSetShader(trail_ps_.get(), nullptr, 0);
+        context_->UpdateSubresource(preview_constants_.get(), 0, nullptr, &constants, 0, 0);
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+        UINT stride = sizeof(TrailVertex), offset = 0;
+        auto vertices = grid_.get();
+        context_->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
+        context_->Draw(scene_.grid_count * 2, 0);
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    }
+    context_->OMSetRenderTargets(1, &color, surface.depth.get());
+    context_->IASetInputLayout(preview_layout_.get());
+    context_->VSSetShader(preview_vs_.get(), nullptr, 0);
+    context_->PSSetShader(preview_ps_.get(), nullptr, 0);
     context_->RSSetState(mesh_rasterizer_.get());
     for (const auto& mesh : meshes_) {
         const auto& material = mesh.material;
@@ -660,7 +700,7 @@ void Renderer::draw_preview(float dpi, const Surface& surface) {
         constants.color[3] = material.emission;
         linear_rgb(material.stripe_colors[0], constants.stripe_first);
         linear_rgb(material.stripe_colors[1], constants.stripe_second);
-        const float optics[]{material.metallic, material.roughness, material.fresnel, static_cast<float>(material.lighting)};
+        const float optics[]{material.metallic, material.roughness, material.fresnel, static_cast<float>(material.unlit)};
         const float noise[]{material.noise_scale, material.noise_range[0], material.noise_range[1]};
         const float stripes[]{static_cast<float>(material.stripe_repeat), static_cast<float>(material.stripe_axis)};
         const float normals[]{material.normal_scale, material.normal_height};
@@ -784,8 +824,10 @@ JsonObject Renderer::snapshot() const {
     field(result, L"atlasPages", static_cast<double>(atlas_.size()));
     field(result, L"sceneGeneration", scene_generation_);
     flag(result, L"previewVisible", scene_.visible != 0);
+    field(result, L"previewGridLines", scene_.grid_count);
+    field(result, L"previewHand", scene_.hand);
     flag(result, L"studioPreview", scene_.studio != 0);
-    field(result, L"previewScaleFromMeters", scene_.scale_from_meters);
+    field(result, L"previewModelScale", scene_.model_scale);
     JsonArray clip;
     for (float edge : scene_.clip_rect) clip.Append(JsonValue::CreateNumberValue(edge));
     result.SetNamedValue(L"previewClip", clip);

@@ -42,21 +42,24 @@ impl DisplayMode {
     }
 
     fn for_step(session: &Session) -> Self {
-        Self::for_operation(
-            session.selected_operation(),
-            session.scene().section.is_some(),
-        )
+        Self::for_operation(session.selected_operation())
     }
 
-    fn for_operation(operation: Option<&GeometryStep>, section: bool) -> Self {
-        if operation.is_some_and(|step| matches!(step.change, GeometryChange::Texture(_))) {
-            Self::Texture
-        } else if operation.is_some_and(|step| step.material.is_some()) {
-            Self::Material
-        } else if section {
-            Self::Section
-        } else {
-            Self::Preview
+    fn for_operation(operation: Option<&GeometryStep>) -> Self {
+        match operation.map(|step| &step.change) {
+            Some(GeometryChange::Section { .. }) => Self::Section,
+            Some(GeometryChange::Texture(_)) => Self::Texture,
+            Some(GeometryChange::Material) => Self::Material,
+            _ => Self::Preview,
+        }
+    }
+
+    fn has_mode_data(self, step: Option<&GeometryStep>, section: bool) -> bool {
+        match self {
+            Self::Preview => true,
+            Self::Section => section,
+            Self::Texture => Self::for_operation(step) == Self::Texture,
+            Self::Material => step.is_some_and(|step| step.material.is_some()),
         }
     }
 
@@ -164,6 +167,26 @@ impl Studio {
         self.pending_save.is_some()
     }
 
+    pub(crate) fn preview_content(&self) -> &Arc<crate::content::SaberContent> {
+        &self.preview.content
+    }
+
+    pub(crate) fn preview_time_s(&self) -> f64 {
+        self.session.preview_time_s()
+    }
+
+    pub(crate) fn preview_paints(
+        &self,
+        content: &crate::content::SaberContent,
+        hand: FrameHand,
+        time: f64,
+        speed: f32,
+    ) -> std::result::Result<Vec<crate::content::ContentPaint>, AppError> {
+        self.session
+            .preview_paints(content, hand, time, speed)
+            .map_err(|_| AppError::InvalidSource)
+    }
+
     pub(crate) fn invalidate_preview(&mut self) {
         self.refresh_preview = true;
     }
@@ -204,26 +227,37 @@ impl Studio {
             "combo": self.session.combo(),
             "swingPlayback": view.swing.json(),
             "previewTime": self.session.preview_time_s(),
-            "previewMeshes": self.preview.meshes.len(),
-            "previewTrails": self.preview.trails.len(),
+            "previewMeshes": self.preview.placed.meshes.len(),
+            "previewTrails": self.preview.placed.trails.len(),
             "frameError": self.preview.frame_error,
         })
     }
 
+    pub(crate) fn placed_preview(&self) -> &crate::preview::PlacedPreview {
+        &self.preview.placed
+    }
+
     pub(crate) fn scene(&self) -> PreviewScene {
-        self.preview.scene
+        self.preview.placed.scene
     }
 
     pub(crate) fn mesh(&self, index: u32) -> Option<&PreviewMesh> {
-        self.preview.meshes.get(index as usize)
+        self.preview.placed.meshes.get(index as usize)
     }
 
     fn display_mode(&self) -> DisplayMode {
         self.preview.display_mode(&self.session)
     }
 
-    pub(crate) fn rotation_clip(&self, layout: &ResolvedLayout) -> Rect {
-        if self.display_mode().is_3d() {
+    fn has_mode_data(&self, mode: DisplayMode) -> bool {
+        mode.has_mode_data(
+            self.session.selected_operation(),
+            self.session.scene().section.is_some(),
+        )
+    }
+
+    pub(crate) fn rotation_clip(&self, layout: &ResolvedLayout, vr: bool) -> Rect {
+        if self.display_mode() == DisplayMode::Preview || !vr && self.display_mode().is_3d() {
             layout.slot(SlotId::SourcePreviewContent)
         } else {
             Rect::default()
@@ -238,7 +272,7 @@ impl Studio {
     }
 
     pub(crate) fn trail(&self, index: u32) -> Option<&PreviewTrail> {
-        self.preview.trails.get(index as usize)
+        self.preview.placed.trails.get(index as usize)
     }
 
     pub(crate) fn cancel_pointer(&mut self) {
@@ -724,6 +758,15 @@ impl Studio {
                 };
                 self.select_step(next, layout, atlas, |_| Ok(()))?;
             }
+            PreviewMode(mode) => {
+                if self.has_mode_data(mode) && mode != self.display_mode() {
+                    self.preview.capture = Some(preview::CaptureView {
+                        mode,
+                        framing: None,
+                    });
+                    self.invalidate_preview();
+                }
+            }
             IsolateStep if !self.is_saving() => {
                 self.isolate_step = !self.isolate_step;
                 self.clear_preview_capture();
@@ -1119,7 +1162,8 @@ impl App {
     }
 
     pub(crate) fn step_source_preview(&mut self) {
-        let clip = self.layout(Pane::Main).slot(SlotId::SourcePreviewContent);
+        let surface =
+            self.preview_surface(self.layout(Pane::Main).slot(SlotId::SourcePreviewContent));
         if self.page.uses_studio()
             && let Some(studio) = &mut self.studio
             && (std::mem::take(&mut studio.refresh_preview) || self.scene_dirty)
@@ -1127,11 +1171,10 @@ impl App {
             let previous_error = studio.preview.frame_error.take();
             studio.preview.rebuild(
                 &studio.session,
-                clip,
+                surface,
                 studio.isolate_step,
+                self.preview_hand,
                 &self.axial_drag,
-                self.preview_player_colors,
-                self.host.uses_world_preview(),
             );
             self.ui_dirty |= previous_error != studio.preview.frame_error;
             self.scene_dirty = true;

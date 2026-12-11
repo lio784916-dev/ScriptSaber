@@ -20,7 +20,7 @@ namespace ScriptSaber.TestHarness
     {
         private const string CaseId = "01";
         private const string SongName = "ScriptSaber Harness";
-        private const string EnvironmentName = "DefaultEnvironment";
+        private const string DefaultEnvironmentName = "DefaultEnvironment";
         internal const string GameplaySceneName = "StandardGameplay";
         private readonly List<GameError> gameErrors = new List<GameError>();
         private bool gameErrorsClosed;
@@ -38,6 +38,9 @@ namespace ScriptSaber.TestHarness
         private Action? writeResult;
         private Func<object>? eventDiagnostics;
         private SaberMenuProbe.Measurements? menuDiagnostics;
+        private ReflectionProbeCheck? reflectionCheck;
+        private SurfaceReflectionProbe? surfaceReflectionCheck;
+        private string environmentName = DefaultEnvironmentName;
         private string outcome = "error";
 
         internal HarnessRun(string runDirectory, string id, string? session, int pid, Logger log)
@@ -137,6 +140,8 @@ namespace ScriptSaber.TestHarness
                     error = failure.ToString(),
                     gameplayEvents = eventDiagnostics?.Invoke(),
                     menuCheck = menuDiagnostics,
+                    reflectionCheck,
+                    surfaceReflectionCheck = surfaceReflectionCheck?.Stages,
                     gameErrors = FinishGameErrors(),
                 });
             }
@@ -144,6 +149,9 @@ namespace ScriptSaber.TestHarness
             WriteLog(failure == null ? "Run complete." : $"Run failed in {failurePhase}: {failure}");
             string[] artifacts = new[] { "result.json", "error.json", "harness.log" }
                 .Concat(MotionCapture.ImageNames).Concat(GameplayEventProbe.ImageNames).Concat(SaberMenuProbe.ImageNames)
+                .Concat(SaberMenuProbe.HandheldImages)
+                .Concat(reflectionCheck?.Images ?? Enumerable.Empty<string>())
+                .Concat(surfaceReflectionCheck?.Images ?? Enumerable.Empty<string>())
                 .Where(name => File.Exists(Path.Combine(directory, name)))
                 .ToArray();
             WriteJson("done.json", new { runId, caseId = CaseId, sessionId, processId, inputSha256, outcome, artifacts });
@@ -157,6 +165,11 @@ namespace ScriptSaber.TestHarness
                 throw new InvalidDataException("The request must supply the active run ID, case ID 01, and an absolute input path.");
 
             string? eventCheck = (string?)request["eventCheck"];
+            environmentName = (string?)request["environment"] ?? DefaultEnvironmentName;
+            DiContainer menuContainer = scenes.currentScenesContainer;
+            var environments = menuContainer.Resolve<EnvironmentsListModel>();
+            var environment = environments.environmentInfos.FirstOrDefault(info => info.serializedName == environmentName)
+                ?? throw new InvalidDataException($"Unknown environment '{environmentName}'.");
             var difficulty = eventCheck switch
             {
                 null => BeatmapDifficulty.Normal,
@@ -180,14 +193,26 @@ namespace ScriptSaber.TestHarness
             using (var hash = SHA256.Create())
                 expectedInputSha256 = FormatHash(hash.ComputeHash(stream));
             byte[] input = File.ReadAllBytes(inputPath!);
+            if ((bool?)request["reflectionCheck"] == true)
+            {
+                reflectionCheck = new ReflectionProbeCheck(WriteAtomic);
+                yield return new WaitForEndOfFrame();
+                MeasureReflections(null);
+            }
             string? menuProbeMode = Environment.GetEnvironmentVariable("SCRIPTSABER_VERIFY_MENU");
+            if ((bool?)request["surfaceReflectionCheck"] == true)
+            {
+                if (measureSurface || eventCheck != null || !string.IsNullOrEmpty(menuProbeMode) && menuProbeMode != "handheld")
+                    throw new InvalidDataException("SurfaceReflectionCheck requires a motion case or MenuCheck Handheld.");
+                surfaceReflectionCheck = new SurfaceReflectionProbe(WriteAtomic);
+            }
             SaberMenuProbe.Measurements? menuMeasurements = null;
             if (!string.IsNullOrEmpty(menuProbeMode))
             {
                 phase = "menuProbe";
                 menuMeasurements = menuDiagnostics = new SaberMenuProbe.Measurements();
                 using var probe = new SaberMenuProbe();
-                foreach (object? step in probe.Run(menuProbeMode!, input, deadline, menuMeasurements, WriteAtomic))
+                foreach (object? step in probe.Run(menuProbeMode!, input, deadline, menuMeasurements, WriteAtomic, surfaceReflectionCheck))
                     yield return step;
             }
             using SaberExpectation? expectedSaber = SaberExpectation.Open(menuMeasurements?.AppliedSource ?? input, requirePixels);
@@ -195,9 +220,7 @@ namespace ScriptSaber.TestHarness
 
             phase = "levelLoad";
             WriteLog($"Request accepted for case {CaseId}, expected script SHA-256 {expectedInputSha256}.");
-            DiContainer menuContainer = scenes.currentScenesContainer;
             var levels = menuContainer.Resolve<BeatmapLevelsModel>();
-            var environments = menuContainer.Resolve<EnvironmentsListModel>();
             BeatmapLevel? level = FindFixture(levels.GetAllPacks());
             if (level == null)
             {
@@ -220,10 +243,8 @@ namespace ScriptSaber.TestHarness
 
             var characteristic = level.beatmapBasicData.Keys.Select(key => key.Item1)
                 .FirstOrDefault(value => value.serializedName == "Standard");
-            if (characteristic == null || !level.beatmapBasicData.ContainsKey((characteristic, difficulty))
-                || (string)level.GetEnvironmentName(characteristic, difficulty) != EnvironmentName)
-                throw new InvalidDataException($"The fixture must provide Standard {difficulty} in {EnvironmentName}.");
-
+            if (characteristic == null || !level.beatmapBasicData.ContainsKey((characteristic, difficulty)))
+                throw new InvalidDataException($"The fixture must provide Standard {difficulty}.");
 
             var key = new BeatmapKey(level.levelID, characteristic, difficulty);
             var modifiers = new GameplayModifiers();
@@ -238,9 +259,18 @@ namespace ScriptSaber.TestHarness
             {
                 phase = "soloTransition";
                 setup = null;
-                WriteLog($"Starting {level.levelID} using the game's Solo transition.");
+                var original = environments.GetEnvironmentInfoBySerializedName(
+                    level.GetEnvironmentName(characteristic, beatmapKey.difficulty))
+                    ?? throw new InvalidDataException($"The fixture's {beatmapKey.difficulty} environment is unavailable.");
+                OverrideEnvironmentSettings? environmentOverride = null;
+                if (original != environment)
+                {
+                    environmentOverride = new OverrideEnvironmentSettings { overrideEnvironments = true };
+                    environmentOverride.SetEnvironmentInfoForType(original.environmentType, environment);
+                }
+                WriteLog($"Starting {level.levelID} in {environmentName} using the game's Solo transition.");
                 menuTransitions.StartStandardLevel(
-                    "Solo", beatmapKey, level, null, playerOverride, false, level.GetColorScheme(characteristic, beatmapKey.difficulty),
+                    "Solo", beatmapKey, level, environmentOverride, playerOverride, false, level.GetColorScheme(characteristic, beatmapKey.difficulty),
                     modifiers, new PlayerSpecificSettings(), null, environments, "Menu",
                     false, false, null, null, null, null, null);
             }
@@ -307,6 +337,8 @@ namespace ScriptSaber.TestHarness
                     yield return step;
             }
 
+            using var firstGameplayTrail = menuMeasurements?.Handheld is SaberMenuProbe.HandheldMeasurements handheld
+                ? new FirstGameplayTrailPose(handheld.FirstGameplayPoses) : null;
             StartSolo(transitions, key);
             SoloGameplay solo = null!;
             foreach (object? step in WaitForSolo(scenes, key, offScene, deadline, value => solo = value))
@@ -331,7 +363,7 @@ namespace ScriptSaber.TestHarness
             }
 
             using var capture = new MotionCapture(sabers, camera, solo.Effect, WriteAtomic, expectedSaber, measureSurface);
-            var captureSteps = capture.Run(deadline);
+            var captureSteps = capture.Run(deadline, reflectionCheck == null ? (Action?)null : () => MeasureReflections(sabers));
             try
             {
                 while (captureSteps.MoveNext())
@@ -341,6 +373,7 @@ namespace ScriptSaber.TestHarness
             {
                 (captureSteps as IDisposable)?.Dispose();
             }
+            surfaceReflectionCheck?.Capture("gameplay", SurfaceReflectionProbe.GameplayRenderers(sabers));
 
             var reference = capture.Reference;
             object? colorOverrideObserved = null;
@@ -372,6 +405,16 @@ namespace ScriptSaber.TestHarness
             int replacementRendererCount = MotionCapture.CountReplacementRenderers();
             foreach (var assertion in capture.BuildAssertions(replacementRendererCount))
                 assertions.Add(assertion.Key, assertion.Value);
+            if (surfaceReflectionCheck != null)
+            {
+                var stages = surfaceReflectionCheck.Stages;
+                string[] expectedStages = menuProbeMode == "handheld"
+                    ? new[] { "menu-model", "menu-handheld", "gameplay" } : new[] { "gameplay" };
+                assertions["surfaceNotesReflectionBound"] = expectedStages.All(stage =>
+                    stages.TryGetValue(stage, out var sample) && sample.NotesReflectionBound);
+                assertions["surfaceReflectionPattern"] = QualitySettings.activeColorSpace == ColorSpace.Linear
+                    && expectedStages.All(stage => stages.TryGetValue(stage, out var sample) && sample.PatternVisible);
+            }
             if (colorOverride)
             {
                 assertions["colorOverrideApplied"] = colorOverrideApplied;
@@ -473,6 +516,10 @@ namespace ScriptSaber.TestHarness
                 };
                 if (capture.CustomTrailFailure is object trailFailure)
                     result.Add("customTrailFailure", trailFailure);
+                if (reflectionCheck != null)
+                    result.Add("reflectionCheck", reflectionCheck);
+                if (surfaceReflectionCheck != null)
+                    result.Add("surfaceReflectionCheck", surfaceReflectionCheck.Stages);
                 WriteJson("result.json", result);
                 string failedChecks = string.Join(", ", assertions.Where(check => !check.Value).Select(check => check.Key));
                 WriteLog(failedChecks.Length == 0 ? $"Case {CaseId} passed." : $"Case {CaseId} failed: {failedChecks}.");
@@ -495,7 +542,7 @@ namespace ScriptSaber.TestHarness
             BeatmapKey loadedKey = levelSetup.beatmapKey;
             if (!gameplay.IsValid() || !gameplay.isLoaded || levelSetup.gameMode != "Solo"
                 || loadedKey.levelId != key.levelId || loadedKey.beatmapCharacteristic != key.beatmapCharacteristic
-                || loadedKey.difficulty != key.difficulty || levelSetup.targetEnvironmentInfo.serializedName != EnvironmentName
+                || loadedKey.difficulty != key.difficulty || levelSetup.targetEnvironmentInfo.serializedName != environmentName
                 || !SceneManager.GetSceneByName(levelSetup.targetEnvironmentInfo.sceneInfo.sceneName).isLoaded)
                 throw new InvalidOperationException("The finished transition did not load the requested Solo gameplay and environment.");
 
@@ -554,7 +601,8 @@ namespace ScriptSaber.TestHarness
             using var probe = CreateProbe(solo);
             eventDiagnostics = () => new { check, levelInfo, frames, notes = probe.Notes,
                 comboChanges = probe.ComboChanges, finishes = probe.Finishes };
-            foreach (object step in probe.Run(fullCombo))
+            Action? observeFirstCut = reflectionCheck == null ? (Action?)null : () => MeasureReflections(solo.Sabers);
+            foreach (object step in probe.Run(fullCombo, observeFirstCut))
                 yield return step;
 
             var assertions = new Dictionary<string, bool>
@@ -609,10 +657,18 @@ namespace ScriptSaber.TestHarness
                 {
                     runId, caseId = CaseId, sessionId, processId, inputSha256, outcome,
                     screenshot = frames[frames.Count - 1].Image,
-                    assertions, observed = observations, frames, gameErrors = errors,
+                    assertions, observed = observations, frames, gameErrors = errors, reflectionCheck,
                 });
                 WriteLog($"The gameplay events check {check} {outcome}.");
             };
+        }
+
+        private void MeasureReflections(SaberManager? sabers)
+        {
+            string previousPhase = phase;
+            phase = "reflectionProbe";
+            reflectionCheck!.Capture(sabers);
+            phase = previousPhase;
         }
 
         private sealed class SoloGameplay
@@ -667,7 +723,7 @@ namespace ScriptSaber.TestHarness
 
         private static bool RestoresStockTrail(Saber saber)
         {
-            SaberVisual? visual = Plugin.GetGameplayBlade(saber);
+            var visual = Plugin.GetGameplayBlade(saber);
             Behaviour? original = visual != null ? SaberObservation.GetStockTrail(visual.Model) : null;
             if (visual == null || original == null) return false;
             float originalDuration = StockTrailObservation.Read<float>(original, "_trailDuration");
@@ -797,8 +853,8 @@ namespace ScriptSaber.TestHarness
 
         private static IEnumerable VerifyDynamicSaberColors(SaberManager sabers, Action<bool, object> report)
         {
-            SaberVisual? left = Plugin.GetGameplayBlade(sabers.leftSaber);
-            SaberVisual? right = Plugin.GetGameplayBlade(sabers.rightSaber);
+            var left = Plugin.GetGameplayBlade(sabers.leftSaber);
+            var right = Plugin.GetGameplayBlade(sabers.rightSaber);
             if (left == null || right == null)
             {
                 report(false, new { error = "Missing gameplay SaberVisual." });

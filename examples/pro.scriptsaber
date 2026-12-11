@@ -4,14 +4,13 @@ meta {
     "description": "Clean 1m tapered cone blade with three floating player-color rings"
 }
 
-let core = material().bloom(1)
+let core = material().unlit().bloom(1)
 
 let silver = material()
-    .color(#D8DCE3)
+    .color(#828488)
     .metallic(0.35)
     .roughness(0.25)
     .fresnel(0.5)
-    .emission(1.6)
 
 blade {
     // 細長い円錐ブレード（根元 z=0 から先端 z=1m）

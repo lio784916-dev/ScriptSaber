@@ -27,7 +27,7 @@ pub use scene::{
     RenderHand, RenderMesh, RenderScene, RenderTrail, SceneHalt, SceneOperation, SceneSource,
     TrailVertex,
 };
-pub(crate) use scene::{TrailAppearance, blade_length, build_trail, preview_trail_settings};
+pub(crate) use scene::{TrailAppearance, blade_length, build_trail};
 
 pub struct Session {
     name: String,

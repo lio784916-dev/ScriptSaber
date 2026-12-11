@@ -3,7 +3,7 @@ use scriptsaber_core::{BladeColor, ColorTexture, MeshMaterial, Noise, NormalMap,
 const PREFIX: &str = "let grain = texture.noise(scale = 1.5mm, seed = 7)\n";
 const BLADE: &str = "\nblade { let b = box(1mm, 1mm, 1mm) }";
 #[test]
-fn applies_materials_in_source_order_and_keeps_explicit_defaults_lit() {
+fn applies_materials_in_source_order_and_lights_them_by_default() {
     let source = br#"
         param finish = 90deg range(0deg, 360deg) step(15deg)
         let ratio = finish / 360deg
@@ -38,7 +38,6 @@ fn applies_materials_in_source_order_and_keeps_explicit_defaults_lit() {
             color: BladeColor::FixedSrgb([1, 2, 3]),
             emission: 0.0,
             bloom: 1.0,
-            lighting_enabled: true,
             texture: Some(ColorTexture::Noise {
                 noise,
                 range: [0.25, 1.0]
@@ -47,10 +46,10 @@ fn applies_materials_in_source_order_and_keeps_explicit_defaults_lit() {
         }
     );
     assert_eq!(b.material(), MeshMaterial::default());
+    assert!(!b.material().unlit);
     assert_eq!(
         c.material(),
         MeshMaterial {
-            lighting_enabled: true,
             normal_map: Some(NormalMap {
                 noise,
                 height: 0.001
@@ -64,10 +63,79 @@ fn applies_materials_in_source_order_and_keeps_explicit_defaults_lit() {
             metallic: 1.0,
             roughness: 0.0,
             fresnel: 1.0,
-            lighting_enabled: true,
             ..MeshMaterial::default()
         }
     );
+}
+
+#[test]
+fn unlit_preserves_color_texture_emission_and_bloom() {
+    let source = format!(
+        "{PREFIX}let pattern = material().texture(grain).bloom(0.5)\n\
+         let flat = material().unlit().texture(grain).bloom(0.5)\n\
+         blade {{\n\
+             let a = sphere(1mm).material(flat).color(#010203).emission(2)\n\
+             let b = sphere(1mm).material(pattern).unlit().color(#010203).emission(2)\n\
+         }}\n\
+         grip {{}}\n\
+         trail {{}}"
+    );
+    let definition = open(source.as_bytes()).unwrap();
+    let [a, b] = definition.meshes() else {
+        panic!("expected two meshes");
+    };
+    let material = a.material();
+    assert_eq!(b.material(), material);
+    assert!(material.unlit);
+    assert_eq!(material.color, BladeColor::FixedSrgb([1, 2, 3]));
+    assert_eq!(material.emission, 2.0);
+    assert_eq!(material.bloom, 0.5);
+    assert!(matches!(material.texture, Some(ColorTexture::Noise { .. })));
+}
+
+#[test]
+fn rejects_unlit_with_explicit_optics_in_any_order() {
+    for optics in [
+        "metallic(0)",
+        "roughness(0.5)",
+        "fresnel(0.04)",
+        "normalMap(grain.toNormal(height = 1mm))",
+    ] {
+        for (source, conflict) in [
+            (
+                format!("{PREFIX}let finish = material().unlit().{optics}{BLADE}"),
+                optics,
+            ),
+            (
+                format!("{PREFIX}let finish = material().{optics}.unlit(){BLADE}"),
+                "unlit()",
+            ),
+            (
+                format!(
+                    "{PREFIX}let finish = material().{optics}\nblade {{ let b = sphere(1mm).material(finish).unlit() }}"
+                ),
+                "unlit()",
+            ),
+        ] {
+            let error = open(source.as_bytes()).unwrap_err();
+            assert!(
+                error.message.contains("`.unlit()` cannot be combined"),
+                "{error}"
+            );
+            assert_eq!(error.byte_offset, source.rfind(conflict).unwrap());
+        }
+    }
+
+    for source in [
+        format!("let bad = material().unlit(1){BLADE}"),
+        "blade { let b = sphere(1mm).unlit(1) }".to_owned(),
+    ] {
+        let error = open(source.as_bytes()).unwrap_err();
+        assert_eq!(
+            error.byte_offset,
+            source.find("unlit(1)").unwrap() + "unlit(".len()
+        );
+    }
 }
 
 #[test]

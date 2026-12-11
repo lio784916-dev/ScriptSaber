@@ -34,10 +34,12 @@ fn c_layout_uses_documented_widths() {
             size_of::<StepInfo>(),
             offset_of!(StepInfo, mesh_generations)
         ),
-        (40, 4)
+        (56, 4)
     );
     assert_eq!(offset_of!(StepInfo, atlas_generation), 16);
-    assert_eq!(offset_of!(StepInfo, reserved), 36);
+    assert_eq!(offset_of!(StepInfo, preview_content_generation), 36);
+    assert_eq!(offset_of!(StepInfo, preview_handheld), 40);
+    assert_eq!(offset_of!(StepInfo, preview_time_s), 48);
     use scriptsaber_app::SaberInfo;
     assert_eq!(
         (size_of::<SaberInfo>(), offset_of!(SaberInfo, enabled)),
@@ -51,10 +53,14 @@ fn c_layout_uses_documented_widths() {
         (
             size_of::<PreviewScene>(),
             offset_of!(PreviewScene, studio),
-            offset_of!(PreviewScene, grid_y_ticks)
+            offset_of!(PreviewScene, grid_count)
         ),
-        (96, 80, 88)
+        (128, 112, 120)
     );
+    assert_eq!(offset_of!(PreviewScene, model_zoom_min), 92);
+    assert_eq!(offset_of!(PreviewScene, hand), 124);
+    assert_eq!(size_of::<PreviewGridLine>(), 32);
+    assert_eq!(offset_of!(PreviewGridLine, mark), 28);
     assert_eq!(size_of::<PreviewTrailInfo>(), 16);
     assert_eq!(size_of::<PreviewTrailVertex>(), 20);
     assert_eq!(size_of::<MeshVertex>(), 32);
@@ -252,7 +258,7 @@ adjust {{ length = 1.5 }}
         );
         let mut saber = scriptsaber_app::SaberInfo::default();
         assert_eq!(
-            viewer::scriptsaber_active_saber_v1(handle, 1, &mut saber),
+            viewer::scriptsaber_saber_v1(handle, 0, 1, &mut saber),
             Status::Ok
         );
         assert_eq!(
@@ -310,7 +316,7 @@ adjust {{ length = 1.5 }}
             Status::Ok
         );
         assert_eq!(
-            viewer::scriptsaber_active_saber_v1(handle, 1, &mut saber),
+            viewer::scriptsaber_saber_v1(handle, 0, 1, &mut saber),
             Status::Ok
         );
         assert_eq!(saber.stock_trail, 0);
@@ -377,7 +383,26 @@ fn host_can_load_mesh_and_save_source_through_actions() {
         assert_eq!(scriptsaber_preview_scene_v1(handle, &mut scene), Status::Ok);
         assert_eq!(scene.mesh_count, 2);
         assert_eq!(scene.visible, 1);
-        assert_eq!(scene.grid_y_ticks, [-3, 3]);
+        assert_eq!(scene.grid_count, 18);
+        assert_eq!(scene.hand, 0);
+        assert_eq!(
+            scriptsaber_preview_grid_v1(handle, ptr::null_mut(), 0),
+            Status::BufferTooSmall
+        );
+        let mut lines = [PreviewGridLine::default(); 18];
+        assert_eq!(
+            scriptsaber_preview_grid_v1(handle, lines.as_mut_ptr(), 18),
+            Status::Ok
+        );
+        assert_eq!(
+            (lines[0].start_m, lines[0].end_m),
+            ([0.0, 0.3, 0.0], [0.0, -0.3, 0.0])
+        );
+        assert_eq!(
+            (lines[1].start_m, lines[1].end_m),
+            ([0.0, 0.3, 1.0], [0.0, -0.3, 1.0])
+        );
+        assert_eq!(lines.iter().filter(|line| line.mark != 0).count(), 2);
         let mut mesh = MeshInfo::default();
         assert_eq!(
             scriptsaber_preview_mesh_v1(
@@ -711,7 +736,7 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
             scene
         };
         let upright = preview();
-        assert!(upright.eye[0] < 0.0);
+        assert!(upright.eye_m[0] < 0.0);
         assert_eq!(upright.up, [0.0, 0.0, 1.0]);
         let [left, top, right, bottom] = upright.clip_rect;
         let y = top.midpoint(bottom) / 600.0;
@@ -735,7 +760,7 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
         assert_eq!(preview(), upright);
         click(653.0, 36.0);
         assert!(state().contains(r#""page":"adjustments""#));
-        let unit = (right - left - 16.0) / 5.0;
+        let unit = (right - left - 20.0) / 5.85;
         let faster = left + 8.0 + (0.85 + 0.95 + 0.85 * 0.5) * unit;
         let playback = left + 4.0 + (0.85 + 0.95 * 0.5) * unit;
         click(faster, 561.0);

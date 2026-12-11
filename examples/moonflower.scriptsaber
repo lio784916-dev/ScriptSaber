@@ -5,30 +5,27 @@ meta {
 }
 
 let pearl = material()
-    .color(#EEF1F8)
+    .color(#8F9195)
     .metallic(0.28)
     .roughness(0.22)
     .fresnel(0.65)
-    .emission(1.4)
 
 let gold = material()
-    .color(#E4C06C)
+    .color(#897341)
     .metallic(0.45)
     .roughness(0.24)
     .fresnel(0.55)
-    .emission(1.35)
 
 let jadeStem = material()
-    .color(#2E5A4C)
+    .color(#1C362E)
     .metallic(0.2)
     .roughness(0.38)
     .fresnel(0.4)
-    .emission(1.1)
 
 let bloomCore = material()
+    .unlit()
     .color(context.playerColor)
     .emission(2.4)
-    .fresnel(0.65)
     .bloom(1.0)
 
 blade {

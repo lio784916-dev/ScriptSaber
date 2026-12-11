@@ -137,7 +137,7 @@ namespace ScriptSaber.TestHarness
         internal bool RestartRequested => finishes.Count == 1
             && finishes[0].Action == LevelCompletionResults.LevelEndAction.Restart.ToString();
 
-        internal IEnumerable Run(bool fullCombo)
+        internal IEnumerable Run(bool fullCombo, Action? observeFirstCut)
         {
             foreach (object step in Capture("initial"))
                 yield return step;
@@ -146,6 +146,8 @@ namespace ScriptSaber.TestHarness
             {
                 foreach (object step in Judge(cut))
                     yield return step;
+                observeFirstCut?.Invoke();
+                observeFirstCut = null;
             }
 
             if (fullCombo)

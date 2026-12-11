@@ -17,6 +17,7 @@ namespace ScriptSaber
         private ViewerFiles files = null!;
         private Logger logger = null!;
         private ViewerPanel[] panels = Array.Empty<ViewerPanel>();
+        private MenuHandheldSabers? handheld;
         private HostKind host;
         private PlayerDataModel? player;
         private RuntimeSession? runtime;
@@ -27,12 +28,13 @@ namespace ScriptSaber
         internal RuntimeSession? Runtime => runtime;
         internal Texture2D? AtlasTexture(uint page) => page < atlas.Count ? atlas[(int)page].Texture : null;
 
-        internal void Initialize(NativeMethods methods, ViewerFiles store, Logger log, HostKind kind)
+        internal void Initialize(NativeMethods methods, ViewerFiles store, SaberShaders shaders, Logger log, HostKind kind)
         {
             native = methods;
             files = store;
             logger = log;
             host = kind;
+            if (host == HostKind.Vr) handheld = new MenuHandheldSabers(shaders, log);
         }
 
         internal void Attach(params ViewerPanel[] views) => panels = views;
@@ -79,9 +81,13 @@ namespace ScriptSaber
                     UpdateAtlas(runtime, step);
                 foreach (var panel in panels)
                     panel.Draw(step);
+                if (handheld != null && colors is (uint left, uint right))
+                    handheld.Update(runtime, step, SaberShaders.ColorFromSrgb(left), SaberShaders.ColorFromSrgb(right),
+                        player?.playerData?.playerSpecificSettings?.saberTrailIntensity ?? 1f);
             }
             catch (Exception error)
             {
+                Close();
                 logger.Error(error);
                 enabled = false;
             }
@@ -125,6 +131,7 @@ namespace ScriptSaber
 
         internal void Close()
         {
+            handheld?.Dispose();
             if (runtime == null) return;
             runtime.Dispose();
             runtime = null;

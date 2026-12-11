@@ -1,9 +1,13 @@
-use super::{Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source};
+use super::{
+    DisplayMode, Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source,
+};
 use crate::{
     HostKind,
     authoring::TempoChange,
+    preview::HandSelection,
     ui::{
         engine::*,
+        painter::Align,
         theme::{ButtonStyle, THEME},
     },
 };
@@ -91,46 +95,136 @@ pub(super) fn enabled(vm: &ViewModel) -> Node {
 
 pub(super) fn preview(vm: &ViewModel) -> Node {
     let s = &THEME.space;
+    let swing_text = match vm.host {
+        HostKind::VrSolo => 10.5,
+        HostKind::Vr => THEME.text.small,
+        HostKind::Desktop | HostKind::Web => 12.5,
+    };
+    let tempo_text = if vm.host == HostKind::VrSolo {
+        swing_text
+    } else {
+        THEME.text.small
+    };
     let swing = row([
         button(TempoChange::Slower.caption(vm.language))
             .grow(0.85)
-            .control_text_size(THEME.text.small)
+            .control_text_size(swing_text)
             .action(UiAction::Tempo(TempoChange::Slower)),
         button(vm.playback)
             .grow(0.95)
-            .control_text_size(THEME.text.small)
+            .control_text_size(swing_text)
             .style(ButtonStyle::Primary)
             .action(UiAction::SwingPlayback),
         button(TempoChange::Faster.caption(vm.language))
             .grow(0.85)
-            .control_text_size(THEME.text.small)
+            .control_text_size(swing_text)
             .action(UiAction::Tempo(TempoChange::Faster)),
-        label(&vm.tempo, THEME.text.small, THEME.palette.accent)
+        label(&vm.tempo, tempo_text, THEME.palette.accent)
             .grow(0.85)
             .slot(SlotId::TempoLabel),
+        button(match vm.preview_hand {
+            HandSelection::Both => vm.tr("Both", "両手"),
+            HandSelection::Right => vm.tr("Right", "右"),
+            HandSelection::Left => vm.tr("Left", "左"),
+        })
+        .grow(0.85)
+        .control_text_size(swing_text)
+        .action(UiAction::CyclePreviewHand),
         button(vm.tr("Reset view", "視点リセット"))
             .grow(1.5)
-            .control_text_size(THEME.text.small)
+            .control_text_size(swing_text)
             .action(UiAction::ResetPreviewView),
     ])
     .gap(s.xs)
     .height(36.0);
     let mut content = Vec::new();
     let mut field = field(SlotId::Preview).below(SlotId::FileMenu);
+    let vr = vm.host.uses_world_preview();
     if vm.page.uses_studio() {
         content.push(source::preview_controls(vm));
-        field = field.children([
-            source::preview_modes(vm),
-            slot(SlotId::SourcePreviewContent),
-        ]);
+        let mut surface = slot(SlotId::SourcePreviewContent);
+        if vr
+            && vm
+                .source
+                .as_ref()
+                .is_some_and(|source| source.display == DisplayMode::Preview)
+        {
+            surface = surface.children(view_controls(vm, false));
+        }
+        field = field.children([source::preview_modes(vm), surface]);
+    } else if vr {
+        field = field.children(view_controls(vm, true));
     }
-    // The host composites the 3D preview over the UI.
-    content.extend([field, swing]);
+    content.push(field);
+    if vm.host == HostKind::Vr {
+        content.push(
+            row([
+                segmented([
+                    segment(vm.tr("Handheld", "手持ち"), vm.preview_handheld)
+                        .action(UiAction::PreviewHandheld(true)),
+                    segment(vm.tr("Pointer", "ポインター"), !vm.preview_handheld)
+                        .action(UiAction::PreviewHandheld(false)),
+                ])
+                .width(232.0),
+                label(
+                    vm.tr("Swing to try the trails", "振ってトレイルを確認"),
+                    THEME.text.small,
+                    THEME.palette.muted,
+                ),
+            ])
+            .gap(s.md)
+            .height(36.0),
+        );
+    }
+    content.push(swing);
     panel(content)
         .slot(SlotId::PreviewPanel)
         .padding_xy(s.md, s.sm)
         .gap(s.xs)
         .slant(THEME.slant.editor)
+}
+
+fn view_controls(vm: &ViewModel, show_mode: bool) -> Vec<Node> {
+    let mut controls = vec![spacer()];
+    if show_mode {
+        controls.push(
+            label(
+                vm.tr("3D preview", "3D 表示"),
+                THEME.text.subtitle,
+                THEME.palette.text,
+            )
+            .align_x(Align::Center)
+            .height(24.0),
+        );
+    }
+    let text_size = if vm.host == HostKind::VrSolo {
+        11.0
+    } else {
+        THEME.text.control
+    };
+    controls.push(
+        label(
+            vm.tr(
+                "Right stick left/right to rotate",
+                "右スティック 左右で回転",
+            ),
+            text_size,
+            THEME.palette.muted,
+        )
+        .align_x(Align::Center)
+        .height(22.0),
+    );
+    controls.push(
+        label(
+            vm.tr("Right stick up/down to zoom", "右スティック 上下で拡大縮小"),
+            text_size,
+            THEME.palette.muted,
+        )
+        .align_x(Align::Center)
+        .height(22.0),
+    );
+    controls.push(spacer());
+    controls
 }
 
 pub(super) fn tabs(vm: &ViewModel, pages: &[Page]) -> Node {

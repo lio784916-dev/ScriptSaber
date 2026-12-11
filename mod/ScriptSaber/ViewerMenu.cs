@@ -79,7 +79,7 @@ namespace ScriptSaber
             {
                 var root = new GameObject("ScriptSaber menu flow") { layer = main.gameObject.layer };
                 var session = root.AddComponent<ViewerSession>();
-                session.Initialize(native, files, logger, HostKind.Vr);
+                session.Initialize(native, files, shaders, logger, HostKind.Vr);
                 flow = root.AddComponent<ViewerFlow>();
                 var mainPane = CreateView(session, Pane.Main, main.gameObject.layer, 118f);
                 var leftPane = CreateView(session, Pane.Left, main.gameObject.layer, 64f);
@@ -101,7 +101,7 @@ namespace ScriptSaber
             body.transform.SetParent(mount.transform, false);
             var group = mount.GetComponentInParent<GameplaySetupViewController>(true).canvasGroup;
             var session = body.AddComponent<ViewerSession>();
-            session.Initialize(native, files, logger, HostKind.VrSolo);
+            session.Initialize(native, files, shaders, logger, HostKind.VrSolo);
             soloTab = body.AddComponent<ViewerPanel>();
             soloTab.Initialize(session, shaders, (RectTransform)body.transform, group, Pane.Main, isSoloTab: true);
             session.Attach(soloTab);
@@ -147,10 +147,10 @@ namespace ScriptSaber
             }
         }
 
-        private static Vector2 ReadXrStick(VRController controller)
+        private static Vector2 ReadXrStick(VRController _)
         {
             // The game's deviceless thumbstick also reports the mouse wheel on its X axis.
-            InputDevice device = InputDevices.GetDeviceAtXRNode(controller.node);
+            InputDevice device = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
             return device.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 axis) ? axis : Vector2.zero;
         }
 

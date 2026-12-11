@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using ScriptSaber.Interop;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace ScriptSaber
 {
@@ -15,16 +18,95 @@ namespace ScriptSaber
         private const string SurfaceShaderName = "ScriptSaber/Surface";
         private const string TrailAssetName = "scriptsaber/trail.shader";
         private const string TrailShaderName = "ScriptSaber/Trail";
+        private const string NotesReflectionName = "NotesReflection";
+        // The smallest mip has mean linear luminance 0.245. See the rendering contract.
+        private const float ReflectionGain = 1.92f;
+        private static readonly int NoteReflectionSlot = Shader.PropertyToID("_EnvironmentReflectionCube");
+        internal static readonly int ReflectionCube = Shader.PropertyToID("_SurfaceReflectionCube");
+        internal static readonly int ReflectionParams = Shader.PropertyToID("_SurfaceReflectionParams");
+        private static readonly int ReflectionDecode = Shader.PropertyToID("_SurfaceReflectionDecode");
 
         private Shader? ui;
         private AssetBundle? bundle;
         private Shader? surface;
         private Shader? trail;
+        private Cubemap? notesReflection;
+        private Vector4 reflectionDecode;
+        private bool searchedForReflection;
+        private readonly List<Material> waitingForReflection = new List<Material>();
 
-        internal Shader SurfaceShader()
+        internal Material CreateSurfaceMaterial()
         {
             EnsureLoaded();
-            return surface!;
+            if (notesReflection == null && !searchedForReflection)
+                FindNotesReflection();
+
+            var material = new Material(surface!);
+            material.SetFloat("_GammaOutput", QualitySettings.activeColorSpace == ColorSpace.Gamma ? 1f : 0f);
+            if (notesReflection != null)
+                SetReflection(material, notesReflection);
+            else
+            {
+                waitingForReflection.RemoveAll(pending => pending == null);
+                waitingForReflection.Add(material);
+            }
+            return material;
+        }
+
+        internal void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (notesReflection != null)
+                return;
+
+            searchedForReflection = false;
+            waitingForReflection.RemoveAll(material => material == null);
+            if (waitingForReflection.Count > 0)
+                FindNotesReflection();
+        }
+
+        private void FindNotesReflection()
+        {
+            searchedForReflection = true;
+            foreach (var probe in UnityEngine.Object.FindObjectsOfType<ReflectionProbe>(includeInactive: true))
+            {
+                if (probe.mode == ReflectionProbeMode.Custom && probe.customBakedTexture is Cubemap cube
+                    && cube.name == NotesReflectionName)
+                {
+                    UseReflection(cube, probe.textureHDRDecodeValues);
+                    return;
+                }
+            }
+
+            // Note materials can already be loaded while an additive environment scene is being activated.
+            Shader noteHd = Shader.Find("Custom/NoteHD");
+            Shader noteLw = Shader.Find("Custom/NoteLW");
+            foreach (var material in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                Shader shader = material.shader;
+                if (shader != null && (shader == noteHd || shader == noteLw) && material.HasProperty(NoteReflectionSlot)
+                    && material.GetTexture(NoteReflectionSlot) is Cubemap cube && cube.name == NotesReflectionName)
+                {
+                    UseReflection(cube, new Vector4(1f, 1f, 0f, 0f));
+                    return;
+                }
+            }
+        }
+
+        private void UseReflection(Cubemap cube, Vector4 decode)
+        {
+            notesReflection = cube;
+            reflectionDecode = decode;
+            foreach (var material in waitingForReflection)
+                if (material != null)
+                    SetReflection(material, cube);
+            waitingForReflection.Clear();
+        }
+
+        private void SetReflection(Material material, Cubemap cube)
+        {
+            material.SetTexture(ReflectionCube, cube);
+            material.SetVector(ReflectionDecode, reflectionDecode);
+            material.SetVector(ReflectionParams, new Vector4(cube.mipmapCount - 1, ReflectionGain, 0f, 0f));
         }
 
         internal Shader TrailShader()
@@ -103,12 +185,10 @@ namespace ScriptSaber
             }
             else material.SetVector("_NoiseNormalParams", Vector4.zero);
 
-            material.SetFloat("_LightingEnabled", settings.LightingEnabled);
+            material.SetFloat("_Unlit", settings.Unlit);
             material.SetVector("_Optics", new Vector4(settings.Metallic, settings.Roughness, settings.Fresnel, 0f));
             material.SetFloat("_Emission", settings.Emission);
             material.SetFloat("_Bloom", settings.Bloom);
-            // The bundle project's color space can differ from the game loading it.
-            material.SetFloat("_GammaOutput", QualitySettings.activeColorSpace == ColorSpace.Gamma ? 1f : 0f);
         }
 
         internal static void SetBaseColor(Material material, Color srgb) =>
@@ -145,6 +225,8 @@ namespace ScriptSaber
             surface = null;
             trail = null;
             ui = null;
+            notesReflection = null;
+            waitingForReflection.Clear();
         }
     }
 }

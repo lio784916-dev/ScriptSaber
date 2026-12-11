@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
-using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
 using UnityEngine;
@@ -11,75 +9,44 @@ using Object = UnityEngine.Object;
 
 namespace ScriptSaber
 {
-    internal sealed class SaberVisual : IDisposable
+    internal class SaberVisual : IDisposable
     {
         internal const string BladeObjectName = "ScriptSaber blade";
         internal const string HandleObjectName = "ScriptSaber handle";
         private const string ModelObjectName = "ScriptSaber model";
-        private static readonly FieldInfo? TrailColorField = AccessTools.DeclaredField(typeof(SaberTrail), "_color");
-
-        private readonly MeshRenderer[] standardRenderers;
+        private readonly Renderer[] standardRenderers;
         private readonly List<SaberPartVisual> parts = new List<SaberPartVisual>();
         private readonly List<SaberTrailVisual> trails = new List<SaberTrailVisual>();
-        private readonly TrailInfo? chosenStockTrail;
-        private readonly SaberInfo info;
-        private readonly ColorManager colorManager;
-        private readonly TubeBloomPrePassLight? saberLight;
-        private readonly SaberTrail? saberTrail;
+        private readonly ContentKind content;
         private Color playerColor;
-        private Color schemeColor;
-        private Color? lightColor;
-        private Color? trailColor;
         private readonly GameObject root;
         private readonly Color[] frameColors;
         private readonly Color[] appliedColors;
         private EvaluatedPaint[] paints = Array.Empty<EvaluatedPaint>();
-        private StockTrailAppearance? stockTrail;
-        private bool shown;
 
-        internal SaberVisual(SaberModelController model, Saber saber, Vector3 bottom, Vector3 top,
-            ColorManager colorManager, TubeBloomPrePassLight? saberLight, SaberTrail? saberTrail,
-            RuntimeSession runtime, SaberShaders shaders)
+        internal SaberVisual(Transform parent, Pose bladePose, Renderer[] standardRenderers, int layer,
+            Color playerColor, RuntimeSession runtime, ContentKind content, uint hand, SaberShaders shaders)
         {
-            Model = model;
-            Saber = saber;
             Runtime = runtime;
-            this.colorManager = colorManager;
-            this.saberLight = saberLight;
-            this.saberTrail = saberTrail;
-            schemeColor = colorManager.ColorForSaberType(saber.saberType);
-            lightColor = saberLight != null ? (Color?)saberLight.color : null;
-            trailColor = ReadTrailColor(saberTrail);
-            playerColor = schemeColor;
-            HandIndex = saber.saberType == SaberType.SaberA ? RuntimeSession.Left : RuntimeSession.Right;
-            info = runtime.Saber(HandIndex);
+            this.content = content;
+            this.playerColor = playerColor;
+            this.standardRenderers = standardRenderers;
+            HandIndex = hand;
+            SaberInfo info = runtime.Saber(hand, content);
             frameColors = new Color[info.MeshCount];
             appliedColors = new Color[info.MeshCount];
 
-            standardRenderers = model.GetComponentsInChildren<MeshRenderer>(true)
-                .Where(renderer => !renderer.forceRenderingOff && renderer.GetComponent<MeshFilter>()?.sharedMesh != null
-                    && !IsReplacementRenderer(renderer)).ToArray();
-            if (standardRenderers.Length == 0)
-                throw new InvalidOperationException("The game's saber has no mesh renderers.");
-
-            Vector3 origin = model.transform.InverseTransformPoint(bottom);
-            Vector3 direction = model.transform.InverseTransformPoint(top) - origin;
-            if (direction.sqrMagnitude <= 0.0001f)
-                throw new InvalidOperationException("The game's saber has no usable blade axis.");
-
-            int layer = standardRenderers[0].gameObject.layer;
             root = new GameObject(ModelObjectName) { layer = layer };
             root.SetActive(false);
-            root.transform.SetParent(model.transform, false);
-            root.transform.localPosition = origin;
-            root.transform.localRotation = Quaternion.FromToRotation(Vector3.forward, direction);
+            root.transform.SetParent(parent, false);
+            root.transform.SetLocalPositionAndRotation(bladePose.position, bladePose.rotation);
             try
             {
                 for (uint index = 0; index < info.MeshCount; index++)
                 {
-                    var mesh = runtime.Mesh(HandIndex, index);
-                    var settings = runtime.Material(HandIndex, index);
-                    string name = runtime.Name(HandIndex, 0, index);
+                    var mesh = runtime.Mesh(hand, index, content);
+                    var settings = runtime.Material(hand, index, content);
+                    string name = runtime.Name(hand, 0, index, content);
                     bool primaryBlade = mesh.Info.Part == MeshKind.Blade && Renderer == null;
                     bool primaryGrip = mesh.Info.Part == MeshKind.Grip && HandleRenderer == null;
                     string objectName = primaryBlade ? BladeObjectName : primaryGrip ? HandleObjectName : $"ScriptSaber mesh {name}";
@@ -94,108 +61,50 @@ namespace ScriptSaber
                 }
                 for (uint index = 0; index < info.TrailCount; index++)
                 {
-                    var trail = runtime.Trail(HandIndex, index);
+                    var trail = runtime.Trail(hand, index, content);
                     if (trail.Visible == 0)
                         continue;
                     if (trail.Kind == TrailKind.Stock)
                     {
-                        chosenStockTrail ??= trail;
+                        StockTrail ??= trail;
                         continue;
                     }
-                    trails.Add(new SaberTrailVisual(runtime, HandIndex, index, runtime.Name(HandIndex, 1, index),
+                    trails.Add(new SaberTrailVisual(runtime, content, hand, index, runtime.Name(hand, 1, index, content),
                         trail, playerColor, layer, shaders));
                 }
             }
             catch
             {
-                Dispose();
+                DestroyVisuals();
                 throw;
             }
         }
 
         internal RuntimeSession Runtime { get; }
-        internal SaberModelController Model { get; }
-        internal Saber Saber { get; }
         internal uint HandIndex { get; }
         internal Color PlayerColor => playerColor;
+        internal TrailInfo? StockTrail { get; }
+        protected bool Shown { get; private set; }
         internal MeshRenderer? Renderer { get; }
         internal MeshRenderer? HandleRenderer { get; }
         internal IReadOnlyList<SaberPartVisual> Parts => parts;
         internal IReadOnlyList<SaberTrailVisual> Trails => trails;
-        internal bool StandardRenderersHidden => shown
+        internal bool StandardRenderersHidden => Shown
             && standardRenderers.All(renderer => renderer == null || renderer.forceRenderingOff);
-        internal bool IsAlive => Model != null && root != null && parts.All(part => part.Renderer != null);
+        internal virtual bool IsAlive => root != null && parts.All(part => part.Renderer != null);
         internal FrameSample? AppliedFrame { get; private set; }
 
         internal static bool IsReplacementRenderer(MeshRenderer renderer) => renderer.transform.parent?.name == ModelObjectName;
 
-        internal void OnModelColorInitialized(Color color)
-        {
-            schemeColor = color;
-            lightColor = saberLight != null ? (Color?)saberLight.color : null;
-            trailColor = ReadTrailColor(saberTrail);
-            ApplyPlayerColor(color);
-        }
+        internal void SetWorldPose(Transform anchor) =>
+            root.transform.SetPositionAndRotation(anchor.position, anchor.rotation);
 
-        internal void OnExternalColorSet(Color color)
-        {
-            schemeColor = colorManager.ColorForSaberType(Saber.saberType);
-            lightColor = saberLight != null ? (Color?)saberLight.color : null;
-            trailColor = ReadTrailColor(saberTrail);
-            ApplyPlayerColor(new Color(color.r, color.g, color.b, 1f));
-        }
-
-        internal void OnColorManagerChanged(ColorManager changed)
-        {
-            if (ReferenceEquals(changed, colorManager))
-                SyncPlayerColor();
-        }
-
-        internal void SyncPlayerColor()
-        {
-            Color currentScheme = colorManager.ColorForSaberType(Saber.saberType);
-            Color? currentLight = saberLight != null ? (Color?)saberLight.color : null;
-            Color? currentTrail = ReadTrailColor(saberTrail);
-            if (currentLight.HasValue && lightColor.HasValue && currentLight.Value != lightColor.Value)
-            {
-                lightColor = currentLight;
-                trailColor = currentTrail;
-                schemeColor = currentScheme;
-                ApplyPlayerColor(new Color(currentLight.Value.r, currentLight.Value.g, currentLight.Value.b, 1f));
-                return;
-            }
-            if (currentTrail.HasValue && trailColor.HasValue && currentTrail.Value != trailColor.Value)
-            {
-                trailColor = currentTrail;
-                lightColor = currentLight;
-                schemeColor = currentScheme;
-                ApplyPlayerColor(new Color(currentTrail.Value.r, currentTrail.Value.g, currentTrail.Value.b, 1f));
-                return;
-            }
-            if (currentScheme != schemeColor)
-            {
-                schemeColor = currentScheme;
-                lightColor = currentLight;
-                trailColor = currentTrail;
-                ApplyPlayerColor(currentScheme);
-            }
-        }
-
-        private static Color? ReadTrailColor(SaberTrail? trail)
-        {
-            if (trail == null || TrailColorField == null)
-                return null;
-            Color value = (Color)TrailColorField.GetValue(trail);
-            return new Color(value.r, value.g, value.b, 1f);
-        }
-
-        private void ApplyPlayerColor(Color color)
+        internal void ApplyPlayerColor(Color color)
         {
             if (playerColor == color) return;
             playerColor = color;
             foreach (var trail in trails)
                 trail.SetPlayerColor(color);
-            stockTrail?.SyncColor(color);
             for (int index = 0; index < parts.Count; index++)
             {
                 var material = parts[index].Settings;
@@ -206,13 +115,20 @@ namespace ScriptSaber
             }
         }
 
-        internal void Update(FrameSample frame, float trailTime)
+        internal void Update(FrameSample frame, float trailTime, Vector3 bottom, Vector3 top)
         {
-            if (!shown || !root.activeInHierarchy)
+            if (!Shown || !root.activeInHierarchy)
                 return;
 
-            SyncPlayerColor();
-            int count = Runtime.Evaluate(frame, ref paints);
+            Status status = Runtime.Evaluate(frame, ref paints, content, out int count);
+            FrameSample? trailFrame = frame;
+            if (content == ContentKind.Preview && status == Status.InvalidSource)
+            {
+                // A draft's frame program can fail at the current speed. Keep its static preview visible.
+                count = 0;
+                trailFrame = null;
+            }
+            else RuntimeSession.Check(status);
             for (int index = 0; index < parts.Count; index++)
             {
                 var material = parts[index].Settings;
@@ -239,11 +155,9 @@ namespace ScriptSaber
             }
 
             Camera? camera = Camera.main;
-            Vector3 bottom = Saber.saberBladeBottomPosForVisualEffects;
-            Vector3 top = Saber.saberBladeTopPosForVisualEffects;
             if (!float.IsNaN(trailTime))
                 foreach (var trail in trails)
-                    trail.Update(bottom, top, trailTime, camera, frame);
+                    trail.Update(bottom, top, trailTime, camera, trailFrame);
             AppliedFrame = frame;
         }
 
@@ -252,13 +166,10 @@ namespace ScriptSaber
             foreach (var trail in trails) trail.Clear();
         }
 
-        internal void Show()
+        internal virtual void Show()
         {
-            if (shown) return;
-            SyncPlayerColor();
-            stockTrail = StockTrailAppearance.Apply(Model, Saber, chosenStockTrail);
-            stockTrail?.SyncColor(playerColor);
-            shown = true;
+            if (Shown) return;
+            Shown = true;
             foreach (var renderer in standardRenderers)
                 if (renderer != null) renderer.forceRenderingOff = true;
 
@@ -266,22 +177,25 @@ namespace ScriptSaber
             foreach (var trail in trails) trail.SetVisible(true);
         }
 
-        internal void Hide()
+        internal virtual void Hide()
         {
             if (root != null) root.SetActive(false);
             foreach (var trail in trails) trail.SetVisible(false);
-            stockTrail?.Dispose();
-            stockTrail = null;
-            if (!shown) return;
+            if (!Shown) return;
 
             foreach (var renderer in standardRenderers)
                 if (renderer != null) renderer.forceRenderingOff = false;
-            shown = false;
+            Shown = false;
         }
 
         public void Dispose()
         {
             Hide();
+            DestroyVisuals();
+        }
+
+        private void DestroyVisuals()
+        {
             foreach (var part in parts) part.Dispose();
             foreach (var trail in trails) trail.Dispose();
             Object.Destroy(root);
@@ -316,7 +230,8 @@ namespace ScriptSaber
             GameObject? part = null;
             try
             {
-                material = new Material(shaders.SurfaceShader()) { name = $"{objectName} material" };
+                material = shaders.CreateSurfaceMaterial();
+                material.name = $"{objectName} material";
                 SaberShaders.Configure(material, settings);
                 SaberShaders.SetBaseColor(material, color);
                 part = new GameObject(objectName) { layer = root.layer };

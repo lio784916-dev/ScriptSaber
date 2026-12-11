@@ -12,6 +12,7 @@ namespace ScriptSaber
         private const string ObjectName = "ScriptSaber trail";
 
         private readonly RuntimeSession runtime;
+        private readonly ContentKind content;
         private readonly uint hand;
         private uint playerColor;
         private readonly bool alphaBlend;
@@ -30,10 +31,11 @@ namespace ScriptSaber
         private readonly MeshRenderer renderer;
         private readonly Material material;
 
-        internal SaberTrailVisual(RuntimeSession runtime, uint hand, uint index, string name, TrailInfo trail,
+        internal SaberTrailVisual(RuntimeSession runtime, ContentKind content, uint hand, uint index, string name, TrailInfo trail,
             Color playerColor, int layer, SaberShaders shaders)
         {
             this.runtime = runtime;
+            this.content = content;
             this.hand = hand;
             this.playerColor = SaberShaders.Rgba(playerColor);
             Definition = trail;
@@ -118,7 +120,7 @@ namespace ScriptSaber
             mesh.Clear();
         }
 
-        internal unsafe void Update(Vector3 bottom, Vector3 tip, float time, Camera? camera, FrameSample sample)
+        internal unsafe void Update(Vector3 bottom, Vector3 tip, float time, Camera? camera, FrameSample? sample)
         {
             var pose = new TrailFrame
             {
@@ -141,7 +143,7 @@ namespace ScriptSaber
                 projection.Height = camera.pixelHeight;
             }
 
-            sectionCount = runtime.Geometry(hand, Index, pose, &projection, ref sections);
+            sectionCount = runtime.Geometry(content, hand, Index, pose, &projection, ref sections);
             Now = time;
             if (ages.Length < sections.Length)
             {
@@ -156,7 +158,7 @@ namespace ScriptSaber
                 for (int index = 0; index < sectionCount; index++)
                     ages[index] = sections[index].Age;
             if (colorCount > 0)
-                runtime.TrailColors(Index, sample, playerColor, ages, samples, colorCount);
+                runtime.TrailColors(Index, sample, playerColor, ages, samples, colorCount, content);
 
             Color color = solid ? SaberShaders.ColorFromSrgb(samples[0].Color) : Color.white;
             float emission = Definition.Emission;

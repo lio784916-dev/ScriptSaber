@@ -21,6 +21,8 @@ pub(crate) struct ViewModel {
     pub status: String,
     pub playback: &'static str,
     pub tempo: String,
+    pub preview_hand: crate::preview::HandSelection,
+    pub preview_handheld: bool,
     pub file_menu: bool,
     pub enabled: bool,
     pub rows_scroll: f32,
@@ -63,6 +65,8 @@ pub(crate) struct EventRow {
 
 pub(crate) struct SourceView {
     pub display: DisplayMode,
+    pub available_modes: [bool; DisplayMode::ALL.len()],
+    pub section_plane: Option<scriptsaber_core::SectionPlane>,
     pub step: String,
     pub isolated: bool,
     pub status: String,
@@ -135,6 +139,8 @@ impl ViewModel {
             } else {
                 tr("Stop", "停止")
             },
+            preview_hand: app.preview_hand,
+            preview_handheld: app.preview_handheld,
             tempo: Swing::tempo_label(app.swing.bpm().unwrap_or(app.settings.swing_bpm)),
             file_menu: app.file_menu_open
                 && pane == Pane::Main

@@ -4,7 +4,8 @@
 #include "scriptsaber.h"
 
 namespace desktop {
-static_assert(sizeof(ScriptSaberPreviewScene) == 96);
+static_assert(sizeof(ScriptSaberStepInfo) == 56);
+static_assert(sizeof(ScriptSaberPreviewScene) == 128);
 
 struct UiData {
     std::vector<ScriptSaberUiDrawBatch> batches;
@@ -64,6 +65,7 @@ public:
     UiData ui();
     AtlasPage atlas(uint32_t index, uint32_t uploaded_generation);
     ScriptSaberPreviewScene preview();
+    std::vector<ScriptSaberPreviewGridLine> preview_grid(uint32_t count);
     void set_preview_colors(uint32_t left, uint32_t right);
     MeshData mesh(uint32_t index);
     ScriptSaberMaterialInfo preview_material(uint32_t index);
@@ -88,6 +90,7 @@ private:
     decltype(&scriptsaber_ui_mesh_v1) ui_mesh_;
     decltype(&scriptsaber_ui_atlas_v1) ui_atlas_;
     decltype(&scriptsaber_preview_scene_v1) preview_scene_;
+    decltype(&scriptsaber_preview_grid_v1) preview_grid_;
     decltype(&scriptsaber_set_preview_player_colors_v1) set_preview_player_colors_;
     decltype(&scriptsaber_preview_mesh_v1) preview_mesh_;
     decltype(&scriptsaber_preview_material_v1) preview_material_;
@@ -101,6 +104,6 @@ private:
     decltype(&scriptsaber_reset_song_v1) reset_song_;
     decltype(&scriptsaber_song_time_v1) song_time_;
     decltype(&scriptsaber_evaluate_frame_v1) evaluate_frame_;
-    decltype(&scriptsaber_active_saber_v1) active_saber_;
+    decltype(&scriptsaber_saber_v1) active_saber_;
 };
 }

@@ -5,6 +5,7 @@ use serde::Deserialize;
 use crate::{
     FrameEvent, FrameHand,
     authoring::{Result, Swing},
+    preview::HandSelection,
     settings::Language,
     ui::{Rect, views::DisplayMode},
 };
@@ -13,28 +14,29 @@ pub(crate) use interface::State;
 
 const REFERENCE: &str = include_str!("authoring/session/dsl-reference.txt");
 const COMMANDS: &str = "\
-get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,swing,previewTime,combo,source,meshes,totalVertices,maxVertices,vertexBudgetWarning,steps. Request steps explicitly to get the operation list. meshes lists the name and vertex count of each live right-hand mesh. Merged meshes also list leaf {name, vertices} entries in sources.
+get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,hand,swing,previewTime,combo,source,meshes,totalVertices,maxVertices,vertexBudgetWarning,steps. Request steps explicitly to get the operation list. meshes lists the name and vertex count of each live right-hand mesh. Merged meshes also list leaf {name, vertices} entries in sources.
 diagnostics — Read only the file, dirty state, and diagnostics.
 new [name] — Open a 1 m starter with an optional .scriptsaber filename. Retains the draft of a catalog work. A replaced unsaved new workspace is reported separately.
 save [name] — Save to the workspace file or save as the supplied .scriptsaber filename.
 write — Replace the complete .scriptsaber source as a single undoable edit. Check diagnostics and the optional overwroteUnsavedDraft warning.
 complete <line> <col> — Get completion candidates and a signature hint at a 1-based line and Unicode character column.
-step <N|last|part.name> — Select geometry stop N (0 is the start), the final stop, or the last operation with the exact target name. The operation sets the preview mode.
+step <N|last|part.name> — Select geometry stop N (0 is the start), the final stop, or the last operation with the exact target name. The operation sets the preview mode: 3D for parts and trails, a section when drawing a path, and a dedicated view when defining a standalone material or texture.
 bounds [all|blade|grip|part.name] — Get the final right-hand mesh bounds in millimeters and vertices for each matching part. Merged parts include the same sources breakdown as get. totalVertices and maxVertices describe the whole hand. vertexBudgetWarning is true at 16,000 vertices or more, for both bounds and get.
 rotate <deg> — Set the preview's axial angle in finite degrees.
 swing <stop|play [bpm]> [advance <seconds>] — Stop or start at the requested tempo (default: the app's tempo, minimum: 15 BPM). Optionally advance the preview clock by nonnegative seconds.
 event <note-cut|wrong-direction|wrong-hand|bomb-cut|full-combo> [left|right] — Fire an event at the current preview time. Cut events default to right; full-combo takes no hand.
 combo <N> — Set the trial combo (unsigned 32-bit integer) at the current preview time.
-capture [focus <all|blade|grip|part.name|z=<len>|z=<min>..<max>>] [zoom <0.25..16>] [pitch <-90..90>] [view <front|side|top|bottom|iso>] [angle <deg>] [mode <3d|section|texture|material>] [step <N|last|part.name>] [swing <bpm> <seconds>] [highlight] [isolate] [size <N|WxH>]
-    Defaults to completed 3D with both hands, an upright stopped pose, and regular materials. With step alone, the operation sets the mode. A named step defaults to the last geometry operation, or the last operation if it has no geometry steps. Use step <part.name> mode material to select its latest material step. With a non-3D mode alone, capture the latest step with that data.
-    Explicit focus defaults to 3D and fits the right-hand target while showing its surrounding parts. Use capture focus grip.ring zoom 0.8 to frame the ring with more of its surroundings. A zoom below 1 widens the framing. Use focus z=-250mm for a slab extending 60mm either side, or focus z=-280mm..-180mm for explicit limits in saber coordinates. Lengths use mm, cm, or m and allow negative values and zero. An empty slab returns an error.
+capture [focus <all|blade|grip|part.name|z=<len>|z=<min>..<max>>] [zoom <0.25..16>] [hand <both|right|left>] [pitch <-90..90>] [view <front|side|top|bottom|iso>] [angle <deg>] [mode <3d|section|texture|material>] [step <N|last|part.name>] [swing <bpm> <seconds>] [highlight] [isolate] [size <N|WxH>]
+    Defaults to completed 3D with the current hand selection, an upright stopped pose, and regular materials. With step alone, the operation sets the mode. A named step defaults to the last geometry operation, or the last operation if it has no geometry steps. Use step <part.name> mode material to select its latest material step. With mode alone, section selects the latest path-drawing step, while texture and material select the latest step with that data. To inspect a lathe outline, specify its step and mode section.
+    Explicit focus defaults to 3D and fits the selected hand (right when both are selected) while showing its surrounding parts. Use capture focus grip.ring zoom 0.8 to frame the ring with more of its surroundings. Zoom sets the camera distance relative to the fit; values below 1 move it farther away. Use focus z=-250mm for a slab extending 60mm either side, or focus z=-280mm..-180mm for explicit limits in saber coordinates. Lengths use mm, cm, or m and allow negative values and zero. An empty slab returns an error.
     Use isolate in 3D to draw only the focused meshes, or the step's target mesh if focus is all. Use size 1024 for a 1024px square or size 1280x720 for a rectangle. Each dimension is 256..=2048 pixels, independent of the window.
-    Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 89), bottom (0, -89), iso (35, 30). Explicit angle and pitch override the preset. The live camera clamps pitch to ±89° and keeps the framing after capture. Swing starts upright and advances by the given seconds.";
+    Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 89), bottom (0, -89), iso (35, 30). Explicit angle and pitch override the preset. The live camera clamps pitch to ±89°. The step, mode, framing, and swing stay visible after capture. Swing starts upright and advances by the given seconds.
+write, step, rotate, swing, event, combo, capture, new, and save show the result in Studio, opening the AI tab from other tabs. get, diagnostics, bounds, and complete leave the current tab and preview in place.";
 
 pub(crate) fn chat_guide(language: Language) -> String {
     let intro = language.text(
-        "You control ScriptSaber by returning one scriptsaber-ai fenced command block per reply. The user pastes it into ScriptSaber's AI tab, runs it, and pastes the auto-copied result back to you. Start with get when editing the open saber. For write, put the full .scriptsaber source on the lines after write. Use capture when you need to inspect the 3D, XY section, texture, or material preview.",
-        "返信ごとに scriptsaber-ai のコードブロックを 1 つ返し、ScriptSaber を操作します。ユーザーが AI タブに貼り付けて実行し、自動コピーされた結果を返します。開いているセイバーを編集する場合は get から始めます。write の次の行から .scriptsaber の全文を記述します。3D・XY 断面・テクスチャ・材質のプレビューを確認するには capture を使います。",
+        "You control ScriptSaber by returning one scriptsaber-ai fenced command block per reply. The user pastes it into ScriptSaber's AI tab, runs it, and pastes the auto-copied result back to you. Start with get when editing the open saber. For write, put the full .scriptsaber source on the lines after write. Use capture when you need to inspect the 3D, XY or RZ section, texture, or material preview.",
+        "返信ごとに scriptsaber-ai のコードブロックを 1 つ返し、ScriptSaber を操作します。ユーザーが AI タブに貼り付けて実行し、自動コピーされた結果を返します。開いているセイバーを編集する場合は get から始めます。write の次の行から .scriptsaber の全文を記述します。3D・XY または RZ の断面・テクスチャ・材質のプレビューを確認するには capture を使います。",
     );
     guide(intro)
 }
@@ -201,6 +203,7 @@ pub(crate) const GET_FIELDS: &[&str] = &[
     "pitchDeg",
     "focus",
     "zoom",
+    "hand",
     "swing",
     "previewTime",
     "combo",
@@ -216,6 +219,7 @@ pub(crate) struct Capture<'a> {
     pub angle: Option<f32>,
     pub pitch: Option<f32>,
     pub zoom: Option<f32>,
+    pub hand: Option<HandSelection>,
     pub focus: Option<Focus>,
     pub mode: Option<DisplayMode>,
     pub stop: Option<Stop<'a>>,
@@ -470,6 +474,15 @@ fn parse_capture<'a>(mut fields: &[&'a str]) -> Result<Capture<'a>> {
                         .filter(|value| (0.25..=16.0).contains(value))
                         .ok_or("zoom must be between 0.25 and 16")?,
                 );
+                rest
+            }
+            ["hand", hand, rest @ ..] if capture.hand.is_none() => {
+                capture.hand = Some(match *hand {
+                    "both" => HandSelection::Both,
+                    "right" => HandSelection::Right,
+                    "left" => HandSelection::Left,
+                    _ => return Err("hand must be both, right, or left".into()),
+                });
                 rest
             }
             ["focus", focus, rest @ ..] if capture.focus.is_none() => {

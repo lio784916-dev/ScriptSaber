@@ -10,11 +10,14 @@ Shader "ScriptSaber/Surface"
         _NoiseColorSeed ("Color noise seed, low and high 16 bits", Vector) = (0, 0, 0, 0)
         _NoiseNormalParams ("Normal noise scale and height (m)", Vector) = (0, 0, 0, 0)
         _NoiseNormalSeed ("Normal noise seed, low and high 16 bits", Vector) = (0, 0, 0, 0)
-        _LightingEnabled ("Lighting enabled", Float) = 0
+        _Unlit ("Unlit", Float) = 0
         _Optics ("Metallic, roughness, Fresnel F0", Vector) = (0, 0.5, 0.04, 0)
         _Emission ("Emission", Float) = 1
         _Bloom ("Bloom weight", Float) = 0
         [HideInInspector] _GammaOutput ("Gamma output", Float) = 0
+        [HideInInspector] _SurfaceReflectionCube ("Surface reflection", Cube) = "" {}
+        [HideInInspector] _SurfaceReflectionDecode ("Reflection HDR decode", Vector) = (1, 1, 0, 0)
+        [HideInInspector] _SurfaceReflectionParams ("Last reflection mip and gain", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -43,11 +46,14 @@ Shader "ScriptSaber/Surface"
             float4 _NoiseColorSeed;
             float4 _NoiseNormalParams;
             float4 _NoiseNormalSeed;
-            float _LightingEnabled;
+            float _Unlit;
             float4 _Optics;
             float _Emission;
             float _Bloom;
             float _GammaOutput;
+            samplerCUBE _SurfaceReflectionCube;
+            float4 _SurfaceReflectionDecode;
+            float4 _SurfaceReflectionParams;
 
             struct Attributes
             {
@@ -190,13 +196,53 @@ Shader "ScriptSaber/Surface"
                 return (diffuse + distribution * visibility * fresnel) * intensity * noL;
             }
 
-            float3 LightSurface(float3 baseColor, float3 normal)
+            static const float3 SKY = float3(0.62, 0.62, 0.62);
+            static const float3 GROUND = float3(0.32, 0.32, 0.32);
+
+            float3 Hemisphere(float directionY)
+            {
+                return lerp(GROUND, SKY, 0.5 + 0.5 * directionY);
+            }
+
+            float3 EnvironmentLight(float3 baseColor, float3 normal, float3 f0,
+                float3 worldNormal, float3 objectPosition)
+            {
+                float3 view = float3(0.0, 0.0, 1.0);
+                float noV = saturate(dot(normal, view));
+                float roughness = _Optics.y;
+                float3 environment;
+                [branch]
+                if (_SurfaceReflectionParams.y > 0.0)
+                {
+                    float3 worldPosition = mul(unity_ObjectToWorld, float4(objectPosition, 1.0)).xyz;
+                    float3 worldView = normalize(UnityWorldSpaceViewDir(worldPosition));
+                    float3 worldReflection = reflect(-worldView, worldNormal);
+                    float mip = roughness * (1.7 - 0.7 * roughness) * _SurfaceReflectionParams.x;
+                    float4 reflectedColor = texCUBElod(_SurfaceReflectionCube, float4(worldReflection, mip));
+                    environment = DecodeHDR(reflectedColor, _SurfaceReflectionDecode, _GammaOutput > 0.0 ? 1 : 0);
+                    if (_GammaOutput > 0.0)
+                        environment = float3(GammaToLinearSpaceExact(environment.r),
+                            GammaToLinearSpaceExact(environment.g), GammaToLinearSpaceExact(environment.b));
+                    environment *= _SurfaceReflectionParams.y;
+                }
+                else
+                {
+                    float3 reflection = reflect(-view, normal);
+                    environment = lerp(Hemisphere(reflection.y), (SKY + GROUND) * 0.5, roughness);
+                }
+                float4 r = roughness * float4(-1.0, -0.0275, -0.572, 0.022)
+                    + float4(1.0, 0.0425, 1.04, -0.04);
+                float a004 = min(r.x * r.x, exp2(-9.28 * noV)) * r.x + r.y;
+                float2 ab = float2(-1.04, 1.04) * a004 + r.zw;
+                return (1.0 - _Optics.x) * baseColor * Hemisphere(normal.y) + environment * (f0 * ab.x + ab.y);
+            }
+
+            float3 LightSurface(float3 baseColor, float3 normal, float3 worldNormal, float3 objectPosition)
             {
                 float a = max(_Optics.y * _Optics.y, 0.0025);
                 float a2 = a * a;
                 float3 f0 = lerp(_Optics.zzz, baseColor, _Optics.x);
-                float3 ambient = 0.12 * (1.0 - _Optics.x) * baseColor;
-                return ambient
+                return EnvironmentLight(baseColor, normal, f0, worldNormal, objectPosition)
                     + DirectLight(baseColor, normal, normalize(float3(-0.35, 0.65, 0.75)), 2.0, a2, f0)
                     + DirectLight(baseColor, normal, normalize(float3(0.65, -0.4, 0.15)), 0.55, a2, f0);
             }
@@ -222,7 +268,7 @@ Shader "ScriptSaber/Surface"
                     rgb *= lerp(_NoiseColorParams.y, _NoiseColorParams.z, noise.x);
                 }
 
-                if (_LightingEnabled > 0.0)
+                if (_Unlit == 0.0)
                 {
                     float3 normal = normalize(input.objectNormal);
                     float normalScale = _NoiseNormalParams.x;
@@ -235,8 +281,9 @@ Shader "ScriptSaber/Surface"
                         normal = PerturbNormal(normal, noise.yzw, normalScale, normalHeight);
                     }
 
-                    float3 viewNormal = normalize(mul((float3x3)UNITY_MATRIX_V, UnityObjectToWorldNormal(normal)));
-                    rgb = LightSurface(rgb, viewNormal);
+                    float3 worldNormal = UnityObjectToWorldNormal(normal);
+                    float3 viewNormal = normalize(mul((float3x3)UNITY_MATRIX_V, worldNormal));
+                    rgb = LightSurface(rgb, viewNormal, worldNormal, input.objectPosition);
                 }
 
                 rgb *= _Emission;

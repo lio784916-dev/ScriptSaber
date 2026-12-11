@@ -4,11 +4,12 @@ export const MAX_SOURCE_BYTES = 65_536;
 
 // These layouts are defined by crates/ffi/include/scriptsaber.h. Offsets below are words.
 const INPUT = 24;
-const STEP = 40;
+const STEP = 56;
 const ACTION = 12;
 const UI_BATCH = 32;
 export const UI_VERTEX = 48;
-const PREVIEW_SCENE = 96;
+const PREVIEW_SCENE = 128;
+const GRID_LINE = 32;
 const MESH_VERTEX = 32;
 const MATERIAL = 84;
 const TRAIL_VERTEX = 20;
@@ -136,8 +137,8 @@ export class Runtime {
   step(seconds) {
     const out = this.region("result", STEP);
     check(this.call("step", seconds, out), "step");
-    const [, ui, , , atlas, scene, pages, pending, focused] = this.words(out, STEP / 4);
-    return { ui, atlas, scene, pages, pending, focused: Boolean(focused) };
+    const [, ui, , , atlas, scene, pages, pending, focused, previewContent] = this.words(out, STEP / 4);
+    return { ui, atlas, scene, pages, pending, previewContent, focused: Boolean(focused) };
   }
 
   action() {
@@ -191,11 +192,24 @@ export class Runtime {
     const f = this.floats(out, PREVIEW_SCENE / 4);
     const u = this.words(out, f.length);
     return {
-      clip: f.slice(0, 4), eye: f.slice(4, 7), up: f.slice(7, 10), center: f.slice(10, 13),
-      scale: f[13], fov: f[14], near: f[15], far: f[16],
-      meshes: u[17], visible: Boolean(u[18]), speed: f[19], studio: Boolean(u[20]), trails: u[21],
-      gridYTicks: new Int32Array(this.memory.buffer, out + 88, 2).slice(),
+      clip: f.slice(0, 4), eyeM: f.slice(4, 7), targetM: f.slice(7, 10), up: f.slice(10, 13),
+      fov: f[13], nearM: f[14], farM: f[15],
+      meshes: u[25], visible: Boolean(u[26]), speed: f[27], studio: Boolean(u[28]), trails: u[29],
+      gridCount: u[30], hand: u[31],
     };
+  }
+
+  grid(count) {
+    if (!count) return [];
+    const out = this.region("previewGrid", count * GRID_LINE);
+    check(this.call("preview_grid", out, count), "preview grid");
+    const values = this.floats(out, count * GRID_LINE / 4);
+    const words = this.words(out, values.length);
+    return Array.from({ length: count }, (_, index) => {
+      const offset = index * GRID_LINE / 4;
+      return { start: values.subarray(offset, offset + 3), end: values.subarray(offset + 3, offset + 6),
+        color: words[offset + 6] };
+    });
   }
 
   geometry(name, index, stride) {
@@ -226,7 +240,7 @@ export class Runtime {
     const f = this.floats(out, MATERIAL / 4);
     const u = this.words(out, f.length);
     return {
-      color: u[1], emission: f[2], optics: f.slice(3, 6), bloom: f[6], lighting: u[7],
+      color: u[1], emission: f[2], optics: f.slice(3, 6), bloom: f[6], unlit: u[7],
       stripes: [u[8] === 1 ? u[10] : 0, u[9]], stripeA: u[11], stripeB: u[12],
       noise: [u[8] === 2 ? f[13] : 0, f[15], f[16]], noiseSeed: u[14],
       normals: [u[17] ? f[18] : 0, f[20]], normalSeed: u[19],

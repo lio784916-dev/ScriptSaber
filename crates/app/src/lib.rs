@@ -3,8 +3,10 @@ mod adjusted;
 mod ai;
 pub mod authoring;
 mod catalog;
+mod content;
 mod editor;
 mod font;
+mod preview;
 mod render_data;
 mod runtime;
 mod scene;
@@ -21,9 +23,11 @@ use std::{
 use actions::Actions;
 use authoring::Swing;
 use catalog::{Catalog, Work};
+use content::{ContentPaint, HANDS, SaberContent, TrailPlayback, evaluated};
 use editor::{LABEL_LIMIT, single_line};
 use font::Atlas;
-use runtime::{Assembly, VIEWER_PLAYER_COLORS, ViewerPreview, viewer_grid};
+use preview::{Display, HandSelection, PlacedPreview, Placement, PreviewSurface};
+use runtime::{Assembly, VIEWER_PLAYER_COLORS, viewer_pose};
 use scene::{AxialDrag, ProjectedGrid};
 use settings::{Language, Settings};
 use ui::Rect;
@@ -34,14 +38,15 @@ use ui::{
 use widgets::{Adjustment, Widget};
 
 pub use actions::{Action, ActionKind, IoResult};
+pub use content::ContentKind;
 pub use font::{ATLAS_SIZE, AtlasPage};
 pub use render_data::{
     ColorStop, EvaluatedPaint, MaterialInfo, PaintInfo, SaberInfo, TrailColorSample, TrailInfo,
 };
 pub use runtime::{TrailFrame, TrailProjection, TrailSection};
 pub use scene::{
-    MeshInfo, MeshVertex, PreviewMesh, PreviewScene, PreviewTrail, PreviewTrailInfo,
-    PreviewTrailVertex,
+    MeshInfo, MeshVertex, PreviewGridLine, PreviewMesh, PreviewScene, PreviewTrail,
+    PreviewTrailInfo, PreviewTrailVertex,
 };
 pub use scriptsaber_core::{
     FrameContext, FrameEvent, FrameHand, FrameNotification, MAX_SOURCE_BYTES,
@@ -106,15 +111,18 @@ pub enum Input {
     FocusLost,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Step {
     pub flags: u32,
     pub mesh_generations: [u32; 3],
     pub atlas_generation: u32,
     pub scene_generation: u32,
+    pub preview_content_generation: u32,
     pub atlas_pages: u32,
     pub pending_actions: u32,
     pub text_focused: bool,
+    pub preview_handheld: bool,
+    pub preview_time_s: f64,
 }
 
 #[repr(u32)]
@@ -174,9 +182,15 @@ pub struct App {
     swing: Swing,
     file_menu_open: bool,
     axial_drag: AxialDrag,
+    preview_hand: HandSelection,
+    preview_handheld: bool,
     projected_grid: Option<ProjectedGrid>,
     preview_player_colors: [[u8; 3]; 2],
-    preview: ViewerPreview,
+    preview: PlacedPreview,
+    preview_content: Arc<SaberContent>,
+    preview_playback: TrailPlayback,
+    preview_is_studio: bool,
+    preview_content_generation: u32,
     capture_surface: Option<[u32; 2]>,
     scroll: [f32; Page::ALL.len()],
     pointers: [Pointer; 3],
@@ -224,9 +238,15 @@ impl App {
             swing: Swing::default(),
             file_menu_open: false,
             axial_drag: AxialDrag::default(),
+            preview_hand: HandSelection::default(),
             projected_grid: None,
             preview_player_colors: VIEWER_PLAYER_COLORS,
-            preview: ViewerPreview::default(),
+            preview: PlacedPreview::default(),
+            preview_content: Arc::default(),
+            preview_playback: TrailPlayback::default(),
+            preview_is_studio: false,
+            preview_content_generation: 0,
+            preview_handheld: true,
             capture_surface: None,
             scroll: [0.0; Page::ALL.len()],
             pointers: [Pointer::default(); 3],
@@ -247,6 +267,7 @@ impl App {
             pending_session_import: None,
         };
         app.refresh_viewer_preview();
+        app.publish_preview_content();
         Ok(app)
     }
 
@@ -716,6 +737,7 @@ impl App {
     }
 
     fn render_step(&mut self) -> Step {
+        self.publish_preview_content();
         let ui_dirty = std::mem::take(&mut self.ui_dirty);
         let pane_ui_dirty = std::mem::take(&mut self.pane_ui_dirty);
         let scene_changed = std::mem::take(&mut self.scene_dirty);
@@ -747,9 +769,15 @@ impl App {
             }),
             atlas_generation: self.atlas.generation,
             scene_generation: self.scene_generation,
+            preview_content_generation: self.preview_content_generation,
             atlas_pages: self.atlas.pages.len() as u32,
             pending_actions: self.actions.len() as u32,
             text_focused: self.text_focused && !self.file_menu_open,
+            preview_handheld: self.host == HostKind::Vr && self.preview_handheld,
+            preview_time_s: self.active_source().map_or_else(
+                || self.assembly.trial_time(),
+                studio::Studio::preview_time_s,
+            ),
         }
     }
 
@@ -776,7 +804,7 @@ impl App {
     fn preview_clip(&self, layout: &ResolvedLayout) -> Rect {
         self.active_source()
             .map_or(layout.slot(SlotId::Preview), |studio| {
-                studio.rotation_clip(layout)
+                studio.rotation_clip(layout, self.host.uses_world_preview())
             })
     }
 
@@ -787,6 +815,15 @@ impl App {
             studio.invalidate_preview();
         }
         self.scene_dirty = true;
+    }
+
+    fn set_preview_hand(&mut self, hand: HandSelection) {
+        if self.preview_hand != hand {
+            self.preview_hand = hand;
+            self.axial_drag.reset_aim();
+            self.preview_view_changed();
+            self.ui_dirty = true;
+        }
     }
 
     fn reset_preview_view(&mut self) {
@@ -803,9 +840,17 @@ impl App {
             .active_source()
             .map_or(self.preview.scene, studio::Studio::scene);
         if self.host.uses_world_preview() && scene.mesh_count == 0 && scene.trail_count == 0 {
-            scene.grid_y_ticks = [0; 2];
+            scene.grid_count = 0;
         }
         scene
+    }
+
+    pub fn preview_grid(&self) -> &[PreviewGridLine] {
+        let grid = &self
+            .active_source()
+            .map_or(&self.preview, studio::Studio::placed_preview)
+            .grid;
+        &grid[..self.preview_scene().grid_count as usize]
     }
 
     pub fn preview_mesh(&self, index: u32) -> Option<&PreviewMesh> {
@@ -832,6 +877,14 @@ impl App {
         }
     }
 
+    fn preview_surface(&self, clip: Rect) -> PreviewSurface {
+        PreviewSurface {
+            clip,
+            player_colors: self.preview_player_colors,
+            world: self.host.uses_world_preview(),
+        }
+    }
+
     fn refresh_viewer_preview(&mut self) {
         let layout = self.layout(Pane::Main);
         let clip = layout.slot(if layout.page.uses_studio() {
@@ -839,15 +892,25 @@ impl App {
         } else {
             SlotId::Preview
         });
-        let fit_trails = self.host.uses_world_preview() || matches!(self.swing, Swing::Playing(_));
-        let bounds = self.assembly.bounds[usize::from(fit_trails)].with_grid(viewer_grid());
-        self.assembly.build_preview(
-            self.swing,
-            &self.axial_drag,
-            self.preview_player_colors,
-            bounds,
-            clip,
-            &mut self.preview,
+        let surface = self.preview_surface(clip);
+        let fit_trails = surface.world || matches!(self.swing, Swing::Playing(_));
+        let assembly = &self.assembly;
+        self.preview.rebuild(
+            &assembly.content,
+            Placement {
+                display: Display::Viewer,
+                hands: HANDS.map(viewer_pose),
+                hand: self.preview_hand,
+                swing: self.swing,
+                axial_drag: &self.axial_drag,
+                surface,
+                blade_length: assembly.blade_length,
+                fit_trails,
+                focus: &ai::Focus::All,
+                isolate: false,
+                highlight: None,
+            },
+            |hand, speed| assembly.paints(hand, assembly.trial_time(), speed, true),
         );
     }
 
@@ -855,7 +918,7 @@ impl App {
         let grid = if self.host.uses_world_preview() {
             None
         } else {
-            self.preview_scene().project_grid()
+            self.preview_scene().project_grid(self.preview_grid())
         };
         if self.projected_grid != grid {
             self.projected_grid = grid;
@@ -863,24 +926,69 @@ impl App {
         }
     }
 
-    pub fn active_saber(&self, hand: FrameHand) -> SaberInfo {
-        self.assembly.info(hand)
+    fn publish_preview_content(&mut self) {
+        let studio = self.active_source();
+        let content = studio.map_or(&self.assembly.content, studio::Studio::preview_content);
+        let studio = studio.is_some();
+        if Arc::ptr_eq(content, &self.preview_content) && self.preview_is_studio == studio {
+            return;
+        }
+        let content = content.clone();
+        if *content != *self.preview_content || self.preview_content_generation == 0 {
+            self.preview_content_generation =
+                self.preview_content_generation.wrapping_add(1).max(1);
+        }
+        if self.preview_is_studio != studio || content.trails != self.preview_content.trails {
+            self.preview_playback.replace(&content, None);
+        }
+        self.preview_is_studio = studio;
+        self.preview_content = content;
     }
 
-    pub fn active_mesh(&self, hand: FrameHand, index: u32) -> Option<&PreviewMesh> {
-        self.assembly.meshes(hand).get(index as usize)
+    fn content(&self, kind: ContentKind) -> &SaberContent {
+        match kind {
+            ContentKind::Active => &self.assembly.content,
+            ContentKind::Preview => &self.preview_content,
+        }
     }
 
-    pub fn active_trail(&self, index: u32) -> Option<TrailInfo> {
-        self.assembly.trail(index)
+    pub fn saber(&self, kind: ContentKind, hand: FrameHand) -> SaberInfo {
+        match kind {
+            ContentKind::Active => self.assembly.info(hand),
+            ContentKind::Preview => self.preview_content.info(
+                hand,
+                true,
+                scriptsaber_core::SongEventHistory::ALL_EVENTS,
+            ),
+        }
     }
 
-    pub fn active_trail_name(&self, index: u32) -> Option<&str> {
-        self.assembly.trail_name(index)
+    pub fn saber_mesh(
+        &self,
+        kind: ContentKind,
+        hand: FrameHand,
+        index: u32,
+    ) -> Option<&PreviewMesh> {
+        self.content(kind).meshes(hand).get(index as usize)
     }
 
-    pub fn trail_pose_count(&self, hand: FrameHand, index: u32) -> Option<u32> {
-        self.assembly.trail_pose_count(hand, index)
+    pub fn saber_trail(&self, kind: ContentKind, index: u32) -> Option<TrailInfo> {
+        self.content(kind).trail(index).ok().map(|trail| trail.info)
+    }
+
+    pub fn saber_trail_name(&self, kind: ContentKind, index: u32) -> Option<&str> {
+        self.content(kind)
+            .trail(index)
+            .ok()
+            .map(|trail| trail.name.as_str())
+    }
+
+    pub fn trail_pose_count(&self, kind: ContentKind, hand: FrameHand, index: u32) -> Option<u32> {
+        match kind {
+            ContentKind::Active => &self.assembly.trails,
+            ContentKind::Preview => &self.preview_playback,
+        }
+        .pose_count(hand, index)
     }
 
     pub fn notify(&mut self, time: f64, notification: FrameNotification) -> Result<(), AppError> {
@@ -896,8 +1004,11 @@ impl App {
         Ok(())
     }
 
-    pub fn reset_trails(&mut self) {
-        self.assembly.reset_trails();
+    pub fn reset_trails(&mut self, kind: ContentKind) {
+        match kind {
+            ContentKind::Active => self.assembly.trails.reset(),
+            ContentKind::Preview => self.preview_playback.reset(),
+        }
     }
 
     pub fn song_time(&self) -> f64 {
@@ -908,36 +1019,70 @@ impl App {
         self.assembly.song_context(hand, time, speed)
     }
 
+    fn paints(
+        &self,
+        kind: ContentKind,
+        hand: FrameHand,
+        time: f64,
+        speed: f32,
+    ) -> Result<Vec<ContentPaint>, AppError> {
+        if !time.is_finite() || !speed.is_finite() || speed < 0.0 {
+            return Err(AppError::InvalidArgument);
+        }
+        if kind == ContentKind::Preview && self.preview_is_studio {
+            return self
+                .studio
+                .as_ref()
+                .ok_or(AppError::InvalidState)?
+                .preview_paints(&self.preview_content, hand, time, speed);
+        }
+        self.assembly
+            .paints(hand, time, speed, kind == ContentKind::Preview)
+    }
+
     pub fn evaluate(
         &self,
+        kind: ContentKind,
         hand: FrameHand,
         time: f64,
         speed: f32,
     ) -> Result<Vec<EvaluatedPaint>, AppError> {
-        self.assembly.evaluate(hand, time, speed)
+        self.paints(kind, hand, time, speed).map(evaluated)
     }
 
     pub fn trail_geometry(
         &mut self,
-        hand: FrameHand,
-        index: u32,
+        kind: ContentKind,
+        slot: (FrameHand, u32),
         frame: TrailFrame,
         projection: TrailProjection,
         capacity: usize,
         commit: bool,
     ) -> Result<Result<&[TrailSection], usize>, AppError> {
-        self.assembly
-            .trail_geometry(hand, index, frame, projection, capacity, commit)
+        let (content, playback) = match kind {
+            ContentKind::Active => (&self.assembly.content, &mut self.assembly.trails),
+            ContentKind::Preview => (&self.preview_content, &mut self.preview_playback),
+        };
+        playback.trail_geometry(content, slot, frame, projection, capacity, commit)
     }
 
     pub fn trail_colors(
         &self,
+        kind: ContentKind,
         index: u32,
         frame: Option<(FrameHand, f64, f32)>,
         player: [u8; 3],
         ages: &[f32],
     ) -> Result<Vec<TrailColorSample>, AppError> {
-        self.assembly.trail_colors(index, frame, player, ages)
+        let trail = self.content(kind).trail(index)?;
+        if !ages.iter().all(|age| age.is_finite()) {
+            return Err(AppError::InvalidArgument);
+        }
+        let paints = frame
+            .map(|(hand, time, speed)| self.paints(kind, hand, time, speed))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(trail.colors(index, &paints, player, ages))
     }
 
     pub fn next_action(&self) -> Option<&Action> {
@@ -1042,7 +1187,10 @@ impl App {
                 let point = [u * view.width, v * view.height];
                 if pane == Pane::Main {
                     let clip = self.preview_clip(layout);
-                    if self.axial_drag.pointer(input, clip, point) {
+                    if self
+                        .axial_drag
+                        .pointer(input, clip, point, !self.host.uses_world_preview())
+                    {
                         self.preview_view_changed();
                     }
                 }
@@ -1121,11 +1269,25 @@ impl App {
                     && self
                         .active_source()
                         .is_none_or(|studio| !studio.blocks_preview_scroll(layout, point))
-                    && self
-                        .axial_drag
-                        .wheel(delta_y, self.host.uses_world_preview())
                 {
-                    self.preview_view_changed();
+                    let vr = self.host.uses_world_preview();
+                    let aiming = if vr {
+                        None
+                    } else {
+                        // Earlier inputs in this step may have changed the active fit.
+                        if self.active_source().is_some() {
+                            self.step_source_preview();
+                        } else if self.scene_dirty {
+                            self.refresh_viewer_preview();
+                        }
+                        self.active_source()
+                            .map_or(&self.preview, studio::Studio::placed_preview)
+                            .orbit_fit()
+                            .map(|fit| (fit, point))
+                    };
+                    if self.axial_drag.wheel(delta_y, aiming, vr) {
+                        self.preview_view_changed();
+                    }
                 }
                 self.pointers[index].hover = self
                     .layout(pane)
@@ -1239,6 +1401,12 @@ impl App {
                     self.report_change_error(error);
                 }
             }
+            UiAction::PreviewHandheld(value) => {
+                if self.host == HostKind::Vr && self.preview_handheld != value {
+                    self.preview_handheld = value;
+                    self.pane_ui_dirty |= Pane::Main.flag();
+                }
+            }
             UiAction::OpenFolder => {
                 self.request(ActionKind::ChooseFolder, Vec::new());
             }
@@ -1257,6 +1425,7 @@ impl App {
                 }
             }
             UiAction::ResetPreviewView => self.reset_preview_view(),
+            UiAction::CyclePreviewHand => self.set_preview_hand(self.preview_hand.next()),
             UiAction::FileMenu => self.set_file_menu(true),
             UiAction::ExportSession => self.export_session(),
             UiAction::ImportSession => {

@@ -5,36 +5,34 @@ meta {
 }
 
 let gunmetal = material()
-    .color(#525B6B)
+    .color(#313740)
     .metallic(0.55)
     .roughness(0.32)
     .fresnel(0.45)
-    .emission(1.15)
     .normalMap(texture.noise(scale = 10mm, seed = 17).toNormal(height = 1.2mm))
 
 let chrome = material()
-    .color(#DCE3EE)
+    .color(#84888F)
     .metallic(0.48)
     .roughness(0.22)
     .fresnel(0.6)
-    .emission(1.35)
 
 let brass = material()
-    .color(#D8B268)
+    .color(#826B3E)
     .metallic(0.5)
     .roughness(0.28)
     .fresnel(0.5)
-    .emission(1.25)
 
 let plasmaCore = material()
+    .unlit()
     .color(#F6FBFF)
     .emission(2.8)
     .bloom(1.0)
 
 let plasmaAura = material()
+    .unlit()
     .color(context.playerColor)
     .emission(2.2)
-    .fresnel(0.6)
     .bloom(0.95)
 
 blade {

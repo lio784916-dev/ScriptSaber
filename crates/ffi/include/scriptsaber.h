@@ -136,7 +136,9 @@ typedef struct ScriptSaberStepInfo {
     uint32_t atlas_pages;
     uint32_t pending_actions;
     uint32_t text_focused;
-    uint32_t reserved;
+    uint32_t preview_content_generation;
+    uint32_t preview_handheld; /* 1 when the dedicated VR screen requests handheld sabers */
+    double preview_time_s; /* Trial/Studio time for Preview frame evaluation */
 } ScriptSaberStepInfo;
 
 typedef struct ScriptSaberActionInfo {
@@ -178,22 +180,42 @@ typedef struct ScriptSaberAtlasInfo {
     uint32_t byte_count;
 } ScriptSaberAtlasInfo;
 
+typedef uint32_t ScriptSaberPreviewHand;
+enum {
+    SCRIPTSABER_PREVIEW_BOTH = 0,
+    SCRIPTSABER_PREVIEW_RIGHT = 1,
+    SCRIPTSABER_PREVIEW_LEFT = 2
+};
+
 typedef struct ScriptSaberPreviewScene {
     float clip_rect[4];
-    float eye[3];
+    float eye_m[3];
+    float target_m[3];
     float up[3];
-    float center_m[3];
-    float scale_from_meters;
     float fov_y_radians;
-    float near_plane;
-    float far_plane;
+    float near_m;
+    float far_m;
+    float fit_center_m[3];
+    float fit_half_size_m[3];
+    // VR model scale including zoom, or zero for a pane preview. Limits are zoom multipliers.
+    float model_scale;
+    float model_zoom_min;
+    float model_zoom_max;
     uint32_t mesh_count;
     uint32_t visible;
     float speed_mps;
     uint32_t studio;
     uint32_t trail_count;
-    int32_t grid_y_ticks[2];
+    uint32_t grid_count;
+    ScriptSaberPreviewHand hand;
 } ScriptSaberPreviewScene;
+
+typedef struct ScriptSaberPreviewGridLine {
+    float start_m[3];
+    float end_m[3];
+    uint32_t color;
+    uint32_t mark;
+} ScriptSaberPreviewGridLine;
 
 typedef struct ScriptSaberPreviewTrailVertex {
     float position[3];
@@ -220,6 +242,11 @@ typedef struct ScriptSaberMeshInfo {
     uint32_t part;
     uint32_t color;
 } ScriptSaberMeshInfo;
+
+enum {
+    SCRIPTSABER_CONTENT_ACTIVE = 0,
+    SCRIPTSABER_CONTENT_PREVIEW = 1
+};
 
 enum {
     SCRIPTSABER_HAND_LEFT = 0,
@@ -262,7 +289,7 @@ typedef struct ScriptSaberMaterialInfo {
     float roughness;
     float fresnel;
     float bloom;
-    uint32_t lighting;
+    uint32_t unlit; /* 1 = unlit, 0 = lit (default) */
     uint32_t texture;
     uint32_t stripe_axis;
     uint32_t stripe_repeat;
@@ -410,6 +437,9 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_ui_atlas_v1(
     ScriptSaberAtlasInfo *out);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_scene_v1(
     uint32_t handle, ScriptSaberPreviewScene *out);
+/* Copies grid_count lines from the current scene; capacity is in lines. */
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_grid_v1(
+    uint32_t handle, ScriptSaberPreviewGridLine* lines, uint32_t capacity);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_set_preview_player_colors_v1(
     uint32_t handle, uint32_t left_color, uint32_t right_color);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_mesh_v1(
@@ -434,20 +464,20 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_trail_v1(
     uint32_t handle, uint32_t index, ScriptSaberPreviewTrailVertex* vertices, uint32_t vertex_capacity,
     uint32_t* indices, uint32_t index_capacity, ScriptSaberPreviewTrailInfo* out);
 
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_active_saber_v1(
-    uint32_t handle, uint32_t hand, ScriptSaberSaberInfo *out);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_active_mesh_v1(
-    uint32_t handle, uint32_t hand, uint32_t index, ScriptSaberMeshVertex *vertices,
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_saber_v1(
+    uint32_t handle, uint32_t content_kind, uint32_t hand, ScriptSaberSaberInfo *out);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_saber_mesh_v1(
+    uint32_t handle, uint32_t content_kind, uint32_t hand, uint32_t index, ScriptSaberMeshVertex *vertices,
     uint32_t vertex_capacity, uint32_t *indices, uint32_t index_capacity, ScriptSaberMeshInfo *out);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_active_material_v1(
-    uint32_t handle, uint32_t hand, uint32_t index, ScriptSaberMaterialInfo *out);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_active_trail_v1(
-    uint32_t handle, uint32_t hand, uint32_t index, ScriptSaberTrailInfo *out);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_active_name_v1(
-    uint32_t handle, uint32_t hand, uint32_t target, uint32_t index,
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_saber_material_v1(
+    uint32_t handle, uint32_t content_kind, uint32_t hand, uint32_t index, ScriptSaberMaterialInfo *out);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_saber_trail_v1(
+    uint32_t handle, uint32_t content_kind, uint32_t hand, uint32_t index, ScriptSaberTrailInfo *out);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_saber_name_v1(
+    uint32_t handle, uint32_t content_kind, uint32_t hand, uint32_t target, uint32_t index,
     uint8_t *name, uint32_t capacity, uint32_t *count);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_trail_pose_count_v1(
-    uint32_t handle, uint32_t hand, uint32_t index, uint32_t *count);
+    uint32_t handle, uint32_t content_kind, uint32_t hand, uint32_t index, uint32_t *count);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_notify_game_v1(
     uint32_t handle, const ScriptSaberGameNotification *notification);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_reset_song_v1(uint32_t handle);
@@ -455,15 +485,15 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_song_time_v1(uint32_t handle, dou
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_song_context_v1(
     uint32_t handle, const ScriptSaberFrameSample *frame, ScriptSaberSongContext *out);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_evaluate_frame_v1(
-    uint32_t handle, const ScriptSaberFrameSample *frame, ScriptSaberEvaluatedPaint *paints,
+    uint32_t handle, uint32_t content_kind, const ScriptSaberFrameSample *frame, ScriptSaberEvaluatedPaint *paints,
     uint32_t capacity, uint32_t *count);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_reset_trails_v1(uint32_t handle);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_reset_trails_v1(uint32_t handle, uint32_t content_kind);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_trail_geometry_v1(
-    uint32_t handle, uint32_t hand, uint32_t index, const ScriptSaberTrailFrame *frame,
+    uint32_t handle, uint32_t content_kind, uint32_t hand, uint32_t index, const ScriptSaberTrailFrame *frame,
     const ScriptSaberTrailProjection *projection, ScriptSaberTrailSection *sections,
     uint32_t capacity, uint32_t *count);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_trail_colors_v1(
-    uint32_t handle, uint32_t index, const ScriptSaberFrameSample *frame, uint32_t player_color,
+    uint32_t handle, uint32_t content_kind, uint32_t index, const ScriptSaberFrameSample *frame, uint32_t player_color,
     const float *ages, uint32_t age_count, ScriptSaberTrailColorSample *colors,
     uint32_t capacity, uint32_t *count);
 

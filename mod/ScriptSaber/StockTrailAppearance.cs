@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using UnityEngine;
@@ -11,7 +12,6 @@ namespace ScriptSaber
     /// <summary>Runs the game's stock renderer with visual-only settings, keeping the original trail intact.</summary>
     internal sealed class StockTrailAppearance : IDisposable
     {
-        private static readonly FieldInfo ModelTrail = AccessTools.DeclaredField(typeof(SaberModelController), "_saberTrail");
         private static readonly FieldInfo RendererPrefab = Field("_trailRendererPrefab");
         private static readonly FieldInfo Duration = Field("_trailDuration");
         private static readonly FieldInfo Frequency = Field("_samplingFrequency");
@@ -20,32 +20,32 @@ namespace ScriptSaber
         private static readonly FieldInfo BaseColor = Field("_color");
         private static readonly FieldInfo TrailRenderer = Field("_trailRenderer");
         private static readonly Dictionary<SaberTrailRenderer, float> Opacities = new Dictionary<SaberTrailRenderer, float>();
+        private static readonly HashSet<SaberTrailRenderer> MenuRenderers = new HashSet<SaberTrailRenderer>();
 
-        private readonly SaberTrail original;
+        private readonly SaberTrail? original;
         private readonly bool wasEnabled;
         private bool hasColorOverride;
         private GameObject? root;
         private SaberTrail? adjusted;
         private SaberTrailRenderer? renderer;
 
-        private StockTrailAppearance(SaberTrail original)
+        private StockTrailAppearance(SaberTrail? original)
         {
             this.original = original;
-            wasEnabled = original.enabled;
+            wasEnabled = original != null && original.enabled;
         }
 
-        internal static StockTrailAppearance? Apply(SaberModelController model, Saber saber, TrailInfo? appearance)
+        internal static StockTrailAppearance? Apply(SaberTrail? native, IBladeMovementData movement, TrailInfo? appearance)
         {
             if (appearance is TrailInfo stock && stock.LengthScale == 1f && stock.DurationScale == 1f
                 && stock.OpacityScale == 1f && stock.HasColorOverride == 0) return null;
-            SaberTrail? native = ModelTrail.GetValue(model) as SaberTrail;
             if (native == null) return null;
             var adjustment = new StockTrailAppearance(native);
             try
             {
-                adjustment.original.enabled = false;
+                native.enabled = false;
                 if (appearance.HasValue && adjustment.wasEnabled)
-                    adjustment.Create(saber, appearance.Value);
+                    adjustment.Create(native, native.transform, movement, appearance.Value, (Color)BaseColor.GetValue(native));
                 return adjustment;
             }
             catch
@@ -55,32 +55,48 @@ namespace ScriptSaber
             }
         }
 
-        private void Create(Saber saber, TrailInfo appearance)
+        internal static StockTrailAppearance Preview(SaberTrail template, Transform anchor, IBladeMovementData movement,
+            TrailInfo appearance, Color srgbPlayerColor)
+        {
+            var result = new StockTrailAppearance(null);
+            try
+            {
+                result.Create(template, anchor, movement, appearance, srgbPlayerColor.linear);
+                MenuRenderers.Add(result.renderer!);
+                return result;
+            }
+            catch
+            {
+                result.Dispose();
+                throw;
+            }
+        }
+
+        private void Create(SaberTrail template, Transform parent, IBladeMovementData movement, TrailInfo appearance,
+            Color color)
         {
             hasColorOverride = appearance.HasColorOverride != 0;
-            root = new GameObject("ScriptSaber adjusted stock trail") { layer = original.gameObject.layer };
+            root = new GameObject("ScriptSaber adjusted stock trail") { layer = parent.gameObject.layer };
             root.SetActive(false);
             adjusted = root.AddComponent<SaberTrail>();
-            RendererPrefab.SetValue(adjusted, RendererPrefab.GetValue(original));
-            Duration.SetValue(adjusted, (float)Duration.GetValue(original) * appearance.DurationScale);
-            Frequency.SetValue(adjusted, Frequency.GetValue(original));
-            Granularity.SetValue(adjusted, Granularity.GetValue(original));
-            WhiteDuration.SetValue(adjusted, hasColorOverride ? 0f : WhiteDuration.GetValue(original));
+            RendererPrefab.SetValue(adjusted, RendererPrefab.GetValue(template));
+            Duration.SetValue(adjusted, (float)Duration.GetValue(template) * appearance.DurationScale);
+            Frequency.SetValue(adjusted, Frequency.GetValue(template));
+            Granularity.SetValue(adjusted, Granularity.GetValue(template));
+            WhiteDuration.SetValue(adjusted, hasColorOverride ? 0f : WhiteDuration.GetValue(template));
 
-            Color color = (Color)BaseColor.GetValue(original);
             if (hasColorOverride)
             {
                 float alpha = color.a;
                 color = SaberShaders.ColorFromSrgb(appearance.Paint.First.Color).linear;
                 color.a = alpha;
             }
-            IBladeMovementData movement = saber.movementDataForVisualEffects;
             adjusted.Setup(color, appearance.LengthScale == 1f ? movement : new ScaledMovement(movement, appearance.LengthScale));
 
             // Awake copies the stock renderer before parenting, even if the model is still
             // inactive. The normal Init then sizes both history and renderer on the first frames.
             root.SetActive(true);
-            root.transform.SetParent(original.transform, false);
+            root.transform.SetParent(parent, false);
             renderer = (SaberTrailRenderer)TrailRenderer.GetValue(adjusted);
             if (renderer == null) throw new InvalidOperationException("The stock trail renderer was not created.");
             if (appearance.OpacityScale != 1f)
@@ -99,8 +115,28 @@ namespace ScriptSaber
         internal static void Patch(Harmony harmony)
         {
             harmony.Patch(AccessTools.DeclaredMethod(typeof(SaberTrailRenderer), "UpdateVertices"),
-                postfix: new HarmonyMethod(typeof(StockTrailAppearance), nameof(ApplyOpacity)));
+                postfix: new HarmonyMethod(typeof(StockTrailAppearance), nameof(ApplyOpacity)),
+                transpiler: new HarmonyMethod(typeof(StockTrailAppearance), nameof(UseTrailClock)));
         }
+
+        private static IEnumerable<CodeInstruction> UseTrailClock(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo gameClock = AccessTools.PropertyGetter(typeof(TimeHelper), nameof(TimeHelper.time));
+            MethodInfo trailClock = AccessTools.DeclaredMethod(typeof(StockTrailAppearance), nameof(TrailClock));
+            // SaberTrail records the supplied sample times; its renderer compares them with the game clock.
+            foreach (var instruction in instructions)
+            {
+                if (instruction.Calls(gameClock))
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction);
+                    yield return new CodeInstruction(OpCodes.Call, trailClock);
+                }
+                else yield return instruction;
+            }
+        }
+
+        private static float TrailClock(SaberTrailRenderer renderer) =>
+            MenuRenderers.Contains(renderer) ? Time.unscaledTime : TimeHelper.time;
 
         private static void ApplyOpacity(SaberTrailRenderer __instance, Color[] ____colors)
         {
@@ -116,7 +152,11 @@ namespace ScriptSaber
 
         public void Dispose()
         {
-            if (renderer is SaberTrailRenderer active) Opacities.Remove(active);
+            if (renderer is SaberTrailRenderer active)
+            {
+                MenuRenderers.Remove(active);
+                Opacities.Remove(active);
+            }
             if (root != null)
             {
                 root.SetActive(false);

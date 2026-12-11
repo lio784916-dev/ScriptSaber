@@ -1,8 +1,11 @@
 param width = 30mm range(20mm, 60mm) step(10mm) label("Blade width")
+let previewStripes = texture.stripes(along = v, repeat = 8, colors = (#DCE4F0, #465064))
 let steel = material().color(#527FB0).metallic(0.6).roughness(0.35)
 blade {
     event hit = when events.noteCut.count > 0
-    let body = box(width, 30mm, 700mm).move(z = 350mm)
+    let section = path2(0mm, -15mm).lineTo(width, -15mm)
+        .lineTo(width, 15mm).lineTo(0mm, 15mm).close()
+    let body = section.extrude(700mm).move(x = -15mm)
 }
 grip {}
 trail {

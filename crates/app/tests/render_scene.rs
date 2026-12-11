@@ -75,7 +75,7 @@ fn etched_scene_exposes_mirrored_geometry_and_independent_frame_colors() {
     assert_eq!(body["material"]["texture"]["kind"], "noise");
     assert_eq!(body["material"]["texture"]["seed"], 7);
     assert_eq!(body["material"]["normalMap"]["seed"], 7);
-    assert_eq!(body["material"]["lightingEnabled"], true);
+    assert_eq!(body["material"]["unlit"], false);
     assert_eq!(body["material"]["roughness"], json!(0.4_f32));
     assert_eq!(body["material"]["bloom"], json!(0.0));
     let rib = right_meshes

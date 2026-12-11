@@ -81,11 +81,12 @@ namespace ScriptSaber.TestHarness
         internal IReadOnlyList<string> Warnings => warnings;
         internal MotionFrame Reference => frames[1];
 
-        internal IEnumerator<object?> Run(float deadline)
+        internal IEnumerator<object?> Run(float deadline, Action? observeFinalFrame = null)
         {
             if (activeCapture != null)
                 throw new InvalidOperationException("Another motion capture is already active.");
 
+            using var hemisphere = surfaceProbe != null ? new SurfaceReflectionProbe.Hemisphere(sabers) : null;
             var screenshots = new List<Texture2D>(ImageNames.Count);
             try
             {
@@ -160,6 +161,8 @@ namespace ScriptSaber.TestHarness
                     }
                     RecordTimingWarning(Views[viewIndex]);
                 }
+                if (frames.Count == ImageNames.Count)
+                    observeFinalFrame?.Invoke();
             }
             finally
             {
@@ -858,7 +861,7 @@ namespace ScriptSaber.TestHarness
                 warnings.Add(FormattableString.Invariant($"{view}: {slowFrames} of {frameIntervals.Count} trajectory frames exceeded {SlowFrameMilliseconds:F2} ms (30 FPS). The longest frame was {frameIntervals.Max():F2} ms."));
         }
 
-        private static Pose SaberPose(float side, float phase)
+        internal static Pose SaberPose(float side, float phase)
         {
             float sweep = 2f * phase - 1f;
             var position = new Vector3(side * (0.47f + 0.15f * sweep),
@@ -925,7 +928,10 @@ namespace ScriptSaber.TestHarness
             writeImage(frame.Image, EncodeDisplayPng(screenshot, pixels));
         }
 
-        internal static byte[] EncodeDisplayPng(Texture2D screenshot, Color32[] pixels)
+        internal static byte[] EncodeDisplayPng(Texture2D screenshot, Color32[] pixels) =>
+            EncodeDisplayPng(pixels, screenshot.width, screenshot.height);
+
+        internal static byte[] EncodeDisplayPng(Color32[] pixels, int width, int height)
         {
             // The desktop presents the backbuffer RGB; its unused alpha would make the PNG transparent.
             var rgb = new byte[checked(pixels.Length * 3)];
@@ -936,7 +942,7 @@ namespace ScriptSaber.TestHarness
                 rgb[index * 3 + 2] = pixels[index].b;
             }
 
-            var opaque = new Texture2D(screenshot.width, screenshot.height, TextureFormat.RGB24, false);
+            var opaque = new Texture2D(width, height, TextureFormat.RGB24, false);
             try
             {
                 opaque.LoadRawTextureData(rgb);

@@ -127,7 +127,7 @@ namespace ScriptSaber.TestHarness
 
         internal bool NeedsStripes => expected?.Material.TextureKind == ColorTextureKind.Stripes;
 
-        internal bool IsWhitePixelTarget => RendererShown && expected != null && expected.Material.LightingEnabled == 0
+        internal bool IsWhitePixelTarget => RendererShown && expected != null && expected.Material.Unlit != 0
             && expected.Material.TextureKind == ColorTextureKind.None
             && ExpectedColor == "#FFFFFF" && ExpectedEmission == 1f;
 

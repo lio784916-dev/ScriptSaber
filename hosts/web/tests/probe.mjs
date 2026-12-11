@@ -40,7 +40,11 @@ export function installProbe() {
   const gl = WebGL2RenderingContext.prototype;
   const draw = gl.drawElements;
   gl.drawElements = function (...args) {
-    if (this.canvas instanceof HTMLCanvasElement && this.isEnabled(this.DEPTH_TEST)) {
+    if (this.canvas instanceof HTMLCanvasElement && args[0] === this.LINES) {
+      const depth = this.isEnabled(this.DEPTH_TEST) || this.getParameter(this.DEPTH_WRITEMASK);
+      const key = depth ? "invalid" : "grid";
+      probe.draws[key] = (probe.draws[key] ?? 0) + 1;
+    } else if (this.canvas instanceof HTMLCanvasElement && this.isEnabled(this.DEPTH_TEST)) {
       const cull = this.isEnabled(this.CULL_FACE);
       const depth = this.getParameter(this.DEPTH_WRITEMASK);
       const blend = this.isEnabled(this.BLEND);
@@ -73,7 +77,7 @@ export function installProbe() {
     const u32 = (ptr, length) => new Uint32Array(e.memory.buffer, ptr, length);
     const f32 = (ptr, length) => new Float32Array(e.memory.buffer, ptr, length);
     const out = alloc(4);
-    const scene = alloc(88);
+    const scene = alloc(128);
     const readJson = name => {
       const fetch = e[`scriptsaber_${name}_v1`];
       const status = fetch(probe.handle, 0, 0, out);
@@ -93,9 +97,17 @@ export function installProbe() {
         viewer: readJson("viewer_state"),
         catalog: readJson("catalog_list"),
         clip: [...f32(scene, 4)],
-        framing: [...f32(scene + 16, 13)],
-        scene: [...u32(scene + 68, 5)],
-        speed: f32(scene + 76, 1)[0],
+        framing: {
+          eyeM: [...f32(scene + 16, 3)],
+          targetM: [...f32(scene + 28, 3)],
+          up: [...f32(scene + 40, 3)],
+          fov: f32(scene + 52, 1)[0],
+          modelScale: f32(scene + 88, 1)[0],
+        },
+        scene: [...u32(scene + 100, 5)],
+        gridCount: u32(scene + 120, 1)[0],
+        hand: u32(scene + 124, 1)[0],
+        speed: f32(scene + 108, 1)[0],
         calls: { ...probe.calls },
         draws: { ...probe.draws },
         bufferSizes: [...probe.bufferSizes],
@@ -103,7 +115,7 @@ export function installProbe() {
       };
     } finally {
       free(out, 4);
-      free(scene, 88);
+      free(scene, 128);
     }
   };
 }
@@ -155,4 +167,34 @@ export async function measureScreenshot(page, png, clip, baseline) {
     png: png.toString("base64"), clip,
     baseline: baseline?.toString("base64"),
   });
+}
+
+export async function measureSphereSrgb(page, desktop, web) {
+  return page.evaluate(async encoded => {
+    const pixels = await Promise.all(encoded.map(async png => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      if (image.width !== 512 || image.height !== 512) throw new Error("Expected a 512×512 sphere capture");
+      const ctx = new OffscreenCanvas(512, 512).getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      return ctx.getImageData(0, 0, 512, 512).data;
+    }));
+    const sums = [[0, 0, 0], [0, 0, 0]];
+    let count = 0;
+    // Measure a disk well inside the silhouette and exclude saturated highlights in either host.
+    for (let y = 128; y < 384; y++) {
+      for (let x = 128; x < 384; x++) {
+        if ((x + 0.5 - 256) ** 2 + (y + 0.5 - 256) ** 2 >= 128 ** 2) continue;
+        const index = (y * 512 + x) * 4;
+        const colors = pixels.map(data => data.subarray(index, index + 3));
+        if (colors.some(color => color.includes(255))) continue;
+        colors.forEach((color, host) => color.forEach((value, channel) => sums[host][channel] += value));
+        count++;
+      }
+    }
+    const [desktopMean, webMean] = sums.map(rgb => rgb.map(value => value / (count * 255)));
+    const delta = desktopMean.map((value, channel) => Math.abs(value - webMean[channel]));
+    return { count, desktopMean, webMean, delta };
+  }, [desktop, web].map(png => png.toString("base64")));
 }

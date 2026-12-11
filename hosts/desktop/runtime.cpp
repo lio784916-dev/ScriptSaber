@@ -43,14 +43,14 @@ Runtime::Runtime()
       IMPORT(select_source, select_source), IMPORT(save_source, save_source), IMPORT(poll_action, poll_action),
       IMPORT(complete_io, complete_io), IMPORT(push_input, push_input), IMPORT(step, step),
       IMPORT(ui_mesh, ui_mesh), IMPORT(ui_atlas, ui_atlas), IMPORT(preview_scene, preview_scene),
-      IMPORT(set_preview_player_colors, set_preview_player_colors),
+      IMPORT(preview_grid, preview_grid), IMPORT(set_preview_player_colors, set_preview_player_colors),
       IMPORT(preview_mesh, preview_mesh), IMPORT(preview_material, preview_material), IMPORT(preview_trail, preview_trail),
       IMPORT(register_catalog_source, register_catalog_source),
       IMPORT(register_adjusted_source, register_adjusted_source),
       IMPORT(catalog_list, catalog_list), IMPORT(viewer_state, viewer_state),
       IMPORT(studio_command, studio_command),
       IMPORT(notify_game, notify_game), IMPORT(reset_song, reset_song), IMPORT(song_time, song_time),
-      IMPORT(evaluate_frame, evaluate_frame), IMPORT(active_saber, active_saber) {
+      IMPORT(evaluate_frame, evaluate_frame), IMPORT(active_saber, saber) {
     check(create_(SCRIPTSABER_HOST_DESKTOP, &id_), "Create runtime session");
 }
 #undef IMPORT
@@ -108,17 +108,17 @@ double Runtime::song_time() {
 
 std::vector<ScriptSaberEvaluatedPaint> Runtime::evaluate(ScriptSaberFrameSample sample) {
     uint32_t count = 0;
-    const auto status = evaluate_frame_(id_, &sample, nullptr, 0, &count);
+    const auto status = evaluate_frame_(id_, SCRIPTSABER_CONTENT_ACTIVE, &sample, nullptr, 0, &count);
     if (status == SCRIPTSABER_INVALID_SOURCE) return {};
     check_size(status, "Size evaluated paints");
     std::vector<ScriptSaberEvaluatedPaint> result(count);
-    if (count) check(evaluate_frame_(id_, &sample, result.data(), count, &count), "Read evaluated paints");
+    if (count) check(evaluate_frame_(id_, SCRIPTSABER_CONTENT_ACTIVE, &sample, result.data(), count, &count), "Read evaluated paints");
     return result;
 }
 
 ScriptSaberSaberInfo Runtime::saber() {
     ScriptSaberSaberInfo out{};
-    check(active_saber_(id_, SCRIPTSABER_HAND_RIGHT, &out), "Read active saber");
+    check(active_saber_(id_, SCRIPTSABER_CONTENT_ACTIVE, SCRIPTSABER_HAND_RIGHT, &out), "Read active saber");
     return out;
 }
 
@@ -182,6 +182,12 @@ AtlasPage Runtime::atlas(uint32_t index, uint32_t uploaded_generation) {
         check(ui_atlas_(id_, index, result.pixels.data(), info.byte_count, &info), "Read font atlas");
     }
     return result;
+}
+
+std::vector<ScriptSaberPreviewGridLine> Runtime::preview_grid(uint32_t count) {
+    std::vector<ScriptSaberPreviewGridLine> lines(count);
+    check(preview_grid_(id_, lines.data(), count), "Read preview grid");
+    return lines;
 }
 
 ScriptSaberPreviewScene Runtime::preview() {

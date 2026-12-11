@@ -3,7 +3,7 @@ use std::fmt;
 
 use crate::{
     BladeColor, Dimension, FramePart, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
-    MeshMaterial, TextureValue,
+    TextureValue,
     analysis::completion::{
         AXIAL_SEGMENTS, MAX_BEND_DEGREES, MAX_TWIST_DEGREES, Operation, PATTERN_COUNT,
         ParameterForm, ParameterHint, ROUND_SEGMENTS, mesh_constructor,
@@ -17,11 +17,11 @@ use crate::{
 use super::{
     Diagnostic, GeometryChange, Parser, SceneHandle,
     number::{NumberBinding, ResolveNumber},
-    surface::SurfaceBinding,
+    surface::{MaterialBinding, SurfaceBinding, UNLIT_CONFLICT},
 };
 
 pub(super) enum GlobalValue {
-    Material(MeshMaterial),
+    Material(MaterialBinding),
     Color(BladeColor),
     Pattern(TextureValue),
     Number(NumberBinding),
@@ -869,7 +869,8 @@ impl<'a> Parser<'a> {
                     else {
                         return Err(self.error(start, format!("unknown material `{name}`")));
                     };
-                    mesh.material = *material;
+                    mesh.material = material.value;
+                    mesh.material_has_explicit_optics = material.has_explicit_optics;
                     material_name = Some(name);
                 }
                 "color" => {
@@ -877,10 +878,16 @@ impl<'a> Parser<'a> {
                         self.named_color(globals, |name| locals.contains_key(name))?;
                 }
                 "emission" => mesh.material.emission = self.emission()?,
+                "unlit" => {
+                    if mesh.material_has_explicit_optics {
+                        return Err(self.error(start, UNLIT_CONFLICT));
+                    }
+                    mesh.material.unlit = true;
+                }
                 _ => {
                     return Err(self.error(
                         start,
-                        "expected `scale`, `move`, `rotate`, `bend`, `twist`, `flat`, `radial`, `linear`, `mirror`, `material`, `color`, or `emission`",
+                        "expected `scale`, `move`, `rotate`, `bend`, `twist`, `flat`, `radial`, `linear`, `mirror`, `material`, `color`, `emission`, or `unlit`",
                     ));
                 }
             }
@@ -921,7 +928,7 @@ impl<'a> Parser<'a> {
             }
             if let Some(change) = &change {
                 self.record_geometry(start, method, (mesh.kind, name), change.clone());
-                if matches!(method, "material" | "color" | "emission") {
+                if matches!(method, "material" | "color" | "emission" | "unlit") {
                     self.record_mesh_material(material_name, mesh.material);
                 }
             }

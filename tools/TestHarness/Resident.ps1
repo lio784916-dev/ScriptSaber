@@ -202,7 +202,9 @@ function Invoke-ResidentCase(
     [string[]] $RequirePixels,
     [int] $TimeoutSeconds,
     [bool] $MeasureSurface = $false,
-    [bool] $ColorOverride = $false
+    [bool] $ColorOverride = $false,
+    [string] $Environment = 'DefaultEnvironment',
+    [bool] $ReflectionCheck = $false
 ) {
     $runId = [Guid]::NewGuid().ToString('N')
     $runDirectory = Join-Path (Get-HarnessRepository) ('target\harness\runs\' + $runId)
@@ -241,9 +243,11 @@ function Invoke-ResidentCase(
             outputDir = $runDirectory
             caseTimeoutSeconds = $TimeoutSeconds
             requirePixels = @($RequirePixels)
+            environment = $Environment
         }
         if ($MeasureSurface) { $request.measureSurface = $true }
         if ($ColorOverride) { $request.colorOverride = $true }
+        if ($ReflectionCheck) { $request.reflectionCheck = $true }
         Write-JsonFile (Join-Path $runDirectory 'request.json') $request
         Write-JsonFile (Join-Path $Session.directory 'pending.json') @{ sessionId = $Session.id; runId = $runId }
         Write-JsonFile (Join-Path $Session.directory 'request.json') $request
@@ -256,7 +260,8 @@ function Invoke-ResidentCase(
             sessionDirectory = $Session.directory
             gameProcess = $Process
         }
-        $case = Complete-Case $run $TimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) -MeasureSurface $MeasureSurface -ColorOverride $ColorOverride
+        $case = Complete-Case $run $TimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) `
+            -MeasureSurface $MeasureSurface -ColorOverride $ColorOverride -Environment $Environment -ReflectionCheck $ReflectionCheck
         if ($Process.HasExited) {
             throw 'The resident process exited during the case.'
         }

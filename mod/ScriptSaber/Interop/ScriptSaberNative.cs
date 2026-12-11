@@ -28,12 +28,20 @@ namespace ScriptSaber.Interop
         internal Pane Pane;
     }
 
+    internal enum ContentKind : uint
+    {
+        Active = 0,
+        Preview = 1,
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe struct StepInfo
     {
         internal StepFlags Flags;
         internal fixed uint MeshGenerations[3];
-        internal uint AtlasGeneration, SceneGeneration, AtlasPages, PendingActions, TextFocused, Reserved;
+        internal uint AtlasGeneration, SceneGeneration, AtlasPages, PendingActions, TextFocused, PreviewContentGeneration;
+        internal uint PreviewHandheld;
+        internal double PreviewTime;
 
         internal uint MeshGeneration(Pane pane) => MeshGenerations[(int)pane];
 
@@ -92,13 +100,22 @@ namespace ScriptSaber.Interop
     internal struct PreviewScene
     {
         internal float Left, Top, Right, Bottom;
-        internal float EyeX, EyeY, EyeZ, UpX, UpY, UpZ;
-        internal float CenterX, CenterY, CenterZ;
-        internal float Scale, Fov, Near, Far;
+        internal float EyeXM, EyeYM, EyeZM, TargetXM, TargetYM, TargetZM, UpX, UpY, UpZ;
+        internal float Fov, NearM, FarM;
+        internal float FitCenterXM, FitCenterYM, FitCenterZM;
+        internal float FitHalfSizeXM, FitHalfSizeYM, FitHalfSizeZM;
+        internal float ModelScale, ModelZoomMin, ModelZoomMax;
         internal uint MeshCount, Visible;
         internal float Speed;
         internal uint Studio, TrailCount;
-        internal int GridMinYTick, GridMaxYTick;
+        internal uint GridCount, Hand;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PreviewGridLine
+    {
+        internal float StartX, StartY, StartZ, EndX, EndY, EndZ;
+        internal uint Color, Mark;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -137,7 +154,7 @@ namespace ScriptSaber.Interop
         internal BladeColorSource ColorSource;
         internal uint Color;
         internal float Emission, Metallic, Roughness, Fresnel, Bloom;
-        internal uint LightingEnabled;
+        internal uint Unlit;
         internal ColorTextureKind TextureKind;
         internal uint StripeAxis, StripeRepeat, StripeColorA, StripeColorB;
         internal float ColorNoiseScale;
@@ -291,14 +308,15 @@ namespace ScriptSaber.Interop
                 UiAtlas = Bind<UiAtlasFn>("scriptsaber_ui_atlas_v1");
                 SetPreviewPlayerColors = Bind<SetPreviewPlayerColorsFn>("scriptsaber_set_preview_player_colors_v1");
                 PreviewScene = Bind<PreviewSceneFn>("scriptsaber_preview_scene_v1");
+                PreviewGrid = Bind<PreviewGridFn>("scriptsaber_preview_grid_v1");
                 PreviewMesh = Bind<PreviewMeshFn>("scriptsaber_preview_mesh_v1");
                 PreviewMaterial = Bind<PreviewMaterialFn>("scriptsaber_preview_material_v1");
                 PreviewTrail = Bind<PreviewTrailFn>("scriptsaber_preview_trail_v1");
-                ActiveSaber = Bind<ActiveSaberFn>("scriptsaber_active_saber_v1");
-                ActiveMesh = Bind<ActiveMeshFn>("scriptsaber_active_mesh_v1");
-                ActiveMaterial = Bind<ActiveMaterialFn>("scriptsaber_active_material_v1");
-                ActiveTrail = Bind<ActiveTrailFn>("scriptsaber_active_trail_v1");
-                ActiveName = Bind<ActiveNameFn>("scriptsaber_active_name_v1");
+                Saber = Bind<SaberFn>("scriptsaber_saber_v1");
+                SaberMesh = Bind<SaberMeshFn>("scriptsaber_saber_mesh_v1");
+                SaberMaterial = Bind<SaberMaterialFn>("scriptsaber_saber_material_v1");
+                SaberTrail = Bind<SaberTrailFn>("scriptsaber_saber_trail_v1");
+                SaberName = Bind<SaberNameFn>("scriptsaber_saber_name_v1");
                 NotifyGame = Bind<NotifyGameFn>("scriptsaber_notify_game_v1");
                 ResetSong = Bind<ResetSongFn>("scriptsaber_reset_song_v1");
                 SongTime = Bind<SongTimeFn>("scriptsaber_song_time_v1");
@@ -417,6 +435,10 @@ namespace ScriptSaber.Interop
         internal readonly PreviewSceneFn PreviewScene;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status PreviewGridFn(uint handle, PreviewGridLine* lines, uint capacity);
+        internal readonly PreviewGridFn PreviewGrid;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status PreviewMeshFn(uint handle, uint index, MeshVertex* vertices, uint vertexCapacity, uint* indices, uint indexCapacity, out MeshInfo info);
         internal readonly PreviewMeshFn PreviewMesh;
 
@@ -431,24 +453,24 @@ namespace ScriptSaber.Interop
 
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status ActiveSaberFn(uint handle, uint hand, out SaberInfo info);
-        internal readonly ActiveSaberFn ActiveSaber;
+        internal delegate Status SaberFn(uint handle, ContentKind content, uint hand, out SaberInfo info);
+        internal readonly SaberFn Saber;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status ActiveMeshFn(uint handle, uint hand, uint index, MeshVertex* vertices, uint vertexCapacity, uint* indices, uint indexCapacity, out MeshInfo info);
-        internal readonly ActiveMeshFn ActiveMesh;
+        internal delegate Status SaberMeshFn(uint handle, ContentKind content, uint hand, uint index, MeshVertex* vertices, uint vertexCapacity, uint* indices, uint indexCapacity, out MeshInfo info);
+        internal readonly SaberMeshFn SaberMesh;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status ActiveMaterialFn(uint handle, uint hand, uint index, out MeshMaterial info);
-        internal readonly ActiveMaterialFn ActiveMaterial;
+        internal delegate Status SaberMaterialFn(uint handle, ContentKind content, uint hand, uint index, out MeshMaterial info);
+        internal readonly SaberMaterialFn SaberMaterial;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status ActiveTrailFn(uint handle, uint hand, uint index, out TrailInfo info);
-        internal readonly ActiveTrailFn ActiveTrail;
+        internal delegate Status SaberTrailFn(uint handle, ContentKind content, uint hand, uint index, out TrailInfo info);
+        internal readonly SaberTrailFn SaberTrail;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status ActiveNameFn(uint handle, uint hand, uint target, uint index, byte* bytes, uint capacity, out uint count);
-        internal readonly ActiveNameFn ActiveName;
+        internal delegate Status SaberNameFn(uint handle, ContentKind content, uint hand, uint target, uint index, byte* bytes, uint capacity, out uint count);
+        internal readonly SaberNameFn SaberName;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status NotifyGameFn(uint handle, in GameNotification notification);
@@ -467,23 +489,23 @@ namespace ScriptSaber.Interop
         internal readonly SongContextFn SongContext;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status EvaluateFrameFn(uint handle, in FrameSample frame, EvaluatedPaint* paints, uint capacity, out uint count);
+        internal delegate Status EvaluateFrameFn(uint handle, ContentKind content, in FrameSample frame, EvaluatedPaint* paints, uint capacity, out uint count);
         internal readonly EvaluateFrameFn EvaluateFrame;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status ResetTrailsFn(uint handle);
+        internal delegate Status ResetTrailsFn(uint handle, ContentKind content);
         internal readonly ResetTrailsFn ResetTrails;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status TrailGeometryFn(uint handle, uint hand, uint index, in TrailFrame frame, TrailProjection* projection, TrailSection* sections, uint capacity, out uint count);
+        internal delegate Status TrailGeometryFn(uint handle, ContentKind content, uint hand, uint index, in TrailFrame frame, TrailProjection* projection, TrailSection* sections, uint capacity, out uint count);
         internal readonly TrailGeometryFn TrailGeometry;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status TrailPoseCountFn(uint handle, uint hand, uint index, out uint count);
+        internal delegate Status TrailPoseCountFn(uint handle, ContentKind content, uint hand, uint index, out uint count);
         internal readonly TrailPoseCountFn TrailPoseCount;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status TrailColorsFn(uint handle, uint index, FrameSample* frame, uint playerColor, float* ages, uint ageCount, TrailColorSample* colors, uint capacity, out uint count);
+        internal delegate Status TrailColorsFn(uint handle, ContentKind content, uint index, FrameSample* frame, uint playerColor, float* ages, uint ageCount, TrailColorSample* colors, uint capacity, out uint count);
         internal readonly TrailColorsFn TrailColors;
     }
 }

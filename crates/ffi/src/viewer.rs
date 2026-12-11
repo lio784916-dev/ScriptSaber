@@ -1,7 +1,7 @@
 use scriptsaber_app::{
-    EvaluatedPaint, FrameContext, FrameEvent, FrameHand, FrameNotification, MAX_SOURCE_BYTES,
-    MaterialInfo, SaberInfo, TrailColorSample, TrailFrame, TrailInfo, TrailProjection,
-    TrailSection,
+    ContentKind, EvaluatedPaint, FrameContext, FrameEvent, FrameHand, FrameNotification,
+    MAX_SOURCE_BYTES, MaterialInfo, SaberInfo, TrailColorSample, TrailFrame, TrailInfo,
+    TrailProjection, TrailSection,
 };
 
 use crate::{MeshInfo, MeshVertex, Output, Result, Status, buffer, session};
@@ -25,6 +25,14 @@ struct FrameSample {
     time_s: f64,
     speed_mps: f32,
     hand: u32,
+}
+
+fn content_kind(code: u32) -> Result<ContentKind> {
+    match code {
+        0 => Ok(ContentKind::Active),
+        1 => Ok(ContentKind::Preview),
+        _ => Err(Status::InvalidArgument),
+    }
 }
 
 fn hand(code: u32) -> Result<FrameHand> {
@@ -136,21 +144,23 @@ pub(super) unsafe extern "C" fn scriptsaber_studio_command_v1(
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn scriptsaber_active_saber_v1(
+pub(super) unsafe extern "C" fn scriptsaber_saber_v1(
     handle: u32,
+    kind: u32,
     hand_code: u32,
     out: *mut SaberInfo,
 ) -> Status {
     session(handle, |app| {
         let out = unsafe { Output::new(out, 1)? };
-        out.write(app.active_saber(hand(hand_code)?));
+        out.write(app.saber(content_kind(kind)?, hand(hand_code)?));
         Ok(())
     })
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_active_mesh_v1(
+unsafe extern "C" fn scriptsaber_saber_mesh_v1(
     handle: u32,
+    kind: u32,
     hand_code: u32,
     index: u32,
     vertices: *mut MeshVertex,
@@ -161,7 +171,7 @@ unsafe extern "C" fn scriptsaber_active_mesh_v1(
 ) -> Status {
     session(handle, |app| {
         crate::copy_mesh(
-            app.active_mesh(hand(hand_code)?, index),
+            app.saber_mesh(content_kind(kind)?, hand(hand_code)?, index),
             vertices,
             vertex_capacity,
             indices,
@@ -172,8 +182,9 @@ unsafe extern "C" fn scriptsaber_active_mesh_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_active_material_v1(
+unsafe extern "C" fn scriptsaber_saber_material_v1(
     handle: u32,
+    kind: u32,
     hand_code: u32,
     index: u32,
     out: *mut MaterialInfo,
@@ -181,7 +192,7 @@ unsafe extern "C" fn scriptsaber_active_material_v1(
     session(handle, |app| {
         let out = unsafe { Output::new(out, 1)? };
         out.write(
-            app.active_mesh(hand(hand_code)?, index)
+            app.saber_mesh(content_kind(kind)?, hand(hand_code)?, index)
                 .ok_or(Status::NotFound)?
                 .material,
         );
@@ -190,8 +201,9 @@ unsafe extern "C" fn scriptsaber_active_material_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_active_trail_v1(
+unsafe extern "C" fn scriptsaber_saber_trail_v1(
     handle: u32,
+    kind: u32,
     hand_code: u32,
     index: u32,
     out: *mut TrailInfo,
@@ -199,14 +211,18 @@ unsafe extern "C" fn scriptsaber_active_trail_v1(
     session(handle, |app| {
         hand(hand_code)?;
         let out = unsafe { Output::new(out, 1)? };
-        out.write(app.active_trail(index).ok_or(Status::NotFound)?);
+        out.write(
+            app.saber_trail(content_kind(kind)?, index)
+                .ok_or(Status::NotFound)?,
+        );
         Ok(())
     })
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_active_name_v1(
+unsafe extern "C" fn scriptsaber_saber_name_v1(
     handle: u32,
+    kind: u32,
     hand_code: u32,
     target: u32,
     index: u32,
@@ -217,8 +233,10 @@ unsafe extern "C" fn scriptsaber_active_name_v1(
     session(handle, |app| {
         let hand = hand(hand_code)?;
         let name = match target {
-            0 => app.active_mesh(hand, index).map(|mesh| mesh.name.as_str()),
-            1 => app.active_trail_name(index),
+            0 => app
+                .saber_mesh(content_kind(kind)?, hand, index)
+                .map(|mesh| mesh.name.as_str()),
+            1 => app.saber_trail_name(content_kind(kind)?, index),
             _ => return Err(Status::InvalidArgument),
         }
         .ok_or(Status::NotFound)?;
@@ -229,6 +247,7 @@ unsafe extern "C" fn scriptsaber_active_name_v1(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_trail_pose_count_v1(
     handle: u32,
+    kind: u32,
     hand_code: u32,
     index: u32,
     count: *mut u32,
@@ -236,7 +255,7 @@ unsafe extern "C" fn scriptsaber_trail_pose_count_v1(
     session(handle, |app| {
         let count = unsafe { Output::new(count, 1)? };
         count.write(
-            app.trail_pose_count(hand(hand_code)?, index)
+            app.trail_pose_count(content_kind(kind)?, hand(hand_code)?, index)
                 .ok_or(Status::NotFound)?,
         );
         Ok(())
@@ -304,6 +323,7 @@ unsafe extern "C" fn scriptsaber_song_context_v1(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
     handle: u32,
+    kind: u32,
     frame: *const FrameSample,
     paints: *mut EvaluatedPaint,
     capacity: u32,
@@ -311,15 +331,20 @@ unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
 ) -> Status {
     session(handle, |app| {
         let frame = unsafe { buffer::read(frame)? };
-        let paints_data = app.evaluate(hand(frame.hand)?, frame.time_s, frame.speed_mps)?;
+        let paints_data = app.evaluate(
+            content_kind(kind)?,
+            hand(frame.hand)?,
+            frame.time_s,
+            frame.speed_mps,
+        )?;
         copy_count(paints, capacity, count, &paints_data)
     })
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn scriptsaber_reset_trails_v1(handle: u32) -> Status {
+extern "C" fn scriptsaber_reset_trails_v1(handle: u32, kind: u32) -> Status {
     session(handle, |app| {
-        app.reset_trails();
+        app.reset_trails(content_kind(kind)?);
         Ok(())
     })
 }
@@ -327,6 +352,7 @@ extern "C" fn scriptsaber_reset_trails_v1(handle: u32) -> Status {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_trail_geometry_v1(
     handle: u32,
+    kind: u32,
     hand_code: u32,
     index: u32,
     frame: *const TrailFrame,
@@ -346,8 +372,8 @@ unsafe extern "C" fn scriptsaber_trail_geometry_v1(
         let output = unsafe { Output::new(sections, capacity)? };
         let commit = !sections.is_null();
         match app.trail_geometry(
-            hand(hand_code)?,
-            index,
+            content_kind(kind)?,
+            (hand(hand_code)?, index),
             frame,
             projection,
             output.capacity,
@@ -369,6 +395,7 @@ unsafe extern "C" fn scriptsaber_trail_geometry_v1(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_trail_colors_v1(
     handle: u32,
+    kind: u32,
     index: u32,
     frame: *const FrameSample,
     player_color: u32,
@@ -387,7 +414,7 @@ unsafe extern "C" fn scriptsaber_trail_colors_v1(
         };
         let ages = unsafe { buffer::read_slice(ages, age_count, MAX_TRAIL_AGES)? };
         let [r, g, b, _] = player_color.to_le_bytes();
-        let colors_data = app.trail_colors(index, frame, [r, g, b], ages)?;
+        let colors_data = app.trail_colors(content_kind(kind)?, index, frame, [r, g, b], ages)?;
         copy_count(colors, capacity, count, &colors_data)
     })
 }
@@ -435,6 +462,7 @@ mod tests {
         let geometry = |frame: TrailFrame, samples, capacity, count| unsafe {
             scriptsaber_trail_geometry_v1(
                 handle,
+                0,
                 1,
                 0,
                 &frame,
@@ -467,6 +495,69 @@ mod tests {
             (buffer[0].time, buffer[1].time, buffer[1].joins_previous),
             (0.0, 0.08, 1)
         );
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+    #[test]
+    fn content_kind_and_hand_select_independent_trail_histories() {
+        let mut handle = 0;
+        assert_eq!(unsafe { scriptsaber_create_v1(1, &mut handle) }, Status::Ok);
+        assert_eq!(
+            session(handle, |app| {
+                app.sync_catalog(br#"[{"id":"p","name":"Plane"}]"#)?;
+                app.select_source("p")?;
+                app.register_catalog_source(
+                    "p",
+                    b"blade { let body = box(1mm, 1mm, 1mm) } grip {} trail { let ribbon = plane(bottom = 0mm, top = 500mm) }",
+                )?;
+                app.step(0.0)?;
+                Ok(())
+            }),
+            Status::Ok
+        );
+        let append = |kind, hand, time: f32| {
+            let frame = TrailFrame {
+                time,
+                bottom: [time, 0.0, 0.0],
+                tip: [time, 0.0, 1.0],
+            };
+            let mut sections = [TrailSection::default(); 32];
+            let mut count = 0;
+            unsafe {
+                scriptsaber_trail_geometry_v1(
+                    handle,
+                    kind,
+                    hand,
+                    0,
+                    &frame,
+                    ptr::null(),
+                    sections.as_mut_ptr(),
+                    32,
+                    &mut count,
+                )
+            }
+        };
+        let poses = |kind, hand| {
+            let mut count = 0;
+            assert_eq!(
+                unsafe { scriptsaber_trail_pose_count_v1(handle, kind, hand, 0, &mut count) },
+                Status::Ok
+            );
+            count
+        };
+        assert_eq!(append(2, 1, 0.0), Status::InvalidArgument);
+        assert_eq!(append(0, 1, 0.0), Status::Ok);
+        assert_eq!(append(1, 1, 0.0), Status::Ok);
+        assert_eq!(append(1, 1, 0.05), Status::Ok);
+        assert_eq!(append(1, 0, 0.05), Status::Ok);
+        assert_eq!(
+            [poses(0, 0), poses(0, 1), poses(1, 0), poses(1, 1)],
+            [0, 1, 1, 2]
+        );
+        assert_eq!(scriptsaber_reset_trails_v1(handle, 0), Status::Ok);
+        assert_eq!([poses(0, 1), poses(1, 1)], [0, 2]);
+        assert_eq!(append(0, 1, 0.15), Status::Ok);
+        assert_eq!(scriptsaber_reset_trails_v1(handle, 1), Status::Ok);
+        assert_eq!([poses(0, 1), poses(1, 0), poses(1, 1)], [1, 0, 0]);
         assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
     }
 }

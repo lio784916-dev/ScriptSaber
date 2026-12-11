@@ -13,6 +13,13 @@ use crate::{
 
 use super::{Diagnostic, GlobalValue, Parser, SceneMaterial, TextureReference};
 
+pub(super) const UNLIT_CONFLICT: &str = "`.unlit()` cannot be combined with `.metallic()`, `.roughness()`, `.fresnel()`, or `.normalMap()` on the same material";
+
+pub(super) struct MaterialBinding {
+    pub value: MeshMaterial,
+    pub has_explicit_optics: bool,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SurfaceBinding<'a, 'm> {
     pub name: &'a str,
@@ -35,7 +42,7 @@ impl<'a> Parser<'a> {
         &mut self,
         globals: &HashMap<&str, GlobalValue>,
         binding: SurfaceBinding<'a, '_>,
-    ) -> Result<MeshMaterial, Diagnostic> {
+    ) -> Result<MaterialBinding, Diagnostic> {
         let start = self.offset;
         let location = self.material_location(start);
         let name = location.map(|_| Arc::<str>::from(binding.name));
@@ -43,6 +50,7 @@ impl<'a> Parser<'a> {
         self.punctuation('(')?;
         self.punctuation(')')?;
         let mut material = MeshMaterial::default();
+        let mut has_explicit_optics = false;
         if let Some(name) = &name {
             self.record_material_step(
                 location,
@@ -68,11 +76,17 @@ impl<'a> Parser<'a> {
             if !seen.insert(method) {
                 return Err(self.error(start, format!("duplicate material property `{method}`")));
             }
+            let optical = matches!(method, "metallic" | "roughness" | "fresnel" | "normalMap");
+            if (optical && material.unlit) || (method == "unlit" && has_explicit_optics) {
+                return Err(self.error(start, UNLIT_CONFLICT));
+            }
+            has_explicit_optics |= optical;
             let reference = self.texture_reference_count();
             self.punctuation('(')?;
             match method {
                 "color" => material.color = self.named_color(globals, |_| false)?,
                 "emission" => material.emission = self.emission()?,
+                "unlit" => material.unlit = true,
                 "metallic" | "roughness" | "fresnel" => {
                     let value = self.material_scalar(globals, method)?;
                     match method {
@@ -80,7 +94,6 @@ impl<'a> Parser<'a> {
                         "roughness" => material.roughness = value,
                         _ => material.fresnel = value,
                     }
-                    material.lighting_enabled = true;
                 }
                 "bloom" => material.bloom = self.material_scalar(globals, method)?,
                 "texture" => {
@@ -109,12 +122,11 @@ impl<'a> Parser<'a> {
                         ));
                     };
                     material.normal_map = Some(normal);
-                    material.lighting_enabled = true;
                 }
                 _ => {
                     return Err(self.error(
                         start,
-                        "expected `color`, `emission`, `metallic`, `roughness`, `fresnel`, `bloom`, `texture`, or `normalMap`",
+                        "expected `color`, `emission`, `unlit`, `metallic`, `roughness`, `fresnel`, `bloom`, `texture`, or `normalMap`",
                     ));
                 }
             }
@@ -157,7 +169,10 @@ impl<'a> Parser<'a> {
                 },
             );
         }
-        Ok(material)
+        Ok(MaterialBinding {
+            value: material,
+            has_explicit_optics,
+        })
     }
 
     pub(super) fn pattern_expression(

@@ -19,6 +19,25 @@ fn labels(completion: &Completion) -> Vec<&str> {
 }
 
 #[test]
+fn unlit_completion_is_available_for_materials_and_meshes() {
+    for (member, call) in [
+        (
+            "let finish = material().un|",
+            "let finish = material().unlit(|)",
+        ),
+        (
+            "blade { let b = sphere(1mm).un| }",
+            "blade { let b = sphere(1mm).unlit(|) }",
+        ),
+    ] {
+        assert_eq!(labels(&complete(member)), ["unlit"]);
+        let signature = complete(call).signature.unwrap();
+        assert_eq!(signature.operation, "unlit");
+        assert!(signature.parameters.is_empty());
+    }
+}
+
+#[test]
 fn completion_offers_merge_with_only_live_unanimated_inputs_and_variadic_hints() {
     assert_eq!(labels(&complete("grip { let body = mer| }")), ["merge"]);
     assert!(labels(&complete("let body = mer|")).is_empty());

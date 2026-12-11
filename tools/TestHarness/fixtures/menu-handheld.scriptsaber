@@ -1,0 +1,19 @@
+let glow = material().unlit()
+let chrome = material().color(#AAB0BC).metallic(1).roughness(0.05)
+blade {
+    event hit = when events.noteCut.count > 0
+    let body = box(58mm, 44mm, 700mm).move(z = 350mm).material(glow).color(#FF1818).onFrame {
+        let color = match events.latest() {
+            noteCut => #18FF18,
+            _ => #FF1818,
+        }
+        self.color(color)
+    }
+}
+grip {
+    let handle = box(32mm, 32mm, 140mm).move(z = -70mm).material(chrome)
+}
+trail {
+    let standard = stock
+    let ribbon = plane(bottom = 220mm, top = 680mm, duration = 260ms, color = #00CCFF)
+}

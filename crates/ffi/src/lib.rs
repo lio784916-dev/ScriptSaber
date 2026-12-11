@@ -14,8 +14,8 @@ use std::{
 use buffer::Output;
 use scriptsaber_app::{
     ATLAS_SIZE, App, AppError, Direction, HostKind, Input, IoResult, Key, MAX_SOURCE_BYTES,
-    MaterialInfo, MeshInfo, MeshVertex, Pane, PreviewScene, PreviewTrailInfo, PreviewTrailVertex,
-    UiDrawBatch, UiVertex, Viewport,
+    MaterialInfo, MeshInfo, MeshVertex, Pane, PreviewGridLine, PreviewScene, PreviewTrailInfo,
+    PreviewTrailVertex, UiDrawBatch, UiVertex, Viewport,
 };
 
 const MAX_IO_BYTES: u32 = 2 * 1024 * 1024;
@@ -64,7 +64,7 @@ struct InputEvent {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct StepInfo {
     flags: u32,
     mesh_generations: [u32; 3],
@@ -73,7 +73,9 @@ struct StepInfo {
     atlas_pages: u32,
     pending_actions: u32,
     text_focused: u32,
-    reserved: u32,
+    preview_content_generation: u32,
+    preview_handheld: u32,
+    preview_time_s: f64,
 }
 
 #[repr(C)]
@@ -428,7 +430,9 @@ unsafe extern "C" fn scriptsaber_step_v1(handle: u32, dt: f32, out: *mut StepInf
             atlas_pages: step.atlas_pages,
             pending_actions: step.pending_actions,
             text_focused: u32::from(step.text_focused),
-            reserved: 0,
+            preview_content_generation: step.preview_content_generation,
+            preview_handheld: u32::from(step.preview_handheld),
+            preview_time_s: step.preview_time_s,
         });
         Ok(())
     })
@@ -517,6 +521,23 @@ unsafe extern "C" fn scriptsaber_preview_scene_v1(handle: u32, out: *mut Preview
     session(handle, |app| {
         let out = unsafe { Output::new(out, 1)? };
         out.write(app.preview_scene());
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_preview_grid_v1(
+    handle: u32,
+    lines: *mut PreviewGridLine,
+    capacity: u32,
+) -> Status {
+    session(handle, |app| {
+        let out = unsafe { Output::new(lines, capacity)? };
+        let grid = app.preview_grid();
+        if out.capacity < grid.len() {
+            return Err(Status::BufferTooSmall);
+        }
+        out.copy(grid);
         Ok(())
     })
 }

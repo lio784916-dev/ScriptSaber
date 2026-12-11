@@ -126,23 +126,30 @@ namespace ScriptSaber.Interop
             return bytes;
         }
 
-        internal SaberInfo Saber(uint hand)
+        internal SaberInfo Saber(uint hand, ContentKind content = ContentKind.Active)
         {
-            Check(native.ActiveSaber(handle, hand, out SaberInfo info));
+            Check(native.Saber(handle, content, hand, out SaberInfo info));
             return info;
         }
 
-        internal MeshBuffer Mesh(uint hand, uint index, bool preview = false, MeshBuffer? reuse = null)
+        private delegate Status ReadMesh(MeshVertex* vertices, uint vertexCount, uint* indices, uint indexCount, out MeshInfo info);
+
+        internal MeshBuffer Mesh(uint hand, uint index, ContentKind content = ContentKind.Active) =>
+            ReadMeshBuffer((MeshVertex* vertices, uint vertexCount, uint* indices, uint indexCount, out MeshInfo info) =>
+                native.SaberMesh(handle, content, hand, index, vertices, vertexCount, indices, indexCount, out info), null);
+
+        internal MeshBuffer PreviewMesh(uint index, MeshBuffer? reuse) =>
+            ReadMeshBuffer((MeshVertex* vertices, uint vertexCount, uint* indices, uint indexCount, out MeshInfo info) =>
+                native.PreviewMesh(handle, index, vertices, vertexCount, indices, indexCount, out info), reuse);
+
+        private static MeshBuffer ReadMeshBuffer(ReadMesh query, MeshBuffer? reuse)
         {
-            Status Query(MeshVertex* vertices, uint vertexCount, uint* indices, uint indexCount, out MeshInfo info) =>
-                preview ? native.PreviewMesh(handle, index, vertices, vertexCount, indices, indexCount, out info)
-                    : native.ActiveMesh(handle, hand, index, vertices, vertexCount, indices, indexCount, out info);
-            CheckSize(Query(null, 0, null, 0, out MeshInfo info));
+            CheckSize(query(null, 0, null, 0, out MeshInfo info));
             if (reuse != null && reuse.Vertices.Count == info.VertexCount && reuse.Indices.Count == info.IndexCount)
             {
                 fixed (MeshVertex* vp = reuse.Vertices.Array!)
                 fixed (uint* ip = reuse.Indices.Array!)
-                    Check(Query(vp, info.VertexCount, ip, info.IndexCount, out _));
+                    Check(query(vp, info.VertexCount, ip, info.IndexCount, out _));
                 reuse.Info = info;
                 return reuse;
             }
@@ -150,7 +157,7 @@ namespace ScriptSaber.Interop
             var indices = new uint[info.IndexCount];
             fixed (MeshVertex* vp = vertices)
             fixed (uint* ip = indices)
-                Check(Query(vp, info.VertexCount, ip, info.IndexCount, out _));
+                Check(query(vp, info.VertexCount, ip, info.IndexCount, out _));
             return new MeshBuffer(info, vertices, indices);
         }
 
@@ -158,6 +165,13 @@ namespace ScriptSaber.Interop
         {
             Check(native.PreviewScene(handle, out PreviewScene info));
             return info;
+        }
+
+        internal void PreviewGrid(uint count, ref PreviewGridLine[] lines)
+        {
+            if (lines.Length != count) lines = new PreviewGridLine[count];
+            fixed (PreviewGridLine* pointer = lines)
+                Check(native.PreviewGrid(handle, pointer, count));
         }
 
         internal MeshMaterial PreviewMaterial(uint index)
@@ -177,30 +191,30 @@ namespace ScriptSaber.Interop
             return info;
         }
 
-        internal MeshMaterial Material(uint hand, uint index)
+        internal MeshMaterial Material(uint hand, uint index, ContentKind content = ContentKind.Active)
         {
-            Check(native.ActiveMaterial(handle, hand, index, out MeshMaterial info));
+            Check(native.SaberMaterial(handle, content, hand, index, out MeshMaterial info));
             return info;
         }
 
-        internal TrailInfo Trail(uint hand, uint index)
+        internal TrailInfo Trail(uint hand, uint index, ContentKind content = ContentKind.Active)
         {
-            Check(native.ActiveTrail(handle, hand, index, out TrailInfo trail));
+            Check(native.SaberTrail(handle, content, hand, index, out TrailInfo trail));
             return trail;
         }
 
-        internal string Name(uint hand, uint target, uint index)
+        internal string Name(uint hand, uint target, uint index, ContentKind content = ContentKind.Active)
         {
-            CheckSize(native.ActiveName(handle, hand, target, index, null, 0, out uint count));
+            CheckSize(native.SaberName(handle, content, hand, target, index, null, 0, out uint count));
             var bytes = new byte[count];
             fixed (byte* data = bytes)
-                Check(native.ActiveName(handle, hand, target, index, data, count, out _));
+                Check(native.SaberName(handle, content, hand, target, index, data, count, out _));
             return Encoding.UTF8.GetString(bytes);
         }
 
         internal void Notify(GameNotification notification) => Check(native.NotifyGame(handle, in notification));
         internal void ResetSong() => Check(native.ResetSong(handle));
-        internal void ResetTrails() => Check(native.ResetTrails(handle));
+        internal void ResetTrails(ContentKind content = ContentKind.Active) => Check(native.ResetTrails(handle, content));
 
         internal FrameContext SongContext(FrameSample frame)
         {
@@ -208,31 +222,38 @@ namespace ScriptSaber.Interop
             return context;
         }
 
-        internal int Evaluate(FrameSample frame, ref EvaluatedPaint[] paints)
+        internal int Evaluate(FrameSample frame, ref EvaluatedPaint[] paints, ContentKind content = ContentKind.Active)
+        {
+            Check(Evaluate(frame, ref paints, content, out int count));
+            return count;
+        }
+
+        internal Status Evaluate(FrameSample frame, ref EvaluatedPaint[] paints, ContentKind content, out int count)
         {
             fixed (EvaluatedPaint* output = paints)
             {
-                Status status = native.EvaluateFrame(handle, in frame, output, (uint)paints.Length, out uint count);
+                Status status = native.EvaluateFrame(handle, content, in frame, output, (uint)paints.Length, out uint required);
                 if (status != Status.BufferTooSmall)
                 {
-                    Check(status);
-                    return (int)count;
+                    count = (int)required;
+                    return status;
                 }
-                Array.Resize(ref paints, (int)count);
+                Array.Resize(ref paints, (int)required);
             }
             fixed (EvaluatedPaint* output = paints)
             {
-                Check(native.EvaluateFrame(handle, in frame, output, (uint)paints.Length, out uint count));
-                return (int)count;
+                Status status = native.EvaluateFrame(handle, content, in frame, output, (uint)paints.Length, out uint written);
+                count = (int)written;
+                return status;
             }
         }
 
-        internal int Geometry(uint hand, uint index, TrailFrame frame, TrailProjection* projection, ref TrailSection[] sections)
+        internal int Geometry(ContentKind content, uint hand, uint index, TrailFrame frame, TrailProjection* projection, ref TrailSection[] sections)
         {
             // The non-null buffer commits an initial pose even when there is no section yet.
             fixed (TrailSection* output = sections)
             {
-                Status status = native.TrailGeometry(handle, hand, index, in frame, projection, output, (uint)sections.Length, out uint count);
+                Status status = native.TrailGeometry(handle, content, hand, index, in frame, projection, output, (uint)sections.Length, out uint count);
                 if (status != Status.BufferTooSmall)
                 {
                     Check(status);
@@ -242,22 +263,25 @@ namespace ScriptSaber.Interop
             }
             fixed (TrailSection* output = sections)
             {
-                Check(native.TrailGeometry(handle, hand, index, in frame, projection, output, (uint)sections.Length, out uint count));
+                Check(native.TrailGeometry(handle, content, hand, index, in frame, projection, output, (uint)sections.Length, out uint count));
                 return (int)count;
             }
         }
 
-        internal int PoseCount(uint hand, uint index)
+        internal int PoseCount(uint hand, uint index, ContentKind content = ContentKind.Active)
         {
-            Check(native.TrailPoseCount(handle, hand, index, out uint count));
+            Check(native.TrailPoseCount(handle, content, hand, index, out uint count));
             return (int)count;
         }
 
-        internal void TrailColors(uint index, FrameSample frame, uint player, float[] ages, TrailColorSample[] colors, int count)
+        internal void TrailColors(uint index, FrameSample? frame, uint player, float[] ages, TrailColorSample[] colors, int count,
+            ContentKind content = ContentKind.Active)
         {
+            FrameSample sample = frame.GetValueOrDefault();
             fixed (float* input = ages)
             fixed (TrailColorSample* output = colors)
-                Check(native.TrailColors(handle, index, &frame, player, input, (uint)count, output, (uint)colors.Length, out _));
+                Check(native.TrailColors(handle, content, index, frame.HasValue ? &sample : null,
+                    player, input, (uint)count, output, (uint)colors.Length, out _));
         }
 
         internal static bool ValidSpeed(float speed) => speed >= 0f && !float.IsInfinity(speed);

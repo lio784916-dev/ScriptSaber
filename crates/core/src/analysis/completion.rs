@@ -543,8 +543,10 @@ const OPERATIONS: &[Operation] = &[
     ),
     call(Some(Mesh), "color", Mesh, COLOR),
     call(Some(Mesh), "emission", Mesh, EMISSION),
+    call(Some(Mesh), "unlit", Mesh, &[]),
     call(Some(Material), "color", Material, COLOR),
     call(Some(Material), "emission", Material, EMISSION),
+    call(Some(Material), "unlit", Material, &[]),
     call(
         Some(Material),
         "metallic",

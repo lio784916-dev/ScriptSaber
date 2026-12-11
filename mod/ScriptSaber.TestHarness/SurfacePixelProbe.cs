@@ -117,7 +117,7 @@ namespace ScriptSaber.TestHarness
                             normal = PartObservation.Components(normal),
                             baseColor = part.ExpectedMaterialRgba.Take(3).ToArray(),
                             optics = material.Optics.Take(3).ToArray(),
-                            lighting = material.LightingEnabled > 0f,
+                            unlit = material.Unlit > 0f,
                             emission = material.Emission,
                             bloom = material.Bloom,
                             linear = PartObservation.Rgba(linear),

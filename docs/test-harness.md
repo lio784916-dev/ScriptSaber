@@ -51,13 +51,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `Hide` | Solo の調整タブでトレイル表示を切り替え、派生ファイルに `showTrail = false` が保存され、通常ソロでトレイルが描画されないことを確認する。 |
 | `Reset` | Solo 上部バーで Reset し、`adjusted/<親 Content ID>.scriptsaber` の削除、イベントの再有効化、親作品の描画を確認する。 |
 
-各ケースでメインメニューの Left・Main・Right に FPFC カメラを個別に向けて撮影する。3 ペインと Solo で曲面の半径、UI 頂点と曲面の最大半径誤差（パネルローカル単位で 0.01 未満）、標準レーザーを左右端付近と中央に当てた正規化座標誤差（0.001 未満）、カメラの位置・方向・MSAA、フレーム時間を記録する。展示のクリアランスは、Main と Solo では展示頂点から曲面への符号付き半径方向距離、Left と Right では Main の展示頂点から対象ペインの描画範囲までの距離とし、最小値を 10 mm 超とする。Main・Solo・Source の 3D 展示でワールドグリッドの表示を確認する。グリッドから曲面までの半径方向距離と、セイバー・トレイルの頂点からその背後のグリッドまでの奥行き方向距離は、ともに 10 mm 超とする。
+3 ペインと Solo で曲面の半径、UI 頂点と曲面の最大半径誤差（パネルローカル単位で 0.01 未満）、標準レーザーの正規化座標誤差（0.001 未満）、カメラの位置・方向・MSAA、フレーム時間を記録する。Main・Solo・Source の 3D 模型では、底面中央がメニューの立ち位置からペインの方向へ水平に 0.55 m、床から 1.0 m、初期の切っ先が 1.5 m 以下であることを確認する。頭の位置から投影した模型とペインの矩形は間隔を持たせる。セイバーとトレイルの頂点から背後のグリッドまでの奥行き方向距離は 10 mm 超とする。
 
-Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Right のフォルダー型タブで Source を選び、Main の **ステップ実行** の `<<`・`>>` を標準レーザーで操作する。最後のステップで 3D 表示になること、枠内左上の表示モードを押してもモードが変わらないことを確認する。合成横軸入力による展示頂点の移動は、Main でデッドゾーンを超えた場合に確認する。Left・Right 上と Main のデッドゾーン内では元の座標を維持する。Solo では Mods 内で他のタブに移動して再入場し、作品一覧・調整・イベントの 3 タブを操作する。専用画面と Solo でスイングの開始・倍速・半速・停止を確認し、倍速後と停止後の `swing_bpm` を照合する。
+Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Source では標準レーザーでステップと表示モードを切り替え、断面・テクスチャ・材質がペイン内に描かれることを確認する。表示モードを切り替えても停止位置は維持される。専用画面と Solo で、合成横軸入力によってデッドゾーンを超えたときだけ回転し、縦軸入力では底面中央を保って 0.5 倍と 4 倍で止まること、視点リセットで初期の回転と倍率へ戻ることを確認する。Solo では Mods 内で他のタブに移動して再入場し、作品一覧・調整・イベントの 3 タブを操作する。専用画面と Solo でスイングの開始・倍速・半速・停止を確認し、倍速後と停止後の `swing_bpm` を照合する。
 
-メニュー入口は `menu-left.png` と `menu-mods.png`、各ペインは `viewer-left.png`、`viewer-main.png`、`viewer-right.png`、Solo は `viewer-solo.png`、Source 選択時は `source-main.png` と `source-right.png` に保存する。無効時の通常ソロは `gameplay-mod-off.png`、有効時は通常のモーション撮影を使う。ペイン別計測、横回転、派生版の Content ID と `adjust` の値は `observed.menuCheck`、無効時の標準モデル・トレイル、ゲームの成功カット、発火回数は `observed.modOff` に記録する。
+各ペインに FPFC カメラを向けた撮影に加え、模型とペインを含む画角を `viewer-main-model.png` と `viewer-solo-model.png` に保存する。Source で利用できる平面表示は `source-section.png`、`source-texture.png`、`source-material.png` に保存する。無効時の通常ソロは `gameplay-mod-off.png`、有効時は通常のモーション撮影を使う。位置、投影の間隔、操作結果、派生版の Content ID と `adjust` の値は `observed.menuCheck`、無効時の標準モデル・トレイル、ゲームの成功カット、発火回数は `observed.modOff` に記録する。
 
-通常の `Run.ps1`・`Start.ps1` と `MenuCheck Save` は、検証コピーで以前の設定を `previous-settings.json` に控え、`adjusted/` の Content ID 名で保存された派生ファイルを取り除いてから初期設定を配置する。`Restore`・`Hide`・`Reset` は同じコピーの設定と派生ファイルを引き継ぐ。設定を引き継ぐケースの間は、検証コピーにクリーンなケースを挟まない。
+通常の `Run.ps1`・`Start.ps1` と `MenuCheck Save`・`Handheld` は、検証コピーで以前の設定を `previous-settings.json` に控え、`adjusted/` の Content ID 名で保存された派生ファイルを取り除いてから初期設定を配置する。`Restore`・`Hide`・`Reset` は同じコピーの設定と派生ファイルを引き継ぐ。設定を引き継ぐケースの間は、検証コピーにクリーンなケースを挟まない。
+
+## VR 専用画面の手持ちプレビュー
+
+```powershell
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Handheld
+```
+
+専用の [入力](../tools/TestHarness/fixtures/menu-handheld.scriptsaber) で、FPFC の両手に姿勢を合成する。ゲームのコントローラー補正後の位置に部品があり、コントローラーモデルが隠れること、部品の色が試射で変わり、自作トレイルの画素と標準トレイルのメッシュが出ることを照合する。レーザーでポインターに戻し、部品の除去とモデルの復帰を確認する。レーザー始点とコントローラーのアンカーの距離は両モードで 1 mm 未満とする。Studio のステップ切替、専用画面の閉じ直し、Solo タブも確認する。
+
+`observed.menuCheck.handheld` には、メニューで振った後の両手の `Preview`・`Active` の姿勢数と、通常ソロで最初に描いた `Active` の姿勢数が入る。メニュー内は `Preview` が 2 件以上、`Active` が 0 件、通常ソロの初回は 1 件以下（メニューの履歴を引き継がない。計測はセイバーの更新直後でトレイルの記録より前のため 0 件もある）で通過する。
+
+`menu-handheld.png` にスイング終端での合成画面を残し、そのフレームで両手が指定した姿勢にあり、左手の刃が待機色、右手の刃が試射色の材質を保つことを確認する。画素判定には、投影範囲に他の描画が入らないよう、刃だけを表示した `menu-handheld-blades.png` と、再度振って自作トレイルだけを表示した `menu-handheld-trails.png` を使う。ポインターに戻した後は `menu-pointer.png` に残す。
 
 ## 判定の原則
 
@@ -79,7 +91,21 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Righ
 
 ## 計測と撮影
 
-ハーネスは通常のソロ遷移で固定の無音曲 `ScriptSaber Harness` を開始する。環境は `DefaultEnvironment`、譜面特性は `Standard`、難易度は `Normal`。ノーツ・爆弾・障害物は空で、開始時に固定の照明が点灯する。左右のゲーム内セイバーを固定軌道に沿って動かし、正面と斜めから各 3 位相（0.22、0.50、0.78）のゲーム画面を撮影する。
+ハーネスは通常のソロ遷移で固定の無音曲 `ScriptSaber Harness` を開始する。既定の環境は `DefaultEnvironment`、譜面特性は `Standard`、難易度は `Normal`。ノーツ・爆弾・障害物は空で、開始時に固定の照明が点灯する。左右のゲーム内セイバーを固定軌道に沿って動かし、正面と斜めから各 3 位相（0.22、0.50、0.78）のゲーム画面を撮影する。
+
+`Run.ps1` と `RunCase.ps1` の `-Environment <serializedName>` でプレイ中の環境を指定できる。読み込んだ環境は `observed.environment`（イベント試行は `observed.levelInfo.environment`）に記録する。存在しない名前は終了コード 1 を返す。
+
+`-ReflectionCheck` は環境光の候補を調べるため、`reflectionCheck.menu` と `reflectionCheck.gameplay` に `renderSettings`、`reflectionProbes`、`saberRenderers`、`materialCubeProperties`、`globalTextures`、`cubemaps` を記録する。`cubemaps[].mips[]` に面ごとの測定値と 6 面の PNG（`image`）、または読み戻し失敗の理由（`error`）が入る。
+
+`Run.ps1 -SurfaceReflectionCheck` は製品の `Surface` に `NotesReflection` が設定されたことと、低粗さの金属部品に反射模様が出ることを判定する。`-MenuCheck Handheld` を併用するとメニューの手持ちと模型も検証する。既定入力は `menu-handheld.scriptsaber`。独自の入力を使うモーションケースでは、`metallic ≥ 0.9`、`roughness ≤ 0.15` の照明ありの部品を用意する。
+
+`surfaceReflectionCheck` に場面ごとの Cubemap 名と、同じ部品・カメラを使った線形 RGB の比較を記録する。両方の描画で部品に覆われた 256 画素以上を取り、Cubemap ありと半球近似の輝度差の絶対値平均が 0.01 以上、輝度差の標準偏差が 0.005 以上なら模様ありと判定する。比較 PNG は `surface-reflection-*-cube.png` と `surface-reflection-*-hemisphere.png`。実際の画面は `surface-reflection-menu-model.png`、`menu-handheld.png`、プレイ中の `frame.png` などに残る。
+
+```powershell
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -SurfaceReflectionCheck -MenuCheck Handheld
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -SurfaceReflectionCheck -Environment BigMirrorEnvironment
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -SurfaceReflectionCheck -Environment WeaveEnvironment
+```
 
 各フレームにカメラ姿勢、実際のフレーム時刻、イベントありのプログラムへ渡した曲内履歴（`eventFrame`）、左右の刃元・刃先、部品ごとの名前・種類・レンダラー・メッシュ・材質・表面プロパティ・画素・縞を記録する。`.onFrame` の更新を持つ入力では、左右の手で速度を変えて撮影する。撮影フレームで行うのはスクリーンショットの取得と、その時点でしか取れない状態（セイバー・部品・トレイル・カメラ）の記録だけにし、縞の投影は振りの後に測る。各フレームの `captureWorkMilliseconds` は、撮影フレームで行ったこの処理の所要時間である。フレーム間隔の警告は `warnings` に記録する。
 
@@ -131,7 +157,7 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Righ
 
 ## PC と Web のメッシュ材質比較
 
-`-MeasureSurface` は `-RequirePixels` で指定した無模様の平面について、通常ソロのポスト処理前の Linear RGBA と、同じフレームの画面の sRGB を記録する。視点空間法線・材質値・座標とあわせて `frames[-1].surfacePixels` に入る。左右各部品の境界から離れた 3 × 3 画素を採り、左右いずれかで計測できなければ不合格とする。周囲のにじみを測る画素は `halo` に入る。読み込まれた製品シェーダーで巻き順の異なる三角形も描画し、表だけが描かれることを `surfaceWinding` で確認する。比較用入力には固定色、照明ありの金属、フレーム更新色、左右のプレイヤー色が含まれる。
+`-MeasureSurface` は TestHarness がセイバーの Cubemap を一時的に外し、Desktop・Web と共通の半球近似で計測する。`-RequirePixels` で指定した無模様の平面について、通常ソロのポスト処理前の Linear RGBA と、同じフレームの画面の sRGB を記録する。視点空間法線・材質値・座標とあわせて `frames[-1].surfacePixels` に入る。左右各部品の境界から離れた 3 × 3 画素を採り、左右いずれかで計測できなければ不合格とする。周囲のにじみを測る画素は `halo` に入る。読み込まれた製品シェーダーで巻き順の異なる三角形も描画し、表だけが描かれることを `surfaceWinding` で確認する。比較用入力には `.unlit()` の固定色、照明ありの金属、フレーム更新色、左右のプレイヤー色が含まれる。
 
 ```powershell
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir `
@@ -139,13 +165,13 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Righ
     -MeasureSurface -RequirePixels blade.matte,blade.metal,blade.glow,blade.player,grip.updated
 ```
 
-WSL のリポジトリルートで Web 版をビルドし、`SCRIPTSABER_PC_SURFACE_RESULTS=/mnt/c/.../result.json node hosts/web/tests/run.mjs` を実行すると、同じ視点空間法線・基本色・光学値・発光倍率を WebGL2 の製品シェーダーへ渡す。Linear RGB は独立計算と両シェーダーの結果を比較し、各チャンネル差 0.003 以下とする。Bloom を無効にしたケースの非飽和面は、PC の画面と WebGL の sRGB 出力の各チャンネル差 2/255 以下とする。複数の結果は変数内でパスを `:` で区切る。PC の framebuffer の A は Bloom 重み、Web の Bloom 出力は `rgb × bloom` として照合する。[Web のビルドと検証手順](../hosts/web/README.md#chromium-での検証)
+WSL のリポジトリルートで Web 版をビルドし、`SCRIPTSABER_PC_SURFACE_RESULTS=/mnt/c/.../result.json node hosts/web/tests/run.mjs` を実行すると、同じ視点空間法線・基本色・光学値・発光倍率を WebGL2 の製品シェーダーへ渡す。Linear RGB は独立計算と両シェーダーの結果を比較し、各チャンネル差 0.003 以下とする。PC の実測値は法線をメッシュとカメラから求め直すため明るいほど誤差が増え、0.003 と基準値の最大チャンネルの 1% の大きい方を許容差とする。Bloom を無効にしたケースの非飽和面は、PC の画面と WebGL の sRGB 出力の各チャンネル差 2/255 以下とする。複数の結果は変数内でパスを `:` で区切る。PC の framebuffer の A は Bloom 重み、Web の Bloom 出力は `rgb × bloom` として照合する。[Web のビルドと検証手順](../hosts/web/README.md#chromium-での検証)
 
 にじみの強さは入力の `.bloom(0.25)` を `.bloom(0)` と `.bloom(1)` に変更したケースと比べる。同じゲームプロセスの `RunCase.ps1 -MeasureSurface` で測り、同座標でポスト処理前の背景 RGB が等しい箇所の画面値を照合する。
 
 ## 縞の判定
 
-表面設定に `Stripes` があり、2 色の明るさの差（sRGB バイト ÷ 255 に Rec.709 の係数を掛けた和）が 0.1 以上の部品だけが対象になる。それ以外の部品は `stripes.applicable = false` を記録し、対象から外れる。
+`.unlit()` の表面設定に `Stripes` があり、2 色の明るさの差（sRGB バイト ÷ 255 に Rec.709 の係数を掛けた和）が 0.1 以上の部品だけが対象になる。それ以外の部品は `stripes.applicable = false` を記録し、対象から外れる。
 
 - 縞の軸の UV 座標を `c`、`repeat` を `n` とする。メッシュの `c` の範囲に含まれる各周期 `k` について、第 1 色の中央 `(k + 0.25) / n` と第 2 色の中央 `(k + 0.75) / n` を 1 組にする。
 - 目標の `c` を含む三角形の等値線分の中点を候補にし、面法線とカメラへの向きの内積が最大で 0.5 以上の点を選ぶ。ビューポートの端から 1 画素以内の点と、両手の置き換え部品のほかの三角形に 0.5 mm を超えて手前で遮られる点は除く。

@@ -32,7 +32,7 @@ namespace ScriptSaber.TestHarness
         internal int RequiredPairs { get; }
 
         internal static bool IsApplicable(MeshMaterial material) =>
-            material.TextureKind == ColorTextureKind.Stripes && material.LightingEnabled == 0
+            material.TextureKind == ColorTextureKind.Stripes && material.Unlit != 0
             && Math.Abs(Luma(material.StripeColorA) - Luma(material.StripeColorB)) >= ApplicableBrightnessDifference;
 
         /// <summary>Every world-space triangle of the replacement parts, used for the occlusion test.</summary>

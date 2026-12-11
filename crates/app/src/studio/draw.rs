@@ -108,6 +108,13 @@ impl Studio {
         };
         SourceView {
             display: self.display_mode(),
+            available_modes: DisplayMode::ALL.map(|mode| self.has_mode_data(mode)),
+            section_plane: self
+                .session
+                .scene()
+                .section
+                .as_ref()
+                .map(|section| section.plane),
             step: self.step_caption(language),
             isolated: self.isolate_step,
             status: single_line(&status, LABEL_LIMIT),
@@ -201,12 +208,12 @@ impl Studio {
             return;
         };
         let value = material.value;
-        let lighting = if value.lighting_enabled {
-            ""
-        } else {
+        let unlit = if value.unlit {
             language.text("  Unlit", "  無照明")
+        } else {
+            ""
         };
-        let name = format!("{}{lighting}", material.name);
+        let name = format!("{}{unlit}", material.name);
         let surface = format!("metallic {}  roughness {}", value.metallic, value.roughness);
         let response = format!("fresnel {}  emission {}", value.fresnel, value.emission);
         let values = format!("{surface}  {response}");

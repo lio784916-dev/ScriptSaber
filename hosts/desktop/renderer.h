@@ -102,5 +102,6 @@ private:
     ScriptSaberFrameSample sample_{};
     std::vector<PreviewMesh> meshes_;
     std::vector<PreviewTrail> trails_;
+    winrt::com_ptr<ID3D11Buffer> grid_;
 };
 }

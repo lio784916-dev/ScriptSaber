@@ -11,11 +11,12 @@ use crate::{
     FrameNotification,
     ai::{self, Capture, Command, Focus, Origin, Stop},
     authoring::{Swing, diagnostic_value, millimeters},
+    preview::HandSelection,
     scene::{Bounds, PreviewCamera},
 };
 
 use super::{
-    preview::{CaptureView, focus_points},
+    preview::{CaptureFraming, CaptureView, focus_points},
     *,
 };
 
@@ -47,7 +48,7 @@ impl App {
                 "Finish the active source edit or save before running an AI command".into(),
             );
         }
-        let page = if (capture || matches!(command, Command::New(_))) && !self.page.uses_studio() {
+        let page = if changes_preview && !self.page.uses_studio() {
             Page::Ai
         } else {
             self.page
@@ -56,6 +57,7 @@ impl App {
         let mut controls = Controls {
             angle: self.axial_drag.angle() as f32,
             camera: self.axial_drag.camera(),
+            hand: self.preview_hand,
             vr: self.host.uses_world_preview(),
             swing: self.swing,
             default_bpm: self.settings.swing_bpm,
@@ -122,7 +124,7 @@ impl App {
             } else {
                 let studio = self.studio.as_mut().or(new_studio.as_mut()).unwrap();
                 studio.run_ai(command, &layout, &self.atlas, &mut controls, publish)?;
-                if let Some(studio) = new_studio {
+                if changes_preview && let Some(studio) = new_studio {
                     self.attach_studio(studio);
                 }
             }
@@ -131,7 +133,8 @@ impl App {
         if controls.angle != self.axial_drag.angle() as f32 {
             self.axial_drag.set_angle(controls.angle);
         }
-        if controls.camera != self.axial_drag.camera() {
+        self.set_preview_hand(controls.hand);
+        if capture || controls.camera != self.axial_drag.camera() {
             self.axial_drag.set_camera(controls.camera);
         }
         self.swing = controls.swing;
@@ -163,6 +166,7 @@ fn ai_filename(name: &str) -> Result<String> {
 struct Controls {
     angle: f32,
     camera: PreviewCamera,
+    hand: HandSelection,
     vr: bool,
     swing: Swing,
     default_bpm: f64,
@@ -298,7 +302,11 @@ impl Studio {
 
     fn ai_fields(&self, fields: &[&str], controls: &Controls) -> Value {
         let (stop, count, _) = self.session.selected_step();
-        let capture = self.preview.capture.as_ref();
+        let framing = self
+            .preview
+            .capture
+            .as_ref()
+            .and_then(|view| view.framing.as_ref());
         let camera = controls.camera;
         let geometry = fields
             .iter()
@@ -338,8 +346,9 @@ impl Studio {
                         "displayMode" => json!(self.display_mode().key()),
                         "angleDeg" => json!(controls.angle),
                         "pitchDeg" => json!(camera.pitch),
-                        "focus" => json!(capture.map_or("all", |view| view.focus.name())),
+                        "focus" => json!(framing.map_or("all", |view| view.focus.name())),
                         "zoom" => json!(camera.zoom),
+                        "hand" => json!(controls.hand.key()),
                         "swing" => controls.swing.json(),
                         "previewTime" => json!(self.session.preview_time_s()),
                         "combo" => json!(self.session.combo()),
@@ -450,8 +459,7 @@ impl Studio {
                 mode => steps
                     .iter()
                     .rposition(|step| {
-                        has_mode_data(
-                            mode,
+                        mode.has_mode_data(
                             Some(step),
                             matches!(step.change, GeometryChange::Section { .. }),
                         )
@@ -466,6 +474,7 @@ impl Studio {
             options.zoom.unwrap_or(1.0),
             controls.vr,
         );
+        let hand = options.hand.unwrap_or(controls.hand);
         let mut focus = options.focus.unwrap_or_default();
         let (mut swing, seconds) = options.swing.unwrap_or((Swing::Stopped, 0.0));
         let time = self.advanced_time(seconds)?;
@@ -480,8 +489,8 @@ impl Studio {
         self.session.step_current_with(stop, |geometry| {
             let step = selected(geometry);
             let section = geometry.scene.section.is_some();
-            preview_mode = mode.unwrap_or_else(|| DisplayMode::for_operation(step, section));
-            if !has_mode_data(preview_mode, step, section) {
+            preview_mode = mode.unwrap_or_else(|| DisplayMode::for_operation(step));
+            if !preview_mode.has_mode_data(step, section) {
                 return Err(no_mode_data(preview_mode).into());
             }
             if options.isolate {
@@ -513,6 +522,7 @@ impl Studio {
             reply["angleDeg"] = json!(angle);
             reply["pitchDeg"] = json!(camera.pitch);
             reply["zoom"] = json!(camera.zoom);
+            reply["hand"] = json!(hand.key());
             reply["focus"] = json!(focus.name());
             reply["swing"] = swing.json();
             reply["previewTime"] = json!(time);
@@ -523,14 +533,17 @@ impl Studio {
         self.step_changed(layout, atlas);
         self.preview.capture = Some(CaptureView {
             mode: preview_mode,
-            focus,
-            isolated: options.isolate,
+            framing: Some(CaptureFraming {
+                focus,
+                isolated: options.isolate,
+            }),
         });
         self.preview.highlight = options.highlight;
         self.session.advance_preview(seconds, swing);
         controls.swing = swing;
         controls.angle = angle;
         controls.camera = camera;
+        controls.hand = hand;
         Ok(())
     }
 }
@@ -604,17 +617,6 @@ fn bounds_mm(bounds: [[f64; 3]; 2]) -> serde_json::Map<String, Value> {
     ])
 }
 
-fn has_mode_data(mode: DisplayMode, step: Option<&GeometryStep>, section: bool) -> bool {
-    match mode {
-        DisplayMode::Preview => true,
-        DisplayMode::Section => section,
-        DisplayMode::Texture => {
-            step.is_some_and(|step| matches!(step.change, GeometryChange::Texture(_)))
-        }
-        DisplayMode::Material => step.is_some_and(|step| step.material.is_some()),
-    }
-}
-
 fn no_mode_data(mode: DisplayMode) -> String {
     format!("No {} data at the requested capture step", mode.key())
 }
@@ -635,7 +637,7 @@ fn step_reply(geometry: &PartialGeometry) -> Value {
     json!({
         "stop": geometry.displayed_stop,
         "steps": geometry.steps.len(),
-        "displayMode": DisplayMode::for_operation(selected(geometry), geometry.scene.section.is_some()).key(),
+        "displayMode": DisplayMode::for_operation(selected(geometry)).key(),
     })
 }
 

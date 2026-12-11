@@ -22,14 +22,6 @@ namespace ScriptSaber
         private const string SoloGameMode = "Solo";
         private static Plugin? activePlugin;
 
-        private struct TrailOrderEntry
-        {
-            internal SaberTrailVisual? Trail;
-            internal uint Hand;
-            internal int Definition;
-            internal float Distance;
-        }
-
         internal static event Action<ReadOnlyCollection<byte>>? GameplaySourceRead;
 
         private readonly Logger logger;
@@ -40,7 +32,7 @@ namespace ScriptSaber
         private bool hasGameplaySaber;
         private readonly Harmony harmony = new Harmony("ScriptSaber");
         private readonly SaberShaders shaders = new SaberShaders();
-        private TrailOrderEntry[] trailOrderEntries = Array.Empty<TrailOrderEntry>();
+        private readonly SaberTrailOrder trailOrder = new SaberTrailOrder();
         private FieldInfo? bladeBottom;
         private FieldInfo? bladeTop;
         private FieldInfo? saberLight;
@@ -49,8 +41,8 @@ namespace ScriptSaber
         private bool standardLevelIsSolo;
         private StandardLevelScenesTransitionSetupDataSO? eventSetup;
         private GameplayEvents? gameplayEvents;
-        private SaberVisual? saberA;
-        private SaberVisual? saberB;
+        private GameplaySaberVisual? saberA;
+        private GameplaySaberVisual? saberB;
 
         [Init]
         public Plugin(Logger logger)
@@ -109,6 +101,7 @@ namespace ScriptSaber
                 harmony.Patch(seek, postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterSeek)));
                 StockTrailAppearance.Patch(harmony);
                 activePlugin = this;
+                SceneManager.sceneLoaded += shaders.OnSceneLoaded;
                 SceneManager.sceneUnloaded += OnSceneUnloaded;
                 logger.Info("ScriptSaber runtime ready for standard solo play and the viewer.");
             }
@@ -125,6 +118,7 @@ namespace ScriptSaber
             menu?.Dispose();
             menu = null;
             activePlugin = null;
+            SceneManager.sceneLoaded -= shaders.OnSceneLoaded;
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             ClearSaber();
             shaders.Dispose();
@@ -221,7 +215,7 @@ namespace ScriptSaber
 
             try
             {
-                SaberVisual? visual = GetGameplayBlade(__instance);
+                GameplaySaberVisual? visual = GetGameplayBlade(__instance);
                 if (visual == null)
                     return;
                 if (plugin.gameplayEvents == null)
@@ -229,7 +223,7 @@ namespace ScriptSaber
                 float speed = __instance.bladeSpeed;
                 var frame = plugin.gameplayEvents.Snapshot(visual.HandIndex, RuntimeSession.ValidSpeed(speed) ? speed : 0f);
                 visual.Update(frame.Sample, frame.TrailTime);
-                plugin.UpdateTrailOrder();
+                plugin.trailOrder.Update(plugin.saberA, plugin.saberB);
             }
             catch (Exception error)
             {
@@ -239,75 +233,14 @@ namespace ScriptSaber
             }
         }
 
-        internal static SaberVisual? GetGameplayBlade(Saber saber)
+        internal static GameplaySaberVisual? GetGameplayBlade(Saber saber)
         {
             Plugin? plugin = activePlugin;
             if (plugin == null || !plugin.standardLevelIsSolo || !plugin.gameplaySceneHandle.HasValue)
                 return null;
 
-            SaberVisual? visual = saber.saberType == SaberType.SaberA ? plugin.saberA : plugin.saberB;
+            GameplaySaberVisual? visual = saber.saberType == SaberType.SaberA ? plugin.saberA : plugin.saberB;
             return visual != null && visual.Saber == saber && visual.IsAlive ? visual : null;
-        }
-
-        /// <summary>
-        /// Orders every Custom trail from the farthest to the nearest mesh center.
-        /// Equal distances prefer the left hand and then the definition order.
-        /// </summary>
-        private void UpdateTrailOrder()
-        {
-            Camera? camera = Camera.main;
-            if (camera == null || (saberA == null && saberB == null))
-                return;
-
-            Vector3 eye = camera.transform.position;
-            int count = AddTrailEntries(saberA, eye, 0);
-            count = AddTrailEntries(saberB, eye, count);
-            if (count == 0)
-                return;
-
-            for (int index = 1; index < count; index++)
-            {
-                TrailOrderEntry entry = trailOrderEntries[index];
-                int previous = index - 1;
-                while (previous >= 0 && CompareTrailOrder(entry, trailOrderEntries[previous]) < 0)
-                {
-                    trailOrderEntries[previous + 1] = trailOrderEntries[previous];
-                    previous--;
-                }
-                trailOrderEntries[previous + 1] = entry;
-            }
-            for (int index = 0; index < count; index++)
-                trailOrderEntries[index].Trail!.SetSortingOrder(index);
-        }
-
-        private int AddTrailEntries(SaberVisual? visual, Vector3 eye, int count)
-        {
-            if (visual == null)
-                return count;
-            IReadOnlyList<SaberTrailVisual> trails = visual.Trails;
-            for (int index = 0; index < trails.Count; index++)
-            {
-                if (count == trailOrderEntries.Length)
-                    throw new InvalidOperationException("The trail order buffer is too small.");
-                SaberTrailVisual trail = trails[index];
-                trailOrderEntries[count++] = new TrailOrderEntry
-                {
-                    Trail = trail,
-                    Hand = visual.HandIndex,
-                    Definition = index,
-                    Distance = trail.DistanceSquaredTo(eye),
-                };
-            }
-            return count;
-        }
-
-        private static int CompareTrailOrder(TrailOrderEntry first, TrailOrderEntry second)
-        {
-            int comparison = second.Distance.CompareTo(first.Distance);
-            if (comparison != 0)
-                return comparison;
-            comparison = first.Hand.CompareTo(second.Hand);
-            return comparison != 0 ? comparison : first.Definition.CompareTo(second.Definition);
         }
 
         private void PrepareGame(int sceneHandle)
@@ -326,7 +259,7 @@ namespace ScriptSaber
                 SaberInfo right = gameplay.Saber(RuntimeSession.Right);
                 hasGameplaySaber = left.Enabled != 0 && left.MeshCount != 0 && right.MeshCount != 0;
                 if (!hasGameplaySaber) return;
-                trailOrderEntries = new TrailOrderEntry[checked((int)(left.TrailCount + right.TrailCount))];
+                trailOrder.Resize(checked((int)(left.TrailCount + right.TrailCount)));
             }
             catch
             {
@@ -360,7 +293,7 @@ namespace ScriptSaber
                 var bottom = (Transform)bladeBottom!.GetValue(saber);
                 var top = (Transform)bladeTop!.GetValue(saber);
                 var type = saber.saberType;
-                ref SaberVisual? slot = ref (type == SaberType.SaberA ? ref saberA : ref saberB);
+                ref GameplaySaberVisual? slot = ref (type == SaberType.SaberA ? ref saberA : ref saberB);
                 if (slot?.Model == model && slot.Saber == saber)
                     return;
                 if (slot != null)
@@ -374,7 +307,7 @@ namespace ScriptSaber
 
                 var light = saberLight?.GetValue(model) as TubeBloomPrePassLight;
                 var trail = saberTrail?.GetValue(model) as SaberTrail;
-                slot = new SaberVisual(model, saber, bottom.position, top.position, colors, light, trail, gameplay!, shaders);
+                slot = new GameplaySaberVisual(model, saber, bottom.position, top.position, colors, light, trail, gameplay!, shaders);
                 if (saberA == null || saberB == null) return;
 
                 saberA.Show();
@@ -410,10 +343,10 @@ namespace ScriptSaber
             gameplay?.Dispose();
             gameplay = null;
             hasGameplaySaber = false;
-            trailOrderEntries = Array.Empty<TrailOrderEntry>();
+            trailOrder.Resize(0);
         }
 
-        private static bool DiscardDestroyedVisual(ref SaberVisual? visual)
+        private static bool DiscardDestroyedVisual(ref GameplaySaberVisual? visual)
         {
             if (visual == null || visual.IsAlive)
                 return false;

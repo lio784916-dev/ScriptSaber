@@ -40,7 +40,7 @@ namespace ScriptSaber.TestHarness
             && Near(actual.NormalNoiseParams, expected.NormalNoiseParams)
             && Near(actual.NormalNoiseSeed, expected.NormalNoiseSeed)
             && Near(actual.Optics, expected.Optics)
-            && Near(actual.LightingEnabled, expected.LightingEnabled)
+            && Near(actual.Unlit, expected.Unlit)
             && Near(actual.Emission, expected.Emission)
             && Near(actual.Bloom, expected.Bloom);
 
@@ -69,7 +69,7 @@ namespace ScriptSaber.TestHarness
         internal static readonly string[] PropertyNames =
         {
             "_StripeParams", "_StripeColorA", "_StripeColorB", "_NoiseColorParams", "_NoiseColorSeed",
-            "_NoiseNormalParams", "_NoiseNormalSeed", "_LightingEnabled", "_Optics", "_Emission", "_Bloom",
+            "_NoiseNormalParams", "_NoiseNormalSeed", "_Unlit", "_Optics", "_Emission", "_Bloom",
         };
 
         internal SurfaceObservation(Material material)
@@ -81,7 +81,7 @@ namespace ScriptSaber.TestHarness
             ColorNoiseSeed = Values(material.GetVector("_NoiseColorSeed"));
             NormalNoiseParams = Values(material.GetVector("_NoiseNormalParams"));
             NormalNoiseSeed = Values(material.GetVector("_NoiseNormalSeed"));
-            LightingEnabled = material.GetFloat("_LightingEnabled");
+            Unlit = material.GetFloat("_Unlit");
             Emission = material.GetFloat("_Emission");
             Bloom = material.GetFloat("_Bloom");
             Optics = Values(material.GetVector("_Optics"));
@@ -94,7 +94,7 @@ namespace ScriptSaber.TestHarness
         public float[] ColorNoiseSeed { get; }
         public float[] NormalNoiseParams { get; }
         public float[] NormalNoiseSeed { get; }
-        public float LightingEnabled { get; }
+        public float Unlit { get; }
         public float Emission { get; }
         public float Bloom { get; }
         public float[] Optics { get; }
@@ -115,7 +115,7 @@ namespace ScriptSaber.TestHarness
         public float[] ColorNoiseSeed { get; }
         public float[] NormalNoiseParams { get; }
         public float[] NormalNoiseSeed { get; }
-        public float LightingEnabled { get; }
+        public float Unlit { get; }
         public float Emission { get; }
         public float Bloom { get; }
         public float[] Optics { get; }
@@ -129,7 +129,7 @@ namespace ScriptSaber.TestHarness
             ColorNoiseSeed = new[] { 0f, 0f, 0f, 0f };
             NormalNoiseParams = new[] { 0f, 0f, 0f, 0f };
             NormalNoiseSeed = new[] { 0f, 0f, 0f, 0f };
-            LightingEnabled = material.LightingEnabled;
+            Unlit = material.Unlit;
             Emission = material.Emission;
             Bloom = material.Bloom;
             Optics = new[] { material.Metallic, material.Roughness, material.Fresnel, 0f };

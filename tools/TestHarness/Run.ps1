@@ -9,11 +9,15 @@ param(
     [string[]] $RequirePixels = @(),
     [switch] $MeasureSurface,
     [switch] $ColorOverride,
-    [ValidateSet('Save', 'Restore', 'Hide', 'Reset')]
+    [ValidateSet('Save', 'Restore', 'Hide', 'Reset', 'Handheld')]
     [string] $MenuCheck,
     [ValidateSet('Cuts', 'FullCombo')]
     [string] $EventCheck,
-    [string] $RestartSessionId
+    [string] $RestartSessionId,
+    [ValidateNotNullOrEmpty()]
+    [string] $Environment = 'DefaultEnvironment',
+    [switch] $ReflectionCheck,
+    [switch] $SurfaceReflectionCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,6 +50,9 @@ try {
     if ($MeasureSurface -and ($RequirePixels.Count -eq 0 -or $MenuCheck -or $EventCheck)) {
         throw 'MeasureSurface requires one or more named parts and a motion case.'
     }
+    if ($SurfaceReflectionCheck -and ($MeasureSurface -or $EventCheck -or ($MenuCheck -and $MenuCheck -ne 'Handheld'))) {
+        throw 'SurfaceReflectionCheck requires a motion case or MenuCheck Handheld.'
+    }
     if ($EventCheck) {
         if ($MenuCheck -or $InputPath -or $RequirePixels.Count -ne 0 -or $ColorOverride) {
             throw 'The gameplay events check uses its dedicated input and cannot be combined with InputPath, MenuCheck, RequirePixels, or ColorOverride.'
@@ -62,8 +69,13 @@ try {
     $instance = Get-HarnessInstance $BeatSaberDir
     $gameDirectory = $instance.directory
     $executable = $instance.executable
-    if ($MenuCheck -and [string]::IsNullOrEmpty($InputPath)) {
+    if ($MenuCheck -ceq 'Handheld') {
+        if ($InputPath) { throw 'Handheld uses its dedicated input and cannot be combined with InputPath.' }
+        $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-handheld.scriptsaber'
+    } elseif ($MenuCheck -and [string]::IsNullOrEmpty($InputPath)) {
         $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-selection.scriptsaber'
+    } elseif ($SurfaceReflectionCheck -and [string]::IsNullOrEmpty($InputPath)) {
+        $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-handheld.scriptsaber'
     }
     $inputFile = Get-HarnessInputPath $InputPath
     if ($PSBoundParameters.ContainsKey('RestartSessionId')) {
@@ -128,13 +140,18 @@ try {
         caseId = $caseId
         inputPath = $inputSnapshot
         requirePixels = @($RequirePixels)
+        environment = $Environment
     }
     if ($EventCheck) { $request.eventCheck = $EventCheck }
     if ($MeasureSurface) { $request.measureSurface = $true }
     if ($ColorOverride) { $request.colorOverride = $true }
+    if ($ReflectionCheck) { $request.reflectionCheck = $true }
+    if ($SurfaceReflectionCheck) { $request.surfaceReflectionCheck = $true }
     Write-JsonFile (Join-Path $runDirectory 'request.json') $request
 
-    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck $EventCheck ([bool]$MeasureSurface) ([bool]$ColorOverride)
+    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck $EventCheck `
+        -MeasureSurface $MeasureSurface -ColorOverride $ColorOverride -Environment $Environment -ReflectionCheck $ReflectionCheck `
+        -SurfaceReflectionCheck $SurfaceReflectionCheck
     $exitCode = $case.exitCode
     $message = $case.message
 } catch {
@@ -221,10 +238,21 @@ if ($EventCheck) {
     $summary.eventCheck = $EventCheck
     $images = Get-EventImages $EventCheck
 }
-if ($MenuCheck) {
+if ($MenuCheck -ceq 'Handheld') {
+    $summary.menuCheck = $MenuCheck
+    $images += @('menu-left.png') + $handheldImages
+} elseif ($MenuCheck) {
     $summary.menuCheck = $MenuCheck
     $images += $menuImages
+    $images += $menuPaneImages
     if ($MenuCheck -ceq 'Save') { $images += $menuOffImage }
+}
+if ($SurfaceReflectionCheck) {
+    $images += @(Get-SurfaceReflectionImages 'gameplay')
+    if ($MenuCheck -ceq 'Handheld') {
+        $images += @($surfaceReflectionMenuImage) + @(Get-SurfaceReflectionImages 'menu-model') +
+            @(Get-SurfaceReflectionImages 'menu-handheld')
+    }
 }
 Add-RunArtifacts $summary (@('ready.json') + $images) $cleanupMessages
 try {

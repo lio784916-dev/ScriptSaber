@@ -311,6 +311,7 @@ pub struct MeshDefinition {
     /// Leaf meshes consumed by `merge`, in source order.
     pub sources: Vec<MeshSource>,
     material: MeshMaterial,
+    material_has_explicit_optics: bool,
     adjust_scale: [f32; 3],
 }
 
@@ -322,6 +323,7 @@ impl MeshDefinition {
             mesh,
             sources: Vec::new(),
             material: MeshMaterial::default(),
+            material_has_explicit_optics: false,
             adjust_scale,
         }
     }

@@ -2,22 +2,16 @@ use std::sync::Arc;
 
 pub use scriptsaber_core::trail::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_core::{
-    BladeColor, FrameEvaluationError, FrameEvent, FrameHand, FrameHistory, FrameNotification,
-    FramePaint, FramePart, FrameProgram, FrameTarget, FrameUpdate, SaberAdjustments,
-    SongEventHistory, TrailBlend, TrailColor, TrailDefinition, TrailKind,
-    trail::{
-        MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample,
-        TrailSettings, TrailState, update_trail_geometry,
-    },
+    FrameEvaluationError, FrameEvent, FrameHand, FrameHistory, FrameNotification, FramePart,
+    FrameProgram, FrameTarget, FrameUpdate, SongEventHistory,
 };
 
 use crate::{
     AppError,
-    authoring::{SaberView, Swing, TrailAppearance, build_trail},
+    authoring::SaberView,
     catalog::Work,
-    render_data::{EvaluatedPaint, PaintInfo, SaberInfo, TrailColorSample, TrailInfo, rgb},
-    scene::{AxialDrag, Bounds, PreviewFit, PreviewMesh, PreviewScene, PreviewTrail, build},
-    ui::Rect,
+    content::{ContentPaint, FrameBindings, HANDS, SaberContent, SaberTrail, TrailPlayback},
+    scene::build,
 };
 
 pub(crate) const PARTS: [FramePart; 3] = [FramePart::Blade, FramePart::Grip, FramePart::Trail];
@@ -29,68 +23,6 @@ struct SelectedProgram {
     preview_history: FrameHistory<'static>,
 }
 
-#[derive(Default, Clone)]
-struct TrailBuffer {
-    state: TrailState,
-    poses: Vec<TrailHistorySample>,
-}
-
-struct ActiveTrail {
-    name: String,
-    info: TrailInfo,
-    color: TrailColor,
-    history: [TrailBuffer; 2],
-}
-
-impl ActiveTrail {
-    fn new(trail: &TrailDefinition, adjust: SaberAdjustments) -> Self {
-        let color = trail.color().clone();
-        Self {
-            name: trail.name().to_owned(),
-            info: TrailInfo {
-                kind: trail.kind() as u32,
-                visible: u32::from(trail.visible()),
-                blend: trail.blend() as u32,
-                bottom_m: trail.bottom_m(),
-                top_m: trail.top_m(),
-                z_m: trail.z_m(),
-                width_m: trail.width_m(),
-                duration_s: trail.duration_s(),
-                opacity: trail.opacity(),
-                emission: trail.emission(),
-                length_scale: adjust.length,
-                duration_scale: adjust.trail_length,
-                opacity_scale: adjust.trail_opacity,
-                has_color_override: u32::from(trail.has_color_override()),
-                paint: PaintInfo::from_trail(&color),
-            },
-            color,
-            history: Default::default(),
-        }
-    }
-
-    fn preview_settings(&self, blade_length: f64) -> TrailSettings {
-        let info = self.info;
-        if info.kind == TrailKind::Stock as u32 {
-            return TrailSettings {
-                kind: TrailKind::Plane as u32,
-                top: blade_length as f32,
-                duration: info.duration_s * info.duration_scale,
-                opacity: (info.opacity * info.opacity_scale).min(1.0),
-                ..TrailSettings::default()
-            };
-        }
-        TrailSettings {
-            kind: info.kind,
-            bottom: info.bottom_m,
-            top: info.top_m,
-            z: info.z_m,
-            duration: info.duration_s,
-            opacity: info.opacity,
-        }
-    }
-}
-
 pub(crate) fn viewer_pose(hand: FrameHand) -> SaberView {
     SaberView {
         visible: true,
@@ -100,24 +32,18 @@ pub(crate) fn viewer_pose(hand: FrameHand) -> SaberView {
     }
 }
 
-pub(crate) fn viewer_grid() -> crate::scene::PreviewGrid {
-    crate::scene::PreviewGrid::for_hands([FrameHand::Left, FrameHand::Right].map(viewer_pose))
-}
-
 #[derive(Default)]
 pub(crate) struct Assembly {
     pub work: Option<Arc<Work>>,
     enabled: bool,
-    pub bounds: [Bounds; 2],
-    blade_length: f64,
-    meshes: [Vec<PreviewMesh>; 2],
-    trails: Vec<ActiveTrail>,
+    pub content: Arc<SaberContent>,
+    pub blade_length: f64,
+    pub trails: TrailPlayback,
     programs: [Option<SelectedProgram>; 3],
     song: SongEventHistory,
     trial_time: Option<f64>,
     trial_combo: u32,
     mask: u32,
-    geometry_scratch: Vec<TrailSection>,
 }
 
 impl Assembly {
@@ -194,56 +120,45 @@ impl Assembly {
         }
         if !same_work {
             let definition = work.as_ref().map(|work| &work.definition);
-            self.meshes = [FrameHand::Left, FrameHand::Right].map(|hand| {
+            let meshes = HANDS.map(|hand| {
                 definition
                     .into_iter()
                     .flat_map(|d| d.meshes())
                     .map(|mesh| build(mesh, hand))
                     .collect()
             });
-            let mut trails: Vec<_> = definition
+            let trails = definition
                 .into_iter()
                 .flat_map(|d| {
                     d.trails()
                         .iter()
-                        .map(|trail| ActiveTrail::new(trail, d.adjustments()))
+                        .map(|trail| SaberTrail::new(trail, d.adjustments()))
                 })
                 .collect();
-            if same_parent {
-                for (new, old) in trails.iter_mut().zip(&mut self.trails) {
-                    if new.name == old.name && new.info == old.info {
-                        std::mem::swap(&mut new.history, &mut old.history);
-                    }
-                }
-            }
-            self.trails = trails;
-            self.blade_length = self
+            let frame = programs
+                .iter()
+                .flatten()
+                .next()
+                .map(|selected| FrameBindings {
+                    program: selected.program.clone(),
+                    meshes: Vec::new(),
+                    trails: Vec::new(),
+                });
+            let content = SaberContent {
+                meshes,
+                trails,
+                frame,
+            };
+            self.blade_length = content
                 .meshes(FrameHand::Right)
                 .iter()
                 .filter(|mesh| mesh.info.part == scriptsaber_core::MeshKind::Blade as u32)
                 .flat_map(|mesh| &mesh.vertices)
                 .map(|vertex| f64::from(vertex.position[2]))
                 .fold(0.0, f64::max);
-            let mut body = Bounds::default();
-            let mut with_trails = Bounds::default();
-            for hand in [FrameHand::Left, FrameHand::Right] {
-                let points = || {
-                    self.meshes(hand)
-                        .iter()
-                        .flat_map(|mesh| &mesh.vertices)
-                        .map(|vertex| vertex.position)
-                };
-                body.include_body(viewer_pose(hand), points());
-                with_trails.include_body(viewer_pose(hand), points());
-                for trail in self.trails.iter().filter(|trail| trail.info.visible != 0) {
-                    with_trails.include_trail(
-                        viewer_pose(hand),
-                        trail.preview_settings(self.blade_length),
-                        trail.info.width_m,
-                    );
-                }
-            }
-            self.bounds = [body, with_trails];
+            self.trails
+                .replace(&content, same_parent.then_some(&*self.content));
+            self.content = Arc::new(content);
         }
         self.work = work;
         self.enabled = enabled;
@@ -256,148 +171,12 @@ impl Assembly {
         Ok(())
     }
 
-    pub fn info(&self, hand: FrameHand) -> SaberInfo {
-        SaberInfo {
-            mesh_count: self.meshes(hand).len() as u32,
-            trail_count: self.trails.len() as u32,
-            enabled: u32::from(self.enabled),
-            stock_trail: u32::from(self.trails.iter().any(|trail| {
-                trail.info.kind == TrailKind::Stock as u32 && trail.info.visible != 0
-            })),
-            event_mask: self.mask,
-            reserved: 0,
-        }
+    pub fn info(&self, hand: FrameHand) -> crate::SaberInfo {
+        self.content.info(hand, self.enabled, self.mask)
     }
 
-    pub fn meshes(&self, hand: FrameHand) -> &[PreviewMesh] {
-        &self.meshes[hand as usize]
-    }
-
-    pub fn build_preview(
-        &self,
-        swing: Swing,
-        axial_drag: &AxialDrag,
-        player_colors: [[u8; 3]; 2],
-        bounds: Bounds,
-        clip: Rect,
-        preview: &mut ViewerPreview,
-    ) {
-        preview.meshes.clear();
-        preview.trails.clear();
-        let camera = axial_drag.camera().fit_override();
-        let visible = clip.has_area();
-        let mut speed_mps = 0.0;
-        let mut rendered_bounds = Bounds::default();
-        let mut ribbons = Vec::new();
-        for hand in [FrameHand::Left, FrameHand::Right] {
-            let saber = viewer_pose(hand);
-            let pose = swing.pose(saber, self.blade_length);
-            speed_mps = pose.speed_mps;
-            let paints = self
-                .paints(hand, self.trial_time.unwrap_or_default(), speed_mps, true)
-                .unwrap_or_default();
-            let player_color = player_colors[hand as usize];
-            let rotation = axial_drag.rotation(pose);
-            let first = preview.meshes.len();
-            for source in self.meshes(hand) {
-                let mut mesh = source.clone();
-                for vertex in &mut mesh.vertices {
-                    let position = rotation.apply(vertex.position.map(f64::from));
-                    vertex.position =
-                        std::array::from_fn(|axis| (position[axis] + pose.position_m[axis]) as f32);
-                    if camera.is_some() {
-                        rendered_bounds.include_point(vertex.position.map(f64::from));
-                    }
-                    vertex.normal = rotation
-                        .apply(vertex.normal.map(f64::from))
-                        .map(|v| v as f32);
-                }
-                if mesh.material.color_source != 0 {
-                    mesh.info.color = rgb(player_color);
-                    mesh.material.color = mesh.info.color;
-                    mesh.material.color_source = 0;
-                }
-                preview.meshes.push(mesh);
-            }
-            for &(target, index, paint) in &paints {
-                if target == 0
-                    && let FramePaint::Solid(color) = paint
-                    && let Some(mesh) = preview.meshes.get_mut(first + index as usize)
-                {
-                    mesh.info.color = rgb(color);
-                    mesh.material.color = mesh.info.color;
-                    mesh.material.color_source = 0;
-                }
-            }
-            if let Swing::Playing(cycle) = swing
-                && visible
-            {
-                ribbons.extend(self.trails.iter().enumerate().filter_map(|(index, trail)| {
-                    let info = trail.info;
-                    if info.visible == 0 {
-                        return None;
-                    }
-                    let kind = match info.kind {
-                        0 => TrailKind::Stock,
-                        1 => TrailKind::Plane,
-                        _ => TrailKind::Line,
-                    };
-                    let paint = trail_paint(&paints, index as u32);
-                    build_trail(
-                        cycle,
-                        saber,
-                        TrailAppearance {
-                            name: &trail.name,
-                            kind,
-                            settings: trail.preview_settings(self.blade_length),
-                            width: info.width_m,
-                            blend: if info.blend == 0 {
-                                TrailBlend::Additive
-                            } else {
-                                TrailBlend::Alpha
-                            },
-                            emission: info.emission,
-                            paint: paint.as_ref().unwrap_or(&trail.color),
-                            player_color,
-                        },
-                    )
-                }));
-            }
-        }
-        let (eye, up) = axial_drag.camera().basis();
-        ribbons.sort_by(|a, b| b.depth().total_cmp(&a.depth()));
-        preview.trails.extend(
-            ribbons
-                .iter()
-                .map(|ribbon| PreviewTrail::from_ribbon(ribbon, eye, up)),
-        );
-        let mut scene = if camera.is_some() {
-            rendered_bounds.include_preview_trails(&preview.trails);
-            preview.fit.view_from(bounds, rendered_bounds, clip, camera)
-        } else {
-            preview.fit.view(bounds, clip)
-        };
-        scene.visible = u32::from(visible);
-        scene.speed_mps = speed_mps;
-        scene.mesh_count = preview.meshes.len() as u32;
-        scene.trail_count = preview.trails.len() as u32;
-        preview.scene = scene;
-    }
-
-    pub fn trail(&self, index: u32) -> Option<TrailInfo> {
-        self.trails.get(index as usize).map(|trail| trail.info)
-    }
-
-    pub fn trail_name(&self, index: u32) -> Option<&str> {
-        self.trails
-            .get(index as usize)
-            .map(|trail| trail.name.as_str())
-    }
-
-    pub fn trail_pose_count(&self, hand: FrameHand, index: u32) -> Option<u32> {
-        self.trails
-            .get(index as usize)
-            .map(|trail| trail.history[hand as usize].state.sample_count as u32)
+    pub fn trial_time(&self) -> f64 {
+        self.trial_time.unwrap_or_default()
     }
 
     pub fn fire_trial(&mut self, index: usize) -> Result<(), AppError> {
@@ -507,7 +286,7 @@ impl Assembly {
             }
         }
         self.song = SongEventHistory::default();
-        self.reset_trails();
+        self.trails.reset();
         Ok(())
     }
 
@@ -524,21 +303,13 @@ impl Assembly {
         self.song.context_masked(time, hand, speed, self.mask)
     }
 
-    pub fn reset_trails(&mut self) {
-        for trail in &mut self.trails {
-            for history in &mut trail.history {
-                history.state = TrailState::default();
-            }
-        }
-    }
-
-    fn paints(
+    pub fn paints(
         &self,
         hand: FrameHand,
         time: f64,
         speed: f32,
         preview: bool,
-    ) -> Result<Vec<(u32, u32, FramePaint)>, AppError> {
+    ) -> Result<Vec<ContentPaint>, AppError> {
         if !time.is_finite()
             || (!preview && time < self.song.time())
             || !speed.is_finite()
@@ -561,7 +332,7 @@ impl Assembly {
                 match update.target {
                     FrameTarget::Mesh(index) => paints.push((0, index as u32, update.paint)),
                     FrameTarget::Trail(index)
-                        if self.trails[index].info.has_color_override == 0 =>
+                        if self.content.trails[index].info.has_color_override == 0 =>
                     {
                         paints.push((1, index as u32, update.paint));
                     }
@@ -571,129 +342,6 @@ impl Assembly {
         }
         Ok(paints)
     }
-
-    pub fn evaluate(
-        &self,
-        hand: FrameHand,
-        time: f64,
-        speed: f32,
-    ) -> Result<Vec<EvaluatedPaint>, AppError> {
-        Ok(self
-            .paints(hand, time, speed, false)?
-            .into_iter()
-            .map(|(target, index, paint)| EvaluatedPaint {
-                target,
-                index,
-                paint: PaintInfo::from_paint(paint),
-            })
-            .collect())
-    }
-
-    pub fn trail_colors(
-        &self,
-        index: u32,
-        frame: Option<(FrameHand, f64, f32)>,
-        player: [u8; 3],
-        ages: &[f32],
-    ) -> Result<Vec<TrailColorSample>, AppError> {
-        let trail = self.trails.get(index as usize).ok_or(AppError::NotFound)?;
-        if !ages.iter().all(|age| age.is_finite()) {
-            return Err(AppError::InvalidArgument);
-        }
-        let paints = if let Some((hand, time, speed)) = frame {
-            self.paints(hand, time, speed, false)?
-        } else {
-            Vec::new()
-        };
-        let paint = trail_paint(&paints, index);
-        let color = paint.as_ref().unwrap_or(&trail.color);
-        Ok(ages
-            .iter()
-            .map(|&age| {
-                let color = color.sample(age, player, trail.info.emission);
-                TrailColorSample {
-                    color: rgb(color.color_srgb),
-                    bloom_alpha: color.bloom_alpha,
-                }
-            })
-            .collect())
-    }
-
-    pub fn trail_geometry(
-        &mut self,
-        hand: FrameHand,
-        index: u32,
-        frame: TrailFrame,
-        projection: TrailProjection,
-        capacity: usize,
-        commit: bool,
-    ) -> Result<Result<&[TrailSection], usize>, AppError> {
-        if !projection.width.is_finite()
-            || !projection.height.is_finite()
-            || !projection.matrix.iter().flatten().all(|v| v.is_finite())
-        {
-            return Err(AppError::InvalidArgument);
-        }
-        let trail = self
-            .trails
-            .get_mut(index as usize)
-            .ok_or(AppError::NotFound)?;
-        let info = trail.info;
-        if info.kind == TrailKind::Stock as u32 || info.visible == 0 {
-            return Ok(Ok(&[]));
-        }
-        let history = &mut trail.history[hand as usize];
-        let mut staged;
-        let history = if commit {
-            history
-        } else {
-            staged = history.clone();
-            &mut staged
-        };
-        history
-            .poses
-            .resize(MAX_TRAIL_SAMPLES, TrailHistorySample::default());
-        self.geometry_scratch
-            .resize(capacity.min(MAX_TRAIL_SECTIONS), TrailSection::default());
-        let settings = TrailSettings {
-            kind: info.kind,
-            bottom: info.bottom_m,
-            top: info.top_m,
-            z: info.z_m,
-            duration: info.duration_s,
-            opacity: info.opacity,
-        };
-        match update_trail_geometry(
-            &mut history.state,
-            &mut history.poses,
-            frame,
-            settings,
-            projection,
-            &mut self.geometry_scratch,
-        ) {
-            Ok(count) => Ok(Ok(&self.geometry_scratch[..count])),
-            Err(TrailGeometryError::BufferTooSmall { sections, .. }) => Ok(Err(sections)),
-            Err(TrailGeometryError::InvalidArgument) => Err(AppError::InvalidArgument),
-        }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct ViewerPreview {
-    pub scene: PreviewScene,
-    pub meshes: Vec<PreviewMesh>,
-    pub trails: Vec<PreviewTrail>,
-    fit: PreviewFit,
-}
-
-fn trail_paint(paints: &[(u32, u32, FramePaint)], index: u32) -> Option<TrailColor> {
-    paints
-        .iter()
-        .rfind(|&&(target, trail, _)| target == 1 && trail == index)
-        .map(|(_, _, paint)| match paint {
-            FramePaint::Solid(color) => TrailColor::Solid(BladeColor::FixedSrgb(*color)),
-            FramePaint::Gradient(gradient) => TrailColor::Gradient(gradient.stops().to_vec()),
-        })
 }
 
 fn frame_error(error: scriptsaber_core::FrameEvaluationError) -> (AppError, String) {
@@ -708,6 +356,7 @@ mod tests {
         ui::views::{Page, UiAction},
         widgets::Widget,
     };
+    use scriptsaber_core::FramePaint;
 
     #[test]
     fn event_rows_use_only_the_selected_part_from_each_program() {

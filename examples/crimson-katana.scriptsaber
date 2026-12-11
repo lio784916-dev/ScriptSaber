@@ -5,36 +5,32 @@ meta {
 }
 
 let steel = material()
-    .color(#D4DBE6)
+    .color(#7F838A)
     .metallic(0.45)
     .roughness(0.24)
     .fresnel(0.65)
-    .emission(1.3)
 
 let darkIron = material()
-    .color(#2E323D)
+    .color(#1C1E25)
     .metallic(0.45)
     .roughness(0.42)
     .fresnel(0.35)
-    .emission(1.05)
 
 let gold = material()
-    .color(#DFB65C)
+    .color(#866D37)
     .metallic(0.48)
     .roughness(0.26)
     .fresnel(0.55)
-    .emission(1.3)
 
 let silkWrap = material()
-    .color(#3A2A48)
+    .color(#23192B)
     .roughness(0.75)
     .fresnel(0.2)
-    .emission(1.0)
 
 let edgeGlow = material()
+    .unlit()
     .color(context.playerColor)
     .emission(2.5)
-    .fresnel(0.6)
     .bloom(0.95)
 
 blade {

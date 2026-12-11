@@ -225,7 +225,9 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
                     );
                     assert_eq!(
                         app.preview_scene().mesh_count,
-                        2 * app.active_saber(FrameHand::Right).mesh_count
+                        2 * app
+                            .saber(crate::ContentKind::Active, FrameHand::Right)
+                            .mesh_count
                     );
                     assert_eq!(app.preview_scene().visible, 1);
                     let content = if page.uses_studio() {
@@ -445,7 +447,9 @@ fn vr_layout_fits_both_languages_and_publishes_each_pane_separately() {
             assert_eq!(app.preview_scene().clip_rect, main.slot(clip_slot).0);
             assert_eq!(
                 app.preview_scene().mesh_count,
-                2 * app.active_saber(FrameHand::Right).mesh_count
+                2 * app
+                    .saber(crate::ContentKind::Active, FrameHand::Right)
+                    .mesh_count
             );
             assert_eq!(app.preview_scene().visible, 1);
         }
@@ -494,7 +498,11 @@ fn vr_left_controls_save_settings_reload_and_reset() {
     assert_eq!(app.step(0.0).unwrap().flags, Pane::Left.flag());
     click_on_pane(&mut app, Pane::Left, enabled);
     assert!(!app.settings.enabled);
-    assert_eq!(app.active_saber(FrameHand::Right).enabled, 0);
+    assert_eq!(
+        app.saber(crate::ContentKind::Active, FrameHand::Right)
+            .enabled,
+        0
+    );
     assert_eq!(
         complete_action(&mut app, ActionKind::SaveState)["enabled"],
         false
@@ -595,7 +603,9 @@ fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
             );
             assert_eq!(
                 app.preview_scene().mesh_count,
-                2 * app.active_saber(FrameHand::Right).mesh_count
+                2 * app
+                    .saber(crate::ContentKind::Active, FrameHand::Right)
+                    .mesh_count
             );
             assert_eq!(app.preview_scene().studio, 0);
             assert_eq!(app.preview_scene().visible, 1);
@@ -838,7 +848,8 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
         assert_eq!(saved["events"][index], false);
         assert_eq!(saved["events"][hidden], false);
         assert_eq!(
-            app.active_saber(FrameHand::Right).event_mask,
+            app.saber(crate::ContentKind::Active, FrameHand::Right)
+                .event_mask,
             initial_mask & !(1 << index)
         );
         click(&mut app, trial);
@@ -846,7 +857,8 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
         assert!(app.next_action().is_none());
         assert_eq!(app.song_time(), 0.0);
         assert_eq!(
-            app.evaluate(FrameHand::Right, 0.0, 0.0).unwrap()[0]
+            app.evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
+                .unwrap()[0]
                 .paint
                 .stops[0]
                 .color,
@@ -860,7 +872,11 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
             complete_action(&mut app, ActionKind::SaveState)["events"][index],
             true
         );
-        assert_eq!(app.active_saber(FrameHand::Right).event_mask, initial_mask);
+        assert_eq!(
+            app.saber(crate::ContentKind::Active, FrameHand::Right)
+                .event_mask,
+            initial_mask
+        );
     }
 }
 
@@ -972,7 +988,9 @@ fn combo_trial_lights_blade_and_trail_and_keeps_the_studio_and_song_separate() {
         studio_before["previewTime"]
     );
     assert_eq!(app.song_time(), 0.0);
-    let game = app.evaluate(FrameHand::Right, 0.0, 0.0).unwrap();
+    let game = app
+        .evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
+        .unwrap();
     assert_eq!(game[0].paint.stops[0].color, base.0);
     assert!(app.next_action().is_none());
 
@@ -1115,9 +1133,9 @@ fn extreme_viewports_keep_meshes_and_scene_finite() {
                 assert!(x1 >= x0 && y1 >= y0);
                 assert!(
                     scene
-                        .eye
+                        .eye_m
                         .into_iter()
-                        .chain(scene.center_m)
+                        .chain(scene.fit_center_m)
                         .chain(scene.clip_rect)
                         .all(f32::is_finite)
                 );
@@ -1256,7 +1274,11 @@ fn settings_are_saved_only_on_confirmed_changes() {
             "swing_bpm": 15.0,
         })
     );
-    assert_eq!(app.active_saber(FrameHand::Right).enabled, 0);
+    assert_eq!(
+        app.saber(crate::ContentKind::Active, FrameHand::Right)
+            .enabled,
+        0
+    );
     app.set_enabled(false).unwrap();
     app.select_source(&default_id).unwrap();
     assert!(app.next_action().is_none());
@@ -1269,7 +1291,11 @@ fn settings_are_saved_only_on_confirmed_changes() {
     let bounds = app.layout(Pane::Main).slot(SlotId::Status);
     app.step(0.0).unwrap();
     assert!(has_glyph(&mut app, bounds, 'C', THEME.text.small));
-    assert_eq!(app.active_saber(FrameHand::Right).enabled, 1);
+    assert_eq!(
+        app.saber(crate::ContentKind::Active, FrameHand::Right)
+            .enabled,
+        1
+    );
 
     app.set_host(HostKind::Desktop);
     click_control(&mut app, UiAction::Language);
@@ -1399,7 +1425,11 @@ adjust { length = 1.5 }
     app.register_catalog_source("body", body).unwrap();
     app.set_preview_player_colors([125, 20, 30], [5, 105, 205]);
     let right = FrameHand::Right;
-    let active = app.active_mesh(right, 0).unwrap().vertices.clone();
+    let active = app
+        .saber_mesh(crate::ContentKind::Active, right, 0)
+        .unwrap()
+        .vertices
+        .clone();
     let geometry = |app: &App| app.preview_mesh(1).unwrap().vertices.clone();
     let color = |app: &App| app.preview_mesh(1).unwrap().info.color;
     click_control(&mut app, UiAction::Page(Page::Adjustments));
@@ -1425,10 +1455,20 @@ adjust { length = 1.5 }
     app.step(1.0).unwrap();
     assert_eq!(app.preview_scene().speed_mps, 0.0);
     assert_ne!(geometry(&app), rest);
-    assert_eq!(app.active_mesh(right, 0).unwrap().vertices, active);
-    assert_eq!(app.trail_pose_count(right, 0), Some(0));
+    assert_eq!(
+        app.saber_mesh(crate::ContentKind::Active, right, 0)
+            .unwrap()
+            .vertices,
+        active
+    );
+    assert_eq!(
+        app.trail_pose_count(crate::ContentKind::Active, right, 0),
+        Some(0)
+    );
     assert_eq!(app.song_time(), 1.0);
-    let paints = app.evaluate(right, 1.0, 0.0).unwrap();
+    let paints = app
+        .evaluate(crate::ContentKind::Active, right, 1.0, 0.0)
+        .unwrap();
     assert_eq!(paints[0].paint.stops[0].color, 0xff0000ff);
 
     app.step(0.125).unwrap();
@@ -1445,6 +1485,113 @@ adjust { length = 1.5 }
     app.step(0.05).unwrap();
     assert_ne!(geometry(&app), rest);
     assert_eq!(app.preview_scene().trail_count, 0);
+}
+
+#[test]
+fn preview_content_matches_viewer_and_studio_and_tracks_static_changes() {
+    use crate::ContentKind::{Active, Preview};
+
+    let source = r#"
+blade {
+    let body = box(20mm, 30mm, 600mm).move(z = 300mm).onFrame {
+        self.color(if events.combo > 0 { #FF0000 } else { #223344 })
+    }
+}
+grip { let base = box(40mm, 40mm, 160mm).move(z = -80mm) }
+trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
+"#;
+    let mut app = App::new().unwrap();
+    let initial = app.step(0.0).unwrap().preview_content_generation;
+    app.sync_catalog(br#"[{"id":"body","name":"Body"}]"#)
+        .unwrap();
+    app.select_source("body").unwrap();
+    app.register_catalog_source("body", source.as_bytes())
+        .unwrap();
+    let viewer = app.step(0.0).unwrap().preview_content_generation;
+    assert!(viewer > initial);
+
+    let verify_content = |app: &App| {
+        let counts =
+            [FrameHand::Left, FrameHand::Right].map(|hand| app.saber(Preview, hand).mesh_count);
+        assert_eq!(app.preview_scene().mesh_count, counts.iter().sum::<u32>());
+        for hand in [FrameHand::Left, FrameHand::Right] {
+            let hand_index = hand as usize;
+            let paints = app.evaluate(Preview, hand, 0.0, 0.0).unwrap();
+            for index in 0..counts[hand_index] {
+                let local = app.saber_mesh(Preview, hand, index).unwrap();
+                let placed_index = if hand == FrameHand::Right {
+                    counts[0] + index
+                } else {
+                    index
+                };
+                let placed = app.preview_mesh(placed_index).unwrap();
+                assert_eq!(local.name, placed.name);
+                assert_eq!(local.indices, placed.indices);
+                let mut material = local.material;
+                if material.color_source != 0 {
+                    material.color = crate::render_data::rgb(app.preview_player_colors[hand_index]);
+                    material.color_source = 0;
+                }
+                if let Some(update) = paints.iter().find(|p| p.target == 0 && p.index == index) {
+                    material.color = update.paint.stops[0].color;
+                }
+                assert_eq!(material, placed.material);
+                for (local, placed) in local.vertices.iter().zip(&placed.vertices) {
+                    let offset = if hand == FrameHand::Left { 0.12 } else { -0.12 };
+                    assert_eq!(local.normal, placed.normal);
+                    assert_eq!(local.uv, placed.uv);
+                    assert!((placed.position[1] - local.position[1] - offset).abs() < 1e-6);
+                }
+            }
+        }
+    };
+    verify_content(&app);
+    assert_eq!(app.saber_trail_name(Preview, 0), Some("ribbon"));
+    assert_eq!(app.saber_trail(Preview, 0), app.saber_trail(Active, 0));
+    app.notify(0.0, FrameNotification::Combo(10)).unwrap();
+    assert_eq!(
+        app.evaluate(Active, FrameHand::Right, 0.0, 0.0).unwrap()[0]
+            .paint
+            .stops[0]
+            .color,
+        0xff0000ff
+    );
+    assert_eq!(
+        app.evaluate(Preview, FrameHand::Right, 0.0, 0.0).unwrap()[0]
+            .paint
+            .stops[0]
+            .color,
+        0xff443322
+    );
+    assert_eq!(app.step(0.0).unwrap().preview_content_generation, viewer);
+
+    let command = |app: &mut App, command, source| {
+        app.studio_command(command, source, |reply| {
+            assert_eq!(reply["ok"], true, "{reply}");
+            true
+        });
+        app.step(0.0).unwrap().preview_content_generation
+    };
+    let studio = command(&mut app, "ai write", source);
+    assert!(studio > viewer);
+    verify_content(&app);
+    assert_eq!(app.saber_trail_name(Preview, 0), Some("ribbon"));
+    assert_eq!(command(&mut app, "ai combo 10", ""), studio);
+    verify_content(&app);
+    assert_eq!(app.preview_mesh(0).unwrap().material.color, 0xff0000ff);
+    assert_eq!(command(&mut app, "ai rotate 15", ""), studio);
+    assert_eq!(command(&mut app, "ai rotate 0", ""), studio);
+    let stepped = command(&mut app, "ai step blade.body", "");
+    assert!(stepped > studio);
+    assert_eq!(app.saber(Preview, FrameHand::Right).mesh_count, 1);
+    assert_eq!(app.saber(Preview, FrameHand::Right).trail_count, 0);
+    assert_eq!(app.saber(Active, FrameHand::Right).mesh_count, 2);
+    assert_eq!(
+        command(&mut app, "ai capture mode 3d step blade.body", ""),
+        stepped
+    );
+    verify_content(&app);
+    assert_eq!(command(&mut app, "ai step blade.body", ""), stepped);
 }
 
 #[test]
@@ -1496,10 +1643,18 @@ trail {
     )));
     assert_eq!(viewer(&app)["adjusted"], true);
     assert_ne!(viewer(&app)["contentId"], *cid);
-    assert_eq!(app.active_saber(FrameHand::Right).enabled, 0);
-    assert_eq!(app.active_saber(FrameHand::Right).stock_trail, 0);
+    assert_eq!(
+        app.saber(crate::ContentKind::Active, FrameHand::Right)
+            .enabled,
+        0
+    );
+    assert_eq!(
+        app.saber(crate::ContentKind::Active, FrameHand::Right)
+            .stock_trail,
+        0
+    );
     for index in [0, 1] {
-        let trail = app.active_trail(index).unwrap();
+        let trail = app.saber_trail(crate::ContentKind::Active, index).unwrap();
         assert_eq!(
             (
                 trail.length_scale,
@@ -1510,10 +1665,14 @@ trail {
         );
         assert_eq!((trail.visible, trail.has_color_override), (0, 1));
     }
-    let ribbon = app.active_trail(1).unwrap();
+    let ribbon = app.saber_trail(crate::ContentKind::Active, 1).unwrap();
     assert!((ribbon.top_m - 0.9).abs() < 1e-6);
     assert_eq!((ribbon.duration_s, ribbon.opacity), (0.4, 1.0));
-    assert!(app.evaluate(FrameHand::Right, 0.0, 0.0).unwrap().is_empty());
+    assert!(
+        app.evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
+            .unwrap()
+            .is_empty()
+    );
 
     let mut restored = App::new().unwrap();
     restored
@@ -1540,7 +1699,12 @@ trail {
     );
     assert_eq!(viewer(&restored)["contentId"], *cid);
     assert_eq!(viewer(&restored)["adjusted"], false);
-    assert_eq!(restored.active_saber(FrameHand::Right).stock_trail, 1);
+    assert_eq!(
+        restored
+            .saber(crate::ContentKind::Active, FrameHand::Right)
+            .stock_trail,
+        1
+    );
 }
 
 #[test]
@@ -1741,8 +1905,8 @@ fn catalog_lists_file_names_without_the_scriptsaber_extension() {
 pub(crate) fn assert_preview_fits(app: &App) {
     let scene = app.preview_scene();
     assert_eq!(scene.up, [0.0, 0.0, 1.0]);
-    assert!(scene.eye[0] < 0.0);
-    assert_eq!(scene.eye[1..], [0.0; 2]);
+    assert!(scene.eye_m[0] < 0.0);
+    assert_eq!(scene.eye_m[1..], scene.target_m[1..]);
     let clip = ui::Rect(scene.clip_rect);
     let tangent = (scene.fov_y_radians * 0.5).tan();
     let aspect = clip.width() / clip.height();
@@ -1756,11 +1920,9 @@ pub(crate) fn assert_preview_fits(app: &App) {
         );
     let mut coverage: f32 = 0.0;
     for point in points {
-        let [x, y, z] = std::array::from_fn(|axis| {
-            (point[axis] - scene.center_m[axis]) * scene.scale_from_meters
-        });
-        let depth = x - scene.eye[0];
-        assert!((scene.near..=scene.far).contains(&depth));
+        let [_, y, z] = std::array::from_fn(|axis| point[axis] - scene.target_m[axis]);
+        let depth = point[0] - scene.eye_m[0];
+        assert!((scene.near_m..=scene.far_m).contains(&depth));
         let ndc = ((y / aspect).abs().max(z.abs())) / (depth * tangent);
         assert!(ndc <= 0.84001, "{ndc} at {point:?} with {scene:?}");
         coverage = coverage.max(ndc);
@@ -1773,7 +1935,7 @@ pub(crate) fn assert_preview_fits(app: &App) {
 
 pub(crate) fn framing(app: &App) -> ([f32; 3], [f32; 3], f32) {
     let scene = app.preview_scene();
-    (scene.eye, scene.center_m, scene.scale_from_meters)
+    (scene.eye_m, scene.fit_center_m, scene.model_scale)
 }
 
 pub(crate) fn preview_point(app: &App, u: f32, v: f32) -> [f32; 2] {
@@ -1785,33 +1947,14 @@ pub(crate) fn preview_point(app: &App, u: f32, v: f32) -> [f32; 2] {
     )
 }
 
-fn grid_vertices(app: &App) -> Vec<UiVertex> {
-    let mesh = app.ui_mesh(Pane::Main).unwrap();
-    let clip = ui::Rect(app.preview_scene().clip_rect);
-    for batch in &mesh.batches {
-        let range = batch.index_offset as usize..(batch.index_offset + batch.index_count) as usize;
-        for &index in &mesh.indices[range] {
-            let vertex = &mesh.vertices[index as usize];
-            if [THEME.palette.preview_grid, THEME.palette.preview_grid_mark].contains(&vertex.color)
-            {
-                assert_eq!(batch.clip_rect, clip.0);
-                assert!(
-                    clip.contains(vertex.pos),
-                    "{:?} outside {clip:?}",
-                    vertex.pos
-                );
-            }
-        }
-    }
-    mesh.vertices
-        .iter()
-        .copied()
-        .filter(|vertex| {
-            vertex.kind == UI_SOLID
-                && [THEME.palette.preview_grid, THEME.palette.preview_grid_mark]
-                    .contains(&vertex.color)
-        })
-        .collect()
+fn camera_distance(scene: PreviewScene) -> f32 {
+    scene
+        .eye_m
+        .into_iter()
+        .zip(scene.target_m)
+        .map(|(eye, target)| (eye - target).powi(2))
+        .sum::<f32>()
+        .sqrt()
 }
 
 #[test]
@@ -1828,55 +1971,29 @@ fn viewer_grid_matches_the_camera_and_stays_fixed_during_swing_and_drag() {
 grip { let handle = box(20mm, 20mm, 100mm).move(z = -50mm) }
 trail {}",
         )
-        .unwrap_or_else(|error| panic!("{error:?}: {}", app.status));
+        .unwrap();
         app.step(0.0).unwrap();
         let scene = app.preview_scene();
         let clip = ui::Rect(scene.clip_rect);
-        let vertices = grid_vertices(&app);
-        let quad = |vertices: &[UiVertex]| {
-            let [left, top, right, bottom] = vertices.iter().map(|vertex| vertex.pos).fold(
-                [
-                    f32::INFINITY,
-                    f32::INFINITY,
-                    f32::NEG_INFINITY,
-                    f32::NEG_INFINITY,
-                ],
-                |[left, top, right, bottom], [x, y]| {
-                    [left.min(x), top.min(y), right.max(x), bottom.max(y)]
-                },
-            );
-            ui::Rect::new(left, top, right, bottom)
-        };
-        let marks: Vec<_> = vertices
-            .chunks_exact(4)
-            .filter(|quad| quad[0].color == THEME.palette.preview_grid_mark)
-            .collect();
-        assert_eq!(marks.len(), 2);
-        let depth = -scene.center_m[0] * scene.scale_from_meters - scene.eye[0];
-        let pixels_per_meter = scene.scale_from_meters * clip.height()
-            / (2.0 * depth * (scene.fov_y_radians * 0.5).tan());
-        let expected_x =
-            |y| clip.left() + clip.width() * 0.5 + (scene.center_m[1] - y) * pixels_per_meter;
-        let expected_y = |z| clip.center_y() + (scene.center_m[2] - z) * pixels_per_meter;
-        for (mark, z) in marks.into_iter().zip([1.0, 0.0]) {
-            let rect = quad(mark);
-            assert!((rect.center_y() - expected_y(z)).abs() <= 0.5);
-            assert!((rect.left() - expected_x(0.3)).abs() <= 0.5);
-            assert!((rect.right() - expected_x(-0.3)).abs() <= 0.5);
-            assert!((rect.height() - 2.0).abs() <= 0.01);
+        let lines = app.preview_grid().to_owned();
+        assert_eq!(lines.len(), 2 + 7 + 9);
+        let marks: Vec<_> = lines.iter().filter(|line| line.mark != 0).collect();
+        let pixels_per_metre =
+            clip.height() / (2.0 * -scene.eye_m[0] * (scene.fov_y_radians * 0.5).tan());
+        let labels = app.projected_grid.unwrap().labels;
+        for ((line, z), label) in marks.into_iter().zip([0.0, 1.0]).zip(labels) {
+            assert_eq!(line.start_m, [0.0, 0.3, z]);
+            assert_eq!(line.end_m, [0.0, -0.3, z]);
+            let [x, y] = label.unwrap();
+            let expected_x = clip.left()
+                + clip.width() * 0.5
+                + (scene.target_m[1] - line.end_m[1]) * pixels_per_metre;
+            let expected_y = clip.center_y() + (scene.target_m[2] - z) * pixels_per_metre;
+            assert!((x - expected_x).abs() < 0.01 && (y - expected_y).abs() < 0.01);
         }
-        let fine: Vec<_> = vertices
-            .chunks_exact(4)
-            .filter(|quad| quad[0].color == THEME.palette.preview_grid)
-            .map(quad)
-            .collect();
-        assert_eq!(fine.len(), 7 + 9);
-        for (column, thin) in fine[..7].iter().enumerate() {
-            let center = (thin.left() + thin.right()) * 0.5;
-            assert!((center - expected_x(0.3 - column as f32 * 0.1)).abs() <= 0.5);
-        }
-        for (row, thin) in fine[7..].iter().enumerate() {
-            assert!((thin.center_y() - expected_y(0.9 - row as f32 * 0.1)).abs() <= 0.5);
+        for (index, line) in lines[2..9].iter().enumerate() {
+            let y = (index as f32 - 3.0) / 10.0;
+            assert_eq!((line.start_m, line.end_m), ([0.0, y, 0.0], [0.0, y, 1.0]));
         }
 
         let rest = app.preview_mesh(0).unwrap().vertices[0];
@@ -1885,14 +2002,100 @@ trail {}",
         assert_eq!(phased.flags & Pane::Main.flag(), 0);
         let swung = app.preview_mesh(0).unwrap().vertices[0];
         assert_ne!(swung, rest);
-        assert_eq!(grid_vertices(&app), vertices);
+        assert_eq!(app.preview_grid(), lines);
         let from = preview_point(&app, 0.25, 0.5);
         let to = preview_point(&app, 0.5, 0.5);
         app.push_input(Pane::Main, Input::Press(from)).unwrap();
         app.push_input(Pane::Main, Input::Release(to)).unwrap();
         app.step(0.0).unwrap();
         assert_ne!(app.preview_mesh(0).unwrap().vertices[0], swung);
-        assert_eq!(grid_vertices(&app), vertices);
+        assert_eq!(app.preview_grid(), lines);
+        assert_eq!(app.projected_grid.unwrap().labels, labels);
+    }
+}
+
+#[test]
+fn handheld_controls_use_the_dedicated_vr_session_and_current_preview_clock() {
+    let mut app = vr_app();
+    for (pane, width) in [(Pane::Main, 960.0), (Pane::Right, 680.0)] {
+        app.set_viewport(
+            pane,
+            Viewport {
+                width,
+                height: 600.0,
+                dpi_scale: 1.0,
+            },
+        )
+        .unwrap();
+    }
+    let source = include_bytes!("../../../tools/TestHarness/fixtures/menu-handheld.scriptsaber");
+    app.sync_catalog(br#"[{"id":"body","name":"Body"}]"#)
+        .unwrap();
+    app.select_source("body").unwrap();
+    app.register_catalog_source("body", source).unwrap();
+    let original = app.step(0.0).unwrap();
+    assert!(original.preview_handheld);
+    let initial_settings = viewer(&app)["settings"].clone();
+    let layout = app.layout(Pane::Main);
+    assert_eq!(
+        layout.hit([80.0, 524.0]),
+        Some(UiAction::PreviewHandheld(true))
+    );
+    assert_eq!(
+        layout.hit([196.0, 524.0]),
+        Some(UiAction::PreviewHandheld(false))
+    );
+    let pointer = click_pane_control(&mut app, Pane::Main, UiAction::PreviewHandheld(false));
+    assert!(!pointer.preview_handheld);
+    assert_eq!(
+        pointer.preview_content_generation,
+        original.preview_content_generation
+    );
+    assert_eq!(viewer(&app)["settings"], initial_settings);
+
+    click_pane_control(&mut app, Pane::Right, UiAction::Page(Page::Events));
+    assert_eq!(
+        app.layout(Pane::Right).hit([604.0, 79.0]),
+        Some(UiAction::Trial(0))
+    );
+    click_pane_control(&mut app, Pane::Right, UiAction::Trial(0));
+    let trial = app.step(0.125).unwrap();
+    assert_eq!(trial.preview_time_s, 0.125);
+    let color = |content, hand| {
+        app.evaluate(content, hand, trial.preview_time_s, 0.0)
+            .unwrap()[0]
+            .paint
+            .stops[0]
+            .color
+    };
+    assert_eq!(color(ContentKind::Preview, FrameHand::Right), 0xFF18FF18);
+    assert_eq!(color(ContentKind::Active, FrameHand::Right), 0xFF1818FF);
+    assert_eq!(color(ContentKind::Preview, FrameHand::Left), 0xFF1818FF);
+
+    let etched = include_str!("../../core/tests/fixtures/etched-saber.scriptsaber");
+    app.studio_command("open", etched, |reply| reply["ok"] == true);
+    for (step, mode) in [("1", "texture"), ("17", "section")] {
+        app.studio_command(&format!("step {step}"), "", |reply| reply["ok"] == true);
+        app.step(0.0).unwrap();
+        assert_eq!(viewer(&app)["source"]["displayMode"], mode);
+        assert!(
+            click_pane_control(&mut app, Pane::Main, UiAction::PreviewHandheld(true))
+                .preview_handheld
+        );
+        assert!(
+            !click_pane_control(&mut app, Pane::Main, UiAction::PreviewHandheld(false))
+                .preview_handheld
+        );
+    }
+
+    for host in [HostKind::VrSolo, HostKind::Desktop, HostKind::Web] {
+        app.set_host(host);
+        assert!(!app.step(0.0).unwrap().preview_handheld);
+        assert!(
+            app.layout(Pane::Main)
+                .action_rect(UiAction::PreviewHandheld(true))
+                .is_none()
+        );
     }
 }
 
@@ -1920,9 +2123,9 @@ fn studio_grid_appears_only_in_the_saber_preview_below_the_mode_row() {
             let scene = app.preview_scene();
             assert_eq!(scene.clip_rect, layout.slot(SlotId::SourcePreviewContent).0);
             let has_grid = mode == "preview" && (host == HostKind::Desktop || step != "0");
-            assert_eq!(scene.grid_y_ticks, if has_grid { [-3, 3] } else { [0; 2] });
+            assert_eq!(scene.grid_count, if has_grid { 18 } else { 0 });
             assert_eq!(
-                grid_vertices(&app).is_empty(),
+                app.projected_grid.is_none(),
                 host == HostKind::Vr || !has_grid
             );
             assert!(
@@ -1953,12 +2156,16 @@ trail { let ribbon = plane(bottom = 0mm, top = 1.5m, duration = 150ms) }",
         .unwrap_or_else(|error| panic!("{error:?}: {}", app.status));
         app.step(0.0).unwrap();
         let rest = framing(&app);
-        assert_eq!(app.preview_scene().grid_y_ticks, [-3, 3]);
+        let scene = app.preview_scene();
+        let height = 2.0 * scene.fit_half_size_m[2];
+        assert!(height > 1.5);
+        assert!((scene.model_scale * height - 0.5).abs() < 1e-6);
+        assert_eq!(app.preview_scene().grid_count, 18);
         assert_eq!(app.preview_scene().trail_count, 0);
 
         click_control(&mut app, UiAction::Tempo(TempoChange::Faster));
         app.step(0.75).unwrap();
-        assert_eq!(app.preview_scene().grid_y_ticks, [-3, 3]);
+        assert_eq!(app.preview_scene().grid_count, 18);
         assert_eq!(app.preview_scene().trail_count, 2);
         assert_eq!(framing(&app), rest);
         assert_preview_fits(&app);
@@ -2071,8 +2278,8 @@ fn viewer_drag_captures_the_preview_and_reset_and_selection_clear_the_rotation()
     );
     let rotated = vertex(&app);
     assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
-    assert_eq!(app.preview_scene(), framing);
-    assert!(!grid_vertices(&app).is_empty());
+    assert_eq!(app.preview_scene().eye_m, framing.eye_m);
+    assert!(!app.preview_grid().is_empty());
     for event in [Input::Press(b), Input::FocusLost, Input::Move(a)] {
         app.push_input(Pane::Main, event).unwrap();
     }
@@ -2126,12 +2333,18 @@ fn preview_pitch_and_wheel_zoom_update_only_the_active_3d_clip() {
     send(&mut app, Input::Press(center));
     send(&mut app, Input::Move(down));
     assert!((app.axial_drag.camera().pitch - 45.0).abs() < 1e-4);
-    assert!(app.preview_scene().eye[2] > 0.0);
-    assert!(grid_vertices(&app).is_empty());
+    let pitched = app.preview_scene();
+    assert!(pitched.eye_m[2] > pitched.target_m[2]);
+    assert_eq!(pitched.grid_count, baseline.grid_count);
     send(&mut app, Input::Move([down[0], 2.0]));
     assert_eq!(app.axial_drag.camera().pitch, 89.0);
+    let top = app.preview_scene();
     send(&mut app, Input::Move([down[0], -2.0]));
     assert_eq!(app.axial_drag.camera().pitch, -89.0);
+    for scene in [pitched, top, app.preview_scene()] {
+        assert!((camera_distance(scene) - camera_distance(baseline)).abs() < 1e-6);
+        assert_eq!(scene.fov_y_radians, 38.0_f32.to_radians());
+    }
     send(&mut app, Input::Release([-1.0; 2]));
     click_control(&mut app, UiAction::ResetPreviewView);
     assert_eq!(app.preview_scene(), baseline);
@@ -2146,9 +2359,9 @@ fn preview_pitch_and_wheel_zoom_update_only_the_active_3d_clip() {
     send(&mut app, Input::Key(Key::Escape));
     scroll(&mut app, center, -120.0);
     assert!((app.axial_drag.camera().zoom - 1.12).abs() < 1e-6);
-    assert!(app.preview_scene().scale_from_meters > baseline.scale_from_meters);
-    assert!(app.preview_scene().fov_y_radians < baseline.fov_y_radians);
-    assert!(grid_vertices(&app).is_empty());
+    assert_eq!(app.preview_scene().fov_y_radians, baseline.fov_y_radians);
+    assert!(camera_distance(app.preview_scene()) < camera_distance(baseline));
+    assert_eq!(app.preview_scene().grid_count, baseline.grid_count);
     scroll(&mut app, center, -100_000.0);
     assert_eq!(app.axial_drag.camera().zoom, 16.0);
     scroll(&mut app, center, 100_000.0);
@@ -2161,6 +2374,110 @@ fn preview_pitch_and_wheel_zoom_update_only_the_active_3d_clip() {
         .unwrap();
     app.select_source("other").unwrap();
     assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
+}
+
+#[test]
+fn wheel_converges_on_grip_and_tip_and_increases_perspective() {
+    let mut app = App::new().unwrap();
+    app.sync_catalog(br#"[{"id":"depth","name":"Depth"}]"#)
+        .unwrap();
+    app.select_source("depth").unwrap();
+    app.register_catalog_source(
+        "depth",
+        b"blade { let body = box(200mm, 25mm, 1m).move(z = 500mm) }
+grip { let handle = box(50mm, 50mm, 150mm).move(z = -75mm) }
+trail {}",
+    )
+    .unwrap();
+    app.step(0.0).unwrap();
+    click_control(&mut app, UiAction::CyclePreviewHand);
+    let initial = app.preview_scene();
+    let clip = ui::Rect(initial.clip_rect);
+    let project =
+        |scene: PreviewScene, point| scene.projection(clip).project_centered(point).unwrap();
+    let vertical_scale = |scene: PreviewScene, x| {
+        let [_, y, z] = initial.target_m;
+        project(scene, [x, y, z + 0.01])[1] - project(scene, [x, y, z - 0.01])[1]
+    };
+    let initial_ratio = vertical_scale(initial, -0.1) / vertical_scale(initial, 0.1);
+    for v in [0.13, 0.87] {
+        let position = preview_point(&app, 0.5, v);
+        let scroll = |app: &mut App, delta_y| {
+            app.push_input(Pane::Main, Input::Scroll { position, delta_y })
+                .unwrap();
+            app.step(0.0).unwrap();
+        };
+        let [x, y, z] = initial.target_m;
+        let dz = (1.0 - v * 2.0) * camera_distance(initial) * (initial.fov_y_radians * 0.5).tan();
+        let aimed = [x, y, z + dz];
+        let before = project(initial, aimed);
+        scroll(&mut app, -720.0);
+        let closer = app.preview_scene();
+        let after = project(closer, aimed);
+        assert!((after[0] - before[0]).abs() < 0.02 && (after[1] - before[1]).abs() < 0.02);
+        assert_eq!(closer.target_m[..2], initial.target_m[..2]);
+        assert!((closer.target_m[2] - z) * dz > 0.0);
+        assert_eq!(closer.fov_y_radians, initial.fov_y_radians);
+        assert!(vertical_scale(closer, -0.1) / vertical_scale(closer, 0.1) > initial_ratio);
+        assert_eq!(
+            app.projected_grid.unwrap().labels.iter().flatten().count(),
+            1
+        );
+
+        let zoom = app.axial_drag.camera().zoom;
+        scroll(&mut app, 360.0);
+        let fraction = (app.axial_drag.camera().zoom - 1.0) / (zoom - 1.0);
+        let expected = z + (closer.target_m[2] - z) * fraction;
+        assert!((app.preview_scene().target_m[2] - expected).abs() < 1e-6);
+        scroll(&mut app, 720.0);
+        assert_eq!(app.preview_scene().target_m, initial.target_m);
+        click_control(&mut app, UiAction::ResetPreviewView);
+        assert_eq!(app.preview_scene().hand, HandSelection::Right as u32);
+        assert_eq!(app.preview_scene(), initial);
+    }
+}
+
+#[test]
+fn preview_hand_limits_parts_trails_fit_and_grid_and_survives_view_reset() {
+    let mut app = App::new().unwrap();
+    app.sync_catalog(br#"[{"id":"hands","name":"Hands"}]"#)
+        .unwrap();
+    app.select_source("hands").unwrap();
+    app.register_catalog_source(
+        "hands",
+        b"blade { let body = box(20mm, 15mm, 1m).move(z = 500mm) }
+grip {}
+trail { let ribbon = plane(bottom = 0mm, top = 1m, duration = 150ms) }",
+    )
+    .unwrap();
+    app.step(0.0).unwrap();
+    click_control(&mut app, UiAction::SwingPlayback);
+    app.step(0.75).unwrap();
+    let both = app.preview_scene();
+    assert_eq!(
+        (both.mesh_count, both.trail_count, both.grid_count),
+        (2, 2, 18)
+    );
+    for (hand, y, [min, max]) in [
+        (HandSelection::Right, -0.12, [-0.3, 0.0]),
+        (HandSelection::Left, 0.12, [0.0, 0.3]),
+    ] {
+        click_control(&mut app, UiAction::CyclePreviewHand);
+        let scene = app.preview_scene();
+        assert_eq!(scene.hand, hand as u32);
+        assert_eq!(
+            (scene.mesh_count, scene.trail_count, scene.grid_count),
+            (1, 1, 15)
+        );
+        assert!((scene.fit_center_m[1] - y).abs() < 1e-6);
+        assert!(scene.fit_half_size_m[1] < both.fit_half_size_m[1]);
+        let root = app.preview_grid()[0];
+        assert_eq!((root.end_m[1], root.start_m[1]), (min, max));
+        click_control(&mut app, UiAction::ResetPreviewView);
+        assert_eq!(app.preview_scene().hand, hand as u32);
+    }
+    click_control(&mut app, UiAction::CyclePreviewHand);
+    assert_eq!(app.preview_scene().hand, HandSelection::Both as u32);
 }
 
 #[test]
@@ -2200,19 +2517,34 @@ fn vr_zoom_axis_uses_the_latest_main_sample_and_stays_in_range() {
             continue;
         }
         let fit = app.preview_scene();
+        let middle = preview_point(&app, 0.5, 0.5);
+        let upper = preview_point(&app, 0.5, 0.2);
+        send(&mut app, Pane::Main, Input::Press(middle), 0.0);
+        send(&mut app, Pane::Main, Input::Move(upper), 0.0);
+        send(&mut app, Pane::Main, Input::Release(upper), 0.0);
+        assert_eq!(app.axial_drag.camera().pitch, 0.0);
+        assert_eq!(app.preview_scene(), fit);
         send(&mut app, Pane::Main, sample(1.0), 0.5);
         let zoom = app.axial_drag.camera().zoom;
         assert!((zoom - 2.0_f32.powf(0.6)).abs() < 1e-6);
-        assert!(app.preview_scene().scale_from_meters > fit.scale_from_meters);
-        assert_eq!(app.preview_scene().grid_y_ticks, [0; 2]);
+        assert!(app.preview_scene().model_scale > fit.model_scale);
+        assert_eq!(app.preview_scene().grid_count, fit.grid_count);
         app.step(1.0).unwrap();
         assert_eq!(app.axial_drag.camera().zoom, zoom);
         send(&mut app, Pane::Main, sample(-1.0), 0.25);
         assert!(app.axial_drag.camera().zoom < zoom);
         send(&mut app, Pane::Main, sample(1.0), 60.0);
         assert_eq!(app.axial_drag.camera().zoom, 4.0);
+        assert_eq!(
+            app.preview_scene().model_scale,
+            fit.model_scale * fit.model_zoom_max
+        );
         send(&mut app, Pane::Main, sample(-1.0), 60.0);
         assert_eq!(app.axial_drag.camera().zoom, 0.5);
+        assert_eq!(
+            app.preview_scene().model_scale,
+            fit.model_scale * fit.model_zoom_min
+        );
         click_control(&mut app, UiAction::ResetPreviewView);
         assert_eq!(app.preview_scene(), fit);
     }
@@ -2389,32 +2721,35 @@ fn ai_camera_fits_the_right_hand_target_and_handles_pole_views() {
     run(&mut app, "ai capture focus all", "");
     let all = app.preview_scene();
     assert_eq!(all.mesh_count, 4);
-    assert_ne!(all.grid_y_ticks, [0; 2]);
-    assert!(all.eye[0] < 0.0);
+    assert_ne!(all.grid_count, 0);
+    assert!(all.eye_m[0] < 0.0);
     run(&mut app, "ai capture focus blade", "");
     let blade = app.preview_scene();
     assert_eq!(blade.mesh_count, 2);
-    assert!((blade.center_m[2] - 0.35).abs() < 1e-6);
-    assert_eq!(blade.grid_y_ticks, [0; 2]);
+    assert!((blade.fit_center_m[2] - 0.35).abs() < 1e-6);
+    assert_eq!(blade.grid_count, 0);
     let grip = run(&mut app, "ai capture focus grip", "");
     assert_eq!(grip["focus"], "grip");
     let grip = app.preview_scene();
-    assert!((grip.center_m[2] + 0.075).abs() < 1e-6);
-    assert!((grip.center_m[1] + 0.12).abs() < 1e-6);
-    assert!(grip.scale_from_meters > blade.scale_from_meters);
+    assert!((grip.fit_center_m[2] + 0.075).abs() < 1e-6);
+    assert!((grip.fit_center_m[1] + 0.12).abs() < 1e-6);
+    assert!(camera_distance(grip) < camera_distance(blade));
     run(&mut app, "ai capture focus grip.body zoom 2", "");
     let zoomed = app.preview_scene();
-    assert_eq!(zoomed.center_m, grip.center_m);
-    assert!(zoomed.fov_y_radians < grip.fov_y_radians);
+    assert_eq!(zoomed.fit_center_m, grip.fit_center_m);
+    assert_eq!(zoomed.fov_y_radians, grip.fov_y_radians);
+    assert!((camera_distance(zoomed) * 2.0 - camera_distance(grip)).abs() < 1e-6);
 
     for (preset, sign) in [("top", 1.0_f32), ("bottom", -1.0)] {
         let result = run(&mut app, &format!("ai capture view {preset}"), "");
         assert_eq!(result["pitchDeg"], 89.0 * sign);
         let scene = app.preview_scene();
-        assert!(scene.eye.into_iter().chain(scene.up).all(f32::is_finite));
-        assert!(scene.eye[0] < 0.0 && scene.eye[2] * sign > -45.0 * scene.eye[0]);
+        assert!(scene.eye_m.into_iter().chain(scene.up).all(f32::is_finite));
+        let back_x = scene.eye_m[0] - scene.target_m[0];
+        let back_z = scene.eye_m[2] - scene.target_m[2];
+        assert!(back_x < 0.0 && back_z * sign > -45.0 * back_x);
         assert!((scene.up[0] - sign * 89.0_f32.to_radians().sin()).abs() < 1e-6);
-        assert_eq!(scene.grid_y_ticks, [0; 2]);
+        assert_ne!(scene.grid_count, 0);
     }
     let side = run(&mut app, "ai capture view side", "");
     assert_eq!(side["angleDeg"], 90.0);
@@ -2442,7 +2777,7 @@ fn ai_camera_fits_the_right_hand_target_and_handles_pole_views() {
 }
 
 #[test]
-fn ai_top_view_of_grip_keeps_the_blade_between_clip_planes() {
+fn ai_focus_keeps_camera_distance_when_surrounding_geometry_changes_clip_planes() {
     let source = "blade { let body = box(20mm, 20mm, 1m).move(z = 500mm) }
         grip { let body = box(40mm, 40mm, 200mm).move(z = -100mm) } trail {}";
     let mut app = App::new().unwrap();
@@ -2453,19 +2788,16 @@ fn ai_top_view_of_grip_keeps_the_blade_between_clip_planes() {
         });
     };
     run(&mut app, "ai write", source);
-    run(&mut app, "ai capture focus grip view top isolate", "");
+    run(&mut app, "ai capture focus grip pitch -60 isolate", "");
     let isolated = app.preview_scene();
-    run(&mut app, "ai capture focus grip view top", "");
+    run(&mut app, "ai capture focus grip pitch -60", "");
     let full = app.preview_scene();
     assert_eq!(full.mesh_count, 2);
-    let eye_z_meters = full.center_m[2] + full.eye[2] / full.scale_from_meters;
-    let near_z_meters = eye_z_meters - full.near / full.scale_from_meters;
-    let far_z_meters = eye_z_meters - full.far / full.scale_from_meters;
-    assert!(eye_z_meters > 1.0 && near_z_meters > 1.0, "{full:?}");
-    assert!(far_z_meters < -0.2, "{full:?}");
-    assert_eq!(full.center_m, isolated.center_m);
-    let apparent_scale = |scene: PreviewScene| scene.eye[2] * (scene.fov_y_radians * 0.5).tan();
-    assert!((apparent_scale(full) - apparent_scale(isolated)).abs() < 1e-6);
+    assert_eq!(full.eye_m, isolated.eye_m);
+    assert_eq!(full.target_m, isolated.target_m);
+    assert_eq!(full.fov_y_radians, isolated.fov_y_radians);
+    assert!(full.far_m > isolated.far_m);
+    assert!(full.near_m >= 0.001);
 }
 
 #[test]
@@ -2527,6 +2859,57 @@ fn ai_modes_fit_the_workspace_and_follow_host_visibility() {
     app.set_host(HostKind::VrSolo);
     app.set_page(Page::Ai);
     assert_eq!(app.page, Page::Sabers);
+}
+
+#[test]
+fn ai_commands_reveal_studio_only_for_screen_changing_operations() {
+    const SOURCE: &str = "blade { let body = box(10mm, 10mm, 1m) } grip {} trail {}";
+    let mut app = App::new().unwrap();
+    let run = |app: &mut App, command, source| {
+        app.studio_command(command, source, |reply| {
+            assert_eq!(reply["ok"], true, "{command}: {reply}");
+            true
+        });
+        app.step(0.0).unwrap();
+    };
+    assert_eq!(app.page, Page::Sabers);
+    for command in ["ai get", "ai diagnostics", "ai bounds", "ai complete 1 1"] {
+        let before = app.viewer_json().unwrap();
+        run(&mut app, command, "");
+        assert_eq!(app.viewer_json().unwrap(), before, "{command}");
+        assert_eq!(app.preview_scene().studio, 0);
+    }
+
+    for (page, command, source) in [
+        (Page::Sabers, "ai write", SOURCE),
+        (Page::Adjustments, "ai step 0", ""),
+        (Page::Events, "ai rotate 30", ""),
+        (Page::Sabers, "ai swing play 60 advance 0.25", ""),
+        (Page::Adjustments, "ai event note-cut", ""),
+        (Page::Events, "ai combo 5", ""),
+        (Page::Sabers, "ai capture step 1 view iso", ""),
+        (Page::Adjustments, "ai new Trial", ""),
+        (Page::Events, "ai save Trial", ""),
+    ] {
+        app.set_page(page);
+        run(&mut app, command, source);
+        assert_eq!(app.page, Page::Ai, "{command}");
+        assert_eq!(app.preview_scene().studio, 1, "{command}");
+    }
+    let pending = app.next_action().unwrap();
+    assert_eq!(pending.kind, ActionKind::SaveSource);
+    let id = pending.id;
+    app.take_action();
+    app.complete_io(id, IoResult::Success, &[]).unwrap();
+    assert_eq!(app.page, Page::Ai);
+    assert_eq!(app.settings.selected, "Trial.scriptsaber");
+
+    app.set_page(Page::Source);
+    run(&mut app, "ai write", SOURCE);
+    assert_eq!(app.page, Page::Source);
+    app.set_page(Page::Ai);
+    run(&mut app, "ai step last", "");
+    assert_eq!(app.page, Page::Ai);
 }
 
 #[test]

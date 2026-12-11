@@ -39,7 +39,16 @@ internal sealed unsafe class Program
     private void Run()
     {
         Require(Marshal.SizeOf<InputEvent>() == 24 && Marshal.OffsetOf<InputEvent>("Pane").ToInt32() == 20
-            && Marshal.SizeOf<StepInfo>() == 40 && Marshal.OffsetOf<StepInfo>("AtlasGeneration").ToInt32() == 16
+            && Marshal.SizeOf<StepInfo>() == 56 && Marshal.OffsetOf<StepInfo>("AtlasGeneration").ToInt32() == 16
+            && Marshal.OffsetOf<StepInfo>(nameof(StepInfo.PreviewContentGeneration)).ToInt32() == 36
+            && Marshal.OffsetOf<StepInfo>(nameof(StepInfo.PreviewHandheld)).ToInt32() == 40
+            && Marshal.OffsetOf<StepInfo>(nameof(StepInfo.PreviewTime)).ToInt32() == 48
+            && Marshal.SizeOf<PreviewScene>() == 128
+            && Marshal.OffsetOf<PreviewScene>(nameof(PreviewScene.FitCenterXM)).ToInt32() == 64
+            && Marshal.OffsetOf<PreviewScene>(nameof(PreviewScene.ModelZoomMin)).ToInt32() == 92
+            && Marshal.OffsetOf<PreviewScene>(nameof(PreviewScene.GridCount)).ToInt32() == 120
+            && Marshal.SizeOf<PreviewGridLine>() == 32
+            && Marshal.OffsetOf<PreviewGridLine>(nameof(PreviewGridLine.Mark)).ToInt32() == 28
             && Marshal.SizeOf<SaberInfo>() == 24 && Marshal.SizeOf<UiVertex>() == 48
             && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.BorderColor)).ToInt32() == 32
             && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.CornerRadius)).ToInt32() == 36
@@ -60,15 +69,23 @@ internal sealed unsafe class Program
             fixed (byte* bytes = settings)
                 Check(native.LoadState(handle, bytes, (uint)settings.Length));
             OpenExternal(handle, source, verifySavedState: true);
-            Check(native.ActiveSaber(handle, RightHand, out SaberInfo saber));
+            Check(native.Saber(handle, ContentKind.Active, RightHand, out SaberInfo saber));
             Require(saber.Enabled == 0 && saber.MeshCount == 1 && saber.EventMask == 31, "disabled setting keeps the previewable saber");
 
             Check(native.SetPreviewPlayerColors(handle, 0xff030201, 0xff060504));
             Check(native.Step(handle, 0, out StepInfo step));
             Require(step.MeshGenerations[(int)Pane.Main] > 0 && step.MeshGenerations[(int)Pane.Left] == 0
                 && step.MeshGenerations[(int)Pane.Right] == 0 && step.AtlasPages > 0, "Desktop Main generation");
+            Require(step.PreviewHandheld == 0, "Desktop uses the pane preview");
             CheckUi(handle);
             CheckBox(handle);
+            Check(native.PreviewScene(handle, out PreviewScene scene));
+            Require(scene.GridCount == 18 && scene.Hand == 0, "preview grid count and hand");
+            var grid = new PreviewGridLine[scene.GridCount];
+            fixed (PreviewGridLine* lines = grid)
+                Check(native.PreviewGrid(handle, lines, scene.GridCount));
+            Require(grid[0].Mark == 1 && grid[0].EndZ == 0f && grid[1].Mark == 1 && grid[1].EndZ == 1f,
+                "preview grid marks in metres");
 
             using var viewer = ReadState(handle);
             string originalId = viewer.RootElement.GetProperty("contentId").GetString()!;
@@ -142,6 +159,7 @@ internal sealed unsafe class Program
             Check(native.Step(handle, 0, out StepInfo step));
             Require(step.MeshGenerations[(int)Pane.Left] > 0 && step.MeshGenerations[(int)Pane.Right] > 0,
                 "VR has separate side mesh generations");
+            Require(step.PreviewHandheld == 1 && step.PreviewTime == 0.0, "VR opens with handheld preview at the initial trial time");
             Require(native.UiMesh(handle, Pane.Right, null, 0, null, 0, null, 0, out UiMeshInfo right) == Status.BufferTooSmall
                 && right.VertexCount > 0, "right pane mesh");
             CheckGameplay(handle);
@@ -200,7 +218,7 @@ internal sealed unsafe class Program
 
     private void CheckBox(uint handle)
     {
-        Require(native.ActiveMesh(handle, RightHand, 0, null, 0, null, 0, out MeshInfo mesh) == Status.BufferTooSmall
+        Require(native.SaberMesh(handle, ContentKind.Active, RightHand, 0, null, 0, null, 0, out MeshInfo mesh) == Status.BufferTooSmall
             && mesh.VertexCount == 24 && mesh.IndexCount == 36 && mesh.Part == MeshKind.Blade, "blade box topology");
         var right = new MeshVertex[mesh.VertexCount];
         var left = new MeshVertex[mesh.VertexCount];
@@ -208,15 +226,15 @@ internal sealed unsafe class Program
         fixed (MeshVertex* r = right, l = left)
         fixed (uint* i = indices)
         {
-            Check(native.ActiveMesh(handle, RightHand, 0, r, mesh.VertexCount, i, mesh.IndexCount, out _));
-            Check(native.ActiveMesh(handle, LeftHand, 0, l, mesh.VertexCount, i, mesh.IndexCount, out _));
+            Check(native.SaberMesh(handle, ContentKind.Active, RightHand, 0, r, mesh.VertexCount, i, mesh.IndexCount, out _));
+            Check(native.SaberMesh(handle, ContentKind.Active, LeftHand, 0, l, mesh.VertexCount, i, mesh.IndexCount, out _));
         }
         Require(Near(right.Max(v => v.X) - right.Min(v => v.X), 0.052f)
             && Near(right.Max(v => v.Y) - right.Min(v => v.Y), 0.032f)
             && Near(right.Min(v => v.Z), 0) && Near(right.Max(v => v.Z), 0.7f)
             && right.Zip(left, (r, l) => Math.Abs(r.X + l.X) < 0.00001f).All(value => value), "box dimensions and hand reflection");
         CheckName(handle, 0, "body");
-        Check(native.ActiveMaterial(handle, RightHand, 0, out MeshMaterial material));
+        Check(native.SaberMaterial(handle, ContentKind.Active, RightHand, 0, out MeshMaterial material));
         Require(material.ColorSource == BladeColorSource.PlayerColor && material.Bloom == 1, "surface material");
         Require(native.PreviewMesh(handle, 0, null, 0, null, 0, out MeshInfo leftPreview) == Status.BufferTooSmall
             && native.PreviewMesh(handle, 1, null, 0, null, 0, out MeshInfo rightPreview) == Status.BufferTooSmall
@@ -228,7 +246,7 @@ internal sealed unsafe class Program
         var bytes = new byte[32];
         uint length;
         fixed (byte* buffer = bytes)
-            Check(native.ActiveName(handle, RightHand, target, 0, buffer, (uint)bytes.Length, out length));
+            Check(native.SaberName(handle, ContentKind.Active, RightHand, target, 0, buffer, (uint)bytes.Length, out length));
         Require(Encoding.UTF8.GetString(bytes, 0, (int)length) == expected, "named mesh or trail");
     }
 
@@ -255,30 +273,30 @@ internal sealed unsafe class Program
         Check(native.SongContext(handle, sample, out FrameContext context));
         Require(context.Latest == FrameEvent.NoteCut && context.NoteCut.Count == 1 && context.NoteCut.Elapsed == 0.25, "ordered song notification");
         EvaluatedPaint left, right;
-        Check(native.EvaluateFrame(handle, sample, &left, 1, out uint paintCount));
+        Check(native.EvaluateFrame(handle, ContentKind.Active, sample, &left, 1, out uint paintCount));
         sample.Hand = RightHand;
-        Check(native.EvaluateFrame(handle, sample, &right, 1, out _));
+        Check(native.EvaluateFrame(handle, ContentKind.Active, sample, &right, 1, out _));
         Require(paintCount == 1 && left.Paint.First.Color == 0xffaa6600 && right.Paint.First.Color == 0xff332211,
             "frame paints use independent hand histories");
 
         const int sectionCapacity = 64;
         TrailSection* sections = stackalloc TrailSection[sectionCapacity];
         var pose = new TrailFrame { Time = 1, TipZ = 1 };
-        Check(native.TrailGeometry(handle, RightHand, 0, pose, null, sections, sectionCapacity, out uint count));
+        Check(native.TrailGeometry(handle, ContentKind.Active, RightHand, 0, pose, null, sections, sectionCapacity, out uint count));
         Require(count == 0, "first trail pose has no geometry");
         pose.Time = 1.05f;
         pose.BottomX = pose.TipX = 0.15f;
-        Check(native.TrailGeometry(handle, RightHand, 0, pose, null, sections, sectionCapacity, out count));
-        Check(native.TrailPoseCount(handle, RightHand, 0, out uint poses));
+        Check(native.TrailGeometry(handle, ContentKind.Active, RightHand, 0, pose, null, sections, sectionCapacity, out count));
+        Check(native.TrailPoseCount(handle, ContentKind.Active, RightHand, 0, out uint poses));
         Require(count >= 2 && poses == 2, "trail sections");
         float* ages = stackalloc float[] { 0f, 1f };
         TrailColorSample* colors = stackalloc TrailColorSample[2];
-        Check(native.TrailColors(handle, 0, &sample, 0xff0000ff, ages, 2, colors, 2, out count));
+        Check(native.TrailColors(handle, ContentKind.Active, 0, &sample, 0xff0000ff, ages, 2, colors, 2, out count));
         Require(count == 2 && colors[0].Color == 0xff0000ff && colors[0].BloomAlpha == 1
             && colors[1].Color == 0xffff0000 && colors[1].BloomAlpha == 0, "trail colors and Bloom");
         Check(native.ResetSong(handle));
         Check(native.SongTime(handle, out double time));
-        Check(native.TrailPoseCount(handle, RightHand, 0, out poses));
+        Check(native.TrailPoseCount(handle, ContentKind.Active, RightHand, 0, out poses));
         Require(time == 0 && poses == 0, "song and trail reset");
     }
 

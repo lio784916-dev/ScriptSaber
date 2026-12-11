@@ -43,7 +43,7 @@ namespace ScriptSaber.TestHarness
                 ? update.Value.StopCount == 1 && update.Value.First.Color == 0xFF000000
                 : trail.Gradient == null && trail.Material.ColorSource == BladeColorSource.FixedSrgb
                     && trail.Material.Red == 0 && trail.Material.Green == 0 && trail.Material.Blue == 0;
-            return black && expected.Parts.Any(part => part.Material.LightingEnabled == 0
+            return black && expected.Parts.Any(part => part.Material.Unlit != 0
                 && part.Material.TextureKind == ColorTextureKind.None
                 && part.Material.ColorSource == BladeColorSource.FixedSrgb && part.Material.Emission == 1f
                 && part.Material.Color == 0xFFFFFFFF

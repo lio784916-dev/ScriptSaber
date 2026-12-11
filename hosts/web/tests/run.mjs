@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { installProbe, measureScreenshot } from "./probe.mjs";
+import { installProbe, measureScreenshot, measureSphereSrgb } from "./probe.mjs";
 import { measureOptics, measurePcOptics } from "./surface-reference.mjs";
 
 const prefix = "/preview/scriptsaber/";
@@ -454,6 +454,26 @@ try {
   }
   await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "section");
   check("source-section-hides-3d", (await state()).scene, !(await state()).scene[1]);
+  const section = await state();
+  const clickMode = x => page.mouse.click(section.clip[0] + x, section.clip[1] - 12);
+  await clickMode(42);
+  await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "preview");
+  const manual3D = await state();
+  await clickMode(126);
+  await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "section");
+  await clickMode(265);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  const afterDisabled = await state();
+  await clickMode(42);
+  await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "preview");
+  await stepButton(2);
+  const nextStop = section.viewer.source.stop + 1;
+  await wait(n => scriptSaberTest.read().viewer.source?.stop === n, nextStop);
+  const afterStep = await state();
+  check("source-display-mode-clicks", { stop: section.viewer.source.stop, nextStop },
+    manual3D.scene[1] && manual3D.viewer.source.stop === section.viewer.source.stop
+    && afterDisabled.viewer.source.displayMode === "section"
+    && afterStep.viewer.source.displayMode === "section" && !afterStep.scene[1]);
 
   stage = "chat-ai";
   await tab("ai");
@@ -485,6 +505,23 @@ try {
     assert.ok(!reply.error, reply.error);
     return reply;
   };
+  const captureChatPreview = async options => {
+    const previousId = await page.evaluate(() => scriptSaberTest.previewCapture?.id ?? null);
+    await runChat(`capture ${options}`);
+    await wait(previous => {
+      const capture = scriptSaberTest.previewCapture;
+      return capture?.id !== previous && capture?.completion;
+    }, previousId);
+    const { rect, completion } = await page.evaluate(() => scriptSaberTest.previewCapture);
+    assert.equal(completion.result, 0, JSON.stringify(completion));
+    const png = Buffer.from(await page.evaluate(async () => {
+      const items = await navigator.clipboard.read();
+      const png = await items.find(item => item.types.includes("image/png"))?.getType("image/png");
+      if (!png) throw new Error("No image/png on the clipboard");
+      return [...new Uint8Array(await png.arrayBuffer())];
+    }));
+    return { rect, completion, png };
+  };
   const read = await chatReply("get");
   const fields = await chatReply("get --fields source,diagnostics");
   const steps = (await chatReply("get fields steps")).steps;
@@ -507,16 +544,7 @@ try {
   const target = bounds.parts[0].name;
   const named = await chatReply(`step ${target}`);
   assert.equal(named.operation.target, target);
-  await runChat(`capture view top focus ${target} zoom 1.5 mode 3d`);
-  await wait(() => scriptSaberTest.previewCapture?.completion);
-  const { rect, completion } = await page.evaluate(() => scriptSaberTest.previewCapture);
-  assert.equal(completion.result, 0, JSON.stringify(completion));
-  const png = Buffer.from(await page.evaluate(async () => {
-    const items = await navigator.clipboard.read();
-    const png = await items.find(item => item.types.includes("image/png"))?.getType("image/png");
-    if (!png) throw new Error("No image/png on the clipboard");
-    return [...new Uint8Array(await png.arrayBuffer())];
-  }));
+  const { rect, completion, png } = await captureChatPreview(`view top focus ${target} zoom 1.5 mode 3d`);
   const dims = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
   const dpr = 1.25;
   const expected = {
@@ -561,24 +589,35 @@ try {
   check("drag-rotates-with-fixed-framing", turned, turned.changed > 100
     && JSON.stringify((await state()).framing) === JSON.stringify(still.framing));
   const swingY = page.viewportSize().height - 36;
-  const swingButton = index => page.mouse.click(cell([0.85, 0.95, 0.85, 0.85, 1.5], index, 22, previewWidth() - 20), swingY);
+  const swingButton = index => page.mouse.click(cell([0.85, 0.95, 0.85, 0.85, 0.85, 1.5], index, 22, previewWidth() - 20), swingY);
   const x = (left + right) / 2;
   await page.mouse.move(x, top + (bottom - top) * 0.25);
   await page.mouse.down();
   await page.mouse.move(x, top + (bottom - top) * 0.5, { steps: 5 });
   await page.mouse.up();
-  await wait(() => scriptSaberTest.read().framing[2] > 0);
+  await wait(() => scriptSaberTest.read().framing.eyeM[2] > 0);
   const pitched = await state();
   await page.mouse.wheel(0, -120);
-  await wait(scale => scriptSaberTest.read().framing[9] > scale, pitched.framing[9]);
+  const distance = ({ framing: { eyeM, targetM } }) => Math.hypot(...eyeM.map((value, axis) => value - targetM[axis]));
+  await wait(previous => scriptSaberTest.read().framing.eyeM[2] !== previous, pitched.framing.eyeM[2]);
   const zoomed = await state();
-  check("preview-pitch-and-wheel-zoom", { eyeZ: zoomed.framing[2], scale: zoomed.framing[9] },
-    zoomed.framing[2] > 0 && zoomed.framing[10] < pitched.framing[10]
-    && zoomed.scene[3] === zoomed.scene[4]);
+  check("preview-pitch-and-wheel-zoom", { eyeZ: zoomed.framing.eyeM[2], distance: distance(zoomed) },
+    Math.abs(distance(pitched) - distance(still)) < 1e-5 && distance(zoomed) < distance(pitched)
+    && zoomed.framing.fov === still.framing.fov && zoomed.gridCount === still.gridCount
+    && zoomed.gridCount > 0 && zoomed.draws.grid > 0 && !zoomed.draws.invalid);
+  await swingButton(4);
+  await wait(() => scriptSaberTest.read().hand === 1);
+  const rightHand = await state();
+  await swingButton(5);
+  await wait(() => scriptSaberTest.read().framing.eyeM[2] === scriptSaberTest.read().framing.targetM[2]);
+  const resetCamera = await state();
+  check("reset-view-keeps-the-selected-hand", resetCamera.framing,
+    resetCamera.hand === 1 && resetCamera.scene[0] * 2 === still.scene[0] && resetCamera.gridCount < still.gridCount
+      && resetCamera.gridCount === rightHand.gridCount);
+  await swingButton(4);
+  await wait(() => scriptSaberTest.read().hand === 2);
   await swingButton(4);
   await wait(framing => JSON.stringify(scriptSaberTest.read().framing) === JSON.stringify(framing), still.framing);
-  check("reset-view-restores-framing-and-grid", (await state()).framing,
-    (await state()).scene[3] === still.scene[3] && (await state()).scene[4] === still.scene[4]);
   await swingButton(1);
   await wait(() => scriptSaberTest.read().draws.alpha > 0 && scriptSaberTest.read().draws.additive > 0);
   const swing = await state();
@@ -618,8 +657,8 @@ trail {}
   const lit = ".roughness(0.42)";
   const noise = lit + ".texture(texture.noise(scale = 15mm, seed = 7).range(0.3, 1.0))";
   const normals = noise + ".normalMap(texture.noise(scale = 9mm, seed = 4294967295).toNormal(height = 3mm))";
-  const plain = await textureScreenshot("surface-plain", "");
-  const strip = await textureScreenshot("surface-stripes", bands);
+  const plain = await textureScreenshot("surface-plain", ".unlit()");
+  const strip = await textureScreenshot("surface-stripes", ".unlit()" + bands);
   const smooth = await textureScreenshot("surface-lighting", lit);
   const grain = await textureScreenshot("surface-noise", noise);
   const bumped = await textureScreenshot("surface-normals", normals);
@@ -642,6 +681,28 @@ trail {}
   check("surface-brdf-and-bloom-linear-reference", { ...optics, pc }, optics.cases.length === 20
     && optics.maxError <= 0.003 && optics.cases.every(sample => sample.sceneAlpha === 1)
     && pc.every(comparison => comparison.passed));
+  const desktopSurfaces = process.env.SCRIPTSABER_DESKTOP_SURFACES;
+  if (desktopSurfaces) {
+    stage = "desktop-surface-comparison";
+    await tab("ai");
+    const cases = [];
+    for (const metallic of [0, 1]) {
+      for (const roughness of ["0.2", "0.5", "0.8"]) {
+        const name = `metal-${metallic}-rough-${roughness}`;
+        const filename = `${name}.png`;
+        const source = await readFile(resolve(desktopSurfaces, "fixtures", `${name}.scriptsaber`), "utf8");
+        const write = await chatReply("write", source);
+        assert.ok(write.ok && write.diagnostics.length === 0, JSON.stringify(write.diagnostics));
+        const { png } = await captureChatPreview("view front size 512 mode 3d focus blade.ball isolate");
+        await writeFile(new URL(filename, output), png);
+        result.screenshots.push(filename);
+        const desktop = await readFile(resolve(desktopSurfaces, "spheres", filename));
+        cases.push({ name, ...await measureSphereSrgb(page, desktop, png) });
+      }
+    }
+    check("desktop-surface-mean-srgb", cases,
+      cases.every(sample => sample.count > 40_000 && sample.delta.every(channel => channel <= 2 / 255)));
+  }
   const glError = await page.locator("canvas").evaluate(canvas => canvas.getContext("webgl2").getError());
   check("no-browser-or-webgl-errors", { glError, errors: result.errors }, glError === 0 && !result.errors.length);
   result.outcome = "passed";

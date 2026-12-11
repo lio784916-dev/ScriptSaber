@@ -75,6 +75,10 @@ pub(crate) enum DisplayMode {
     Material,
 }
 
+impl DisplayMode {
+    pub const ALL: [Self; 4] = [Self::Preview, Self::Section, Self::Texture, Self::Material];
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum StudioAction {
     Revert,
@@ -90,6 +94,7 @@ pub(crate) enum StudioAction {
     StepEnd,
     StepSource,
     IsolateStep,
+    PreviewMode(DisplayMode),
     File,
 }
 
@@ -108,6 +113,8 @@ pub(crate) enum UiAction {
     NewSource,
     SwingPlayback,
     ResetPreviewView,
+    CyclePreviewHand,
+    PreviewHandheld(bool),
     Trial(usize),
     TrialCombo(i32),
     Tempo(TempoChange),

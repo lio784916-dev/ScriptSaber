@@ -95,7 +95,9 @@ fn source_editor_and_filename_fit_at_supported_sizes() {
     for host in [HostKind::Desktop, HostKind::Web] {
         let mut app = App::new().unwrap();
         app.set_host(host);
-        let mesh_count = app.active_saber(FrameHand::Right).mesh_count;
+        let mesh_count = app
+            .saber(crate::ContentKind::Active, FrameHand::Right)
+            .mesh_count;
         for (width, height) in [(960.0, 600.0), (1280.0, 720.0)] {
             app.set_viewport(
                 Pane::Main,
@@ -186,12 +188,13 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
                             | StudioAction::StepEnd
                             | StudioAction::StepSource
                             | StudioAction::IsolateStep
+                            | StudioAction::PreviewMode(_)
                     ),
                     pane == Pane::Main
                 );
             }
             if pane == Pane::Main {
-                assert_eq!(studio_controls, 6);
+                assert_eq!(studio_controls, 7);
                 assert_eq!(
                     app.preview_scene().clip_rect,
                     layout.slot(SlotId::SourcePreviewContent).0
@@ -303,6 +306,23 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
         ],
     );
     assert_eq!(session(&app).current(), edited);
+    studio_click(&mut app, Pane::Main, StudioAction::StepEnd);
+    studio_click(&mut app, Pane::Main, StudioAction::StepBack);
+    let stop = session(&app).selected_step().0;
+    assert_eq!(app.preview_scene().visible, 0);
+    studio_click(
+        &mut app,
+        Pane::Main,
+        StudioAction::PreviewMode(DisplayMode::Preview),
+    );
+    assert_eq!(app.preview_scene().visible, 1);
+    studio_click(
+        &mut app,
+        Pane::Main,
+        StudioAction::PreviewMode(DisplayMode::Section),
+    );
+    assert_eq!(app.preview_scene().visible, 0);
+    assert_eq!(session(&app).selected_step().0, stop);
     studio_click(&mut app, Pane::Right, StudioAction::Revert);
     assert_eq!(session(&app).current(), original);
     assert!(!app.studio.as_ref().unwrap().dirty());
@@ -389,12 +409,12 @@ fn material_mode_shows_the_selected_step_on_one_sphere() {
     assert_eq!(first.value.roughness, 0.4);
     assert_eq!(first.value.fresnel, 0.08);
     assert_eq!(first.value.emission, 1.0);
-    assert!(first.value.lighting_enabled);
+    assert!(!first.value.unlit);
     assert!(first.value.texture.is_some() && first.value.normal_map.is_some());
     let scene = app.preview_scene();
     assert_eq!(scene.mesh_count, 1);
     assert_eq!(scene.visible, 1);
-    assert_eq!(scene.center_m, [0.0; 3]);
+    assert_eq!(scene.fit_center_m, [0.0; 3]);
     assert_eq!(scene.trail_count, 0);
     let mesh = app.preview_mesh(0).unwrap();
     let sphere = build_sphere(0.05);
@@ -430,80 +450,150 @@ fn material_mode_shows_the_selected_step_on_one_sphere() {
 }
 
 #[test]
-fn preview_modes_follow_the_selected_step_and_ignore_label_clicks() {
-    let mut app = App::new().unwrap();
-    app.studio_command(
-        "open",
-        include_str!("../../../core/tests/fixtures/etched-saber.scriptsaber"),
-        |_| true,
-    );
-    app.step(0.0).unwrap();
-    let mode = |app: &App| app.studio.as_ref().unwrap().display_mode();
-    let assert_labels = |app: &mut App| {
-        let layout = app.layout(Pane::Main);
-        let preview = layout.slot(SlotId::Preview);
-        let content = layout.slot(SlotId::SourcePreviewContent);
-        assert_eq!(content.top(), preview.top() + 24.0);
-        let current = mode(app);
-        let stop = session(app).selected_step().0;
-        for caption in ["3D preview", "XY section", "Texture", "Material"] {
-            let (_, rect, ..) = layout.labels().find(|&(text, ..)| text == caption).unwrap();
-            assert_eq!(rect.intersect(preview), rect);
-            assert_eq!(rect.bottom(), content.top());
-            assert!(
-                layout
-                    .hit([(rect.left() + rect.right()) * 0.5, rect.center_y()])
-                    .is_none()
-            );
-            click(app, rect);
-            assert_eq!(mode(app), current);
-            assert_eq!(session(app).selected_step().0, stop);
-        }
-        assert_eq!(app.preview_scene().clip_rect, content.0);
-    };
+fn geometry_steps_select_automatic_modes_and_enable_only_modes_with_data() {
+    use DisplayMode::*;
 
-    assert_eq!(mode(&app), DisplayMode::Preview);
-    assert_labels(&mut app);
+    const SOURCE: &str = r#"
+let noise = texture.noise(scale = 2mm, seed = 7)
+let grain = noise.range(0.2, 0.8)
+let stripes = texture.stripes(along = u, repeat = 4, colors = (#FFFFFF, #808080))
+let paint = material().texture(stripes).normalMap(noise.toNormal(height = 1mm))
+adjust { thickness = 1.1 }
+blade {
+    let boxPart = box(20mm, 20mm, 100mm)
+        .scale(1.1).move(z = 50mm).rotate(z = 5deg)
+        .bend(5deg).twist(5deg).flat()
+        .radial(2).linear(2, x = 50mm).mirror(y)
+        .material(paint).color(#123456).emission(2)
+    let cylinderPart = cylinder(5mm, 20mm)
+    let spherePart = sphere(5mm)
+    let conePart = cone(5mm, 20mm)
+    let tubePart = tube(5mm, 2mm, 20mm)
+    let torusPart = torus(5mm, 2mm)
+    let merged = merge(cylinderPart, spherePart)
+    delete merged
+    let profile = path2(5mm, 0mm).lineTo(8mm, 20mm)
+    let turned = profile.lathe(segments = 8)
+    let outline = path2(0mm, 0mm).lineTo(20mm, 0mm)
+        .cubicTo(control1 = (20mm, 5mm), control2 = (5mm, 20mm), end = (0mm, 20mm))
+        .close()
+    let extrusion = outline.extrude(100mm, segments = 2)
+    let tapered = outline.extrude(100mm, endScale = 0.5)
+}
+grip {}
+trail {
+    let standard = stock
+    let ribbon = plane(bottom = 0mm, top = 100mm)
+    let tip = line(z = 100mm, width = 2mm)
+    delete tip
+}
+"#;
+    let mut app = App::new().unwrap();
+    assert_eq!(reply(&mut app, "open", SOURCE)["result"]["diagnostics"], 0);
+    let expectations = [
+        ("noise", Texture, Some(Texture)),
+        ("range", Texture, Some(Texture)),
+        ("stripes", Texture, Some(Texture)),
+        ("material", Material, Some(Material)),
+        ("texture", Material, Some(Material)),
+        ("toNormal", Texture, Some(Texture)),
+        ("normalMap", Material, Some(Material)),
+        ("box", Preview, None),
+        ("scale", Preview, None),
+        ("move", Preview, None),
+        ("rotate", Preview, None),
+        ("bend", Preview, None),
+        ("twist", Preview, None),
+        ("flat", Preview, None),
+        ("radial", Preview, None),
+        ("linear", Preview, None),
+        ("mirror", Preview, None),
+        ("material", Preview, Some(Material)),
+        ("color", Preview, Some(Material)),
+        ("emission", Preview, Some(Material)),
+        ("cylinder", Preview, None),
+        ("sphere", Preview, None),
+        ("cone", Preview, None),
+        ("tube", Preview, None),
+        ("torus", Preview, None),
+        ("merge", Preview, None),
+        ("delete", Preview, None),
+        ("path2", Section, Some(Section)),
+        ("lineTo", Section, Some(Section)),
+        ("lathe", Preview, Some(Section)),
+        ("path2", Section, Some(Section)),
+        ("lineTo", Section, Some(Section)),
+        ("cubicTo", Section, Some(Section)),
+        ("close", Section, Some(Section)),
+        ("extrude", Preview, None),
+        ("extrude", Preview, None),
+        ("let", Preview, None),
+        ("let", Preview, None),
+        ("let", Preview, None),
+        ("delete", Preview, None),
+    ];
+    assert_eq!(session(&app).steps().steps.len(), expectations.len());
     hit(&mut app, StudioAction::StepStart);
-    assert_eq!(mode(&app), DisplayMode::Preview);
-    for (preceding_material_steps, operation, target) in [
-        (0, "noise", "grain"),
-        (5, "range", "etchedSteel"),
-        (1, "toNormal", "etchedSteel"),
-        (1, "stripes", "wrapStripes"),
-    ] {
-        for _ in 0..preceding_material_steps {
-            hit(&mut app, StudioAction::StepNext);
-            assert_eq!(mode(&app), DisplayMode::Material);
+    let assert_mode = |app: &App, operation, automatic, additional| {
+        let studio = app.studio.as_ref().unwrap();
+        assert_eq!(studio.display_mode(), automatic, "{operation}");
+        let layout = source_layout(app);
+        for mode in DisplayMode::ALL {
+            assert_eq!(
+                layout
+                    .action_rect(UiAction::Studio(StudioAction::PreviewMode(mode)))
+                    .is_some(),
+                mode == Preview || Some(mode) == additional,
+                "{mode:?} for {operation}",
+            );
         }
+    };
+    assert_mode(&app, "stop 0", Preview, None);
+    for (operation, automatic, additional) in expectations {
         hit(&mut app, StudioAction::StepNext);
-        assert_eq!(mode(&app), DisplayMode::Texture);
         assert_eq!(
             session(&app).selected_operation().unwrap().operation,
             operation
         );
-        assert_eq!(session(&app).step_texture().unwrap().0, target);
-        assert_eq!(app.preview_scene().visible, 0);
+        assert_mode(&app, operation, automatic, additional);
     }
-    assert_labels(&mut app);
-    for _ in 0..3 {
-        hit(&mut app, StudioAction::StepNext);
-        assert_eq!(mode(&app), DisplayMode::Material);
-    }
-    assert_labels(&mut app);
-    hit(&mut app, StudioAction::StepNext);
-    assert_eq!(mode(&app), DisplayMode::Preview);
-    hit(&mut app, StudioAction::StepNext);
-    hit(&mut app, StudioAction::StepNext);
-    assert_eq!(mode(&app), DisplayMode::Section);
-    assert_labels(&mut app);
-    workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));
-    let layout = app.layout(Pane::Main);
-    assert!(!layout.labels().any(|(text, ..)| text == "XY section"));
-    assert_eq!(
-        app.preview_scene().clip_rect,
-        layout.slot(SlotId::Preview).0
-    );
+}
+
+#[test]
+fn preview_mode_clicks_override_only_the_selected_step_and_source() {
+    use DisplayMode::*;
+
+    let mut app = App::new().unwrap();
+    assert_eq!(reply(&mut app, "open", SECTION)["ok"], true);
+    app.step(0.0).unwrap();
+    let mode = |app: &App| app.studio.as_ref().unwrap().display_mode();
+    let layout = source_layout(&app);
+    let preview = layout.slot(SlotId::Preview);
+    let content = layout.slot(SlotId::SourcePreviewContent);
+    assert_eq!(content.top(), preview.top() + 24.0);
+    let (_, disabled, ..) = layout
+        .labels()
+        .find(|&(text, ..)| text == "Material")
+        .unwrap();
+    click(&mut app, disabled);
+    assert_eq!(mode(&app), Preview);
+
+    hit(&mut app, StudioAction::StepBack);
+    assert_eq!(mode(&app), Section);
+    let stop = session(&app).selected_step().0;
+    hit(&mut app, StudioAction::PreviewMode(Preview));
+    assert_eq!(mode(&app), Preview);
+    hit(&mut app, StudioAction::PreviewMode(Section));
+    assert_eq!(mode(&app), Section);
+    assert_eq!(session(&app).selected_step().0, stop);
+    hit(&mut app, StudioAction::PreviewMode(Preview));
+    hit(&mut app, StudioAction::StepBack);
+    assert_eq!(mode(&app), Section);
+    hit(&mut app, StudioAction::PreviewMode(Preview));
+    let revised = SECTION.replace("700mm", "800mm");
+    assert_eq!(reply(&mut app, "ai write", &revised)["ok"], true);
+    assert!(app.studio.as_ref().unwrap().preview.capture.is_none());
+    assert_eq!(mode(&app), Preview);
 }
 
 #[test]
@@ -525,12 +615,18 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
     );
     let capture = run(
         &mut app,
-        "ai capture view iso focus grip.body zoom 2 isolate",
+        "ai capture view iso focus grip.body zoom 2 hand left isolate",
         "",
     );
     let captured = app.preview_scene();
     assert_eq!(captured.mesh_count, 1);
-    assert_eq!(captured.grid_y_ticks, [0; 2]);
+    assert_eq!(captured.grid_count, 0);
+    assert!((captured.fit_center_m[1] - 0.12).abs() < 1e-6);
+    assert_eq!(capture["hand"], "left");
+    assert_eq!(
+        run(&mut app, "ai get --fields hand", ""),
+        json!({"hand": "left"})
+    );
     let fields = "ai get --fields angleDeg,pitchDeg,zoom,focus";
     assert_eq!(
         run(&mut app, fields, ""),
@@ -558,8 +654,8 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
     assert!((changed["zoom"].as_f64().unwrap() - 2.24).abs() < 1e-6);
     assert_eq!(changed["focus"], "grip.body");
     let live = app.preview_scene();
-    assert_ne!(live.eye, captured.eye);
-    assert_ne!(live.fov_y_radians, captured.fov_y_radians);
+    assert_ne!(live.eye_m, captured.eye_m);
+    assert_eq!(live.fov_y_radians, captured.fov_y_radians);
     assert_eq!(live.mesh_count, 1);
 
     workspace_hit(&mut app, UiAction::ResetPreviewView);
@@ -569,9 +665,10 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
     );
     assert!(app.studio.as_ref().unwrap().preview.capture.is_none());
     let reset = app.preview_scene();
-    assert_eq!(reset.mesh_count, 4);
-    assert_ne!(reset.grid_y_ticks, [0; 2]);
-    assert_eq!(reset.eye[2], 0.0);
+    assert_eq!(reset.mesh_count, 2);
+    assert_ne!(reset.grid_count, 0);
+    assert_eq!(reset.hand, crate::preview::HandSelection::Left as u32);
+    assert_eq!(reset.eye_m[2], reset.target_m[2]);
 }
 
 #[test]
@@ -614,10 +711,10 @@ fn isolate_tracks_the_selected_mesh_step_and_falls_back_for_other_steps() {
     let grip = app.preview_scene();
     assert_eq!(grip.mesh_count, 1);
     assert_eq!(grip.trail_count, 0);
-    assert_eq!(grip.grid_y_ticks, [0; 2]);
+    assert_eq!(grip.grid_count, 0);
     assert_eq!(app.preview_mesh(0).unwrap().name, "grip.body");
-    assert!((grip.center_m[2] + 0.075).abs() < 1e-6);
-    assert!(grip.scale_from_meters > full.scale_from_meters);
+    assert!((grip.fit_center_m[2] + 0.075).abs() < 1e-6);
+    assert!(grip.eye_m[0] > full.eye_m[0]);
 
     hit(&mut app, StudioAction::StepSource);
     input(&mut app, [Input::Key(Key::Home)]);
@@ -627,12 +724,12 @@ fn isolate_tracks_the_selected_mesh_step_and_falls_back_for_other_steps() {
     }
     assert_eq!(app.preview_mesh(0).unwrap().name, "blade.body");
     assert_eq!(app.preview_scene().mesh_count, 1);
-    assert!(app.preview_scene().center_m[2] > grip.center_m[2]);
+    assert!(app.preview_scene().fit_center_m[2] > grip.fit_center_m[2]);
     hit(&mut app, StudioAction::StepStart);
     assert_eq!(app.preview_scene().mesh_count, 0);
     hit(&mut app, StudioAction::StepEnd);
     assert_eq!(app.preview_scene().mesh_count, 4);
-    assert_ne!(app.preview_scene().grid_y_ticks, [0; 2]);
+    assert_ne!(app.preview_scene().grid_count, 0);
 
     step(&mut app, "grip.body");
     assert_eq!(app.preview_scene().mesh_count, 1);
@@ -1644,8 +1741,18 @@ fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
         studio.session.selected_operation().unwrap().operation,
         "lathe"
     );
-    assert_eq!(studio.display_mode(), DisplayMode::Section);
-    let scene = studio.session.render_scene();
+    assert_eq!(studio.display_mode(), DisplayMode::Preview);
+    assert_ne!(app.preview_scene().visible, 0);
+    for (language, caption) in [(Language::En, "RZ section"), (Language::Ja, "RZ 断面")] {
+        app.settings.language = language;
+        assert!(
+            source_layout(&app)
+                .labels()
+                .any(|(text, ..)| text == caption)
+        );
+    }
+    hit(&mut app, StudioAction::PreviewMode(DisplayMode::Section));
+    let scene = session(&app).render_scene();
     let section = scene.section.unwrap();
     assert_eq!(section.plane, scriptsaber_core::SectionPlane::Rz);
     assert!(!section.closed);
@@ -1659,7 +1766,7 @@ fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
             .collect::<Vec<_>>(),
         ["path2", "lineTo", "lineTo"]
     );
-    assert_eq!(studio.session.scene().meshes[0].creation_stop, 4);
+    assert_eq!(session(&app).scene().meshes[0].creation_stop, 4);
     let [x, y] = Plane::new(
         source_layout(&app).slot(SlotId::SourcePreviewContent),
         section,
@@ -1689,7 +1796,9 @@ fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
 #[test]
 fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_success() {
     let mut app = App::new().unwrap();
-    let original_mesh_count = app.active_saber(FrameHand::Right).mesh_count;
+    let original_mesh_count = app
+        .saber(crate::ContentKind::Active, FrameHand::Right)
+        .mesh_count;
     app.set_viewport(
         Pane::Main,
         Viewport {
@@ -1745,7 +1854,8 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
         ],
     );
     assert_eq!(
-        app.active_saber(FrameHand::Right).mesh_count,
+        app.saber(crate::ContentKind::Active, FrameHand::Right)
+            .mesh_count,
         original_mesh_count
     );
     complete(
@@ -1756,7 +1866,8 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
     );
     assert_eq!(app.studio.as_ref().unwrap().session.current(), source);
     assert_eq!(
-        app.active_saber(FrameHand::Right).mesh_count,
+        app.saber(crate::ContentKind::Active, FrameHand::Right)
+            .mesh_count,
         original_mesh_count
     );
     hit(&mut app, StudioAction::Save);
@@ -1766,7 +1877,11 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
     assert_eq!(app.page, WorkspacePage::Source);
     assert!(!app.studio.as_ref().unwrap().dirty());
     assert_eq!(app.settings.selected, saved["id"].as_str().unwrap());
-    assert_eq!(app.active_saber(FrameHand::Right).mesh_count, 1);
+    assert_eq!(
+        app.saber(crate::ContentKind::Active, FrameHand::Right)
+            .mesh_count,
+        1
+    );
     complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
 }
 
@@ -2161,7 +2276,7 @@ fn ai_capture_focuses_z_slabs_and_can_isolate_the_selected_mesh() {
         let captured = reply(&mut app, &format!("ai capture focus {z}"), "");
         assert_eq!(captured["result"]["focus"], z, "{captured}");
         let scene = app.preview_scene();
-        assert!((scene.center_m[2] + 0.2).abs() < 1e-6);
+        assert!((scene.fit_center_m[2] + 0.2).abs() < 1e-6);
         assert_eq!(scene.mesh_count, 3);
     }
     assert_eq!(reply(&mut app, "ai capture focus z=0", "")["ok"], true);
@@ -2318,7 +2433,7 @@ fn ai_capture_selects_the_requested_mode_and_only_highlights_on_request() {
     let mut app = App::new().unwrap();
     let write = reply(&mut app, "ai write", MATERIAL);
     assert_eq!(write["result"]["diagnostics"], json!([]), "{write}");
-    assert_eq!(write["result"]["displayMode"], "material");
+    assert_eq!(write["result"]["displayMode"], "preview");
     assert_eq!(
         reply(&mut app, "ai step blade.body", "")["result"]["operation"]["name"],
         "material"

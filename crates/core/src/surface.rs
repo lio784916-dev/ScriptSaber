@@ -16,8 +16,8 @@ pub struct MeshMaterial {
     pub fresnel: f32,
     /// Bloom contribution, from 0 through 1.
     pub bloom: f32,
-    /// True when an optical property or a normal map was explicitly configured.
-    pub lighting_enabled: bool,
+    /// True when `.unlit()` disables lighting.
+    pub unlit: bool,
     pub texture: Option<ColorTexture>,
     pub normal_map: Option<NormalMap>,
 }
@@ -31,7 +31,7 @@ impl Default for MeshMaterial {
             roughness: 0.5,
             fresnel: 0.04,
             bloom: 0.0,
-            lighting_enabled: false,
+            unlit: false,
             texture: None,
             normal_map: None,
         }

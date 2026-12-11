@@ -7,8 +7,8 @@ use scriptsaber_core::trail::{
 use scriptsaber_core::{
     BladeColor, ColorTexture, FrameEvaluationError, FrameHand, FrameHistory, FramePaint,
     FrameTarget, FrameUpdate, GeometryHalt, GeometryScene, GeometryStep, MeshMaterial,
-    SaberAdjustments, SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, TextureAxis,
-    TrailBlend, TrailColor, TrailKind,
+    SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, TextureAxis, TrailBlend, TrailColor,
+    TrailKind,
 };
 use serde_json::{Value, json};
 
@@ -244,6 +244,60 @@ impl Session {
     }
 }
 
+impl Session {
+    pub(crate) fn preview_meshes(&self, hand: FrameHand) -> &[SceneMesh] {
+        let displayed = &self.active_preview().displayed;
+        match hand {
+            FrameHand::Left => &displayed.left_meshes,
+            FrameHand::Right => &displayed.geometry.scene.meshes,
+        }
+    }
+
+    pub(crate) fn preview_paints(
+        &self,
+        content: &crate::content::SaberContent,
+        hand: FrameHand,
+        time: f64,
+        speed: f32,
+    ) -> Result<Vec<crate::content::ContentPaint>, FrameEvaluationError> {
+        let Some(frame) = &content.frame else {
+            return Ok(Vec::new());
+        };
+        let history = self.events.frame_history(&frame.program, time)?;
+        Ok(
+            evaluate_updates(&frame.program, &history, hand, time, speed)?
+                .into_iter()
+                .filter_map(|update| match update.target {
+                    FrameTarget::Mesh(index) => {
+                        Some((0, frame.meshes[index]? as u32, update.paint))
+                    }
+                    FrameTarget::Trail(index) => {
+                        let index = frame.trails[index]?;
+                        (content.trails[index].info.has_color_override == 0).then_some((
+                            1,
+                            index as u32,
+                            update.paint,
+                        ))
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+fn evaluate_updates(
+    program: &scriptsaber_core::FrameProgram,
+    history: &FrameHistory<'_>,
+    hand: FrameHand,
+    time: f64,
+    speed: f32,
+) -> Result<Vec<FrameUpdate>, FrameEvaluationError> {
+    let mut updates = vec![FrameUpdate::default(); program.update_count()];
+    let count = history.evaluate(time.max(0.0), hand, speed, &mut updates)?;
+    updates.truncate(count);
+    Ok(updates)
+}
+
 fn frame_updates(
     frame: &SceneFrameProgram,
     history: &FrameHistory<'_>,
@@ -251,11 +305,10 @@ fn frame_updates(
     time: f64,
     speed: f32,
 ) -> Result<FrameUpdates, FrameEvaluationError> {
-    let mut updates = vec![FrameUpdate::default(); frame.program.update_count()];
-    let count = history.evaluate(time.max(0.0), hand, speed, &mut updates)?;
+    let updates = evaluate_updates(&frame.program, history, hand, time, speed)?;
     let mut meshes = HashMap::new();
     let mut trails = HashMap::new();
-    for update in &updates[..count] {
+    for update in updates {
         match update.target {
             FrameTarget::Mesh(index) => {
                 if let FramePaint::Solid(color) = update.paint {
@@ -433,22 +486,6 @@ impl RenderTrail {
     }
 }
 
-pub(crate) fn preview_trail_settings(
-    definition: &scriptsaber_core::TrailDefinition,
-    blade_length: f64,
-    adjust: SaberAdjustments,
-) -> TrailSettings {
-    let mut settings = TrailSettings::from(definition);
-    if definition.kind() == TrailKind::Stock {
-        settings.kind = TrailKind::Plane as u32;
-        settings.bottom = 0.0;
-        settings.top = blade_length as f32;
-        settings.duration *= adjust.trail_length;
-        settings.opacity = (settings.opacity * adjust.trail_opacity).min(1.0);
-    }
-    settings
-}
-
 fn build_trails(
     geometry: &GeometryScene,
     cycle: SwingCycle,
@@ -463,24 +500,14 @@ fn build_trails(
         .zip(&geometry.trail_creation_stops)
         .filter(|(definition, _)| definition.visible())
         .filter_map(|(definition, creation_stop)| {
-            let settings = preview_trail_settings(definition, blade_length, geometry.adjustments());
-            let kind = definition.kind();
-            build_trail(
+            crate::content::SaberTrail::new(definition, geometry.adjustments()).ribbon(
                 cycle,
                 saber,
-                TrailAppearance {
-                    name: definition.name(),
-                    kind,
-                    settings,
-                    width: definition.width_m(),
-                    blend: definition.blend(),
-                    emission: definition.emission(),
-                    paint: frame_trail_colors
-                        .filter(|_| !definition.has_color_override())
-                        .and_then(|colors| colors.get(creation_stop))
-                        .unwrap_or_else(|| definition.color()),
-                    player_color,
-                },
+                blade_length,
+                player_color,
+                frame_trail_colors
+                    .filter(|_| !definition.has_color_override())
+                    .and_then(|colors| colors.get(creation_stop)),
             )
         })
         .collect()
@@ -715,7 +742,7 @@ fn material_json(material: MeshMaterial, base_color_srgb: [u8; 3]) -> Value {
         "roughness": material.roughness,
         "fresnel": material.fresnel,
         "bloom": material.bloom,
-        "lightingEnabled": material.lighting_enabled,
+        "unlit": material.unlit,
         "texture": material.texture.map(|texture| match texture {
             ColorTexture::Stripes(stripes) => json!({
                 "kind": "stripes",

@@ -1,4 +1,4 @@
-let matte = material().color(#3E4650).emission(1.2)
+let matte = material().unlit().color(#3E4650).emission(1.2)
 let metal = material().color(#789064).metallic(0.35).roughness(0.4).fresnel(0.08)
 let glow = material().color(#7090B0).bloom(0.25)
 
