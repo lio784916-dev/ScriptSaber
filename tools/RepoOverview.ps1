@@ -69,6 +69,7 @@ function Get-LineCount([string]$fullPath) {
 function Get-Area([string]$rel) {
     if ($rel -like 'crates/model/*') { return 'crates/model (Rust)' }
     if ($rel -like 'crates/geometry/*') { return 'crates/geometry (Rust)' }
+    if ($rel -like 'crates/frame/*') { return 'crates/frame (Rust)' }
     if ($rel -like 'crates/core/*') { return 'crates/core (Rust)' }
     if ($rel -like 'mod/*') { return 'mod (C#)' }
     if ($rel -like 'crates/app/*') { return 'crates/app (Rust)' }

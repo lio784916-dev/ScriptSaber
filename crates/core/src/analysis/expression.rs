@@ -1,6 +1,7 @@
 use std::{collections::HashSet, ops::Range};
 
-use crate::{frame::binary_arithmetic, syntax::subdivision_error};
+use crate::syntax::subdivision_error;
+use scriptsaber_frame::ops::{binary_arithmetic, clamp};
 use scriptsaber_model::{
     Binary, Dimension, FrameEvent, MAX_FRAME_DEPTH, ValueType,
     catalog::{Operation, ParameterForm, ParameterHint, REMOVED_MATCAP, operation},
@@ -716,7 +717,7 @@ impl<'a, 's> Infer<'a, 's> {
         if operation.name == "clamp" {
             let number = receiver
                 .zip(minimum.zip(maximum))
-                .map(|(value, (min, max))| value.clamp(min, max));
+                .map(|(value, (min, max))| clamp(value, min, max));
             return Ok(Value::numeric(Dimension::Scalar, number));
         }
         Ok(Value::typed(operation.result))

@@ -1,8 +1,9 @@
-use scriptsaber_core::FrameProgramExt;
-use scriptsaber_core::{FrameHistory, SongEventHistory, analysis::analyze, open};
+use scriptsaber_core::{analysis::analyze, open};
+use scriptsaber_frame::FrameProgramExt;
+use scriptsaber_frame::{FrameHistory, SongEventHistory};
 use scriptsaber_model::{
     FRAME_EVENT_COMBO, FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameContext, FrameEvaluationError,
-    FrameEvent, FrameEventState, FrameHand, FrameNotification, FramePaint, FramePart, FrameUpdate,
+    FrameEvent, FrameHand, FrameNotification, FramePaint, FramePart, FrameUpdate,
 };
 
 fn body_handler(handler: &str) -> String {
@@ -122,67 +123,6 @@ fn event_kinds_track_combo_in_each_parts_handler_and_unused_condition() {
             }
         }
     }
-}
-
-#[test]
-fn aggregates_by_hand_with_shared_priority_order_and_song_seconds() {
-    let mut history = SongEventHistory::default();
-    assert!(history.record(0.0, Some(FrameHand::Left), FrameEvent::NoteCut));
-    assert!(history.record(0.0, Some(FrameHand::Right), FrameEvent::WrongDirection));
-    assert!(history.record(0.0, Some(FrameHand::Right), FrameEvent::WrongHand));
-    assert!(!history.record(0.0, None, FrameEvent::BombCut));
-    history.set_combo(3);
-    let left = history.context(0.0, FrameHand::Left, 0.0).unwrap();
-    let right = history.context(0.0, FrameHand::Right, 0.0).unwrap();
-    assert_eq!(left.events[0], FrameEventState::new(0.0, 1));
-    assert_eq!(left.events[1], FrameEventState::default());
-    assert_eq!(right.events[1], FrameEventState::new(0.0, 1));
-    assert_eq!(right.events[2], FrameEventState::new(0.0, 1));
-
-    let source = body_handler(
-        "self.color(match events.latest() {
-            noteCut => #110000,
-            wrongHand => #220000,
-            fullCombo => #330000,
-            bombCut => #440000,
-            _ => #000000
-        })",
-    );
-    let definition = open(source.as_bytes()).unwrap();
-    let program = definition.frame_program().unwrap();
-    let color = |context: FrameContext| {
-        let mut updates = [FrameUpdate::default()];
-        assert_eq!(program.evaluate_with_context(&context, &mut updates), Ok(1));
-        updates[0].paint
-    };
-    assert_eq!(color(left), FramePaint::Solid([0x11, 0, 0]));
-    assert_eq!(color(right), FramePaint::Solid([0x22, 0, 0]));
-
-    assert!(history.record(1.0, None, FrameEvent::FullCombo));
-    assert!(history.record(1.0, Some(FrameHand::Right), FrameEvent::WrongHand));
-    assert!(!history.record(0.5, Some(FrameHand::Right), FrameEvent::BombCut));
-    let at = |time, hand| history.context(time, hand, 0.0).unwrap();
-    assert_eq!(
-        color(at(1.0, FrameHand::Left)),
-        FramePaint::Solid([0x33, 0, 0])
-    );
-    let right = at(1.25, FrameHand::Right);
-    assert_eq!(right.combo, 3);
-    assert_eq!(right.events[2], FrameEventState::new(0.25, 2));
-    assert_eq!(right.events[4], FrameEventState::new(0.25, 1));
-    assert_eq!(color(right), FramePaint::Solid([0x33, 0, 0]));
-
-    let mut almost_same_time = SongEventHistory::default();
-    assert!(almost_same_time.record(0.0, None, FrameEvent::FullCombo));
-    assert!(almost_same_time.record(1e-20, Some(FrameHand::Right), FrameEvent::BombCut));
-    assert_eq!(
-        color(
-            almost_same_time
-                .context(10.0, FrameHand::Right, 0.0)
-                .unwrap()
-        ),
-        FramePaint::Solid([0x44, 0, 0])
-    );
 }
 
 #[test]

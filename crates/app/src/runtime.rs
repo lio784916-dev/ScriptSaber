@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use scriptsaber_core::{FrameHistory, FrameProgramExt, SongEventHistory};
+use scriptsaber_frame::{FrameHistory, FrameProgramExt, SongEventHistory};
 use scriptsaber_model::{
     FrameEvaluationError, FrameEvent, FrameHand, FrameNotification, FramePart, FrameProgram,
     FrameTarget, FrameUpdate,

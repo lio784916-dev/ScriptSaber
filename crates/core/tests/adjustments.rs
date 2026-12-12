@@ -1,9 +1,9 @@
-use scriptsaber_core::FrameProgramExt;
 use scriptsaber_core::{
     GeometryChange,
     analysis::{Scope, analyze},
     evaluate_geometry, geometry_scene, geometry_steps, open, open_with_parameters,
 };
+use scriptsaber_frame::FrameProgramExt;
 use scriptsaber_geometry::{build, build_handle};
 use scriptsaber_model::{
     BladeColor, Dimension, FramePaint, FrameTarget, FrameUpdate, MAX_SOURCE_BYTES, Mesh,

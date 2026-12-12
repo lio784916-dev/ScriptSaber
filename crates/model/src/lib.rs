@@ -20,7 +20,6 @@
 pub mod catalog;
 mod definition;
 mod frame;
-#[doc(hidden)]
 pub mod frame_bytecode;
 mod surface;
 

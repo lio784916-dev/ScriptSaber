@@ -7,7 +7,7 @@ use scriptsaber_model::{
     FramePart, FrameProgram, FrameUpdate, MAX_FRAME_STEPS,
 };
 
-use crate::frame::{evaluate_with_history, predicates};
+use crate::evaluate::{evaluate_with_history, predicates};
 
 #[derive(Clone, Copy, Debug, Default)]
 struct LastEvent {
@@ -172,7 +172,7 @@ impl Default for HandHistory {
 /// Song-relative history for both hands and all parts of one compiled definition.
 ///
 /// Each declaration has its own history even when parts reuse a name. The
-/// history borrows the program whose declarations and handlers it evaluates.
+/// history borrows its program or shares it through an `Arc`.
 #[derive(Clone)]
 pub struct FrameHistory<'a> {
     program: HistoryProgram<'a>,

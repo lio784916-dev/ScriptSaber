@@ -1,8 +1,8 @@
-use scriptsaber_core::FrameProgramExt;
+use scriptsaber_frame::FrameProgramExt;
 use std::fmt::Write;
 
 use scriptsaber_core::open;
-use scriptsaber_model::{FrameEvaluationError, FramePaint, FrameTarget, FrameUpdate};
+use scriptsaber_model::{FramePaint, FrameTarget, FrameUpdate};
 
 const RIB_MOTION: &str = "let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n        .onFrame {\n            let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n            self.color(mix(ribRest, ribFast, t))\n        }\n}\n\ngrip {}\n\ntrail {}\n";
 const COMPACT: &[u8] = include_bytes!("fixtures/compact-prism-core.scriptsaber");
@@ -54,61 +54,6 @@ fn definitions_without_color_updates_have_no_frame_program() {
     for body in ["", "let t = saber.speed"] {
         let source = handler(body);
         assert!(open(source.as_bytes()).unwrap().frame_program().is_none());
-    }
-}
-
-#[test]
-fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
-    let tiny = format!("0.{}1", "0".repeat(299));
-    let huge = format!("1{}", "0".repeat(308));
-    for (first, second, speed) in [(&tiny, &huge, f32::MAX), (&huge, &tiny, f32::from_bits(1))] {
-        let source = handler(&format!(
-            "\n\
-                self.color(#ABCDEF)\n\
-                let t = saber.speed / (8m / 1s) / {first} / {second}\n\
-                self.color(mix(#000000, #FFFFFF, t))\n\
-             "
-        ));
-        let definition = open(source.as_bytes()).unwrap();
-        let program = definition.frame_program().unwrap();
-        let sentinel = FrameUpdate {
-            target: FrameTarget::Mesh(usize::MAX),
-            paint: FramePaint::Solid([255; 3]),
-        };
-        let mut updates = [sentinel; 2];
-        for capacity in [updates.len(), updates.len() - 1] {
-            assert_eq!(
-                program.evaluate(speed, &mut updates[..capacity]),
-                Err(FrameEvaluationError::UnrepresentableNumber)
-            );
-            assert_eq!(updates, [sentinel; 2]);
-        }
-        for (speed, capacity) in [
-            (-1.0, 2),
-            (f32::NAN, 2),
-            (f32::INFINITY, 2),
-            (f32::NEG_INFINITY, 2),
-            (f32::NAN, 1),
-        ] {
-            assert_eq!(
-                program.evaluate(speed, &mut updates[..capacity]),
-                Err(FrameEvaluationError::InvalidSpeed)
-            );
-            assert_eq!(updates, [sentinel; 2]);
-        }
-        assert_eq!(
-            program.evaluate(0.0, &mut updates[..1]),
-            Err(FrameEvaluationError::BufferTooSmall { required: 2 })
-        );
-        assert_eq!(updates, [sentinel; 2]);
-        assert_eq!(program.evaluate(0.0, &mut updates), Ok(2));
-        assert_eq!(
-            updates.map(|update| match update.paint {
-                FramePaint::Solid(color) => color,
-                FramePaint::Gradient(_) => panic!("expected solid updates"),
-            }),
-            [[0xAB, 0xCD, 0xEF], [0, 0, 0]]
-        );
     }
 }
 

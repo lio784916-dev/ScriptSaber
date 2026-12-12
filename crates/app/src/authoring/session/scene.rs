@@ -1,9 +1,10 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use scriptsaber_core::{
-    FrameHistory, GeometryHalt, GeometryScene, GeometryStep, SceneFrameProgram, SceneHandle,
-    SceneMesh, SceneSection,
+    GeometryHalt, GeometryScene, GeometryStep, SceneFrameProgram, SceneHandle, SceneMesh,
+    SceneSection,
 };
+use scriptsaber_frame::FrameHistory;
 use scriptsaber_geometry::trail::{
     MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailFrame, TrailHistorySample, TrailProjection,
     TrailSection, TrailSettings, TrailState, sample_trail_color, update_trail_geometry,

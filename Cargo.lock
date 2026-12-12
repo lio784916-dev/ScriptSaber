@@ -128,6 +128,7 @@ name = "scriptsaber-app"
 version = "0.1.0"
 dependencies = [
  "scriptsaber-core",
+ "scriptsaber-frame",
  "scriptsaber-geometry",
  "scriptsaber-model",
  "serde",
@@ -141,7 +142,15 @@ dependencies = [
 name = "scriptsaber-core"
 version = "0.1.0"
 dependencies = [
+ "scriptsaber-frame",
  "scriptsaber-geometry",
+ "scriptsaber-model",
+]
+
+[[package]]
+name = "scriptsaber-frame"
+version = "0.1.0"
+dependencies = [
  "scriptsaber-model",
 ]
 

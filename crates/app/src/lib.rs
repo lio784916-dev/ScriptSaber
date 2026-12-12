@@ -956,7 +956,7 @@ impl App {
             ContentKind::Preview => self.preview_content.info(
                 hand,
                 true,
-                scriptsaber_core::SongEventHistory::ALL_EVENTS,
+                scriptsaber_frame::SongEventHistory::ALL_EVENTS,
             ),
         }
     }

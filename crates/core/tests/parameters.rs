@@ -1,5 +1,5 @@
-use scriptsaber_core::FrameProgramExt;
 use scriptsaber_core::{open, open_with_parameters};
+use scriptsaber_frame::FrameProgramExt;
 use scriptsaber_geometry::build;
 use scriptsaber_model::Dimension;
 

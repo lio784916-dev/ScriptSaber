@@ -1,6 +1,6 @@
-use scriptsaber_core::FrameProgramExt;
 use scriptsaber_core::analysis::{Scope, analyze};
 use scriptsaber_core::{GeometryChange, geometry_scene, geometry_steps, open};
+use scriptsaber_frame::FrameProgramExt;
 use scriptsaber_geometry::trail::sample_trail_color;
 use scriptsaber_model::ValueType;
 use scriptsaber_model::{FramePaint, FrameTarget, TrailBlend, TrailColor, TrailKind};

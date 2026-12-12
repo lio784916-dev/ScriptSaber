@@ -7,174 +7,10 @@ use scriptsaber_model::{
     MAX_TRAILS, frame_bytecode::*,
 };
 
-use crate::frame_events::{FrameHistory, SongEventHistory, frame_history, shared_frame_history};
-
-#[derive(Clone, Copy)]
-pub(crate) enum Target {
-    Mesh(u8),
-    Trail(u8),
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct GradientStopOperand {
-    pub position: Operand,
-    pub color: BladeColor,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Operand {
-    Constant(FrameValue),
-    Register(u8),
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum FrameValue {
-    Number(f64),
-    Color(u32),
-    Event(FrameEvent),
-    Bool(bool),
-}
-
-impl FrameValue {
-    pub(crate) fn number(self) -> Option<f64> {
-        match self {
-            Self::Number(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    fn color(self) -> Option<u32> {
-        match self {
-            Self::Color(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    fn boolean(self) -> Option<bool> {
-        match self {
-            Self::Bool(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    fn event(self) -> Option<FrameEvent> {
-        match self {
-            Self::Event(value) => Some(value),
-            _ => None,
-        }
-    }
-}
-
-pub(crate) struct Branch {
-    pub instructions: Vec<Instruction>,
-    pub value: Operand,
-}
-
-pub(crate) struct EventCondition {
-    pub part: FramePart,
-    pub branch: Branch,
-}
-
-pub(crate) struct MatchArm {
-    pub pattern: Option<FrameEvent>,
-    pub instructions: Vec<Instruction>,
-    pub value: Operand,
-}
-
-pub(crate) enum Instruction {
-    Handler(FramePart),
-    Speed,
-    PartElapsed(u8),
-    PartCount(u8),
-    Remainder {
-        value: u8,
-        divisor: f64,
-    },
-    Compare {
-        operator: Binary,
-        left: Operand,
-        right: Operand,
-    },
-    Not(Operand),
-    Select {
-        condition: Operand,
-        yes: Branch,
-        no: Branch,
-    },
-    EventElapsed(FrameEvent),
-    EventCount(FrameEvent),
-    Combo,
-    Latest,
-    Divide {
-        value: u8,
-        divisor: f64,
-    },
-    Clamp {
-        value: u8,
-        min: f64,
-        max: f64,
-    },
-    Mix {
-        from: Operand,
-        to: Operand,
-        amount: Operand,
-    },
-    Match {
-        selector: Operand,
-        arms: Vec<MatchArm>,
-    },
-    Color {
-        target: Target,
-        value: Operand,
-    },
-    Gradient {
-        target: Target,
-        stops: [GradientStopOperand; MAX_GRADIENT_STOPS],
-        count: u8,
-    },
-}
-
-pub(crate) fn binary_arithmetic(operator: Binary, left: f64, divisor: f64) -> Option<f64> {
-    match operator {
-        Binary::Divide if left == f64::INFINITY => Some(left),
-        Binary::Divide => {
-            let result = left / divisor;
-            (result.is_finite() && (left == 0.0 || result != 0.0)).then_some(result)
-        }
-        Binary::Remainder => left.is_finite().then(|| left % divisor),
-        _ => None,
-    }
-}
-
-pub(crate) fn binary_compare(
-    operator: Binary,
-    left: FrameValue,
-    right: FrameValue,
-) -> Option<FrameValue> {
-    let result = match (left, right) {
-        (FrameValue::Number(left), FrameValue::Number(right)) => match operator {
-            Binary::Less => left < right,
-            Binary::LessEqual => left <= right,
-            Binary::Greater => left > right,
-            Binary::GreaterEqual => left >= right,
-            Binary::Equal => left == right,
-            Binary::NotEqual => left != right,
-            _ => return None,
-        },
-        (FrameValue::Bool(left), FrameValue::Bool(right))
-            if matches!(operator, Binary::Equal | Binary::NotEqual) =>
-        {
-            (left == right) == (operator == Binary::Equal)
-        }
-        (FrameValue::Event(left), FrameValue::Event(right))
-            if matches!(operator, Binary::Equal | Binary::NotEqual) =>
-        {
-            (left == right) == (operator == Binary::Equal)
-        }
-        _ => return None,
-    };
-    Some(FrameValue::Bool(result))
-}
+use crate::{
+    history::{FrameHistory, SongEventHistory, frame_history, shared_frame_history},
+    ops::{FrameValue, binary_arithmetic, binary_compare, boolean_not, clamp},
+};
 
 /// フレームプログラムを評価し、曲の再生に対応するイベント履歴を初期化する。
 pub trait FrameProgramExt: Sized {
@@ -268,53 +104,20 @@ pub(crate) fn evaluate_with_history(
     Ok(count)
 }
 
-pub(crate) fn compile_frame_program(
-    mesh_count: usize,
-    trail_count: usize,
-    instructions: &[Instruction],
-    conditions: &[EventCondition],
-    event_kinds: [u32; 3],
-) -> Option<FrameProgram> {
-    let update_count = instructions
-        .iter()
-        .filter(|op| matches!(op, Instruction::Color { .. } | Instruction::Gradient { .. }))
-        .count();
-    if update_count == 0 && conditions.is_empty() {
-        return None;
-    }
-    let mut bytes = PROGRAM_HEADER.to_vec();
-    bytes.extend([
-        mesh_count as u8,
-        trail_count as u8,
-        instructions.len() as u8,
-        update_count as u8,
-        conditions.len() as u8,
-    ]);
-    encode_instructions(&mut bytes, instructions);
-    for condition in conditions {
-        bytes.push(condition.part as u8);
-        encode_branch(&mut bytes, &condition.branch);
-    }
-    Some(checked_program(bytes, event_kinds).expect("checked frame instructions"))
-}
-
-fn checked_program(bytes: Vec<u8>, event_kinds: [u32; 3]) -> Option<FrameProgram> {
+/// コンパイラが生成したバイトコードを、実行時と同じデコーダーで検証する。
+///
+/// 成功時は (更新数, 入力マスク, 述語部分のバイト位置) を返す。
+/// 実行時の算術エラー判定を抑え、全分岐の構造と型を検証する。
+pub fn validate_bytecode(bytes: &[u8]) -> Option<(usize, u32, usize)> {
     let mut scratch = [FrameUpdate::default(); MAX_FRAME_STEPS];
-    let (update_count, input_mask, condition_start) = run_program(
-        &bytes,
+    run_program(
+        bytes,
         &FrameContext::with_speed(0.0),
         &[],
         &mut scratch,
         false,
         None,
-    )?;
-    Some(FrameProgram::from_validated_bytecode(
-        bytes,
-        update_count,
-        input_mask,
-        event_kinds,
-        condition_start,
-    ))
+    )
 }
 
 pub(crate) fn predicates(
@@ -344,118 +147,7 @@ pub(crate) fn predicates(
     Ok(())
 }
 
-fn encode_instructions(bytes: &mut Vec<u8>, instructions: &[Instruction]) {
-    for instruction in instructions {
-        match instruction {
-            Instruction::Handler(part) => bytes.extend([HANDLER, *part as u8]),
-            Instruction::Speed => bytes.push(SPEED),
-            Instruction::PartElapsed(index) => bytes.extend([PART_ELAPSED, *index]),
-            Instruction::PartCount(index) => bytes.extend([PART_COUNT, *index]),
-            Instruction::Remainder { value, divisor } => {
-                bytes.extend([REMAINDER, *value]);
-                bytes.extend(divisor.to_le_bytes());
-            }
-            Instruction::Compare {
-                operator,
-                left,
-                right,
-            } => {
-                bytes.extend([COMPARE, *operator as u8]);
-                encode_operand(bytes, *left);
-                encode_operand(bytes, *right);
-            }
-            Instruction::Not(operand) => {
-                bytes.push(NOT);
-                encode_operand(bytes, *operand);
-            }
-            Instruction::Select { condition, yes, no } => {
-                bytes.push(SELECT);
-                encode_operand(bytes, *condition);
-                encode_branch(bytes, yes);
-                encode_branch(bytes, no);
-            }
-            Instruction::EventElapsed(kind) => bytes.extend([EVENT_ELAPSED, *kind as u8]),
-            Instruction::EventCount(kind) => bytes.extend([EVENT_COUNT, *kind as u8]),
-            Instruction::Combo => bytes.push(COMBO),
-            Instruction::Latest => bytes.push(LATEST),
-            Instruction::Divide { value, divisor } => {
-                bytes.extend([DIVIDE, *value]);
-                bytes.extend(divisor.to_le_bytes());
-            }
-            Instruction::Clamp { value, min, max } => {
-                bytes.extend([CLAMP, *value]);
-                bytes.extend(min.to_le_bytes());
-                bytes.extend(max.to_le_bytes());
-            }
-            Instruction::Mix { from, to, amount } => {
-                bytes.push(MIX);
-                for operand in [from, to, amount] {
-                    encode_operand(bytes, *operand);
-                }
-            }
-            Instruction::Match { selector, arms } => {
-                bytes.push(MATCH);
-                encode_operand(bytes, *selector);
-                bytes.push(arms.len() as u8);
-                for arm in arms {
-                    bytes.extend([
-                        arm.pattern.map_or(WILDCARD, |kind| kind as u8),
-                        arm.instructions.len() as u8,
-                    ]);
-                    encode_instructions(bytes, &arm.instructions);
-                    encode_operand(bytes, arm.value);
-                }
-            }
-            Instruction::Color { target, value } => {
-                encode_target(bytes, COLOR, *target);
-                encode_operand(bytes, *value);
-            }
-            Instruction::Gradient {
-                target,
-                stops,
-                count,
-            } => {
-                encode_target(bytes, GRADIENT, *target);
-                bytes.push(*count);
-                for stop in &stops[..usize::from(*count)] {
-                    encode_operand(bytes, stop.position);
-                    bytes.extend(color_code(stop.color).to_le_bytes());
-                }
-            }
-        }
-    }
-}
-
-fn encode_branch(bytes: &mut Vec<u8>, branch: &Branch) {
-    bytes.push(branch.instructions.len() as u8);
-    encode_instructions(bytes, &branch.instructions);
-    encode_operand(bytes, branch.value);
-}
-
-fn encode_target(bytes: &mut Vec<u8>, opcode: u8, target: Target) {
-    match target {
-        Target::Mesh(index) => bytes.extend([opcode, MESH, index]),
-        Target::Trail(index) => bytes.extend([opcode, TRAIL, index]),
-    }
-}
-
-fn encode_operand(bytes: &mut Vec<u8>, operand: Operand) {
-    match operand {
-        Operand::Register(index) => bytes.extend([REGISTER, index]),
-        Operand::Constant(FrameValue::Number(value)) => {
-            bytes.push(NUMBER);
-            bytes.extend(value.to_le_bytes());
-        }
-        Operand::Constant(FrameValue::Color(color)) => {
-            bytes.push(RGB);
-            bytes.extend(color.to_le_bytes());
-        }
-        Operand::Constant(FrameValue::Event(kind)) => bytes.extend([EVENT, kind as u8]),
-        Operand::Constant(FrameValue::Bool(value)) => bytes.extend([BOOL, u8::from(value)]),
-    }
-}
-
-pub(crate) fn valid_speed(speed: f32) -> bool {
+fn valid_speed(speed: f32) -> bool {
     speed.is_finite() && speed >= 0.0
 }
 
@@ -648,7 +340,7 @@ impl<'a> Evaluation<'a> {
                     let right = read_operand(bytes, values)?;
                     binary_compare(operator, left, right)?
                 }
-                NOT => FrameValue::Bool(!read_operand(bytes, values)?.boolean()?),
+                NOT => FrameValue::Bool(boolean_not(read_operand(bytes, values)?.boolean()?)),
                 SELECT => {
                     let condition = read_operand(bytes, values)?.boolean()?;
                     let yes = self.branch(bytes, slots, depth + 1, active && condition)?;
@@ -665,7 +357,7 @@ impl<'a> Evaluation<'a> {
                     if min > max {
                         return None;
                     }
-                    FrameValue::Number(value.clamp(min, max))
+                    FrameValue::Number(clamp(value, min, max))
                 }
                 MIX => {
                     let from = read_operand(bytes, values)?.color()?;
@@ -795,13 +487,6 @@ fn read_gradient(bytes: &mut &[u8], values: &[FrameValue]) -> Option<FrameGradie
         };
     }
     FrameGradient::new(&stops[..count])
-}
-
-fn color_code(color: BladeColor) -> u32 {
-    match color {
-        BladeColor::PlayerColor => PLAYER_COLOR,
-        BladeColor::FixedSrgb([red, green, blue]) => u32::from_be_bytes([0, red, green, blue]),
-    }
 }
 
 fn decode_color(code: u32) -> Option<BladeColor> {

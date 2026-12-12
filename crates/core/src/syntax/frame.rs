@@ -1,16 +1,19 @@
 use std::collections::HashMap;
 
+use scriptsaber_frame::ops::{FrameValue, binary_arithmetic, binary_compare, boolean_not, clamp};
 use scriptsaber_model::{
     Binary, BladeColor, Dimension, FRAME_EVENT_COMBO, FrameEvent, FramePart, FrameProgram,
     MAX_FRAME_DEPTH, MAX_FRAME_STEPS, MeshDefinition, TrailDefinition, ValueType,
 };
 
-use crate::frame::{
-    Branch, EventCondition, FrameValue, GradientStopOperand, Instruction, MatchArm, Operand,
-    Target, binary_arithmetic, binary_compare, compile_frame_program,
+use self::bytecode::{
+    Branch, EventCondition, GradientStopOperand, Instruction, MatchArm, Operand, Target,
+    compile_frame_program,
 };
 
 use super::{Diagnostic, GlobalValue, Parser, static_scene::LocalValue};
+
+mod bytecode;
 
 #[derive(Clone, Copy)]
 struct Expression {
@@ -586,7 +589,7 @@ impl<'a> FrameCompiler<'_, 'a> {
             }
             let operand = match value.operand {
                 Operand::Constant(FrameValue::Bool(value)) => {
-                    Operand::Constant(FrameValue::Bool(!value))
+                    Operand::Constant(FrameValue::Bool(boolean_not(value)))
                 }
                 operand => self.register(Instruction::Not(operand)),
             };
@@ -668,7 +671,7 @@ impl<'a> FrameCompiler<'_, 'a> {
             }
             value.operand = match value.operand {
                 Operand::Constant(FrameValue::Number(value)) => {
-                    Operand::Constant(FrameValue::Number(value.clamp(min, max)))
+                    Operand::Constant(FrameValue::Number(clamp(value, min, max)))
                 }
                 Operand::Constant(_) => unreachable!("numeric clamp"),
                 Operand::Register(value) => self.register(Instruction::Clamp { value, min, max }),
