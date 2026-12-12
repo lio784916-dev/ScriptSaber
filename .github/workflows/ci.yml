@@ -68,3 +68,19 @@ jobs:
           npm ci --prefix hosts/web/tests
           npm exec --prefix hosts/web/tests -- playwright install --with-deps chromium
           node hosts/web/tests/run.mjs
+
+      - name: Report Web test failures as annotations
+        if: failure()
+        run: |
+          node -e '
+          const fs = require("fs"), path = require("path");
+          const root = "target/web/runs";
+          if (!fs.existsSync(root)) process.exit(0);
+          const runs = fs.readdirSync(root).map(d => path.join(root, d, "result.json")).filter(f => fs.existsSync(f));
+          const latest = runs.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+          if (!latest) process.exit(0);
+          const r = JSON.parse(fs.readFileSync(latest, "utf8"));
+          const clip = s => String(s).replace(/\r?\n/g, " ").slice(0, 900);
+          for (const [name, t] of Object.entries(r.tests || {})) if (!t.passed) console.log(`::error title=${name}::${clip(JSON.stringify(t.observed))}`);
+          for (const e of r.errors || []) console.log(`::error title=error::${clip(e.message || e)}`);
+          '
