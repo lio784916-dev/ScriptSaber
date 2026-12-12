@@ -1,0 +1,2 @@
+# Sources are hashed by content; keep LF on every checkout.
+*.scriptsaber text eol=lf
