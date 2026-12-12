@@ -69,7 +69,9 @@ fn button_mesh_preserves_pressed_selected_and_hovered_precedence() {
     let colors: Vec<_> = painter
         .mesh
         .vertices
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|quad| quad[0].kind == UI_PANEL)
         .map(|quad| quad[0].color)
         .collect();

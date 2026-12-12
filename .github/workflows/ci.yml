@@ -15,11 +15,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - name: Fetch locked dependencies
         run: cargo fetch --locked
@@ -48,10 +45,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust stable with wasm32 target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

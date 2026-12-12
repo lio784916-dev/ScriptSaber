@@ -15,7 +15,7 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
 
 Web のビルドは Node.js 20 以降と `wasm32-unknown-unknown` を追加済みの Rust を使う。リポジトリの開発環境では WSL の Ubuntu で実行する。ブラウザー検証には Chromium の OS 依存パッケージを事前に用意する。[ビルドと Chromium の準備](../hosts/web/README.md#chromium-での検証)
 
-ブラウザーテスト用の `node_modules` が欠けているかロックファイルが変わった場合は、WSL で `npm ci --prefix hosts/web/tests` を実行する。Chromium の実行ファイルが欠けているか Playwright が更新された場合は、同じ環境で `npm exec --prefix hosts/web/tests -- playwright install chromium` を実行する。Rust のターゲットや OS パッケージの追加は環境を準備する人が行う。
+ブラウザーテスト用の `node_modules` が欠けているかロックファイルが変わった場合は、WSL で `npm ci --prefix hosts/web/tests` を実行する。Chromium の実行ファイルが欠けているか Playwright が更新された場合は、同じ環境で `npm exec --prefix hosts/web/tests -- playwright install chromium` を実行する。OS パッケージの追加は環境を準備する人が行う。
 
 ## 配布ファイルを作る
 
@@ -24,6 +24,8 @@ PC Mod の ZIP は Windows PowerShell で `./tools/PackMod.ps1 -BeatSaberDir <�
 Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を同じフォルダーに収めて `ScriptSaber-<version>-Desktop-win-x64.zip` としてまとめる。Web 版は `target/web/dist/` を静的サイトとして配信する。公開時は `hosts/web/releases.json` のタグ・ファイル名と GitHub Releases のアセット名を一致させ、対象版で動作を確認した成果物を承認後に GitHub Releases（通常 Release）と Pages へ公開する。Pages のトップページと導入ガイド（`guide.html`）から直ダウンロード URL で配布し、対応ゲーム版別 Mod と Windows 版のダウンロード数は GitHub Releases 側で集計する。[Windows のビルド](../hosts/desktop/README.md#ビルドと起動) · [Pages の公開確認](../hosts/web/README.md#github-pages-で公開する)
 
 ## Rust ワークスペース
+
+ローカルと CI で使う Rust のバージョン、コンポーネント、Wasm ターゲットは `rust-toolchain.toml` で固定する。リポジトリのルートで `rustup toolchain install --no-self-update` を実行すると、この設定に従って導入できる。
 
 | ID | コマンド |
 | --- | --- |

@@ -10,6 +10,7 @@ on:
       - ".cargo/config.toml"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "LICENSE"
       - "examples/**"
       - ".github/workflows/deploy-web-pages.yml"
@@ -31,10 +32,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain with wasm32 target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
