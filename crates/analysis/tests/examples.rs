@@ -4,6 +4,10 @@ use scriptsaber_analysis::analyze;
 use scriptsaber_lang::open;
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "リポジトリ内の全作例を列挙し、実ファイルを検証するため"
+)]
 fn official_examples_parse_and_evaluate_without_diagnostics() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     for entry in fs::read_dir(examples).unwrap() {

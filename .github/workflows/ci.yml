@@ -36,8 +36,8 @@ jobs:
       - name: Check documentation links
         run: pwsh -NoProfile -File tools/CheckDocLinks.ps1
 
-      - name: Measure reading budgets
-        run: pwsh -NoProfile -File tools/ReadBudget.ps1
+      - name: Check reading budgets
+        run: pwsh -NoProfile -File tools/ReadBudget.ps1 -Strict
 
   web:
     runs-on: ubuntu-latest

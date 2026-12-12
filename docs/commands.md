@@ -51,7 +51,7 @@ POSIX シェルでは `SCRIPTSABER_ABI_BLESS=1 cargo test --offline --locked -p 
 
 GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。
 
-`./tools/ReadBudget.ps1` は、作業者が変更前にコード全体を読める規模を保つため、単位ごとに本体とテストのバイト数を表示する。標準上限は合計 200,000 バイトで、160,000 バイト以上から `warn`、上限を超えると `over` になる。標準上限を超えても理由付きの例外上限（最大 300,000 バイト）以内なら `exception` と表示する。CI とローカルの既定実行は警告のみで終了コード 0、`./tools/ReadBudget.ps1 -Strict` は `over` があると終了コード 1 を返す。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
+`./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` 配下を含めて 1 ファイル 30,000 バイト以内とする。T-137 までの分割待ちは計測値を暫定上限とし、標準上限を超えて暫定上限以内なら `ratchet` と表示する。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
 
 ## デスクトップ（`hosts/desktop`）
 

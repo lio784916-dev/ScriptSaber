@@ -4,6 +4,10 @@ use std::{fmt::Write, fs, path::Path};
 const REGENERATE: &str = "SCRIPTSABER_ABI_BLESS=1 cargo test --offline --locked -p scriptsaber-abi";
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ABI 生成物を追跡済みファイルと比較し、明示指定時だけ再生成するため"
+)]
 fn bindings_match() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let bless = std::env::var("SCRIPTSABER_ABI_BLESS").as_deref() == Ok("1");
