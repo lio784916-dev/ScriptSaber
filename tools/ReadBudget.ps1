@@ -13,10 +13,6 @@ $bodyRatchets = @{
     'mod/ScriptSaber' = @{ Limit = 234921; Reason = 'PC Mod 本体の分割まで' }
     'mod/ScriptSaber.TestHarness' = @{ Limit = 368032; Reason = 'TestHarness 本体の分割まで' }
 }
-$testRatchets = @{
-    'crates/app/src/tests.rs' = @{ Limit = 111483; Reason = 'アプリのテストファイルの分割まで' }
-    'crates/app/src/studio/tests.rs' = @{ Limit = 105803; Reason = 'Studio のテストファイルの分割まで' }
-}
 foreach ($unit in $exceptions.Keys) {
     $exception = $exceptions[$unit]
     if ($exception.Limit -le $budget -or $exception.Limit -gt 300000 -or
@@ -61,19 +57,14 @@ function Measure-Unit($unit, $body, $tests) {
 
     $testIssues = @(foreach ($test in $tests) {
         if ($test.Bytes -le $testBudget) { continue }
-        $ratchet = $testRatchets[$test.Path]
-        $limit = if ($ratchet) { $ratchet.Limit } else { $testBudget }
         [pscustomobject]@{
             Path = $test.Path
             Bytes = $test.Bytes
-            Limit = $limit
-            Reason = $ratchet.Reason
-            Status = if ($test.Bytes -gt $limit) { 'over' } else { 'ratchet' }
+            Limit = $testBudget
         }
     })
-    $status = if ($testIssues.Status -contains 'over') { 'over' }
+    $status = if ($testIssues.Count -gt 0) { 'over' }
         elseif ($bodyStatus -ne 'ok') { $bodyStatus }
-        elseif ($testIssues.Status -contains 'ratchet') { 'ratchet' }
         else { 'ok' }
 
     [pscustomobject]@{
@@ -127,8 +118,7 @@ foreach ($row in $rows) {
         Write-Warning "$($row.Unit) body: $($row.BodyStatus) ($($row.Body) / $($row.BodyLimit) bytes$reason)"
     }
     foreach ($test in $row.TestIssues) {
-        $reason = if ($test.Reason) { "; $($test.Reason)" }
-        Write-Warning "$($test.Path): $($test.Status) ($($test.Bytes) / $($test.Limit) bytes$reason)"
+        Write-Warning "$($test.Path): over ($($test.Bytes) / $($test.Limit) bytes)"
     }
 }
 if ($Strict -and ($rows.Status -contains 'over')) { exit 1 }
