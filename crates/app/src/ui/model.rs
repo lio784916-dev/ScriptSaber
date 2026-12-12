@@ -14,7 +14,7 @@ use scriptsaber_views::{
 
 use crate::{
     App,
-    studio::Studio,
+    studio::{Studio, ai::protocol::capture_rect},
     widgets::{Adjustment, Widget},
 };
 
@@ -225,12 +225,9 @@ impl App {
             return Layout::new(
                 pane,
                 page,
-                ResolvedLayout::new(
-                    views::capture_view(),
-                    None,
-                    crate::ai::capture_rect(size),
-                    |_| PointerState::Idle,
-                ),
+                ResolvedLayout::new(views::capture_view(), None, capture_rect(size), |_| {
+                    PointerState::Idle
+                }),
             );
         }
         let view = self.views[pane as usize];

@@ -1,6 +1,9 @@
 use super::super::*;
-use super::support::{SECTION, click, hit, input, reply, session, source_layout};
+use super::studio_support::{SECTION, click, hit, input, reply, session, source_layout};
 use scriptsaber_ui::painter::Rect;
+use scriptsaber_views::DisplayMode;
+use scriptsaber_views::StudioAction;
+use serde_json::Value;
 
 #[test]
 fn material_mode_shows_the_selected_step_on_one_sphere() {
@@ -18,7 +21,7 @@ fn material_mode_shows_the_selected_step_on_one_sphere() {
     }
 
     let mut app = App::new().unwrap();
-    let source = include_str!("../../../../lang/tests/fixtures/etched-saber.scriptsaber");
+    let source = include_str!("../../../lang/tests/fixtures/etched-saber.scriptsaber");
     command(&mut app, "open", source);
     let step = session(&app)
         .steps()
@@ -169,7 +172,7 @@ trail {
     hit(&mut app, StudioAction::StepStart);
     let assert_mode = |app: &App, operation, automatic, additional| {
         let studio = app.studio.as_ref().unwrap();
-        assert_eq!(studio.display_mode(), automatic, "{operation}");
+        assert_eq!(studio.display_mode_for_test(), automatic, "{operation}");
         let layout = source_layout(app);
         for mode in DisplayMode::ALL {
             assert_eq!(
@@ -199,7 +202,7 @@ fn preview_mode_clicks_override_only_the_selected_step_and_source() {
     let mut app = App::new().unwrap();
     assert_eq!(reply(&mut app, "open", SECTION)["ok"], true);
     app.step(0.0).unwrap();
-    let mode = |app: &App| app.studio.as_ref().unwrap().display_mode();
+    let mode = |app: &App| app.studio.as_ref().unwrap().display_mode_for_test();
     let layout = source_layout(&app);
     let preview = layout.slot(SlotId::Preview);
     let content = layout.slot(SlotId::SourcePreviewContent);
@@ -225,7 +228,7 @@ fn preview_mode_clicks_override_only_the_selected_step_and_source() {
     hit(&mut app, StudioAction::PreviewMode(Preview));
     let revised = SECTION.replace("700mm", "800mm");
     assert_eq!(reply(&mut app, "ai write", &revised)["ok"], true);
-    assert!(app.studio.as_ref().unwrap().preview.capture.is_none());
+    assert!(!app.studio.as_ref().unwrap().has_capture_for_test());
     assert_eq!(mode(&app), Preview);
 }
 
@@ -260,12 +263,12 @@ fn isolate_tracks_the_selected_mesh_step_and_falls_back_for_other_steps() {
             true
         },
     );
-    assert!(app.studio.as_ref().unwrap().preview.capture.is_some());
+    assert!(app.studio.as_ref().unwrap().has_capture_for_test());
     assert_eq!(app.preview_mesh(0).unwrap().name, "blade.body");
 
     hit(&mut app, StudioAction::IsolateStep);
     assert_eq!(app.studio.as_ref().unwrap().status()["isolateStep"], true);
-    assert!(app.studio.as_ref().unwrap().preview.capture.is_none());
+    assert!(!app.studio.as_ref().unwrap().has_capture_for_test());
     let grip = app.preview_scene();
     assert_eq!(grip.mesh_count, 1);
     assert_eq!(grip.trail_count, 0);

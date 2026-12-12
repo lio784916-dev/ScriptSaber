@@ -1,9 +1,13 @@
 use super::super::*;
-use super::support::{
+use super::studio_support::{
     chat_result, complete, hit, open_source, paste_ai, reply, session, workspace_hit,
 };
 use scriptsaber_ui::editor::FONT_SIZE;
 use scriptsaber_ui::painter::Rect;
+use scriptsaber_views::DisplayMode;
+use scriptsaber_views::StudioAction;
+use serde_json::Value;
+use serde_json::json;
 
 #[test]
 fn ai_capture_sizes_are_optional_and_restore_the_normal_layout() {
@@ -190,9 +194,9 @@ fn ai_capture_selects_the_requested_mode_and_only_highlights_on_request() {
 
     open_source(&mut app);
     hit(&mut app, StudioAction::StepBack);
-    assert!(app.studio.as_ref().unwrap().preview.highlight);
+    assert!(app.studio.as_ref().unwrap().highlight_for_test());
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode(),
+        app.studio.as_ref().unwrap().display_mode_for_test(),
         DisplayMode::Preview
     );
     assert_ne!(
@@ -257,7 +261,7 @@ fn ai_trials_step_rotate_and_capture_the_live_preview() {
         json!({"swing":null,"previewTime":0.25})
     );
 
-    let source = include_str!("../../../../lang/tests/fixtures/etched-saber.scriptsaber");
+    let source = include_str!("../../../lang/tests/fixtures/etched-saber.scriptsaber");
     assert_eq!(
         chat_result(&mut app, &format!("write\n{source}"))["diagnostics"],
         json!([])

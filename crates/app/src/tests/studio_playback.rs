@@ -1,7 +1,12 @@
 use super::super::*;
-use super::support::{complete, hit, input, open_source, right_pose, session, workspace_hit};
+use super::studio_support::{
+    complete, hit, input, open_source, right_pose, session, workspace_hit,
+};
 use scriptsaber_ui::Viewport;
+use scriptsaber_views::StudioAction;
 use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
+use serde_json::Value;
+use serde_json::json;
 
 #[test]
 fn capture_camera_stays_live_through_manual_input_and_reset() {
@@ -18,7 +23,7 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
     run(
         &mut app,
         "open",
-        include_str!("../../../../lang/tests/fixtures/blade-and-grip.scriptsaber"),
+        include_str!("../../../lang/tests/fixtures/blade-and-grip.scriptsaber"),
     );
     let capture = run(
         &mut app,
@@ -70,7 +75,7 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
         run(&mut app, fields, ""),
         json!({"angleDeg": 0.0, "pitchDeg": 0.0, "zoom": 1.0, "focus": "all"})
     );
-    assert!(app.studio.as_ref().unwrap().preview.capture.is_none());
+    assert!(!app.studio.as_ref().unwrap().has_capture_for_test());
     let reset = app.preview_scene();
     assert_eq!(reset.mesh_count, 2);
     assert_ne!(reset.grid_count, 0);

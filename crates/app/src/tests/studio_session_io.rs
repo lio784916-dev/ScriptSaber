@@ -1,10 +1,14 @@
 use super::super::*;
-use super::support::{
+use super::studio_support::{
     SECTION, click, complete, hit, input, open_source, right_pose, session, workspace_hit,
 };
+use scriptsaber_authoring::NEW_SOURCE_TEMPLATE;
+use scriptsaber_authoring::Session;
 use scriptsaber_model::{FrameEvent, FrameNotification};
 use scriptsaber_ui::Viewport;
+use scriptsaber_views::StudioAction;
 use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
+use serde_json::Value;
 
 fn file_menu(app: &mut App, action: UiAction) {
     workspace_hit(app, UiAction::FileMenu);
@@ -67,9 +71,12 @@ trail { let ribbon = plane(bottom = 0mm, top = 1m, duration = 100ms) }
     assert_eq!(right_pose(&app), (0.0, 0.0));
     assert_eq!(color(&app), base);
     let studio = app.studio.as_mut().unwrap();
-    studio.session.shoot(FrameNotification::Combo(1)).unwrap();
     studio
-        .session
+        .session_for_test_mut()
+        .shoot(FrameNotification::Combo(1))
+        .unwrap();
+    studio
+        .session_for_test_mut()
         .shoot(FrameNotification::Cut {
             hand: FrameHand::Right,
             kind: FrameEvent::NoteCut,
@@ -142,7 +149,10 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
         IoResult::Success,
         b"invalid TOML",
     );
-    assert_eq!(app.studio.as_ref().unwrap().session.current(), source);
+    assert_eq!(
+        app.studio.as_ref().unwrap().session_for_test().current(),
+        source
+    );
     input(
         &mut app,
         [Input::Key(Key::SelectAll), Input::Text(SECTION.into())],
@@ -155,7 +165,10 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
         IoResult::Success,
         &snapshot,
     );
-    assert_eq!(app.studio.as_ref().unwrap().session.current(), source);
+    assert_eq!(
+        app.studio.as_ref().unwrap().session_for_test().current(),
+        source
+    );
     hit(&mut app, StudioAction::Save);
     let saving = app.layout(Pane::Main);
     for action in [
@@ -185,7 +198,10 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
         IoResult::Failed,
         b"write failed",
     );
-    assert_eq!(app.studio.as_ref().unwrap().session.current(), source);
+    assert_eq!(
+        app.studio.as_ref().unwrap().session_for_test().current(),
+        source
+    );
     assert_eq!(
         app.saber(crate::ContentKind::Active, FrameHand::Right)
             .mesh_count,
@@ -266,7 +282,7 @@ fn new_source_uses_a_separate_workspace_and_keeps_the_work_draft() {
     workspace_hit(&mut app, WorkspaceAction::NewSource);
     assert_eq!(session(&app).current(), NEW_SOURCE_TEMPLATE);
     assert_ne!(session(&app).current(), edited);
-    assert!(app.studio.as_ref().unwrap().origin.is_empty());
+    assert!(app.studio.as_ref().unwrap().origin().is_empty());
     assert!(app.next_action().is_none());
 
     workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));

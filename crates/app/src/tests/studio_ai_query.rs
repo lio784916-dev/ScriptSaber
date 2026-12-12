@@ -1,5 +1,7 @@
 use super::super::*;
-use super::support::reply;
+use super::studio_support::reply;
+use scriptsaber_views::DisplayMode;
+use serde_json::json;
 
 #[test]
 fn ai_lists_merge_sources_only_on_merged_meshes() {
@@ -108,10 +110,10 @@ fn ai_step_shows_the_combined_mesh_at_its_creation_step() {
     assert_eq!(step["result"]["operation"]["name"], "merge", "{step}");
     assert_eq!(step["result"]["operation"]["target"], "blade.body");
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode(),
+        app.studio.as_ref().unwrap().display_mode_for_test(),
         DisplayMode::Preview
     );
-    let scene = app.studio.as_ref().unwrap().session.scene();
+    let scene = app.studio.as_ref().unwrap().session_for_test().scene();
     let [mesh] = scene.meshes.as_slice() else {
         panic!("expected one merged mesh");
     };

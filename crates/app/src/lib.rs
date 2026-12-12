@@ -3,6 +3,7 @@ mod ai;
 mod runtime;
 mod settings;
 mod studio;
+mod studio_host;
 mod ui;
 mod widgets;
 
@@ -969,7 +970,8 @@ impl App {
                 .studio
                 .as_ref()
                 .ok_or(AppError::InvalidState)?
-                .preview_paints(&self.preview_content, hand, time, speed);
+                .preview_paints(&self.preview_content, hand, time, speed)
+                .map_err(|_| AppError::InvalidSource);
         }
         self.assembly
             .paints(hand, time, speed, kind == ContentKind::Preview)

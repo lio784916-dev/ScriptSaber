@@ -1,8 +1,11 @@
 use super::super::*;
-use super::support::{complete, hit, input, open_source, session, source_layout};
+use super::studio_support::{complete, hit, input, open_source, session, source_layout};
+use crate::studio::test_support::text_left;
 use scriptsaber_ui::Viewport;
 use scriptsaber_ui::editor::TEXT_ROW;
+use scriptsaber_views::DisplayMode;
 use scriptsaber_views::Language;
+use scriptsaber_views::StudioAction;
 
 #[test]
 fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation() {
@@ -27,14 +30,19 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
 
     let assert_operation = |app: &App, name: &str, section: bool| {
         let studio = app.studio.as_ref().unwrap();
-        let operation = studio.session.selected_operation().unwrap();
-        assert_eq!(operation.operation, name, "{}", studio.session.status());
+        let operation = studio.session_for_test().selected_operation().unwrap();
+        assert_eq!(
+            operation.operation,
+            name,
+            "{}",
+            studio.session_for_test().status()
+        );
         let mode = if section {
             DisplayMode::Section
         } else {
             DisplayMode::Preview
         };
-        assert_eq!(studio.display_mode(), mode);
+        assert_eq!(studio.display_mode_for_test(), mode);
         let layout = source_layout(app);
         assert_eq!(
             app.preview_scene().visible,
@@ -42,23 +50,23 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
         );
         {
             let index = studio
-                .source
+                .editor_for_test()
                 .display
                 .rows
                 .iter()
                 .rposition(|row| row.start <= operation.name_span.start)
                 .unwrap();
-            let top = index as f32 * TEXT_ROW - studio.source.scroll;
+            let top = index as f32 * TEXT_ROW - studio.editor_for_test().scroll;
             assert!(top >= 0.0 && top + TEXT_ROW <= layout.slot(SlotId::CodeEditor).height());
         }
     };
     hit(&mut app, StudioAction::StepStart);
     let studio = app.studio.as_ref().unwrap();
-    assert_eq!(studio.source.scroll, 0.0);
-    assert_eq!(studio.display_mode(), DisplayMode::Preview);
+    assert_eq!(studio.editor_for_test().scroll, 0.0);
+    assert_eq!(studio.display_mode_for_test(), DisplayMode::Preview);
     let code = source_layout(&app).slot(SlotId::CodeEditor);
     let point = [
-        source::text_left(code) / app.views[Pane::Main as usize].width,
+        text_left(code) / app.views[Pane::Main as usize].width,
         (code.top() + 8.0) / app.views[Pane::Main as usize].height,
     ];
     input(
@@ -69,28 +77,37 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
             Input::Select(Direction::Right),
         ],
     );
-    let selected = app.studio.as_ref().unwrap().source.range(session(&app));
+    let selected = app
+        .studio
+        .as_ref()
+        .unwrap()
+        .editor_for_test()
+        .range(session(&app));
 
     hit(&mut app, StudioAction::StepNext);
     assert_operation(&app, "path2", true);
     let studio = app.studio.as_ref().unwrap();
-    let (stop, steps, _) = studio.session.selected_step();
-    let operation = studio.session.selected_operation().unwrap();
+    let (stop, steps, _) = studio.session_for_test().selected_step();
+    let operation = studio.session_for_test().selected_operation().unwrap();
     for (language, line) in [
         (Language::En, format!("line {}", operation.line)),
         (Language::Ja, format!("{} 行", operation.line)),
     ] {
         assert_eq!(
-            studio.step_caption(language),
+            studio.step_caption_for_test(language),
             format!("{stop}/{steps} · {line} · path2 blade.{outline}")
         );
     }
     assert_eq!(
-        app.studio.as_ref().unwrap().source.range(session(&app)),
+        app.studio
+            .as_ref()
+            .unwrap()
+            .editor_for_test()
+            .range(session(&app)),
         selected
     );
     assert_eq!(
-        app.studio.as_ref().unwrap().focus,
+        app.studio.as_ref().unwrap().focus_for_test(),
         Some(StudioAction::Source)
     );
     hit(&mut app, StudioAction::StepNext);
@@ -98,9 +115,12 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
 
     hit(&mut app, StudioAction::StepEnd);
     assert_operation(&app, "let", false);
-    let scroll = app.studio.as_ref().unwrap().source.scroll;
+    let scroll = app.studio.as_ref().unwrap().editor_for_test().scroll;
     hit(&mut app, StudioAction::StepEnd);
-    assert_eq!(app.studio.as_ref().unwrap().source.scroll, scroll);
+    assert_eq!(
+        app.studio.as_ref().unwrap().editor_for_test().scroll,
+        scroll
+    );
     for (name, section) in [
         ("box", false),
         ("delete", false),
@@ -116,9 +136,9 @@ fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation
     assert!(session(&app).selected_step().2);
     hit(&mut app, StudioAction::StepStart);
     hit(&mut app, StudioAction::StepEnd);
-    assert_eq!(app.studio.as_ref().unwrap().source.scroll, 0.0);
+    assert_eq!(app.studio.as_ref().unwrap().editor_for_test().scroll, 0.0);
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode(),
+        app.studio.as_ref().unwrap().display_mode_for_test(),
         DisplayMode::Preview
     );
 
@@ -173,14 +193,14 @@ grip {{}} trail {{}}
     hit(&mut app, StudioAction::StepStart);
     hit(&mut app, StudioAction::StepNext);
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode(),
+        app.studio.as_ref().unwrap().display_mode_for_test(),
         DisplayMode::Section
     );
     assert_eq!(session(&app).status()["cursor"]["line"], 30);
 
     let code = source_layout(&app).slot(SlotId::CodeEditor);
     let point = [
-        (source::text_left(code) + 4.0) / app.views[Pane::Main as usize].width,
+        (text_left(code) + 4.0) / app.views[Pane::Main as usize].width,
         (code.bottom() - TEXT_ROW * 0.5) / app.views[Pane::Main as usize].height,
     ];
     input(&mut app, [Input::Press(point), Input::Release(point)]);
@@ -188,7 +208,7 @@ grip {{}} trail {{}}
 
     hit(&mut app, StudioAction::StepEnd);
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode(),
+        app.studio.as_ref().unwrap().display_mode_for_test(),
         DisplayMode::Preview
     );
     assert_eq!(session(&app).status()["cursor"]["line"], 22);

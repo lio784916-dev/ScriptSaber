@@ -1,8 +1,11 @@
 use super::super::*;
-use super::support::{
+use super::studio_support::{
     SECTION, chat_result, complete, hit, input, open_source, reply, session, workspace_hit,
 };
 use scriptsaber_ui::editor::FONT_SIZE;
+use scriptsaber_views::StudioAction;
+use serde_json::Value;
+use serde_json::json;
 
 #[test]
 fn chat_and_agent_share_the_dsl_and_command_reference() {
@@ -34,7 +37,7 @@ fn chat_and_agent_share_the_dsl_and_command_reference() {
         chat.split_once("\nAI commands").unwrap().1,
         guide.split_once("\nAI commands").unwrap().1,
     );
-    assert!(guide.ends_with(include_str!("../../ai/dsl-reference.txt")));
+    assert!(guide.ends_with(include_str!("../studio/ai/dsl-reference.txt")));
 }
 
 #[test]
@@ -109,7 +112,12 @@ fn ai_write_preserves_exact_source_and_is_one_undoable_edit_with_live_diagnostic
     assert_eq!(invalid["overwroteUnsavedDraft"], true);
     assert!(!invalid["diagnostics"].as_array().unwrap().is_empty());
     assert_eq!(
-        app.studio.as_ref().unwrap().source.diagnostics.len(),
+        app.studio
+            .as_ref()
+            .unwrap()
+            .editor_for_test()
+            .diagnostics
+            .len(),
         invalid["diagnostics"].as_array().unwrap().len()
     );
     assert_eq!(chat_result(&mut app, "get")["source"], "blade {\n");
@@ -182,7 +190,7 @@ fn ai_draft_save_and_bounds_use_the_workspace_source() {
         reply(&mut app, "ai new Moon Flower", "")["result"],
         json!({"file":"Moon Flower.scriptsaber","created":true})
     );
-    assert_eq!(app.drafts[&origin].source.as_ref(), SOURCE);
+    assert_eq!(app.drafts[&origin].source_for_test(), SOURCE);
     assert_eq!(
         reply(&mut app, "ai bounds", "")["result"]["maxMm"][2],
         1000.0
@@ -197,7 +205,7 @@ fn ai_draft_save_and_bounds_use_the_workspace_source() {
         json!({"file":"Renamed.scriptsaber","saved":true})
     );
     assert_eq!(
-        app.studio.as_ref().unwrap().file.text,
+        app.studio.as_ref().unwrap().filename(),
         "Renamed.scriptsaber"
     );
     let saved = complete(&mut app, ActionKind::SaveSource, IoResult::Success, &[]);

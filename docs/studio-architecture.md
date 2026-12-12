@@ -1,6 +1,6 @@
 # Studio の編集・解析設計
 
-`scriptsaber-app` が Studio の画面・操作を管理し、`scriptsaber-authoring` が本文と編集状態を持ち、言語処理系で評価する。ファイルとクリップボードは、ランタイムの I/O 要求をホストが処理する。[編集操作](../hosts/desktop/README.md#ソースを編集する) · [統合ランタイム C ABI](unified-runtime-abi.md#io-とコマンド操作)
+`scriptsaber-app` 内の Studio モジュールが編集操作・診断・プレビューと AI コマンドを担い、`scriptsaber-authoring` が本文と編集履歴を保持する。App は Studio の意図を受け取り、画面遷移、作品ごとの下書き、設定、ファイル・クリップボード・撮影の要求を扱う。AI による編集は応答の受理後に反映し、保存では応答を渡す前に App が I/O キューの空きを確認する。[Studio のモジュール契約](../crates/app/src/studio/mod.rs) · [編集操作](../hosts/desktop/README.md#ソースを編集する) · [統合ランタイム C ABI](unified-runtime-abi.md#io-とコマンド操作)
 
 ## 本文と編集履歴
 

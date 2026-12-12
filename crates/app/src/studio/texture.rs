@@ -14,19 +14,19 @@ const GAP: f32 = 8.0;
 const CELL_SIZE: f32 = 3.0;
 const MAX_CELLS: usize = 96;
 // Keep the combined normal preview below the same vertex budget as one full image.
-const NORMAL_CELLS: usize = 84;
+pub(crate) const NORMAL_CELLS: usize = 84;
 const SPHERE_CELLS: usize = 44;
 const NOISE_RADIUS: f32 = 20.0;
 const FRONT: [f32; 3] = [0.0, -1.0, 0.0];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Image {
+pub(super) enum Image {
     Slice(TextureValue),
     Sphere(NormalMap),
 }
 
 #[derive(Default)]
-pub(super) struct TexturePreview {
+pub(crate) struct TexturePreview {
     pub pointer: Option<[f32; 2]>,
     slice: Raster,
     sphere: Raster,
@@ -254,7 +254,7 @@ fn slice_normal(map: NormalMap, uv: [f32; 2]) -> [f32; 3] {
     perturb(FRONT, sample_noise([x, 0.0, z], map.noise.seed).1, map)
 }
 
-fn pixel(image: Image, uv: [f32; 2], footprint: f32) -> Option<[u8; 3]> {
+pub(super) fn pixel(image: Image, uv: [f32; 2], footprint: f32) -> Option<[u8; 3]> {
     let [x, z] = lattice_xz(uv);
     let plane = [x, 0.0, z];
     Some(match image {
@@ -417,81 +417,4 @@ fn linear_byte(value: f32) -> u8 {
 
 fn byte(value: f32) -> u8 {
     (255.0 * value.clamp(0.0, 1.0)).round() as u8
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use scriptsaber_abi::UI_SOLID;
-    use scriptsaber_ui::painter::UiMesh;
-
-    use crate::App;
-    use scriptsaber_lang::{GeometryChange, geometry_steps};
-
-    fn etched_textures() -> [TextureValue; 4] {
-        let source = include_bytes!("../../../lang/tests/fixtures/etched-saber.scriptsaber");
-        geometry_steps(source)
-            .unwrap()
-            .into_iter()
-            .filter_map(|step| match step.change {
-                GeometryChange::Texture(value) => Some(value),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap()
-    }
-
-    #[test]
-    fn etched_texture_pixels_match_shader_reference_values() {
-        let [raw, ranged, normal, stripes] = etched_textures();
-        // At v=0.125 the footprint straddles the boundary at phase 1.5.
-        // The two sRGB literals contribute equal linear-light weights.
-        assert_eq!(
-            pixel(Image::Slice(stripes), [0.25, 0.125], 1.0 / 96.0),
-            Some([205; 3])
-        );
-        assert_eq!(
-            pixel(Image::Slice(stripes), [0.25, 0.1], 1.0 / 96.0),
-            Some([255; 3])
-        );
-
-        // At (-6.25, 0, 3.75) in lattice coordinates, the reference
-        // interpolation gives 0.3134094 and gradient (-0.5601364, 0, 0.1352857).
-        let uv = [0.34375, 0.59375];
-        assert_eq!(pixel(Image::Slice(raw), uv, 1.0 / 96.0), Some([152; 3]));
-        assert_eq!(pixel(Image::Slice(ranged), uv, 1.0 / 96.0), Some([241; 3]));
-        assert_eq!(
-            pixel(Image::Slice(normal), uv, 1.0 / 96.0),
-            Some([131, 0, 127])
-        );
-    }
-
-    #[test]
-    fn texture_quads_fit_the_panel_and_share_a_vertex_budget() {
-        let [_, _, normal, stripes] = etched_textures();
-        let mut app = App::new().unwrap();
-        let mut preview = TexturePreview::default();
-        let mut draw = |value, clip| {
-            let mut painter = Painter {
-                mesh: UiMesh::default(),
-                atlas: &mut app.atlas,
-                clip,
-            };
-            preview.draw(&mut painter, clip, ("texture", value));
-            painter
-                .mesh
-                .vertices
-                .iter()
-                .filter(|vertex| vertex.kind == UI_SOLID)
-                .count()
-        };
-        let large = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        assert_eq!(draw(stripes, large), 4 * 96 * 96);
-        let both = draw(normal, large);
-        assert!(both > 4 * NORMAL_CELLS * NORMAL_CELLS);
-        assert!(both <= 4 * 96 * 96);
-        let small = draw(stripes, Rect::new(0.0, 0.0, 100.0, 800.0));
-        assert_eq!(small, 4 * 28 * 28);
-    }
 }

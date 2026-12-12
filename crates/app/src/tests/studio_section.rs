@@ -1,8 +1,11 @@
 use super::super::*;
-use super::support::{SECTION, click, hit, input, open_source, session, source_layout};
+use super::studio_support::{SECTION, click, hit, input, open_source, session, source_layout};
+use crate::studio::test_support::{section_point, text_left};
 use scriptsaber_ui::editor::TEXT_ROW;
 use scriptsaber_ui::painter::Rect;
+use scriptsaber_views::DisplayMode;
 use scriptsaber_views::Language;
+use scriptsaber_views::StudioAction;
 
 #[test]
 fn section_drag_edits_only_its_literal_axis_and_undo_restores_the_source() {
@@ -16,9 +19,12 @@ fn section_drag_edits_only_its_literal_axis_and_undo_restores_the_source() {
     hit(&mut app, StudioAction::StepNext);
     let studio = app.studio.as_ref().unwrap();
     let layout = source_layout(&app);
-    let section = studio.session.scene().section.as_ref().unwrap();
-    let [x, y] = Plane::new(layout.slot(SlotId::SourcePreviewContent), section)
-        .screen(section.handles[0].position_m);
+    let section = studio.session_for_test().scene().section.as_ref().unwrap();
+    let [x, y] = section_point(
+        layout.slot(SlotId::SourcePreviewContent),
+        section,
+        section.handles[0].position_m,
+    );
     let from = [
         x / app.views[Pane::Main as usize].width,
         y / app.views[Pane::Main as usize].height,
@@ -32,13 +38,28 @@ fn section_drag_edits_only_its_literal_axis_and_undo_restores_the_source() {
         [Input::Press(from), Input::Move(to), Input::Release(to)],
     );
     let studio = app.studio.as_ref().unwrap();
-    assert!(studio.session.current().contains("path2(fixed, -"));
+    assert!(
+        studio
+            .session_for_test()
+            .current()
+            .contains("path2(fixed, -")
+    );
     assert_eq!(
-        studio.session.scene().section.as_ref().unwrap().handles[0].position_m[0],
+        studio
+            .session_for_test()
+            .scene()
+            .section
+            .as_ref()
+            .unwrap()
+            .handles[0]
+            .position_m[0],
         0.0
     );
     hit(&mut app, StudioAction::Undo);
-    assert_eq!(app.studio.as_ref().unwrap().session.current(), SECTION);
+    assert_eq!(
+        app.studio.as_ref().unwrap().session_for_test().current(),
+        SECTION
+    );
 }
 
 #[test]
@@ -64,10 +85,14 @@ fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
     hit(&mut app, StudioAction::StepEnd);
     let studio = app.studio.as_ref().unwrap();
     assert_eq!(
-        studio.session.selected_operation().unwrap().operation,
+        studio
+            .session_for_test()
+            .selected_operation()
+            .unwrap()
+            .operation,
         "lathe"
     );
-    assert_eq!(studio.display_mode(), DisplayMode::Preview);
+    assert_eq!(studio.display_mode_for_test(), DisplayMode::Preview);
     assert_ne!(app.preview_scene().visible, 0);
     for (language, caption) in [(Language::En, "RZ section"), (Language::Ja, "RZ 断面")] {
         app.settings.language = language;
@@ -93,11 +118,11 @@ fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
         ["path2", "lineTo", "lineTo"]
     );
     assert_eq!(session(&app).scene().meshes[0].creation_stop, 4);
-    let [x, y] = Plane::new(
+    let [x, y] = section_point(
         source_layout(&app).slot(SlotId::SourcePreviewContent),
         section,
-    )
-    .screen(section.handles[1].position_m);
+        section.handles[1].position_m,
+    );
     let viewport = &app.views[Pane::Main as usize];
     let from = [x / viewport.width, y / viewport.height];
     let to = [(x + 12.0) / viewport.width, (y - 12.0) / viewport.height];
@@ -129,18 +154,18 @@ fn clicking_a_path_line_in_section_mode_selects_its_operation() {
     let code = source_layout(&app).slot(SlotId::CodeEditor);
     let studio = app.studio.as_ref().unwrap();
     let (index, _) = studio
-        .source
+        .editor_for_test()
         .display
         .rows
         .iter()
         .enumerate()
         .find(|(_, row)| row.number == Some(3))
         .unwrap();
-    let y = code.top() + TEXT_ROW * (index as f32 + 0.5) - studio.source.scroll;
+    let y = code.top() + TEXT_ROW * (index as f32 + 0.5) - studio.editor_for_test().scroll;
     let rect = Rect::new(
-        source::text_left(code) + 10.0,
+        text_left(code) + 10.0,
         y - 1.0,
-        source::text_left(code) + 12.0,
+        text_left(code) + 12.0,
         y + 1.0,
     );
     click(&mut app, rect);
@@ -149,7 +174,7 @@ fn clicking_a_path_line_in_section_mode_selects_its_operation() {
         "close"
     );
     assert_eq!(
-        app.studio.as_ref().unwrap().display_mode(),
+        app.studio.as_ref().unwrap().display_mode_for_test(),
         DisplayMode::Section
     );
     assert!(session(&app).scene().section.is_some());

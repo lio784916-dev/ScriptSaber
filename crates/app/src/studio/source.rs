@@ -17,10 +17,10 @@ use scriptsaber_ui::{
 
 use scriptsaber_authoring::Session;
 
-pub(super) const GUTTER: f32 = 67.0;
+pub(crate) const GUTTER: f32 = 67.0;
 
 #[derive(Default)]
-pub(super) struct SourceEditor {
+pub(crate) struct SourceEditor {
     pub anchor: Option<usize>,
     pub composing: String,
     pub scroll: f32,
@@ -316,7 +316,7 @@ impl SourceEditor {
     }
 }
 
-pub(super) fn text_left(rect: Rect) -> f32 {
+pub(crate) fn text_left(rect: Rect) -> f32 {
     rect.left() + GUTTER.min(rect.width() * 0.25)
 }
 

@@ -1,98 +1,83 @@
-use super::super::*;
+use scriptsaber_abi::HostKind;
+use scriptsaber_analysis::AnalysisDiagnostic;
+use scriptsaber_authoring::Session;
+use scriptsaber_lang::{GeometryChange, SceneSection, geometry_steps};
+use scriptsaber_model::TextureValue;
 use scriptsaber_ui::painter::Rect;
-use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
+use scriptsaber_views::{DisplayMode, Language, StudioAction};
 
-pub(super) const SECTION: &str = r#"blade {
-    let fixed = 0mm
-    let shape = path2(fixed, 0mm).lineTo(10mm, 0mm).lineTo(0mm, 10mm).close()
-    let body = shape.extrude(700mm)
-}
-grip {}
-trail {}
-"#;
+use super::super::{Draft, Studio, section::Plane, source::SourceEditor};
+pub(crate) use super::super::{
+    source::{GUTTER, text_left},
+    texture::{NORMAL_CELLS, TexturePreview},
+};
 
-pub(super) fn source_layout(app: &App) -> Layout {
-    assert_eq!(app.page, Page::Source);
-    app.layout(Pane::Main)
+pub(crate) fn section_point(rect: Rect, section: &SceneSection, position: [f32; 2]) -> [f32; 2] {
+    Plane::new(rect, section).screen(position)
 }
 
-pub(super) fn workspace_hit(app: &mut App, which: WorkspaceAction) {
-    let rect = crate::tests::support::viewer_control(app, which);
-    click(app, rect);
+pub(crate) fn etched_textures() -> [TextureValue; 4] {
+    let source = include_bytes!("../../../../lang/tests/fixtures/etched-saber.scriptsaber");
+    geometry_steps(source)
+        .unwrap()
+        .into_iter()
+        .filter_map(|step| match step.change {
+            GeometryChange::Texture(value) => Some(value),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap()
 }
 
-pub(super) fn open_source(app: &mut App) {
-    workspace_hit(app, WorkspaceAction::Page(WorkspacePage::Source));
-}
-
-pub(super) fn hit(app: &mut App, which: StudioAction) {
-    let layout = source_layout(app);
-    let rect = layout.action_rect(UiAction::Studio(which)).unwrap();
-    click(app, rect);
-}
-
-pub(super) fn click(app: &mut App, rect: Rect) {
-    let point = [
-        (rect.left() + rect.right()) / (2.0 * app.views[Pane::Main as usize].width),
-        (rect.top() + rect.bottom()) / (2.0 * app.views[Pane::Main as usize].height),
-    ];
-    input(app, [Input::Press(point), Input::Release(point)]);
-}
-
-pub(super) fn session(app: &App) -> &Session {
-    &app.studio.as_ref().unwrap().session
-}
-
-pub(super) fn right_pose(app: &App) -> (f64, f32) {
-    let scene = session(app).render_scene();
-    let pose = scene.hands[1].pose;
-    (pose.rotation_deg[0], pose.speed_mps)
-}
-
-pub(super) fn input<const N: usize>(app: &mut App, inputs: [Input; N]) {
-    for event in inputs {
-        app.push_input(Pane::Main, event).unwrap();
+impl Draft {
+    pub(crate) fn source_for_test(&self) -> &str {
+        &self.source
     }
-    app.step(0.0).unwrap();
 }
 
-pub(super) fn complete(
-    app: &mut App,
-    expect: ActionKind,
-    result: IoResult,
-    bytes: &[u8],
-) -> Vec<u8> {
-    let action = app.next_action().unwrap();
-    assert_eq!(action.kind, expect);
-    let (id, payload) = (action.id, action.payload.clone());
-    app.take_action();
-    app.complete_io(id, result, bytes).unwrap();
-    app.step(0.0).unwrap();
-    payload
-}
+impl Studio {
+    pub(crate) fn session_for_test(&self) -> &Session {
+        &self.session
+    }
 
-pub(super) fn reply(app: &mut App, command: &str, source: &str) -> Value {
-    let mut value = Value::Null;
-    app.studio_command(command, source, |reply| {
-        value = reply;
-        true
-    });
-    value
-}
+    pub(crate) fn session_for_test_mut(&mut self) -> &mut Session {
+        &mut self.session
+    }
 
-pub(super) fn paste_ai(app: &mut App, text: &str) {
-    use scriptsaber_views::AiAction;
-    workspace_hit(app, UiAction::Ai(AiAction::PasteRun));
-    complete(
-        app,
-        ActionKind::ReadClipboard,
-        IoResult::Success,
-        text.as_bytes(),
-    );
-}
+    pub(crate) fn editor_for_test(&self) -> &SourceEditor {
+        &self.source
+    }
 
-pub(super) fn chat_result(app: &mut App, command: &str) -> Value {
-    paste_ai(app, command);
-    let copied = complete(app, ActionKind::WriteClipboard, IoResult::Success, &[]);
-    serde_json::from_slice(&copied).unwrap()
+    pub(crate) fn set_diagnostics_for_test(&mut self, diagnostics: Vec<AnalysisDiagnostic>) {
+        self.source.diagnostics = diagnostics;
+    }
+
+    pub(crate) fn focus_for_test(&self) -> Option<StudioAction> {
+        self.focus
+    }
+
+    pub(crate) fn highlight_for_test(&self) -> bool {
+        self.preview.highlight
+    }
+
+    pub(crate) fn has_capture_for_test(&self) -> bool {
+        self.preview.capture.is_some()
+    }
+
+    pub(crate) fn display_mode_for_test(&self) -> DisplayMode {
+        self.display_mode()
+    }
+
+    pub(crate) fn shortcut_hints_for_test(
+        &self,
+        language: Language,
+        host: HostKind,
+    ) -> impl Iterator<Item = &'static str> + use<> {
+        self.shortcut_hints(language, host)
+    }
+
+    pub(crate) fn step_caption_for_test(&self, language: Language) -> String {
+        self.step_caption(language)
+    }
 }

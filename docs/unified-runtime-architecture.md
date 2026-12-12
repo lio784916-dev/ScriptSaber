@@ -101,7 +101,7 @@ flowchart TD
 | 作品制作 | `crates/authoring/` (`scriptsaber-authoring`) | カタログ、調整版、本文と編集履歴、TOML の保存・復元、ステップ・試射・スイング・描画用形状の評価を担当する。`wasm32` 対応。 |
 | プレビュー | `crates/preview/` (`scriptsaber-preview`) | Viewer と Studio のシーン配置、カメラ、境界、投影、描画データを共有する。 |
 | 画面 | `crates/views/` (`scriptsaber-views`) | 表示データ、ページ・操作の型、ホスト別のペインレイアウトを定義する。 |
-| アプリ本体 | `crates/app/` (`scriptsaber-app`) | ホストとの入出力、ゲームプレイ、宣言 UI、プレビューの制御と合成を担当する。`wasm32` 対応・OS/Unity 非依存。 |
+| アプリ本体 | `crates/app/` (`scriptsaber-app`) | ホストとの入出力、ゲームプレイ、宣言 UI、プレビューの制御と合成を担当する。編集中の文書・プレビューと AI コマンドは内部の Studio モジュールが扱う。`wasm32` 対応・OS/Unity 非依存。 |
 | 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。`scriptsaber-abi` の型と関数シグネチャに従って、ホストの入力を検証し、アプリの処理を呼び出す。Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
 | VR ホスト | `mod/ScriptSaber/` | `Libs/Native/scriptsaber.dll` をロードし、BSML の `MenuButtons` で左の Mod 一覧に専用画面の入口を、`GameplaySetup` で Solo の Mods 内にタブを登録する。UI は共通の本体から受け取る。レーザー入力転送、`Ui.shader` による 2D UI 描画、本物の 3D セイバー＆トレイル描画のみを行う。 |
 | Desktop ホスト | `hosts/desktop/` | `scriptsaber.dll` をロードする Direct3D 11 の exe（`ScriptSaber.exe`）。Beat Saber フォルダの `UserData/ScriptSaber/` だけでなく、ユーザーが指定した任意ディレクトリの `.scriptsaber` も一覧・読み込み・保存できる。GUI 起動に加え、**コマンドで同じ exe を操作するライブ操作モード（名前付きパイプ）とヘッドレスバッチモード（オフスクリーン GPU 描画＋PNG/JSON 出力）**を備える。 |

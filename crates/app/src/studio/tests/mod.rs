@@ -1,13 +1,4 @@
-mod ai_capture;
-mod ai_host;
-mod ai_query;
-mod completion;
-mod playback;
-mod preview_modes;
-mod section;
-mod session_io;
-mod source_input;
-mod source_ui;
-mod step_follow;
-mod support;
+pub(crate) mod support;
+mod syntax;
+mod texture;
 mod texture_syntax;

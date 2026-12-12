@@ -1,5 +1,5 @@
 use scriptsaber_authoring::{Swing, diagnostic_value, millimeters};
-use scriptsaber_preview::{Bounds, Focus, HandSelection, PreviewCamera, uses_world_preview};
+use scriptsaber_preview::{Bounds, Focus, HandSelection, PreviewCamera};
 use std::collections::BTreeSet;
 
 use scriptsaber_analysis::{Analysis, analyze, completion::CompletionKind};
@@ -9,188 +9,49 @@ use scriptsaber_lang::{
 use scriptsaber_model::{FrameNotification, MAX_VERTICES};
 use serde_json::{Value, json};
 
-use crate::ai::{self, Capture, Command, Origin, Stop};
+pub(crate) mod protocol;
+
+use protocol::{Capture, Command, Stop};
 
 use super::{
     preview::{CaptureFraming, CaptureView, focus_points},
     *,
 };
 
-impl App {
-    pub(crate) fn run_ai(
-        &mut self,
-        input: &str,
-        origin: Origin<'_>,
-        publish: impl FnOnce(Value) -> Result<()>,
-    ) -> Result<()> {
-        let agent = matches!(origin, Origin::Agent(_));
-        let command = ai::parse(input, origin)?;
-        if uses_world_preview(self.host) {
-            return Err("AI commands require the desktop or web workspace".into());
-        }
-        let name = command.name();
-        let capture = matches!(command, Command::Capture(_));
-        let changes_preview = !matches!(
-            command,
-            Command::Get(_) | Command::Diagnostics | Command::Bounds(_) | Command::Complete(..)
-        );
-        if changes_preview
-            && self
-                .studio
-                .as_ref()
-                .is_some_and(|studio| studio.is_saving() || studio.drag.is_some())
-        {
-            return Err(
-                "Finish the active source edit or save before running an AI command".into(),
-            );
-        }
-        let page = if changes_preview && !self.page.uses_studio() {
-            Page::Ai
-        } else {
-            self.page
-        };
-        let layout = self.layout_for_page(Pane::Main, page);
-        let mut controls = Controls {
-            angle: self.axial_drag.angle() as f32,
-            camera: self.axial_drag.camera(),
-            hand: self.preview_hand,
-            vr: uses_world_preview(self.host),
-            swing: self.swing,
-            default_bpm: self.settings.swing_bpm,
-        };
-        let mut detail = String::new();
-        let publish = |reply: Value| {
-            if agent {
-                detail = if capture {
-                    "preview".to_owned()
-                } else if let Some(diagnostics) = reply["diagnostics"].as_array() {
-                    format!("{} diagnostics", diagnostics.len())
-                } else {
-                    "ok".to_owned()
-                };
-            }
-            publish(reply)
-        };
-
-        if let Command::New(requested) = command {
-            let file = requested.map_or_else(
-                || Ok(self.studio_copy_name("saber.scriptsaber")),
-                ai_filename,
-            )?;
-            let studio = Studio::new(String::new(), file, NEW_SOURCE_TEMPLATE.into(), None)?;
-            let mut reply = json!({"file": studio.file.text, "created": true});
-            if self
-                .studio
-                .as_ref()
-                .is_some_and(|previous| previous.origin.is_empty())
-            {
-                reply["replacedUnsavedNew"] = json!(true);
-            }
-            publish(reply)?;
-            self.archive_source_workspace();
-            self.attach_studio(studio);
-            controls.angle = 0.0;
-            controls.camera = PreviewCamera::default();
-            controls.swing = Swing::Stopped;
-        } else {
-            let mut new_studio = if self.studio.is_none() {
-                Some(self.current_studio()?)
-            } else {
-                None
-            };
-            if let Command::Save(requested) = command {
-                let studio = self.studio.as_ref().or(new_studio.as_ref()).unwrap();
-                let requested = requested.map(ai_filename).transpose()?;
-                let (id, work) = self.source_for_save_as(
-                    studio,
-                    requested
-                        .as_deref()
-                        .unwrap_or_else(|| studio.file.text.trim()),
-                )?;
-                // Chat queues a clipboard reply along with the save.
-                self.actions
-                    .reserve(if agent { 1 } else { 2 })
-                    .map_err(|_| "Too many pending requests")?;
-                publish(json!({"file": id, "saved": true}))?;
-                if let Some(studio) = new_studio {
-                    self.attach_studio(studio);
-                }
-                self.studio.as_mut().unwrap().file.replace(id.clone());
-                self.queue_source_save(id, work)?;
-            } else {
-                let studio = self.studio.as_mut().or(new_studio.as_mut()).unwrap();
-                studio.run_ai(command, &layout, &self.atlas, &mut controls, publish)?;
-                if changes_preview && let Some(studio) = new_studio {
-                    self.attach_studio(studio);
-                }
-            }
-        }
-        self.set_page(page);
-        if controls.angle != self.axial_drag.angle() as f32 {
-            self.axial_drag.set_angle(controls.angle);
-        }
-        self.set_preview_hand(controls.hand);
-        if capture || controls.camera != self.axial_drag.camera() {
-            self.axial_drag.set_camera(controls.camera);
-        }
-        self.swing = controls.swing;
-        if changes_preview && self.active_source().is_some() {
-            self.step_source_preview();
-        }
-        if agent {
-            self.ai.record(name, &detail);
-        }
-        self.ui_dirty = true;
-        Ok(())
-    }
-}
-
-fn ai_filename(name: &str) -> Result<String> {
-    let mut filename = name.to_owned();
-    if !filename
-        .rsplit_once('.')
-        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("scriptsaber"))
-    {
-        filename.push_str(".scriptsaber");
-    }
-    if filename.contains("..") || !source_filename(&filename) {
-        return Err("Expected a safe single .scriptsaber filename".into());
-    }
-    Ok(filename)
-}
-
-struct Controls {
-    angle: f32,
-    camera: PreviewCamera,
-    hand: HandSelection,
-    vr: bool,
-    swing: Swing,
-    default_bpm: f64,
+pub(crate) struct Controls {
+    pub(crate) angle: f32,
+    pub(crate) camera: PreviewCamera,
+    pub(crate) hand: HandSelection,
+    pub(crate) vr: bool,
+    pub(crate) swing: Swing,
+    pub(crate) default_bpm: f64,
 }
 
 impl Studio {
-    fn run_ai(
+    pub(crate) fn run_ai(
         &mut self,
         command: Command<'_>,
         layout: &Layout,
         atlas: &Atlas,
-        controls: &mut Controls,
+        mut controls: Controls,
         publish: impl FnOnce(Value) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<Controls> {
         match command {
             Command::Get(fields) => publish(self.ai_fields(
                 if fields.is_empty() {
-                    ai::GET_FIELDS
+                    protocol::GET_FIELDS
                 } else {
                     &fields
                 },
-                controls,
+                &controls,
             ))?,
             Command::Diagnostics => {
-                publish(self.ai_fields(&["file", "dirty", "diagnostics"], controls))?
+                publish(self.ai_fields(&["file", "dirty", "diagnostics"], &controls))?
             }
             Command::Bounds(target) => publish(self.bounds(&target)?)?,
-            Command::New(_) | Command::Save(_) => unreachable!("handled by App"),
+            Command::New(_) | Command::Save(_) => {
+                unreachable!("new and save require the workspace host")
+            }
             Command::Write(source) => {
                 let diagnostics = diagnostics(&analyze(source));
                 let dirty = self.dirty();
@@ -290,10 +151,10 @@ impl Studio {
                 self.refresh_preview = true;
             }
             Command::Capture(options) => {
-                self.capture_ai(options, layout, atlas, controls, publish)?
+                self.capture_ai(options, layout, atlas, &mut controls, publish)?
             }
         }
-        Ok(())
+        Ok(controls)
     }
 
     fn ai_fields(&self, fields: &[&str], controls: &Controls) -> Value {
@@ -418,7 +279,7 @@ impl Studio {
     ) -> Result<()> {
         let rect = options
             .size
-            .map_or_else(|| layout.slot(SlotId::Preview), ai::capture_rect);
+            .map_or_else(|| layout.slot(SlotId::Preview), protocol::capture_rect);
         if !rect.has_area() {
             return Err("The preview is not visible at the current viewport size".into());
         }
