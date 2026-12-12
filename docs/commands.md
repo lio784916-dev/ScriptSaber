@@ -33,6 +33,12 @@ Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を
 
 対象を絞るには `cargo test --offline --locked -p scriptsaber-core --test trails` や `cargo test --offline --locked -p scriptsaber-app <名前の一部>` を使う。
 
+## Rust CI と精読予算
+
+GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査する。
+
+`./tools/ReadBudget.ps1` は、作業者が変更前にコード全体を読める規模を保つため、単位ごとに本体とテストのバイト数を表示する。標準上限は合計 200,000 バイトで、160,000 バイト以上から `warn`、上限を超えると `over` になる。標準上限を超えても理由付きの例外上限（最大 300,000 バイト）以内なら `exception` と表示する。CI とローカルの既定実行は警告のみで終了コード 0、`./tools/ReadBudget.ps1 -Strict` は `over` があると終了コード 1 を返す。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
+
 ## デスクトップ（`hosts/desktop`）
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Build.ps1` で `target/desktop/ScriptSaber.exe` と `scriptsaber.dll` をビルドする。ウィンドウのライブ操作と、オフスクリーン GPU 描画による PNG・JSON の出力を同じ exe で検証できる。[起動・操作と検証例](../hosts/desktop/README.md)

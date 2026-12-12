@@ -1,0 +1,43 @@
+name: Rust CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run Rust tests
+        run: cargo test --workspace --offline --locked
+
+      - name: Build scriptsaber for WebAssembly
+        run: cargo build --release --locked --target wasm32-unknown-unknown -p scriptsaber
+
+      - name: Check documentation links
+        run: pwsh -NoProfile -File tools/CheckDocLinks.ps1
+
+      - name: Measure reading budgets
+        run: pwsh -NoProfile -File tools/ReadBudget.ps1
