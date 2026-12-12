@@ -39,7 +39,7 @@ pub fn build_handle(definition: &SaberDefinition) -> Option<Mesh> {
 
 /// Builds an owned copy of a named mesh in saber-local coordinates.
 pub fn build_mesh(definition: &MeshDefinition) -> Mesh {
-    definition.mesh.rounded(definition.adjust_scale)
+    rounded(&definition.mesh, definition.adjust_scale)
 }
 
 fn evaluated_mesh(mesh: Mesh) -> EvaluatedMesh {
@@ -55,7 +55,8 @@ fn evaluated_mesh(mesh: Mesh) -> EvaluatedMesh {
     }
 }
 
-pub(crate) trait EvaluatedMeshGeometry {
+/// 静的評価で検証済みの空でない立体に適用するメッシュ操作。
+pub trait EvaluatedMeshGeometry {
     fn append(&mut self, other: &Self);
     fn repeat(&mut self, count: usize, transform: impl FnMut(&mut Self, usize));
     fn mirror(&mut self, axis: usize);
@@ -64,12 +65,8 @@ pub(crate) trait EvaluatedMeshGeometry {
     fn rotate(&mut self, degrees: [f64; 3], about_center: bool);
     fn bend(&mut self, degrees: f64, axis: usize) -> bool;
     fn twist(&mut self, degrees: f64);
-    fn z_range(&self) -> [f64; 2];
     fn flat_vertex_count(&self) -> usize;
-    fn flatten_normals(&mut self);
     fn output_positions(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_;
-    fn output_normals(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_;
-    fn rounded(&self, adjust: [f32; 3]) -> Mesh;
     fn valid_transform(&self, adjust: [f32; 3]) -> bool;
 }
 
@@ -162,7 +159,7 @@ impl EvaluatedMeshGeometry for EvaluatedMesh {
     }
 
     fn bend(&mut self, degrees: f64, axis: usize) -> bool {
-        let [min, max] = self.z_range();
+        let [min, max] = z_range(self);
         let length = max - min;
         if degrees == 0.0 || length == 0.0 {
             return true;
@@ -190,7 +187,7 @@ impl EvaluatedMeshGeometry for EvaluatedMesh {
     }
 
     fn twist(&mut self, degrees: f64) {
-        let [min, max] = self.z_range();
+        let [min, max] = z_range(self);
         let length = max - min;
         if degrees == 0.0 || length == 0.0 {
             return;
@@ -209,38 +206,8 @@ impl EvaluatedMeshGeometry for EvaluatedMesh {
         }
     }
 
-    fn z_range(&self) -> [f64; 2] {
-        let first = self.positions[0][2];
-        self.positions[1..]
-            .iter()
-            .fold([first; 2], |[min, max], p| [min.min(p[2]), max.max(p[2])])
-    }
-
     fn flat_vertex_count(&self) -> usize {
         self.indices.len()
-    }
-
-    fn flatten_normals(&mut self) {
-        let count = self.flat_vertex_count();
-        let mut positions = Vec::with_capacity(count);
-        let mut normals = Vec::with_capacity(count);
-        let mut uvs = Vec::with_capacity(count);
-        for triangle in self.indices.as_chunks::<3>().0 {
-            let indices = triangle.map(|index| index as usize);
-            let [a, b, c] = indices.map(|index| self.positions[index]);
-            let ab = std::array::from_fn(|axis| b[axis] - a[axis]);
-            let ac = std::array::from_fn(|axis| c[axis] - a[axis]);
-            // This cross product follows the outward index order used by Unity.
-            normals.extend([normalized(cross(ab, ac)); 3]);
-            positions.extend([a, b, c]);
-            uvs.extend(indices.map(|index| self.uvs[index]));
-        }
-        self.positions = positions;
-        self.normals = normals;
-        self.uvs = uvs;
-        for (index, vertex) in self.indices.iter_mut().enumerate() {
-            *vertex = index as u32;
-        }
     }
 
     fn output_positions(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_ {
@@ -250,31 +217,10 @@ impl EvaluatedMeshGeometry for EvaluatedMesh {
             .map(move |&p| scaled_position(p, factors).map(|value| value as f32))
     }
 
-    fn output_normals(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_ {
-        let factors = adjust.map(f64::from);
-        self.normals.iter().map(move |&n| {
-            let normal = if adjust == [1.0; 3] {
-                n
-            } else {
-                scaled_normal(n, factors)
-            };
-            normal.map(|value| value as f32)
-        })
-    }
-
-    fn rounded(&self, adjust: [f32; 3]) -> Mesh {
-        Mesh {
-            positions: self.output_positions(adjust).collect(),
-            normals: self.output_normals(adjust).collect(),
-            uvs: self.uvs.clone(),
-            indices: self.indices.clone(),
-        }
-    }
-
     fn valid_transform(&self, adjust: [f32; 3]) -> bool {
         // Check the rounded output without feeding the rounding back into the chain.
         let positions: Vec<_> = self.output_positions(adjust).collect();
-        let normals: Vec<_> = self.output_normals(adjust).collect();
+        let normals: Vec<_> = output_normals(self, adjust).collect();
         let mut min = positions[0];
         let mut max = min;
         for point in &positions {
@@ -311,7 +257,59 @@ impl EvaluatedMeshGeometry for EvaluatedMesh {
     }
 }
 
-pub(crate) trait MeshDefinitionGeometry {
+fn z_range(mesh: &EvaluatedMesh) -> [f64; 2] {
+    let first = mesh.positions[0][2];
+    mesh.positions[1..]
+        .iter()
+        .fold([first; 2], |[min, max], p| [min.min(p[2]), max.max(p[2])])
+}
+
+fn flatten_normals(mesh: &mut EvaluatedMesh) {
+    let count = mesh.flat_vertex_count();
+    let mut positions = Vec::with_capacity(count);
+    let mut normals = Vec::with_capacity(count);
+    let mut uvs = Vec::with_capacity(count);
+    for triangle in mesh.indices.as_chunks::<3>().0 {
+        let indices = triangle.map(|index| index as usize);
+        let [a, b, c] = indices.map(|index| mesh.positions[index]);
+        let ab = std::array::from_fn(|axis| b[axis] - a[axis]);
+        let ac = std::array::from_fn(|axis| c[axis] - a[axis]);
+        // This cross product follows the outward index order used by Unity.
+        normals.extend([normalized(cross(ab, ac)); 3]);
+        positions.extend([a, b, c]);
+        uvs.extend(indices.map(|index| mesh.uvs[index]));
+    }
+    mesh.positions = positions;
+    mesh.normals = normals;
+    mesh.uvs = uvs;
+    for (index, vertex) in mesh.indices.iter_mut().enumerate() {
+        *vertex = index as u32;
+    }
+}
+
+fn output_normals(mesh: &EvaluatedMesh, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_ {
+    let factors = adjust.map(f64::from);
+    mesh.normals.iter().map(move |&n| {
+        let normal = if adjust == [1.0; 3] {
+            n
+        } else {
+            scaled_normal(n, factors)
+        };
+        normal.map(|value| value as f32)
+    })
+}
+
+fn rounded(mesh: &EvaluatedMesh, adjust: [f32; 3]) -> Mesh {
+    Mesh {
+        positions: mesh.output_positions(adjust).collect(),
+        normals: output_normals(mesh, adjust).collect(),
+        uvs: mesh.uvs.clone(),
+        indices: mesh.indices.clone(),
+    }
+}
+
+/// メッシュ定義への操作に合わせて生成元ごとの頂点数を更新する。
+pub trait MeshDefinitionGeometry {
     fn add_leaf_source(&mut self, name: String);
     fn repeat_sources(&mut self, count: usize);
     fn flatten_normals(&mut self);
@@ -335,7 +333,7 @@ impl MeshDefinitionGeometry for MeshDefinition {
     }
 
     fn flatten_normals(&mut self) {
-        self.mesh.flatten_normals();
+        flatten_normals(&mut self.mesh);
         for source in &mut self.sources {
             source.vertices = source.flat_vertices;
         }
@@ -359,7 +357,8 @@ fn normalized([x, y, z]: [f64; 3]) -> [f64; 3] {
     [x / length, y / length, z / length]
 }
 
-pub(crate) fn sin_cos_degrees(degrees: f64) -> (f64, f64) {
+/// 度で指定した角度の正弦と余弦を返す。90 度の倍数では厳密値を返す。
+pub fn sin_cos_degrees(degrees: f64) -> (f64, f64) {
     let degrees = degrees % 360.0;
     match degrees {
         0.0 => (0.0, 1.0),
@@ -382,7 +381,8 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-pub(crate) enum Geometry {
+/// 単一の立体の生成に使う寸法と分割数。呼び出し側で検証して渡す。
+pub enum Geometry {
     Box {
         size: [f32; 3],
         segments: usize,
@@ -420,7 +420,7 @@ pub(crate) enum Geometry {
 }
 
 impl Geometry {
-    pub(crate) fn vertex_count(&self) -> usize {
+    pub fn vertex_count(&self) -> usize {
         match *self {
             Self::Box { segments, .. } => 8 + 8 * (segments + 1),
             Self::Cylinder { segments, .. } => 4 * (segments + 1),
@@ -485,7 +485,7 @@ impl Geometry {
         mesh
     }
 
-    pub(crate) fn evaluate(&self) -> EvaluatedMesh {
+    pub fn evaluate(&self) -> EvaluatedMesh {
         evaluated_mesh(self.mesh())
     }
 }
@@ -556,7 +556,8 @@ fn build_box(mesh: &mut Mesh, size: [f32; 3], segments: usize) {
     }
 }
 
-pub(crate) fn cylinder_ring(radius: f32, segments: usize) -> Vec<[f32; 2]> {
+/// XY 平面で +X から +Y に向けて円周を等分する点を返す。始点は 1 回だけ含める。
+pub fn cylinder_ring(radius: f32, segments: usize) -> Vec<[f32; 2]> {
     (0..segments)
         .map(|index| {
             let (sine, cosine) = if segments.is_multiple_of(4) {
@@ -780,7 +781,7 @@ fn build_cone(mesh: &mut Mesh, radius: f32, length: f32, segments: usize) {
     add_round_cap(mesh, &ring, &outward, -half, -1.0);
 }
 
-pub(crate) fn add_round_cap(
+pub(super) fn add_round_cap(
     mesh: &mut Mesh,
     ring: &[[f32; 2]],
     outward: &[[f32; 2]],

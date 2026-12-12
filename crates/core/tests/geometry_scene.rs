@@ -1,5 +1,6 @@
 use scriptsaber_core::FrameProgramExt;
-use scriptsaber_core::{build_mesh, evaluate_geometry, geometry_scene, geometry_steps, open};
+use scriptsaber_core::{evaluate_geometry, geometry_scene, geometry_steps, open};
+use scriptsaber_geometry::build_mesh;
 use scriptsaber_model::{FramePaint, FrameTarget, FrameUpdate, MeshKind};
 
 const ETCHED: &str = include_str!("fixtures/etched-saber.scriptsaber");

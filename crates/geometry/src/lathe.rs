@@ -4,14 +4,15 @@ use crate::{
 };
 use scriptsaber_model::Mesh;
 
-pub(crate) struct Lathe {
+pub struct Lathe {
     points: Vec<SectionPoint>,
     segments: usize,
     orientation: f64,
 }
 
 impl Lathe {
-    pub(crate) fn new(points: &[SectionPoint], segments: usize) -> Result<Self, &'static str> {
+    /// 検証済みの分割数と、両端を平滑化しない輪郭から回転体の定義を作る。
+    pub fn new(points: &[SectionPoint], segments: usize) -> Result<Self, &'static str> {
         if points.len() < 2 {
             return Err("lathe requires at least two profile points");
         }
@@ -41,7 +42,7 @@ impl Lathe {
         })
     }
 
-    pub(crate) fn vertex_count(&self) -> usize {
+    pub(super) fn vertex_count(&self) -> usize {
         let mut count = self
             .endpoints()
             .iter()
@@ -64,7 +65,7 @@ impl Lathe {
         count
     }
 
-    pub(crate) fn build(&self, mesh: &mut Mesh) {
+    pub(super) fn build(&self, mesh: &mut Mesh) {
         let mut distances = vec![0.0];
         let face_normals: Vec<_> = self
             .points

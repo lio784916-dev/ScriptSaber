@@ -43,11 +43,11 @@ pub use font::{ATLAS_SIZE, AtlasPage};
 pub use render_data::{
     ColorStop, EvaluatedPaint, MaterialInfo, PaintInfo, SaberInfo, TrailColorSample, TrailInfo,
 };
-pub use runtime::{TrailFrame, TrailProjection, TrailSection};
 pub use scene::{
     MeshInfo, MeshVertex, PreviewGridLine, PreviewMesh, PreviewScene, PreviewTrail,
     PreviewTrailInfo, PreviewTrailVertex,
 };
+use scriptsaber_geometry::trail::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_model::{FrameContext, FrameHand, FrameNotification};
 pub use ui::Viewport;
 pub use ui::{NO_ATLAS_PAGE, UI_PANEL, UI_SDF, UI_SOLID, UiDrawBatch, UiMesh, UiVertex};

@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::{
-    extrusion::{Extrusion, ExtrusionError, Section, SectionPoint},
-    lathe::Lathe,
-    mesh::{EvaluatedMeshGeometry, Geometry, MeshDefinitionGeometry, sin_cos_degrees},
+use scriptsaber_geometry::{
+    EvaluatedMeshGeometry, Extrusion, ExtrusionError, Geometry, Lathe, MeshDefinitionGeometry,
+    Section, SectionPoint, sin_cos_degrees,
 };
 use scriptsaber_model::{
     BladeColor, Dimension, FramePart, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
@@ -172,37 +171,39 @@ impl<'a> Parser<'a> {
                             self.section_path(value_start, (kind, name), meshes, &resolve)?
                         } else {
                             let target = (kind, name);
-                            let (mut mesh, operation, operation_start, end_scale) =
-                                if head == "merge" && self.rest().starts_with('(') {
-                                    let mesh = self.merge_meshes(
-                                        target,
-                                        value_start,
-                                        &mut locals,
-                                        budget,
-                                        meshes,
-                                    )?;
-                                    (mesh, "merge", value_start, None)
-                                } else {
-                                    let (geometry, operation, start) = self.mesh_geometry(
-                                        head,
-                                        value_start,
-                                        target,
-                                        &locals,
-                                        &resolve,
-                                        budget,
-                                    )?;
-                                    let end_scale = match &geometry {
-                                        Geometry::Extrusion(extrusion) => Some(extrusion.end_scale),
-                                        _ => None,
-                                    };
-                                    let mesh = MeshDefinition::new(
-                                        name,
-                                        kind,
-                                        geometry.evaluate(),
-                                        self.adjustments.mesh_scale(),
-                                    );
-                                    (mesh, operation, start, end_scale)
+                            let (mut mesh, operation, operation_start, end_scale) = if head
+                                == "merge"
+                                && self.rest().starts_with('(')
+                            {
+                                let mesh = self.merge_meshes(
+                                    target,
+                                    value_start,
+                                    &mut locals,
+                                    budget,
+                                    meshes,
+                                )?;
+                                (mesh, "merge", value_start, None)
+                            } else {
+                                let (geometry, operation, start) = self.mesh_geometry(
+                                    head,
+                                    value_start,
+                                    target,
+                                    &locals,
+                                    &resolve,
+                                    budget,
+                                )?;
+                                let end_scale = match &geometry {
+                                    Geometry::Extrusion(extrusion) => Some(extrusion.end_scale()),
+                                    _ => None,
                                 };
+                                let mesh = MeshDefinition::new(
+                                    name,
+                                    kind,
+                                    geometry.evaluate(),
+                                    self.adjustments.mesh_scale(),
+                                );
+                                (mesh, operation, start, end_scale)
+                            };
                             if !mesh.mesh.valid_transform([1.0; 3]) {
                                 self.mark_mesh_geometry_failure();
                                 return Err(self.error(

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use scriptsaber_core::{GeometryChange, build, build_handle, geometry_steps, open};
+use scriptsaber_core::{GeometryChange, geometry_steps, open};
+use scriptsaber_geometry::{build, build_handle};
 use scriptsaber_model::{BladeColor, Mesh, MeshMaterial};
 
 const SAMPLE: &str = include_str!("fixtures/etched-blade.scriptsaber");

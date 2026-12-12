@@ -1,26 +1,26 @@
 use scriptsaber_model::{MAX_SECTION_POINTS, Mesh, valid_dimension};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SectionPoint {
+pub struct SectionPoint {
     pub position: [f32; 2],
     pub smooth: bool,
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) struct Extrusion {
-    pub section: Section,
-    pub length: f32,
-    pub end_scale: f32,
+pub struct Extrusion {
+    section: Section,
+    length: f32,
+    end_scale: f32,
     segments: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Section {
-    pub points: Vec<SectionPoint>,
+pub struct Section {
+    points: Vec<SectionPoint>,
     triangles: Vec<[u32; 3]>,
 }
 
-pub(crate) enum ExtrusionError {
+pub enum ExtrusionError {
     InvalidLength,
     InvalidScale,
     CollapsedTip,
@@ -72,6 +72,10 @@ impl Section {
         })
     }
 
+    pub fn points(&self) -> &[SectionPoint] {
+        &self.points
+    }
+
     fn valid_ring(&self, vertices: &[[f32; 2]]) -> bool {
         let [min, max] = section_bounds(vertices);
         (0..2).all(|axis| max[axis] - min[axis] <= f64::from(f32::MAX))
@@ -111,11 +115,15 @@ impl Extrusion {
         })
     }
 
-    pub fn vertex_count(&self) -> usize {
+    pub fn end_scale(&self) -> f32 {
+        self.end_scale
+    }
+
+    pub(super) fn vertex_count(&self) -> usize {
         self.section.points.len() * (2 + 2 * (self.segments + 1))
     }
 
-    pub fn build(&self, mesh: &mut Mesh) {
+    pub(super) fn build(&self, mesh: &mut Mesh) {
         let root = ring(&self.section, 1.0);
         let tip = ring(&self.section, self.end_scale);
         let count = root.len();
@@ -210,11 +218,8 @@ fn ring(section: &Section, factor: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 
-pub(crate) fn append_cubic(
-    section: &mut Vec<SectionPoint>,
-    controls: [[f32; 2]; 3],
-    segments: usize,
-) {
+/// 始点を含む輪郭に三次ベジェ曲線の分割点と終点を追加する。
+pub fn append_cubic(section: &mut Vec<SectionPoint>, controls: [[f32; 2]; 3], segments: usize) {
     let [start, control1, control2, end] = [
         section.last().unwrap().position,
         controls[0],
@@ -355,7 +360,7 @@ fn difference(a: [f32; 2], b: [f32; 2]) -> [f64; 2] {
     ]
 }
 
-pub(crate) fn turn(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f64 {
+fn turn(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f64 {
     let [ux, uy] = difference(b, a);
     let [vx, vy] = difference(c, a);
     ux * vy - uy * vx

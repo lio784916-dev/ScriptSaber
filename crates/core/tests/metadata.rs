@@ -1,5 +1,6 @@
 use scriptsaber_core::FrameProgramExt;
-use scriptsaber_core::{analysis::analyze, build, evaluate_geometry, geometry_steps, open};
+use scriptsaber_core::{analysis::analyze, evaluate_geometry, geometry_steps, open};
+use scriptsaber_geometry::build;
 use scriptsaber_model::{FrameUpdate, MAX_SOURCE_BYTES};
 
 const BODY: &str = concat!(

@@ -1,7 +1,7 @@
 use scriptsaber_app::{
-    ContentKind, EvaluatedPaint, MaterialInfo, SaberInfo, TrailColorSample, TrailFrame, TrailInfo,
-    TrailProjection, TrailSection,
+    ContentKind, EvaluatedPaint, MaterialInfo, SaberInfo, TrailColorSample, TrailInfo,
 };
+use scriptsaber_geometry::trail::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_model::{FrameContext, FrameEvent, FrameHand, FrameNotification, MAX_SOURCE_BYTES};
 
 use crate::{MeshInfo, MeshVertex, Output, Result, Status, buffer, session};

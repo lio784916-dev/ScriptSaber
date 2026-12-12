@@ -1,6 +1,7 @@
 use std::sync::{Arc, OnceLock, Weak};
 
-use scriptsaber_core::{PartialGeometry, SceneMaterial, build_sphere};
+use scriptsaber_core::{PartialGeometry, SceneMaterial};
+use scriptsaber_geometry::build_sphere;
 use scriptsaber_model::{Mesh, MeshKind};
 
 use super::DisplayMode;

@@ -1,5 +1,6 @@
 use scriptsaber_core::FrameProgramExt;
-use scriptsaber_core::{build, open, open_with_parameters};
+use scriptsaber_core::{open, open_with_parameters};
+use scriptsaber_geometry::build;
 use scriptsaber_model::Dimension;
 
 const BODY: &str = "blade { let section = path2(0mm, 0mm).lineTo(width, 0mm).lineTo(0mm, 20mm).close() let body = section.extrude(700mm) }\ngrip {}\ntrail {}\n";

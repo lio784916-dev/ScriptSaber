@@ -1,4 +1,4 @@
-use scriptsaber_core::{
+use scriptsaber_geometry::{
     build_mesh, mirror_x,
     trail::{TrailProjection, TrailSettings},
 };

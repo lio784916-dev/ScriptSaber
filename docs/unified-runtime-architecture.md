@@ -19,20 +19,25 @@ ScriptSaber は、**作品の選択・調整・ソース編集を 1 つの Rust 
 
 ## モジュール・クレート構成
 
-3 ホストは `scriptsaber` の C ABI を経由して `scriptsaber-app` を呼び、言語処理と評価は `scriptsaber-core` が担う。Rust の各層は必要な共有データ契約を `scriptsaber-model` から直接参照する。
+3 ホストは `scriptsaber` の C ABI を経由して `scriptsaber-app` を呼ぶ。言語処理と評価は `scriptsaber-core`、純粋な形状生成は `scriptsaber-geometry` が担う。Rust の各層は必要な共有データ契約を `scriptsaber-model` から直接参照する。
 
 ```mermaid
 flowchart TD
     subgraph Body["ScriptSaber 本体（唯一の公開窓口）"]
         Facade["crates/ffi/ (scriptsaber / cdylib)<br/>唯一の公開窓口（単一 ABI / 契約）<br/>Windows: scriptsaber.dll / Web: scriptsaber.wasm"]
         App["crates/app/ (scriptsaber-app / rlib)<br/>作品の選択・調整・ソース編集・セイバー実行<br/>宣言 UI・2D メッシュ・SDF アトラス・3D シーン"]
-        Core["crates/core/ (scriptsaber-core / rlib)<br/>言語処理・形状生成・評価"]
+        Core["crates/core/ (scriptsaber-core / rlib)<br/>言語処理・静的評価・フレーム評価"]
+        Geometry["crates/geometry/ (scriptsaber-geometry / rlib)<br/>メッシュ・トレイル断面生成"]
         Model["crates/model/ (scriptsaber-model / rlib)<br/>共有定義・言語カタログ・フレームデータ"]
         Facade --> App
         App --> Core
+        Facade --> Geometry
+        App --> Geometry
+        Core --> Geometry
         Facade --> Model
         App --> Model
         Core --> Model
+        Geometry --> Model
     end
 
     Mod["mod/ScriptSaber/ (C#)<br/>Beat Saber ホスト<br/>レーザー入力・UI描画・本物の3Dセイバー適用"]
@@ -47,9 +52,10 @@ flowchart TD
 | 層 | パス / クレート | 責務と制約 |
 | --- | --- | --- |
 | 共有データ契約 | `crates/model/` (`scriptsaber-model`) | セイバーの定義、上限、言語カタログ、フレームプログラムと入出力。依存クレートゼロ。 |
-| 言語処理系 | `crates/core/` (`scriptsaber-core`) | 構文解析・回復・補完・静的検証・メッシュ/材質/トレイル/フレーム評価。`scriptsaber-model` を利用する `rlib`。 |
+| 形状生成 | `crates/geometry/` (`scriptsaber-geometry`) | メッシュ生成・変換、断面の押し出し、回転体、トレイル断面と色のサンプリング。依存クレートは `scriptsaber-model` のみ。 |
+| 言語処理系 | `crates/core/` (`scriptsaber-core`) | 構文解析・回復・補完・静的検証と評価・フレーム評価。形状生成と共有データ契約を参照する。 |
 | アプリ本体 | `crates/app/` (`scriptsaber-app`) | 作品の選択・調整、ソース編集、セイバー実行（イベント個別 ON/OFF・フレーム評価・トレイル断面生成）を担当する。ソースの編集状態と評価は `crates/app/src/authoring/`、宣言 UI は `crates/app/src/ui/` に置く。`wasm32` 対応・OS/Unity 非依存。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
-| 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。アプリの処理と `scriptsaber-model` の共有入力型・上限を参照し、Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
+| 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。アプリの処理を呼び、`scriptsaber-model` の共有入力型・上限と `scriptsaber-geometry` のトレイル入出力型を参照する。Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
 | VR ホスト | `mod/ScriptSaber/` | `Libs/Native/scriptsaber.dll` をロードし、BSML の `MenuButtons` で左の Mod 一覧に専用画面の入口を、`GameplaySetup` で Solo の Mods 内にタブを登録する。UI は共通の本体から受け取る。レーザー入力転送、`Ui.shader` による 2D UI 描画、本物の 3D セイバー＆トレイル描画のみを行う。 |
 | Desktop ホスト | `hosts/desktop/` | `scriptsaber.dll` をロードする Direct3D 11 の exe（`ScriptSaber.exe`）。Beat Saber フォルダの `UserData/ScriptSaber/` だけでなく、ユーザーが指定した任意ディレクトリの `.scriptsaber` も一覧・読み込み・保存できる。GUI 起動に加え、**コマンドで同じ exe を操作するライブ操作モード（名前付きパイプ）とヘッドレスバッチモード（オフスクリーン GPU 描画＋PNG/JSON 出力）**を備える。 |
 | Web ホスト | `hosts/web/` | HTML と JavaScript による静的サイト。`scriptsaber.wasm` をロードし、WebGL2 で 2D UI と 3D プレビューを描画する。日本語 IME・クリップボードは隠し `<textarea>` 経由の最小ブリッジで渡し、ファイルは D&D とダウンロードで扱う。 |

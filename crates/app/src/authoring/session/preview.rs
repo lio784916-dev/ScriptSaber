@@ -2,8 +2,8 @@ use std::{ops::Range, sync::Arc};
 
 use scriptsaber_core::{
     GeometryChange, GeometryHalt, GeometryStep, PartialGeometry, SceneMesh, evaluate_geometry,
-    mirror_x,
 };
+use scriptsaber_geometry::mirror_x;
 use serde_json::{Value as Json, json};
 
 use crate::authoring::{Result, editing::Replacement, geometry};

@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use scriptsaber_core::trail::{
-    MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample, TrailSettings,
-    TrailState, sample_trail_color, update_trail_geometry,
+use scriptsaber_geometry::trail::{
+    MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailFrame, TrailGeometryError, TrailHistorySample,
+    TrailProjection, TrailSection, TrailSettings, TrailState, sample_trail_color,
+    update_trail_geometry,
 };
 use scriptsaber_model::{
     BladeColor, FrameHand, FramePaint, FrameProgram, SaberAdjustments, TrailBlend, TrailColor,
@@ -10,8 +11,7 @@ use scriptsaber_model::{
 };
 
 use crate::{
-    AppError, EvaluatedPaint, PaintInfo, PreviewMesh, SaberInfo, TrailColorSample, TrailFrame,
-    TrailInfo, TrailProjection, TrailSection,
+    AppError, EvaluatedPaint, PaintInfo, PreviewMesh, SaberInfo, TrailColorSample, TrailInfo,
     authoring::{RenderTrail, SaberView, SwingCycle, TrailAppearance, build_trail},
     render_data::rgb,
 };

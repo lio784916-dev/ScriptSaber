@@ -13,7 +13,7 @@
 ## 診断の 6 つの観点（コード・文書横断）
 
 1. **重複（Duplication）**
-   - `scriptsaber-core`・`crates/app/`・`crates/ffi/`・各ホスト（`mod/`、`hosts/`）間で二重実装されている計算・定数・上限・変換ロジック。
+   - ワークスペース内のクレートと各ホスト（`mod/`、`hosts/`）で二重実装されている計算・定数・上限・変換ロジック。
    - 同じ役割の型・ヘルパー・テストシナリオ・フィクスチャ・文書セクション。
 2. **矛盾・ドリフト（Contradictions & Drift）**
    - コード（構文・既定値・C ABI・CLI 引数・上限）と文書（`README.md`・`docs/*.md`・`crates/app/src/authoring/session/dsl-reference.txt`）の食い違い。

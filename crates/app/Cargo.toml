@@ -6,6 +6,7 @@ rust-version = "1.88"
 
 [dependencies]
 scriptsaber-core = { path = "../core" }
+scriptsaber-geometry = { path = "../geometry" }
 scriptsaber-model = { path = "../model" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

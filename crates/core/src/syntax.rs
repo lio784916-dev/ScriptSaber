@@ -1,6 +1,6 @@
 use std::{collections::HashMap, error::Error, fmt, ops::Range, str};
 
-use crate::extrusion::{Section, SectionPoint, append_cubic};
+use scriptsaber_geometry::{Section, SectionPoint, append_cubic};
 use scriptsaber_model::{
     BladeColor, Dimension, MAX_EMISSION, MAX_SECTION_POINTS, MeshDefinition, MeshKind,
     SaberAdjustments, SaberDefinition,
@@ -430,15 +430,16 @@ impl<'a> Parser<'a> {
                         }
                         self.error(path_start, "path2 must enclose a simple section with nonzero area and representable dimensions")
                     })?;
-                    self.record_scene_section(meshes, &section.points, true, &mut handles, []);
+                    self.record_scene_section(meshes, section.points(), true, &mut handles, []);
                     if bounds.is_some() {
-                        let bounds =
-                            Bounds::from_points(section.points.iter().map(|point| point.position));
+                        let bounds = Bounds::from_points(
+                            section.points().iter().map(|point| point.position),
+                        );
                         self.record_geometry(
                             start,
                             method,
                             target,
-                            bounds.section(section.points.len(), true),
+                            bounds.section(section.points().len(), true),
                         );
                     }
                     return Ok(LocalValue::ClosedPath(section));

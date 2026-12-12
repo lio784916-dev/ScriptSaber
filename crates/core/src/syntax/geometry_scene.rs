@@ -1,10 +1,7 @@
 use std::{collections::HashMap, ops::Range};
 
-use crate::{
-    analysis::{missing_before_statement, token_span},
-    build_mesh,
-    extrusion::SectionPoint,
-};
+use crate::analysis::{missing_before_statement, token_span};
+use scriptsaber_geometry::{SectionPoint, build_mesh};
 use scriptsaber_model::{
     FrameProgram, MeshDefinition, MeshKind, MeshMaterial, MeshSource, SaberAdjustments,
     TrailDefinition,

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use scriptsaber_core::{GeometryChange, build_mesh, geometry_steps, open};
+use scriptsaber_core::{GeometryChange, geometry_steps, open};
+use scriptsaber_geometry::build_mesh;
 use scriptsaber_model::MeshKind;
 
 #[test]

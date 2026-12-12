@@ -1,6 +1,6 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use crate::mesh::EvaluatedMeshGeometry;
+use scriptsaber_geometry::EvaluatedMeshGeometry;
 
 use scriptsaber_model::{MeshDefinition, MeshKind, MeshMaterial, TextureValue, TrailKind};
 

@@ -8,4 +8,5 @@ rust-version = "1.88"
 crate-type = ["rlib"]
 
 [dependencies]
+scriptsaber-geometry = { path = "../geometry" }
 scriptsaber-model = { path = "../model" }

@@ -1,4 +1,5 @@
-use scriptsaber_core::{build, build_handle, open};
+use scriptsaber_core::open;
+use scriptsaber_geometry::{build, build_handle};
 use scriptsaber_model::{BladeColor, Mesh, MeshKind, MeshMaterial};
 
 const SAMPLE: &[u8] = include_bytes!("fixtures/compact-prism-core.scriptsaber");

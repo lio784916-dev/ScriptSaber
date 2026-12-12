@@ -376,7 +376,7 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
 
 #[test]
 fn material_mode_shows_the_selected_step_on_one_sphere() {
-    use scriptsaber_core::build_sphere;
+    use scriptsaber_geometry::build_sphere;
 
     fn command(app: &mut App, command: &str, source: &str) -> Value {
         let mut reply = Value::Null;

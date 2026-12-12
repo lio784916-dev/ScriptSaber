@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-pub use scriptsaber_core::trail::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_core::{FrameHistory, FrameProgramExt, SongEventHistory};
 use scriptsaber_model::{
     FrameEvaluationError, FrameEvent, FrameHand, FrameNotification, FramePart, FrameProgram,
