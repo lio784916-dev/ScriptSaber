@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
+using ScriptSaber.Sabers;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -59,7 +60,7 @@ namespace ScriptSaber.TestHarness
             var observation = new SaberObservation();
             observation.Hand = saber.saberType == SaberType.SaberA ? RuntimeSession.Left : RuntimeSession.Right;
             observation.GameBladePoseInput = controllerPoseInput ? "controller" : "saber";
-            var visual = Plugin.GetGameplayBlade(saber);
+            var visual = SaberFeature.GetGameplayBlade(saber);
             observation.InspectGameBlade(saber, camera, gameUpdatedAtTargetPose);
             SaberModelController? model = visual?.Model ?? stockModel;
             Color? playerColor = null;

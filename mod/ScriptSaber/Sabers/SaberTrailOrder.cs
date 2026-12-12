@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace ScriptSaber
+namespace ScriptSaber.Sabers
 {
     internal sealed class SaberTrailOrder
     {

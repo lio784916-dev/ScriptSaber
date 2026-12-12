@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using ScriptSaber.Host;
 using ScriptSaber.Interop;
+using ScriptSaber.Sabers;
+using ScriptSaber.Unity;
 using UnityEngine;
 using Logger = IPA.Logging.Logger;
 
-namespace ScriptSaber
+namespace ScriptSaber.Viewer
 {
     internal sealed class ViewerSession : MonoBehaviour
     {
@@ -14,7 +17,7 @@ namespace ScriptSaber
         private readonly List<(uint Generation, Texture2D Texture)> atlas = new List<(uint, Texture2D)>();
         private readonly HashSet<string> registeredAdjusted = new HashSet<string>(StringComparer.Ordinal);
         private NativeMethods native = null!;
-        private ViewerFiles files = null!;
+        private SourceFiles files = null!;
         private Logger logger = null!;
         private ViewerPanel[] panels = Array.Empty<ViewerPanel>();
         private MenuHandheldSabers? handheld;
@@ -28,7 +31,7 @@ namespace ScriptSaber
         internal RuntimeSession? Runtime => runtime;
         internal Texture2D? AtlasTexture(uint page) => page < atlas.Count ? atlas[(int)page].Texture : null;
 
-        internal void Initialize(NativeMethods methods, ViewerFiles store, SaberShaders shaders, Logger log, HostKind kind)
+        internal void Initialize(NativeMethods methods, SourceFiles store, SaberShaders shaders, Logger log, HostKind kind)
         {
             native = methods;
             files = store;
@@ -70,7 +73,7 @@ namespace ScriptSaber
                 }
                 UpdatePlayerColors(runtime);
                 StepInfo step = runtime.Step(Time.unscaledDeltaTime);
-                if (step.PendingActions != 0 && files.Drain(runtime, registeredAdjusted))
+                if (step.PendingActions != 0 && files.Drain(runtime, ViewerIo.Respond, registeredAdjusted))
                 {
                     Close();
                     return;

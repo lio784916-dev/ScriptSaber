@@ -9,8 +9,7 @@ $exceptions = @{
     'crates/lang' = @{ Limit = 300000; Reason = 'Parser を共有する一体の再帰下降解析で、分割すると公開面が広がるため' }
 }
 $bodyRatchets = @{
-    'mod/ScriptSaber' = @{ Limit = 234921; Reason = 'PC Mod 本体の分割まで' }
-    'mod/ScriptSaber.TestHarness' = @{ Limit = 368032; Reason = 'TestHarness 本体の分割まで' }
+    'mod/ScriptSaber.TestHarness' = @{ Limit = 368552; Reason = 'TestHarness 本体の分割まで' }
 }
 foreach ($unit in $exceptions.Keys) {
     $exception = $exceptions[$unit]
@@ -27,7 +26,8 @@ function Get-SourceFiles($path, $extensions, $exclude = @()) {
                 if ($item.Name -notin $exclude) {
                     Get-SourceFiles $item.FullName $extensions $exclude
                 }
-            } elseif ($item.Extension -in $extensions) {
+            } elseif ($item.Extension -in $extensions -and $item.Name -notlike '*.g.cs' -and
+                $item.Name -notlike '*.generated.*') {
                 # Windows と CI で同じ上限を使うため、CRLF は LF として数える。
                 $crlfCount = [regex]::Matches([IO.File]::ReadAllText($item.FullName), '\r\n').Count
                 [pscustomobject]@{
@@ -80,6 +80,32 @@ function Measure-Unit($unit, $body, $tests) {
     }
 }
 
+$modUnit = 'mod/ScriptSaber'
+$modExtensions = @('.cs', '.shader')
+$modExclude = @('bin', 'obj')
+$modBody = Get-SourceFiles (Join-Path $root $modUnit) $modExtensions $modExclude
+$modFeatures = 'Sabers', 'Viewer'
+
+function Find-ModDependencyViolations($files) {
+    # C# 8 のコメントとリテラルを空白で伏せ、診断用に行位置を保つ。
+    $nonCode = @'
+//[^\r\n]*|/\*[\s\S]*?\*/|(?:\$@|@\$|@)"(?:""|[^"])*"|\$?"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'
+'@
+    $reference = '(?<![\w.])(?:ScriptSaber\s*\.\s*(?<feature>Sabers|Viewer)\b|(?<feature>Sabers|Viewer)(?=\s*\.))'
+    foreach ($file in $files) {
+        if ($file.Path -cnotmatch '^mod/ScriptSaber/(Host|Interop|Unity|Sabers)/.+\.cs$') { continue }
+        $folder = $Matches[1]
+        $source = [IO.File]::ReadAllText((Join-Path $root $file.Path))
+        $code = [regex]::Replace($source, $nonCode.Trim(), { param($match) $match.Value -replace '[^\r\n]', ' ' })
+        foreach ($use in [regex]::Matches($code, $reference)) {
+            $feature = $use.Groups['feature'].Value
+            if ($folder -ceq $feature) { continue }
+            $line = [regex]::Matches($code.Substring(0, $use.Index), '\n').Count + 1
+            "$($file.Path):${line}: $folder must not reference ScriptSaber.$feature"
+        }
+    }
+}
+
 $rows = @(
     foreach ($crate in Get-ChildItem -LiteralPath (Join-Path $root 'crates') -Directory | Sort-Object Name) {
         if (Test-Path -LiteralPath (Join-Path $crate.FullName 'Cargo.toml') -PathType Leaf) {
@@ -94,8 +120,13 @@ $rows = @(
             Measure-Unit "crates/$($crate.Name)" $body $tests
         }
     }
-    foreach ($unit in 'mod/ScriptSaber', 'mod/ScriptSaber.TestHarness', 'mod/InteropSmoke') {
-        $body = Get-SourceFiles (Join-Path $root $unit) @('.cs', '.shader') @('bin', 'obj')
+    Measure-Unit $modUnit ($modBody | Where-Object Path -NotMatch "^$modUnit/($($modFeatures -join '|'))/")
+    foreach ($feature in $modFeatures) {
+        $unit = "$modUnit/$feature"
+        Measure-Unit $unit ($modBody | Where-Object Path -Like "$unit/*")
+    }
+    foreach ($unit in 'mod/ScriptSaber.TestHarness', 'mod/InteropSmoke') {
+        $body = Get-SourceFiles (Join-Path $root $unit) $modExtensions $modExclude
         Measure-Unit $unit $body
     }
 
@@ -120,5 +151,7 @@ foreach ($row in $rows) {
         Write-Warning "$($test.Path): over ($($test.Bytes) / $($test.Limit) bytes)"
     }
 }
-if ($Strict -and ($rows.Status -contains 'over')) { exit 1 }
+$dependencyViolations = @(Find-ModDependencyViolations $modBody)
+foreach ($violation in $dependencyViolations) { Write-Warning $violation }
+if ($Strict -and ($rows.Status -contains 'over' -or $dependencyViolations.Count -gt 0)) { exit 1 }
 exit 0

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
@@ -8,7 +9,7 @@ using VRUIControls;
 using Logger = IPA.Logging.Logger;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber
+namespace ScriptSaber.Sabers
 {
     internal sealed class MenuHandheldSabers : IDisposable
     {

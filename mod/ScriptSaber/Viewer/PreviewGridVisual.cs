@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber
+namespace ScriptSaber.Viewer
 {
     internal sealed class PreviewGridVisual : IDisposable
     {

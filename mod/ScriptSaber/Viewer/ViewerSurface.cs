@@ -1,8 +1,9 @@
 using System.Collections.Generic;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
 using UnityEngine;
 
-namespace ScriptSaber
+namespace ScriptSaber.Viewer
 {
     // Coordinates are local to the panel. HMUI bends the horizontal axis around (0, 0, -radius).
     internal sealed class ViewerSurface

@@ -1,6 +1,7 @@
 using System;
 using HarmonyLib;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness

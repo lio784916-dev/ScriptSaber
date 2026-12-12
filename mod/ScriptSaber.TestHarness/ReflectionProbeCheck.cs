@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ScriptSaber.Sabers;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -137,7 +138,7 @@ namespace ScriptSaber.TestHarness
 
             foreach (var saber in new[] { sabers.leftSaber, sabers.rightSaber })
             {
-                var visual = Plugin.GetGameplayBlade(saber);
+                var visual = SaberFeature.GetGameplayBlade(saber);
                 if (visual == null)
                     continue;
                 string hand = saber == sabers.leftSaber ? "left" : "right";

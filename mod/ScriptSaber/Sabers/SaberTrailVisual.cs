@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber
+namespace ScriptSaber.Sabers
 {
     internal sealed class SaberTrailVisual : IDisposable
     {
@@ -44,7 +45,7 @@ namespace ScriptSaber
             paint = trail.Paint;
             alphaBlend = trail.Blend == TrailBlend.Alpha;
 
-            material = CreateMaterial(shaders, name, alphaBlend);
+            material = shaders.CreateTrailMaterial(name, alphaBlend);
 
             mesh = new Mesh { name = $"ScriptSaber trail {name}" };
             mesh.MarkDynamic();
@@ -64,19 +65,6 @@ namespace ScriptSaber
                 Dispose();
                 throw;
             }
-        }
-
-        internal static Material CreateMaterial(SaberShaders shaders, string name, bool alphaBlend)
-        {
-            var material = new Material(shaders.TrailShader()) { name = $"{name} trail material" };
-            // Additive writes RGBA in one pass; alpha overlays RGB and adds Bloom alpha in the second pass.
-            material.SetFloat("_DstBlend", (float)(alphaBlend ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
-            material.SetFloat("_ColorMask", (float)(alphaBlend
-                ? ColorWriteMask.Red | ColorWriteMask.Green | ColorWriteMask.Blue
-                : ColorWriteMask.All));
-            material.SetFloat("_BloomMask", alphaBlend ? (float)ColorWriteMask.Alpha : 0f);
-            material.renderQueue = (int)RenderQueue.Transparent;
-            return material;
         }
 
         internal TrailInfo Definition { get; }

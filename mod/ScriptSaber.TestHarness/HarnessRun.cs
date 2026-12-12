@@ -9,6 +9,8 @@ using System.Security.Cryptography;
 using Newtonsoft.Json.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
+using ScriptSaber.Sabers;
+using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Zenject;
@@ -76,7 +78,7 @@ namespace ScriptSaber.TestHarness
             try
             {
                 var steps = RunCase(request, scenes, transitions, deadline);
-                Plugin.GameplaySourceRead += RecordGameplaySource;
+                SaberFeature.GameplaySourceRead += RecordGameplaySource;
                 scenes.transitionDidFinishEvent += RecordTransition;
                 try
                 {
@@ -86,7 +88,7 @@ namespace ScriptSaber.TestHarness
                 finally
                 {
                     scenes.transitionDidFinishEvent -= RecordTransition;
-                    Plugin.GameplaySourceRead -= RecordGameplaySource;
+                    SaberFeature.GameplaySourceRead -= RecordGameplaySource;
                     (steps as IDisposable)?.Dispose();
                 }
 
@@ -298,7 +300,7 @@ namespace ScriptSaber.TestHarness
                     var rightOff = ObserveStandard(off.Sabers.rightSaber, off.Camera);
                     int replacements = MotionCapture.CountReplacementRenderers();
                     bool eventsSubscribed = GameplayEventsFor(off.Scene);
-                    var runtime = (RuntimeSession?)AccessTools.Field(typeof(Plugin), "gameplay").GetValue(ActivePlugin())
+                    var runtime = (RuntimeSession?)AccessTools.Field(typeof(SaberFeature), "gameplay").GetValue(ActiveSaberFeature())
                         ?? throw new InvalidDataException("ScriptSaber did not initialize its gameplay runtime.");
                     FrameContext frame = runtime.SongContext(new FrameSample { Hand = RuntimeSession.Left, Time = note.SongTime + 0.1 });
                     uint cutEvents = frame.NoteCut.Count;
@@ -381,8 +383,8 @@ namespace ScriptSaber.TestHarness
             bool dynamicSaberColorTracked = false;
             if (colorOverride)
             {
-                SaberVisual? leftVisual = Plugin.GetGameplayBlade(sabers.leftSaber);
-                SaberVisual? rightVisual = Plugin.GetGameplayBlade(sabers.rightSaber);
+                SaberVisual? leftVisual = SaberFeature.GetGameplayBlade(sabers.leftSaber);
+                SaberVisual? rightVisual = SaberFeature.GetGameplayBlade(sabers.rightSaber);
                 colorOverrideApplied = leftVisual != null && rightVisual != null
                     && ColorMatches(leftVisual.PlayerColor, overrideLeft)
                     && ColorMatches(rightVisual.PlayerColor, overrideRight)
@@ -707,23 +709,23 @@ namespace ScriptSaber.TestHarness
             var model = controlled.StockModel;
             var original = model == null ? null : SaberObservation.GetStockTrail(model);
             var observation = SaberObservation.Inspect(saber, model, camera, null, false, false);
-            bool untouched = Plugin.GetGameplayBlade(saber) == null && observation.ReplacementRendererCount == 0;
+            bool untouched = SaberFeature.GetGameplayBlade(saber) == null && observation.ReplacementRendererCount == 0;
             return (untouched && observation.StandardRenderersShown, untouched && SaberObservation.GetAdjustedStockTrail(original) == null
                 ? SaberObservation.GetStockTrailRendererId(original) : null);
         }
 
-        private static object ActivePlugin() => AccessTools.Field(typeof(Plugin), "activePlugin").GetValue(null)
-            ?? throw new InvalidDataException("The ScriptSaber plugin was not active.");
+        private static object ActiveSaberFeature() => AccessTools.Field(typeof(SaberFeature), "active").GetValue(null)
+            ?? throw new InvalidDataException("The ScriptSaber saber feature was not active.");
 
         private static bool GameplayEventsFor(Scene scene)
         {
-            return AccessTools.Field(typeof(Plugin), "gameplayEvents").GetValue(ActivePlugin()) is GameplayEvents events
+            return AccessTools.Field(typeof(SaberFeature), "gameplayEvents").GetValue(ActiveSaberFeature()) is GameplayEvents events
                 && events.SceneHandle == scene.handle;
         }
 
         private static bool RestoresStockTrail(Saber saber)
         {
-            var visual = Plugin.GetGameplayBlade(saber);
+            var visual = SaberFeature.GetGameplayBlade(saber);
             Behaviour? original = visual != null ? SaberObservation.GetStockTrail(visual.Model) : null;
             if (visual == null || original == null) return false;
             float originalDuration = StockTrailObservation.Read<float>(original, "_trailDuration");
@@ -853,8 +855,8 @@ namespace ScriptSaber.TestHarness
 
         private static IEnumerable VerifyDynamicSaberColors(SaberManager sabers, Action<bool, object> report)
         {
-            var left = Plugin.GetGameplayBlade(sabers.leftSaber);
-            var right = Plugin.GetGameplayBlade(sabers.rightSaber);
+            var left = SaberFeature.GetGameplayBlade(sabers.leftSaber);
+            var right = SaberFeature.GetGameplayBlade(sabers.rightSaber);
             if (left == null || right == null)
             {
                 report(false, new { error = "Missing gameplay SaberVisual." });

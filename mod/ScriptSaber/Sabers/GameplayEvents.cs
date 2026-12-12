@@ -2,7 +2,7 @@ using System;
 using ScriptSaber.Interop;
 using UnityEngine;
 
-namespace ScriptSaber
+namespace ScriptSaber.Sabers
 {
     internal sealed class GameplayEvents : IDisposable
     {

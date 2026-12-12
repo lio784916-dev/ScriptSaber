@@ -6,6 +6,8 @@ using System.Linq;
 using BeatSaberMarkupLanguage.Components;
 using HarmonyLib;
 using ScriptSaber.Interop;
+using ScriptSaber.Sabers;
+using ScriptSaber.Viewer;
 using UnityEngine;
 using VRUIControls;
 using Object = UnityEngine.Object;
@@ -397,7 +399,7 @@ namespace ScriptSaber.TestHarness
 
         private static void Measure(Saber __instance)
         {
-            if (counts == null || !(Plugin.GetGameplayBlade(__instance) is SaberVisual visual)
+            if (counts == null || !(SaberFeature.GetGameplayBlade(__instance) is SaberVisual visual)
                 || counts[visual.HandIndex].HasValue || visual.AppliedFrame == null || visual.Trails.Count != 1)
                 return;
             counts[visual.HandIndex] = visual.Runtime.PoseCount(visual.HandIndex, visual.Trails[0].Index);

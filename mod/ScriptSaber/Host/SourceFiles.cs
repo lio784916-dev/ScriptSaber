@@ -5,11 +5,10 @@ using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
 using ScriptSaber.Interop;
-using UnityEngine;
 
-namespace ScriptSaber
+namespace ScriptSaber.Host
 {
-    internal sealed class ViewerFiles
+    internal sealed class SourceFiles
     {
         private const string StateName = "runtime-state.json";
         private const string SourceExtension = ".scriptsaber";
@@ -20,7 +19,7 @@ namespace ScriptSaber
         private readonly Action<string> warn;
         private readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        internal ViewerFiles(string directory, Action<string> warn)
+        internal SourceFiles(string directory, Action<string> warn)
         {
             this.directory = directory;
             adjustedDirectory = Path.Combine(directory, "adjusted");
@@ -111,7 +110,8 @@ namespace ScriptSaber
             return needsNewSession;
         }
 
-        internal bool Drain(RuntimeSession runtime, HashSet<string>? registeredAdjusted = null, Action<byte[]>? onRead = null)
+        internal bool Drain(RuntimeSession runtime, Func<ActionKind, byte[], (uint Result, byte[]? Response)> respond,
+            HashSet<string>? registeredAdjusted = null, Action<byte[]>? onRead = null)
         {
             bool needsNewSession = false;
             while (runtime.TryAction(out ActionInfo action, out byte[] payload))
@@ -136,12 +136,6 @@ namespace ScriptSaber
                         case ActionKind.SaveState:
                             Save(Path.Combine(directory, StateName), payload);
                             break;
-                        case ActionKind.ReadClipboard:
-                            response = Encoding.UTF8.GetBytes(GUIUtility.systemCopyBuffer ?? "");
-                            break;
-                        case ActionKind.WriteClipboard:
-                            GUIUtility.systemCopyBuffer = Encoding.UTF8.GetString(payload);
-                            break;
                         case ActionKind.SaveSource:
                             var work = JsonConvert.DeserializeObject<SourceSave>(Encoding.UTF8.GetString(payload));
                             if (work?.Id == null || work.Source == null || work.Id != Path.GetFileName(work.Id)
@@ -155,9 +149,10 @@ namespace ScriptSaber
                         case ActionKind.SaveAdjusted:
                             SaveAdjusted(payload, registeredAdjusted);
                             break;
+                        case ActionKind.ReadClipboard:
+                        case ActionKind.WriteClipboard:
                         case ActionKind.CapturePreview:
-                            result = AbiConstants.IO_FAILED;
-                            response = Encoding.UTF8.GetBytes("Preview capture is unsupported in VR");
+                            (result, response) = respond(action.Kind, payload);
                             break;
                         default:
                             result = AbiConstants.IO_CANCELED;

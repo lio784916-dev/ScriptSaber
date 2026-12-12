@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ScriptSaber.Sabers;
+using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -34,7 +36,7 @@ namespace ScriptSaber.TestHarness
 
         internal static IEnumerable<MeshRenderer> GameplayRenderers(SaberManager sabers) =>
             new[] { sabers.leftSaber, sabers.rightSaber }.SelectMany(saber =>
-                Plugin.GetGameplayBlade(saber)?.Parts.Select(part => part.Renderer) ?? Enumerable.Empty<MeshRenderer>());
+                SaberFeature.GetGameplayBlade(saber)?.Parts.Select(part => part.Renderer) ?? Enumerable.Empty<MeshRenderer>());
 
         private static bool HasReflectionSlot(Material material) => material != null
             && material.shader.name == SurfaceShader && material.HasProperty(SaberShaders.ReflectionParams);

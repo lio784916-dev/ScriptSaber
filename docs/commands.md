@@ -53,6 +53,8 @@ GitHub Actions は全ブランチへの push と pull request で、ロック済
 
 `./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` ディレクトリのほか、クレート直下の `tests/` と `benches/` の Rust ファイルを含めて 1 ファイル 30,000 バイト以内とする。[分割待ちの本体](development-roadmap.md#残る分割課題) は計測値を暫定上限とし、標準上限を超えて暫定上限以内なら `ratchet` と表示する。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
 
+生成物の `*.g.cs` と `*.generated.*` は本体とテストの両方から除く。PC Mod は `Sabers/` と `Viewer/` をそれぞれ独立した単位とし、残りを `mod/ScriptSaber` として数える。`Host/`・`Interop/`・`Unity/` から両機能への参照と、`Sabers/` から `Viewer/` への参照は警告し、`-Strict` では終了コード 1 を返す。
+
 ## デスクトップ（`hosts/desktop`）
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Build.ps1` で `target/desktop/ScriptSaber.exe` と `scriptsaber.dll` をビルドする。ウィンドウのライブ操作と、オフスクリーン GPU 描画による PNG・JSON の出力を同じ exe で検証できる。[起動・操作と検証例](../hosts/desktop/README.md)

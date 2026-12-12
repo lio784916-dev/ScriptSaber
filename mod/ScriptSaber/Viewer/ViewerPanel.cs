@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
 
-namespace ScriptSaber
+namespace ScriptSaber.Viewer
 {
     internal sealed class ViewerPanel : MonoBehaviour, IPointerDownHandler, IPointerUpHandler,
         IPointerExitHandler, IDragHandler, IInitializePotentialDragHandler, IScrollHandler
@@ -328,7 +328,7 @@ namespace ScriptSaber
                 {
                     if (material != null) Destroy(material);
                     alpha = info.Blend == TrailBlend.Alpha;
-                    material = SaberTrailVisual.CreateMaterial(shaders, "Preview", alpha);
+                    material = shaders.CreateTrailMaterial("Preview", alpha);
                     material.SetColor("_Color", Color.white);
                     target.sharedMaterial = material;
                 }

@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber
+namespace ScriptSaber.Viewer
 {
     internal sealed class PreviewMaterialVisual : IDisposable
     {

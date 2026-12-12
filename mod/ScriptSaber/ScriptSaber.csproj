@@ -12,7 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="ViewerTab.bsml" LogicalName="ScriptSaber.ViewerTab.bsml" />
+    <EmbeddedResource Include="Viewer/ViewerTab.bsml" LogicalName="ScriptSaber.ViewerTab.bsml" />
     <EmbeddedResource Include="manifest.json" LogicalName="ScriptSaber.manifest.json" />
     <EmbeddedResource Include="$(ScriptSaberShaderBundle)" LogicalName="ScriptSaber.Shaders.bundle" />
     <Reference Include="BeatmapCore" HintPath="$(ManagedDir)/BeatmapCore.dll" Private="false" />

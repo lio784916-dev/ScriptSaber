@@ -14,6 +14,8 @@ using HMUI;
 using IPA.Utilities;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
+using ScriptSaber.Viewer;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;

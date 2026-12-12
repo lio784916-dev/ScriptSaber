@@ -4,10 +4,11 @@ using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber
+namespace ScriptSaber.Sabers
 {
     /// <summary>Runs the game's stock renderer with visual-only settings, keeping the original trail intact.</summary>
     internal sealed class StockTrailAppearance : IDisposable

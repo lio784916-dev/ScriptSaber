@@ -6,7 +6,9 @@ using BeatSaberMarkupLanguage.MenuButtons;
 using BeatSaberMarkupLanguage.Util;
 using HarmonyLib;
 using HMUI;
+using ScriptSaber.Host;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.XR;
@@ -14,7 +16,7 @@ using VRUIControls;
 using Logger = IPA.Logging.Logger;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber
+namespace ScriptSaber.Viewer
 {
     internal sealed class ViewerMenu : IDisposable
     {
@@ -24,7 +26,7 @@ namespace ScriptSaber
         internal static Func<VRController, Vector2> ReadStick { get; set; } = ReadXrStick;
 
         private readonly NativeMethods native;
-        private readonly ViewerFiles files;
+        private readonly SourceFiles files;
         private readonly SaberShaders shaders;
         private readonly Logger logger;
         private readonly MenuButton openButton;
@@ -35,7 +37,7 @@ namespace ScriptSaber
         private ViewerPanel? soloTab;
         private ViewerFlow? flow;
 
-        internal ViewerMenu(NativeMethods native, ViewerFiles files, SaberShaders shaders, Logger logger)
+        internal ViewerMenu(NativeMethods native, SourceFiles files, SaberShaders shaders, Logger logger)
         {
             this.native = native;
             this.files = files;
@@ -44,10 +46,14 @@ namespace ScriptSaber
             openButton = new MenuButton(Title, OpenFull);
         }
 
-        internal void Patch(Harmony harmony)
+        internal void Start()
         {
             active = this;
             MainMenuAwaiter.MainMenuInitializing += Register;
+        }
+
+        internal void Patch(Harmony harmony)
+        {
             harmony.Patch(AccessTools.DeclaredMethod(typeof(VRPointer), nameof(VRPointer.Process)),
                 postfix: new HarmonyMethod(typeof(ViewerMenu), nameof(ForwardHover)));
         }

@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace ScriptSaber
+namespace ScriptSaber.Unity
 {
     /// <summary>
     /// Loads the surface, trail, and viewer shaders from the single embedded shader bundle.
@@ -109,10 +109,18 @@ namespace ScriptSaber
             material.SetVector(ReflectionParams, new Vector4(cube.mipmapCount - 1, ReflectionGain, 0f, 0f));
         }
 
-        internal Shader TrailShader()
+        internal Material CreateTrailMaterial(string name, bool alphaBlend)
         {
             EnsureLoaded();
-            return trail!;
+            var material = new Material(trail!) { name = $"{name} trail material" };
+            // Additive writes RGBA in one pass; alpha overlays RGB and adds Bloom alpha in the second pass.
+            material.SetFloat("_DstBlend", (float)(alphaBlend ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
+            material.SetFloat("_ColorMask", (float)(alphaBlend
+                ? ColorWriteMask.Red | ColorWriteMask.Green | ColorWriteMask.Blue
+                : ColorWriteMask.All));
+            material.SetFloat("_BloomMask", alphaBlend ? (float)ColorWriteMask.Alpha : 0f);
+            material.renderQueue = (int)RenderQueue.Transparent;
+            return material;
         }
 
         internal Shader UiShader()

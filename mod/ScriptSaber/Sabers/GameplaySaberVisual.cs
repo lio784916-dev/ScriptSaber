@@ -3,9 +3,10 @@ using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using ScriptSaber.Interop;
+using ScriptSaber.Unity;
 using UnityEngine;
 
-namespace ScriptSaber
+namespace ScriptSaber.Sabers
 {
     internal sealed class GameplaySaberVisual : SaberVisual
     {

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
+using ScriptSaber.Sabers;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
