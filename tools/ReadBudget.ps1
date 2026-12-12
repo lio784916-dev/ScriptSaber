@@ -9,7 +9,7 @@ $exceptions = @{
     'crates/lang' = @{ Limit = 300000; Reason = 'Parser を共有する一体の再帰下降解析で、分割すると公開面が広がるため' }
 }
 $bodyRatchets = @{
-    'crates/app' = @{ Limit = 315236; Reason = 'App の責務分割まで' }
+    'crates/app' = @{ Limit = 285577; Reason = 'App の責務分割まで' }
     'mod/ScriptSaber' = @{ Limit = 234921; Reason = 'PC Mod 本体の分割まで' }
     'mod/ScriptSaber.TestHarness' = @{ Limit = 368032; Reason = 'TestHarness 本体の分割まで' }
 }

@@ -6,7 +6,7 @@ use scriptsaber_ui::editor::FONT_SIZE;
 
 #[test]
 fn chat_and_agent_share_the_dsl_and_command_reference() {
-    use crate::ui::views::AiAction;
+    use scriptsaber_views::AiAction;
     let mut app = App::new().unwrap();
     workspace_hit(&mut app, UiAction::Page(Page::Ai));
     workspace_hit(&mut app, UiAction::Ai(AiAction::CopyGuide));
@@ -213,7 +213,7 @@ fn ai_draft_save_and_bounds_use_the_workspace_source() {
 
 #[test]
 fn agent_prompt_uses_host_hints_and_activity_keeps_the_twenty_latest_commands() {
-    use crate::ui::views::AiAction;
+    use scriptsaber_views::AiAction;
 
     let mut app = App::new().unwrap();
     workspace_hit(&mut app, UiAction::Page(Page::Ai));

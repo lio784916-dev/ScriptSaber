@@ -83,7 +83,7 @@ fn file_menu_dismisses_and_routes_only_its_items() {
 
 #[test]
 fn ai_modes_fit_the_workspace_and_follow_host_visibility() {
-    use crate::ui::views::AiAction;
+    use scriptsaber_views::AiAction;
 
     let mut app = App::new().unwrap();
     for (width, height) in WORKSPACE_SIZES {
@@ -195,7 +195,7 @@ fn ai_commands_reveal_studio_only_for_screen_changing_operations() {
 
 #[test]
 fn chat_input_accepts_ime_selection_navigation_and_clipboard_paste() {
-    use crate::ui::views::AiAction;
+    use scriptsaber_views::AiAction;
 
     let mut app = App::new().unwrap();
     app.set_host(HostKind::Web);

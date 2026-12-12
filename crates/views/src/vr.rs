@@ -1,9 +1,9 @@
 use super::{Node, Page, ViewModel, workspace::*};
-use scriptsaber_abi::Pane;
+use scriptsaber_preview::Pane;
 
 use scriptsaber_ui::{engine::*, theme::THEME};
 
-pub(crate) fn vr_pane_view(vm: &ViewModel, pane: Pane) -> Node {
+pub fn vr_pane_view(vm: &ViewModel, pane: Pane) -> Node {
     let s = &THEME.space;
     let content = match pane {
         Pane::Left => column([
@@ -20,7 +20,7 @@ pub(crate) fn vr_pane_view(vm: &ViewModel, pane: Pane) -> Node {
     column([content]).padding(s.md + 2.0)
 }
 
-pub(crate) fn vr_solo_view(vm: &ViewModel) -> Node {
+pub fn vr_solo_view(vm: &ViewModel) -> Node {
     let s = &THEME.space;
     let header = row([
         enabled(vm).width(176.0),

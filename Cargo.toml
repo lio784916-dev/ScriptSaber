@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/abi", "crates/model", "crates/geometry", "crates/frame", "crates/lang", "crates/analysis", "crates/ui", "crates/authoring", "crates/preview", "crates/app", "crates/ffi"]
-default-members = ["crates/abi", "crates/model", "crates/geometry", "crates/frame", "crates/lang", "crates/analysis", "crates/ui", "crates/authoring", "crates/preview", "crates/app", "crates/ffi"]
+members = ["crates/abi", "crates/model", "crates/geometry", "crates/frame", "crates/lang", "crates/analysis", "crates/ui", "crates/authoring", "crates/preview", "crates/views", "crates/app", "crates/ffi"]
+default-members = ["crates/abi", "crates/model", "crates/geometry", "crates/frame", "crates/lang", "crates/analysis", "crates/ui", "crates/authoring", "crates/preview", "crates/views", "crates/app", "crates/ffi"]
 resolver = "3"
 
 [workspace.lints.clippy]

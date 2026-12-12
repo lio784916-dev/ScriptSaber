@@ -1,0 +1,12 @@
+[package]
+name = "scriptsaber-views"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[lints]
+workspace = true
+
+[dependencies]
+scriptsaber-preview = { path = "../preview" }
+scriptsaber-ui = { path = "../ui" }

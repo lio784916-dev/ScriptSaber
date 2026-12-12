@@ -7,7 +7,7 @@ use scriptsaber_ui::painter::Rect;
 
 #[test]
 fn ai_capture_sizes_are_optional_and_restore_the_normal_layout() {
-    use crate::ui::views::AiAction;
+    use scriptsaber_views::AiAction;
 
     let mut app = App::new().unwrap();
     let viewport = crate::Viewport {
@@ -203,7 +203,7 @@ fn ai_capture_selects_the_requested_mode_and_only_highlights_on_request() {
 
 #[test]
 fn ai_trials_step_rotate_and_capture_the_live_preview() {
-    use crate::ui::views::AiAction;
+    use scriptsaber_views::AiAction;
     const TRIAL: &str = r#"blade {
         let part = box(10mm, 20mm, 800mm).move(z = 400mm).onFrame {
             self.color(if events.combo >= 42 { #00FF00 } else {

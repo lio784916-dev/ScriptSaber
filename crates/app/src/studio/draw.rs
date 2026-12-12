@@ -9,10 +9,7 @@ use scriptsaber_ui::{
     theme::THEME,
 };
 
-use crate::{
-    settings::Language,
-    ui::{DetailItem, Layout, SourceView, views::SlotId},
-};
+use scriptsaber_views::{DetailItem, Language, Layout, SlotId, SourceView};
 
 use super::{DisplayMode, Studio, StudioAction, section::Plane, source::text_left, syntax};
 
@@ -112,12 +109,12 @@ impl Studio {
         SourceView {
             display: self.display_mode(),
             available_modes: DisplayMode::ALL.map(|mode| self.has_mode_data(mode)),
-            section_plane: self
+            section_is_rz: self
                 .session
                 .scene()
                 .section
                 .as_ref()
-                .map(|section| section.plane),
+                .is_some_and(|section| section.plane == scriptsaber_lang::SectionPlane::Rz),
             step: self.step_caption(language),
             isolated: self.isolate_step,
             status: single_line(&status, LABEL_LIMIT),

@@ -13,14 +13,8 @@ use scriptsaber_ui::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{
-    App, IO_LIMIT, Input,
-    settings::Language,
-    ui::{
-        Layout,
-        views::{AiAction, SlotId, UiAction},
-    },
-};
+use crate::{App, IO_LIMIT, Input};
+use scriptsaber_views::{AiAction, Language, Layout, SlotId, UiAction};
 
 use super::{Host, Origin, chat_guide};
 

@@ -2,9 +2,9 @@ use super::super::*;
 use super::support::{
     SECTION, click, complete, hit, input, open_source, right_pose, session, workspace_hit,
 };
-use crate::ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 use scriptsaber_model::{FrameEvent, FrameNotification};
 use scriptsaber_ui::Viewport;
+use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 
 fn file_menu(app: &mut App, action: UiAction) {
     workspace_hit(app, UiAction::FileMenu);
@@ -13,7 +13,7 @@ fn file_menu(app: &mut App, action: UiAction) {
 
 #[test]
 fn importing_a_playing_session_saves_its_tempo() {
-    use scriptsaber_authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_views::TempoChange::{Faster, Slower};
     let mut app = App::new().unwrap();
     open_source(&mut app);
     workspace_hit(&mut app, WorkspaceAction::Tempo(Faster));
@@ -41,7 +41,7 @@ fn importing_a_playing_session_saves_its_tempo() {
 
 #[test]
 fn importing_a_session_restores_its_trial_event_clock() {
-    use scriptsaber_authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_views::TempoChange::{Faster, Slower};
     const SOURCE: &str = r#"blade {
     event pulse = when events.noteCut.elapsed == 0ms
     let body = box(10mm, 10mm, 1000mm).move(z = 500mm).onFrame {

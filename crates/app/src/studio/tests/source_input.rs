@@ -1,11 +1,11 @@
 use super::super::*;
 use super::support::{SECTION, input, open_source, session, source_layout, workspace_hit};
 use crate::tests::support::tip_bounds;
-use crate::ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 use scriptsaber_abi::UI_SOLID;
 use scriptsaber_ui::Viewport;
 use scriptsaber_ui::editor::{FONT_SIZE, TEXT_ROW};
 use scriptsaber_ui::painter::{Rect, rgba};
+use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 
 #[test]
 fn source_and_diagnostics_share_painted_positions_with_pointer_input() {
@@ -21,7 +21,10 @@ fn source_and_diagnostics_share_painted_positions_with_pointer_input() {
             },
         )
         .unwrap();
-        for language in [crate::settings::Language::En, crate::settings::Language::Ja] {
+        for language in [
+            scriptsaber_views::Language::En,
+            scriptsaber_views::Language::Ja,
+        ] {
             app.settings.language = language;
             open_source(&mut app);
             let layout = source_layout(&app);

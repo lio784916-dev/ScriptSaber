@@ -1,9 +1,9 @@
 use super::super::*;
 use super::support::{complete, hit, input, open_source, session, source_layout};
-use crate::settings::Language;
 use scriptsaber_abi::HostKind;
 use scriptsaber_ui::Viewport;
 use scriptsaber_ui::editor::{FONT_SIZE, TEXT_ROW};
+use scriptsaber_views::Language;
 
 #[test]
 fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {

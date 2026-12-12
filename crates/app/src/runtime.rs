@@ -344,13 +344,10 @@ fn frame_error(error: scriptsaber_model::FrameEvaluationError) -> (AppError, Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        App,
-        ui::views::{Page, UiAction},
-        widgets::Widget,
-    };
+    use crate::{App, widgets::Widget};
     use scriptsaber_abi::Pane;
     use scriptsaber_model::FramePaint;
+    use scriptsaber_views::{Page, UiAction};
 
     #[test]
     fn event_rows_use_only_the_selected_part_from_each_program() {

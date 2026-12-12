@@ -152,6 +152,7 @@ dependencies = [
  "scriptsaber-model",
  "scriptsaber-preview",
  "scriptsaber-ui",
+ "scriptsaber-views",
  "serde",
  "serde_json",
 ]
@@ -222,6 +223,14 @@ version = "0.1.0"
 dependencies = [
  "scriptsaber-abi",
  "ttf-parser",
+]
+
+[[package]]
+name = "scriptsaber-views"
+version = "0.1.0"
+dependencies = [
+ "scriptsaber-preview",
+ "scriptsaber-ui",
 ]
 
 [[package]]

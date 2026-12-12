@@ -1,5 +1,5 @@
 use super::{DisplayMode, Node, SlotId, StudioAction, UiAction, ViewModel};
-use crate::settings::Language;
+use crate::Language;
 use scriptsaber_ui::{
     engine::*,
     painter::Align,
@@ -53,9 +53,10 @@ pub(super) fn preview_modes(vm: &ViewModel) -> Node {
             let (caption, [en_width, ja_width]) = match mode {
                 DisplayMode::Preview => (vm.tr("3D preview", "3D 表示"), [84.0, 62.0]),
                 DisplayMode::Section => {
-                    let caption = match source.and_then(|source| source.section_plane) {
-                        Some(scriptsaber_lang::SectionPlane::Rz) => vm.tr("RZ section", "RZ 断面"),
-                        _ => vm.tr("XY section", "XY 断面"),
+                    let caption = if source.is_some_and(|source| source.section_is_rz) {
+                        vm.tr("RZ section", "RZ 断面")
+                    } else {
+                        vm.tr("XY section", "XY 断面")
                     };
                     (caption, [84.0, 62.0])
                 }

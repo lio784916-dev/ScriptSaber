@@ -51,9 +51,10 @@ pub(super) fn focus_points<'a>(
 
 impl Preview {
     pub fn display_mode(&self, session: &Session) -> DisplayMode {
-        self.capture
-            .as_ref()
-            .map_or_else(|| DisplayMode::for_step(session), |capture| capture.mode)
+        self.capture.as_ref().map_or_else(
+            || super::mode_for_operation(session.selected_operation()),
+            |capture| capture.mode,
+        )
     }
 
     pub fn rebuild(

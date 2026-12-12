@@ -26,11 +26,8 @@ use scriptsaber_preview::{
     PreviewSurface, PreviewTrail, ProjectedGrid, SaberContent, VIEWER_PLAYER_COLORS, evaluated,
     project_grid, rgb, trail_info, uses_world_preview, viewer_pose,
 };
-use settings::{Language, Settings};
-use ui::{
-    Layout,
-    views::{Page, SlotId, UiAction},
-};
+use scriptsaber_views::{Language, Layout, Page, SlotId, TempoChange, UiAction};
+use settings::Settings;
 use widgets::{Adjustment, Widget};
 
 pub use actions::Action;
@@ -1394,7 +1391,10 @@ impl App {
             UiAction::SwingPlayback | UiAction::Tempo(_) => {
                 let mut swing = self.swing;
                 match control {
-                    UiAction::Tempo(change) => swing.change_tempo(change),
+                    UiAction::Tempo(change) => swing.change_tempo(match change {
+                        TempoChange::Slower => scriptsaber_authoring::TempoChange::Slower,
+                        TempoChange::Faster => scriptsaber_authoring::TempoChange::Faster,
+                    }),
                     _ if swing == Swing::Stopped => swing = Swing::upright(self.settings.swing_bpm),
                     _ => swing = Swing::Stopped,
                 }

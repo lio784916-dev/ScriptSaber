@@ -94,8 +94,8 @@ impl App {
                 _ => return Err("Expected language <en|ja> [nosave]".into()),
             };
             let language = match code {
-                "en" => crate::settings::Language::En,
-                "ja" => crate::settings::Language::Ja,
+                "en" => scriptsaber_views::Language::En,
+                "ja" => scriptsaber_views::Language::Ja,
                 _ => return Err("Language must be en or ja".into()),
             };
             publish(json!({"language": code}))?;

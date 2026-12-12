@@ -3,9 +3,9 @@ use super::support::{
     PRISM, WORKSPACE_SIZES, action, assert_preview_fits, click, click_control, complete_action,
     framing, has_glyph, preview_point, viewer,
 };
-use scriptsaber_authoring::TempoChange;
 use scriptsaber_model::{FrameHand, FrameNotification};
 use scriptsaber_ui::theme::THEME;
+use scriptsaber_views::TempoChange;
 
 #[test]
 fn extreme_viewports_keep_meshes_and_scene_finite() {
@@ -67,7 +67,7 @@ fn extreme_viewports_keep_meshes_and_scene_finite() {
 #[test]
 fn swing_remembers_tempo_after_stop_and_state_reload() {
     use UiAction::{SwingPlayback, Tempo};
-    use scriptsaber_authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_views::TempoChange::{Faster, Slower};
 
     let mut app = App::new().unwrap();
     click_control(&mut app, SwingPlayback);
@@ -124,7 +124,7 @@ fn swing_remembers_tempo_after_stop_and_state_reload() {
 
 #[test]
 fn viewer_swing_uses_both_hands_and_keeps_gameplay_history_separate() {
-    use scriptsaber_authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_views::TempoChange::{Faster, Slower};
     let body = br#"
 blade {
     let body = box(35mm, 24mm, 600mm).move(z = 300mm).onFrame {

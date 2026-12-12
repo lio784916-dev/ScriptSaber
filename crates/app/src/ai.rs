@@ -5,8 +5,8 @@ use scriptsaber_model::{FrameEvent, FrameHand};
 use scriptsaber_ui::painter::Rect;
 use serde::Deserialize;
 
-use crate::{settings::Language, ui::views::DisplayMode};
 use scriptsaber_preview::{Focus, HandSelection};
+use scriptsaber_views::{DisplayMode, Language};
 
 pub(crate) use interface::State;
 

@@ -1,11 +1,11 @@
 use super::super::*;
 use super::support::{SECTION, complete, open_source, session, source_layout, workspace_hit};
-use crate::settings::Language;
 use crate::tests::support::{assert_resolved_ui, click_on_pane, pane_control, vr_app};
-use crate::ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 use scriptsaber_abi::HostKind;
 use scriptsaber_ui::Viewport;
 use scriptsaber_ui::editor::{FONT_SIZE, TEXT_ROW};
+use scriptsaber_views::Language;
+use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 
 #[test]
 fn source_editor_and_filename_fit_at_supported_sizes() {

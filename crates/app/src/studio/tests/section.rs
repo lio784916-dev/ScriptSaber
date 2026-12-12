@@ -1,8 +1,8 @@
 use super::super::*;
 use super::support::{SECTION, click, hit, input, open_source, session, source_layout};
-use crate::settings::Language;
 use scriptsaber_ui::editor::TEXT_ROW;
 use scriptsaber_ui::painter::Rect;
+use scriptsaber_views::Language;
 
 #[test]
 fn section_drag_edits_only_its_literal_axis_and_undo_restores_the_source() {

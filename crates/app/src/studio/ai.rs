@@ -339,7 +339,7 @@ impl Studio {
                                 .map(|(index, step)| operation(index + 1, step))
                                 .collect(),
                         ),
-                        "displayMode" => json!(self.display_mode().key()),
+                        "displayMode" => json!(super::display_mode_key(self.display_mode())),
                         "angleDeg" => json!(controls.angle),
                         "pitchDeg" => json!(camera.pitch),
                         "focus" => json!(framing.map_or("all", |view| view.focus.name())),
@@ -455,7 +455,8 @@ impl Studio {
                 mode => steps
                     .iter()
                     .rposition(|step| {
-                        mode.has_mode_data(
+                        super::has_mode_data(
+                            mode,
                             Some(step),
                             matches!(step.change, GeometryChange::Section { .. }),
                         )
@@ -485,8 +486,8 @@ impl Studio {
         self.session.step_current_with(stop, |geometry| {
             let step = selected(geometry);
             let section = geometry.scene.section.is_some();
-            preview_mode = mode.unwrap_or_else(|| DisplayMode::for_operation(step));
-            if !preview_mode.has_mode_data(step, section) {
+            preview_mode = mode.unwrap_or_else(|| super::mode_for_operation(step));
+            if !super::has_mode_data(preview_mode, step, section) {
                 return Err(no_mode_data(preview_mode).into());
             }
             if options.isolate {
@@ -509,7 +510,7 @@ impl Studio {
                 return Err(no_meshes(&focus).into());
             }
             let mut reply = step_reply(geometry);
-            reply["displayMode"] = json!(preview_mode.key());
+            reply["displayMode"] = json!(super::display_mode_key(preview_mode));
             reply["capturePreviewRect"] = json!(rect.0);
             if let Some(size) = options.size {
                 reply["captureSize"] = json!(size);
@@ -614,7 +615,10 @@ fn bounds_mm(bounds: [[f64; 3]; 2]) -> serde_json::Map<String, Value> {
 }
 
 fn no_mode_data(mode: DisplayMode) -> String {
-    format!("No {} data at the requested capture step", mode.key())
+    format!(
+        "No {} data at the requested capture step",
+        super::display_mode_key(mode)
+    )
 }
 
 fn diagnostics(analysis: &Analysis<'_>) -> Vec<Value> {
@@ -633,7 +637,7 @@ fn step_reply(geometry: &PartialGeometry) -> Value {
     json!({
         "stop": geometry.displayed_stop,
         "steps": geometry.steps.len(),
-        "displayMode": DisplayMode::for_operation(selected(geometry)).key(),
+        "displayMode": super::display_mode_key(super::mode_for_operation(selected(geometry))),
     })
 }
 

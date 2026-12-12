@@ -19,13 +19,14 @@ ScriptSaber は、**作品の選択・調整・ソース編集を 1 つの Rust 
 
 ## モジュール・クレート構成
 
-3 ホストは `scriptsaber` の C ABI を経由して `scriptsaber-app` を呼ぶ。Viewer と Studio のシーン配置・カメラ・描画データは `scriptsaber-preview` が担う。作品カタログと画面なしの編集・評価は `scriptsaber-authoring` が担う。構文解析・静的評価・フレームコンパイルは `scriptsaber-lang`、文書解析と補完は `scriptsaber-analysis`、形状生成は `scriptsaber-geometry`、フレーム実行は `scriptsaber-frame` が担う。Rust の各層は必要な共有データ契約を `scriptsaber-model` から直接参照する。
+3 ホストは `scriptsaber` の C ABI を経由して `scriptsaber-app` を呼ぶ。画面の表示データ型とペインレイアウトは `scriptsaber-views` が担う。Viewer と Studio のシーン配置・カメラ・描画データは `scriptsaber-preview` が担う。作品カタログと画面なしの編集・評価は `scriptsaber-authoring` が担う。構文解析・静的評価・フレームコンパイルは `scriptsaber-lang`、文書解析と補完は `scriptsaber-analysis`、形状生成は `scriptsaber-geometry`、フレーム実行は `scriptsaber-frame` が担う。Rust の各層は必要な共有データ契約を `scriptsaber-model` から直接参照する。
 
 ```mermaid
 flowchart TD
     subgraph Body["ScriptSaber 本体（唯一の公開窓口）"]
         Facade["crates/ffi/ (scriptsaber / cdylib)<br/>唯一の公開窓口（単一 ABI / 契約）<br/>Windows: scriptsaber.dll / Web: scriptsaber.wasm"]
         App["crates/app/ (scriptsaber-app / rlib)<br/>ホスト入出力・宣言 UI・3D シーンの合成"]
+        Views["crates/views/ (scriptsaber-views / rlib)<br/>画面の表示データとペインレイアウト"]
         Preview["crates/preview/ (scriptsaber-preview / rlib)<br/>シーン配置・カメラ・描画データ"]
         Ui["crates/ui/ (scriptsaber-ui / rlib)<br/>2D レイアウト・ヒット判定・メッシュ・SDF・テキスト編集"]
         Authoring["crates/authoring/ (scriptsaber-authoring / rlib)<br/>作品カタログ・調整版・編集と評価のセッション"]
@@ -37,6 +38,9 @@ flowchart TD
         Abi["crates/abi/ (scriptsaber-abi / rlib)<br/>C ABI の型・値・関数シグネチャ"]
         Facade --> App
         Facade --> Preview
+        App --> Views
+        Views --> Preview
+        Views --> Ui
         App --> Preview
         Preview --> Ui
         Preview --> Abi
@@ -96,6 +100,7 @@ flowchart TD
 | 2D UI キット | `crates/ui/` (`scriptsaber-ui`) | レイアウト、ヒット判定、スクロール、2D メッシュ、SDF アトラス、テキスト編集部品。ABI の描画型を使い、フォント解析は `ttf-parser` に委ねる。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
 | 作品制作 | `crates/authoring/` (`scriptsaber-authoring`) | カタログ、調整版、本文と編集履歴、TOML の保存・復元、ステップ・試射・スイング・描画用形状の評価を担当する。`wasm32` 対応。 |
 | プレビュー | `crates/preview/` (`scriptsaber-preview`) | Viewer と Studio のシーン配置、カメラ、境界、投影、描画データを共有する。 |
+| 画面 | `crates/views/` (`scriptsaber-views`) | 表示データ、ページ・操作の型、ホスト別のペインレイアウトを定義する。 |
 | アプリ本体 | `crates/app/` (`scriptsaber-app`) | ホストとの入出力、ゲームプレイ、宣言 UI、プレビューの制御と合成を担当する。`wasm32` 対応・OS/Unity 非依存。 |
 | 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。`scriptsaber-abi` の型と関数シグネチャに従って、ホストの入力を検証し、アプリの処理を呼び出す。Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
 | VR ホスト | `mod/ScriptSaber/` | `Libs/Native/scriptsaber.dll` をロードし、BSML の `MenuButtons` で左の Mod 一覧に専用画面の入口を、`GameplaySetup` で Solo の Mods 内にタブを登録する。UI は共通の本体から受け取る。レーザー入力転送、`Ui.shader` による 2D UI 描画、本物の 3D セイバー＆トレイル描画のみを行う。 |
@@ -104,7 +109,7 @@ flowchart TD
 
 ## アプリの画面構成
 
-`crates/app/src/ui/` の表示モデルと画面宣言が、ページ、スロット、操作を定義する。画面はフォルダー型のメインタブ、連結セグメントバー、見出し付きの `group(...)` などの共通部品を組み合わせる。レイアウト時にアプリがスロットと操作の型、操作ごとのポインター状態を `scriptsaber-ui` に渡す。UI キットはスロット矩形、ヒットした操作、描画メッシュを返す。配色・寸法と同梱フォントは `crates/ui/` に置く。
+`crates/views/` の表示データ型と画面宣言が、ページ、スロット、操作を定義する。`crates/app/src/ui/` はアプリの状態から表示データを組み立て、ペインごとの描画を調停する。画面はフォルダー型のメインタブ、連結セグメントバー、見出し付きの `group(...)` などの共通部品を組み合わせる。レイアウト時にアプリがスロットと操作の型、操作ごとのポインター状態を `scriptsaber-ui` に渡す。UI キットはスロット矩形、ヒットした操作、描画メッシュを返す。配色・寸法と同梱フォントは `crates/ui/` に置く。
 
 ### Desktop と Web のワークスペース
 

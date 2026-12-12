@@ -1,25 +1,32 @@
-//! 各画面の構造。表示データをノードに並べ、操作にアクションを割り当てる。
+//! ホスト別の画面を表示データから組み立てる。
+//!
+//! ページ、スロット、アクションの型を共有し、各ペインのノードを返す。
+//! レイアウト解決後はペインとページを [Layout] に保持する。
+//! ノードは描画順、所定の寸法、操作との対応を保つ。
+//! 表示データの収集、ポインター状態の解決、描画と操作の実行は呼び出し元が担う。
 
-use scriptsaber_abi::HostKind;
 mod adjustments;
 mod ai;
 mod events;
+mod model;
 mod sabers;
 mod source;
 mod vr;
 mod workspace;
 
-use crate::settings::Language;
-use scriptsaber_authoring::TempoChange;
+use std::ops::Deref;
+
+use scriptsaber_preview::{HostKind, Pane};
+use scriptsaber_ui::engine::ResolvedLayout;
 
 type Node = scriptsaber_ui::engine::Node<SlotId, UiAction>;
 
-pub(crate) use super::model::{AdjustmentRow, ViewModel};
-pub(crate) use vr::{vr_pane_view, vr_solo_view};
-pub(crate) use workspace::{capture_view, workspace_view};
+pub use model::{AdjustmentRow, CatalogItem, DetailItem, EventRow, SourceView, ViewModel};
+pub use vr::{vr_pane_view, vr_solo_view};
+pub use workspace::{capture_view, workspace_view};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Page {
+pub enum Page {
     #[default]
     Sabers,
     Adjustments,
@@ -71,7 +78,7 @@ impl Page {
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
-pub(crate) enum DisplayMode {
+pub enum DisplayMode {
     #[default]
     Preview,
     Section,
@@ -84,7 +91,7 @@ impl DisplayMode {
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(crate) enum StudioAction {
+pub enum StudioAction {
     Revert,
     Save,
     Source,
@@ -103,7 +110,13 @@ pub(crate) enum StudioAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UiAction {
+pub enum TempoChange {
+    Slower,
+    Faster,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiAction {
     Language,
     OpenFolder,
     Enabled,
@@ -129,7 +142,7 @@ pub(crate) enum UiAction {
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(crate) enum SlotId {
+pub enum SlotId {
     Preview,
     PreviewPanel,
     TabsPanel,
@@ -156,7 +169,7 @@ pub(crate) enum SlotId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AiAction {
+pub enum AiAction {
     Chat,
     Agent,
     Command,
@@ -167,4 +180,44 @@ pub(crate) enum AiAction {
     Clear,
     CopyResult,
     CopyPrompt,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    En,
+    Ja,
+}
+
+impl Language {
+    pub fn text(self, en: &'static str, ja: &'static str) -> &'static str {
+        match self {
+            Self::En => en,
+            Self::Ja => ja,
+        }
+    }
+}
+
+pub struct Layout {
+    pub pane: Pane,
+    pub page: Page,
+    resolved: ResolvedLayout<SlotId, UiAction>,
+}
+
+impl Layout {
+    pub fn new(pane: Pane, page: Page, resolved: ResolvedLayout<SlotId, UiAction>) -> Self {
+        Self {
+            pane,
+            page,
+            resolved,
+        }
+    }
+}
+
+impl Deref for Layout {
+    type Target = ResolvedLayout<SlotId, UiAction>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.resolved
+    }
 }

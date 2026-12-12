@@ -1,6 +1,6 @@
 use super::super::*;
-use crate::ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 use scriptsaber_ui::painter::Rect;
+use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 
 pub(super) const SECTION: &str = r#"blade {
     let fixed = 0mm
@@ -81,7 +81,7 @@ pub(super) fn reply(app: &mut App, command: &str, source: &str) -> Value {
 }
 
 pub(super) fn paste_ai(app: &mut App, text: &str) {
-    use crate::ui::views::AiAction;
+    use scriptsaber_views::AiAction;
     workspace_hit(app, UiAction::Ai(AiAction::PasteRun));
     complete(
         app,

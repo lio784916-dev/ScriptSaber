@@ -1,9 +1,9 @@
 use super::{
-    DisplayMode, Node, Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source,
+    DisplayMode, Node, Page, SlotId, TempoChange, UiAction, ViewModel, adjustments, ai, events,
+    sabers, source,
 };
-use scriptsaber_abi::HostKind;
-use scriptsaber_authoring::TempoChange;
 use scriptsaber_preview::HandSelection;
+use scriptsaber_preview::HostKind;
 use scriptsaber_preview::uses_world_preview;
 
 use scriptsaber_ui::{
@@ -12,7 +12,7 @@ use scriptsaber_ui::{
     theme::{ButtonStyle, THEME},
 };
 
-pub(crate) fn workspace_view(vm: &ViewModel) -> (Node, Option<Node>) {
+pub fn workspace_view(vm: &ViewModel) -> (Node, Option<Node>) {
     let s = &THEME.space;
     let header = row([
         button(vm.tr("File", "ファイル"))
@@ -31,7 +31,7 @@ pub(crate) fn workspace_view(vm: &ViewModel) -> (Node, Option<Node>) {
     (main, overlay)
 }
 
-pub(crate) fn capture_view() -> Node {
+pub fn capture_view() -> Node {
     field(SlotId::Preview, THEME.palette.preview_bg)
         .slant(0.0)
         .children([slot(SlotId::SourcePreviewContent)])

@@ -2,21 +2,13 @@ use serde::{Deserialize, Serialize};
 
 use scriptsaber_authoring::{MIN_TEMPO, builtin_examples, valid_tempo};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Language {
-    #[default]
+use scriptsaber_views::Language;
+
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "Language", rename_all = "lowercase")]
+enum LanguageFormat {
     En,
     Ja,
-}
-
-impl Language {
-    pub fn text(self, en: &'static str, ja: &'static str) -> &'static str {
-        match self {
-            Self::En => en,
-            Self::Ja => ja,
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
@@ -24,6 +16,7 @@ impl Language {
 pub(crate) struct Settings {
     pub version: u32,
     pub enabled: bool,
+    #[serde(with = "LanguageFormat")]
     pub language: Language,
     pub selected: String,
     pub events: [bool; 5],

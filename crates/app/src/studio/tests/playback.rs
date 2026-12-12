@@ -1,7 +1,7 @@
 use super::super::*;
 use super::support::{complete, hit, input, open_source, right_pose, session, workspace_hit};
-use crate::ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 use scriptsaber_ui::Viewport;
+use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 
 #[test]
 fn capture_camera_stays_live_through_manual_input_and_reset() {
@@ -80,7 +80,7 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
 
 #[test]
 fn swing_controls_play_from_upright_and_stop_the_preview() {
-    use scriptsaber_authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_views::TempoChange::{Faster, Slower};
     let mut app = App::new().unwrap();
     open_source(&mut app);
     assert_eq!(right_pose(&app), (0.0, 0.0));
@@ -110,10 +110,8 @@ fn swing_controls_play_from_upright_and_stop_the_preview() {
 #[test]
 fn studio_fits_both_hands_and_rotates_in_saber_space_during_playback() {
     use crate::tests::support::{assert_preview_fits, framing, preview_point};
-    use scriptsaber_authoring::{
-        Rotation,
-        TempoChange::{Faster, Slower},
-    };
+    use scriptsaber_authoring::Rotation;
+    use scriptsaber_views::TempoChange::{Faster, Slower};
     const SOURCE: &str = "blade { let body = box(40mm, 20mm, 1000mm).move(z = 500mm) }\ngrip {}\ntrail { let ribbon = plane(bottom = 0mm, top = 1.2m, duration = 150ms) }";
     let mut app = App::new().unwrap();
     open_source(&mut app);

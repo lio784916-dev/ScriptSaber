@@ -7,12 +7,12 @@
 //! ポインター位置は呼び出し元がピクセル座標に変換する。
 //! ポーズと境界の長さはメートルで扱い、頂点と色の変換順序を保つ。
 //! ホスト入力の解釈と評価エラーの処理は呼び出し元が担う。
+//! ホスト別のプレビュー配置と画面レイアウトは ABI のホスト種別とペインを共有する。
 
 mod preview;
 mod render_data;
 mod scene;
 
-use scriptsaber_abi::HostKind;
 use scriptsaber_authoring::SaberView;
 use scriptsaber_model::FrameHand;
 
@@ -24,6 +24,7 @@ pub use scene::{
     AxialDrag, Bounds, OrbitFit, PointerPhase, PreviewCamera, PreviewMesh, PreviewTrail,
     ProjectedGrid, build, project_grid, projection,
 };
+pub use scriptsaber_abi::{HostKind, Pane};
 
 pub const VIEWER_PLAYER_COLORS: [[u8; 3]; 2] = [[234, 71, 85], [95, 190, 255]];
 

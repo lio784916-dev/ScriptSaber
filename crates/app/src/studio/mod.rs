@@ -27,54 +27,43 @@ use scriptsaber_ui::{
 };
 use serde_json::{Value, json};
 
-use crate::{
-    App, AppError, Input,
-    ui::{
-        Layout,
-        views::{DisplayMode, Page, SlotId, StudioAction, UiAction},
-    },
-};
+use crate::{App, AppError, Input};
+use scriptsaber_views::{DisplayMode, Layout, Page, SlotId, StudioAction, UiAction};
 
 use preview::Preview;
 use section::{Drag, Plane};
 use source::SourceEditor;
 use texture::TexturePreview;
 
-impl DisplayMode {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Preview => "preview",
-            Self::Section => "section",
-            Self::Texture => "texture",
-            Self::Material => "material",
-        }
+fn display_mode_key(mode: DisplayMode) -> &'static str {
+    match mode {
+        DisplayMode::Preview => "preview",
+        DisplayMode::Section => "section",
+        DisplayMode::Texture => "texture",
+        DisplayMode::Material => "material",
     }
+}
 
-    fn for_step(session: &Session) -> Self {
-        Self::for_operation(session.selected_operation())
+fn mode_for_operation(operation: Option<&GeometryStep>) -> DisplayMode {
+    match operation.map(|step| &step.change) {
+        Some(GeometryChange::Section { .. }) => DisplayMode::Section,
+        Some(GeometryChange::Texture(_)) => DisplayMode::Texture,
+        Some(GeometryChange::Material) => DisplayMode::Material,
+        _ => DisplayMode::Preview,
     }
+}
 
-    fn for_operation(operation: Option<&GeometryStep>) -> Self {
-        match operation.map(|step| &step.change) {
-            Some(GeometryChange::Section { .. }) => Self::Section,
-            Some(GeometryChange::Texture(_)) => Self::Texture,
-            Some(GeometryChange::Material) => Self::Material,
-            _ => Self::Preview,
-        }
+fn has_mode_data(mode: DisplayMode, step: Option<&GeometryStep>, section: bool) -> bool {
+    match mode {
+        DisplayMode::Preview => true,
+        DisplayMode::Section => section,
+        DisplayMode::Texture => mode_for_operation(step) == DisplayMode::Texture,
+        DisplayMode::Material => step.is_some_and(|step| step.material.is_some()),
     }
+}
 
-    fn has_mode_data(self, step: Option<&GeometryStep>, section: bool) -> bool {
-        match self {
-            Self::Preview => true,
-            Self::Section => section,
-            Self::Texture => Self::for_operation(step) == Self::Texture,
-            Self::Material => step.is_some_and(|step| step.material.is_some()),
-        }
-    }
-
-    fn is_3d(self) -> bool {
-        matches!(self, Self::Preview | Self::Material)
-    }
+fn is_3d_mode(mode: DisplayMode) -> bool {
+    matches!(mode, DisplayMode::Preview | DisplayMode::Material)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,7 +218,7 @@ impl Studio {
             "diagnostics": self.source.diagnostics.len(),
             "candidates": self.source.completion.as_ref().map_or(0, |list| list.candidates.len()),
             "stop": stop, "steps": count, "stale": stale,
-            "displayMode": self.display_mode().key(),
+            "displayMode": display_mode_key(self.display_mode()),
             "isolateStep": self.isolate_step,
             "sectionPoints": section.as_ref().map_or(0, |section| section.points_m.len()),
             "sectionHandles": section.as_ref().map_or(0, |path| path.handles.len()),
@@ -259,14 +248,15 @@ impl Studio {
     }
 
     fn has_mode_data(&self, mode: DisplayMode) -> bool {
-        mode.has_mode_data(
+        has_mode_data(
+            mode,
             self.session.selected_operation(),
             self.session.scene().section.is_some(),
         )
     }
 
     pub(crate) fn rotation_clip(&self, layout: &Layout, vr: bool) -> Rect {
-        if self.display_mode() == DisplayMode::Preview || !vr && self.display_mode().is_3d() {
+        if self.display_mode() == DisplayMode::Preview || !vr && is_3d_mode(self.display_mode()) {
             layout.slot(SlotId::SourcePreviewContent)
         } else {
             Rect::default()

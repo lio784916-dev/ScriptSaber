@@ -1,8 +1,8 @@
 use super::super::*;
 use super::support::{complete, hit, input, open_source, session, source_layout};
-use crate::settings::Language;
 use scriptsaber_ui::Viewport;
 use scriptsaber_ui::editor::TEXT_ROW;
+use scriptsaber_views::Language;
 
 #[test]
 fn geometry_steps_follow_the_displayed_scene_and_scroll_to_the_wrapped_operation() {
