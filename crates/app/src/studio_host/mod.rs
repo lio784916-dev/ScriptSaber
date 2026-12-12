@@ -13,26 +13,11 @@ use scriptsaber_views::{Layout, Page, SlotId};
 
 use scriptsaber_studio::{self as studio, Intent, Studio, source_filename};
 
-use crate::{App, AppError, Input, catalog_label};
+use crate::{App, AppError, Input, viewer::catalog_label};
 
 impl App {
-    pub(crate) fn set_page(&mut self, page: Page) {
-        let page = page.for_host(self.host);
-        if self.page == page {
-            return;
-        }
-        self.page = page;
-        self.file_menu_open = false;
-        self.axial_drag.cancel();
-        self.pointers = Default::default();
-        self.row_tip.reset();
-        if let Some(studio) = &mut self.studio {
-            studio.page_changed(page == Page::Source);
-        }
-        self.ai.blur();
-        self.update_source_focus();
-        self.scene_dirty = true;
-        self.ui_dirty = true;
+    pub(crate) fn source_is_saving(&self) -> bool {
+        self.studio.as_ref().is_some_and(Studio::is_saving)
     }
 
     pub(crate) fn ensure_source_workspace(&mut self) {

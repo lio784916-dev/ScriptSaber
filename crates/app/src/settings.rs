@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use scriptsaber_authoring::{MIN_TEMPO, builtin_examples, valid_tempo};
+use scriptsaber_authoring::{MIN_TEMPO, builtin_examples, catalog::valid_catalog_id, valid_tempo};
 
 use scriptsaber_views::Language;
 
@@ -38,7 +38,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn valid(&self) -> bool {
-        self.version == 1 && crate::valid_catalog_id(&self.selected) && valid_tempo(self.swing_bpm)
+        self.version == 1 && valid_catalog_id(&self.selected) && valid_tempo(self.swing_bpm)
     }
 
     pub fn mask(&self) -> u32 {
