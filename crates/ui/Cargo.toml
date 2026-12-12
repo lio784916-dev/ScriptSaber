@@ -5,4 +5,5 @@ edition = "2024"
 rust-version = "1.88"
 
 [dependencies]
+scriptsaber-abi = { path = "../abi" }
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }

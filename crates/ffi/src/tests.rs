@@ -5,66 +5,43 @@ use super::{
     },
     *,
 };
-use std::mem::{align_of, offset_of, size_of};
 
 #[test]
-fn c_layout_uses_documented_widths() {
-    assert_eq!((size_of::<UiVertex>(), align_of::<UiVertex>()), (48, 4));
-    assert_eq!(
-        (
-            offset_of!(UiVertex, color),
-            offset_of!(UiVertex, sdf_params),
-            offset_of!(UiVertex, border_color),
-            offset_of!(UiVertex, corner_radius),
-            offset_of!(UiVertex, border_width),
-            offset_of!(UiVertex, reserved),
-        ),
-        (16, 24, 32, 36, 40, 44)
-    );
-    assert_eq!(
-        (size_of::<UiDrawBatch>(), offset_of!(UiDrawBatch, clip_rect)),
-        (32, 16)
-    );
-    assert_eq!(
-        (size_of::<InputEvent>(), offset_of!(InputEvent, pane)),
-        (24, 20)
-    );
-    assert_eq!(
-        (
-            size_of::<StepInfo>(),
-            offset_of!(StepInfo, mesh_generations)
-        ),
-        (56, 4)
-    );
-    assert_eq!(offset_of!(StepInfo, atlas_generation), 16);
-    assert_eq!(offset_of!(StepInfo, preview_content_generation), 36);
-    assert_eq!(offset_of!(StepInfo, preview_handheld), 40);
-    assert_eq!(offset_of!(StepInfo, preview_time_s), 48);
-    use scriptsaber_app::SaberInfo;
-    assert_eq!(
-        (size_of::<SaberInfo>(), offset_of!(SaberInfo, enabled)),
-        (24, 8)
-    );
-    assert_eq!(offset_of!(SaberInfo, stock_trail), 12);
-    assert_eq!(size_of::<UiMeshInfo>(), 12);
-    assert_eq!(size_of::<AtlasInfo>(), 16);
-    assert_eq!(size_of::<ActionInfo>(), 12);
-    assert_eq!(
-        (
-            size_of::<PreviewScene>(),
-            offset_of!(PreviewScene, studio),
-            offset_of!(PreviewScene, grid_count)
-        ),
-        (128, 112, 120)
-    );
-    assert_eq!(offset_of!(PreviewScene, model_zoom_min), 92);
-    assert_eq!(offset_of!(PreviewScene, hand), 124);
-    assert_eq!(size_of::<PreviewGridLine>(), 32);
-    assert_eq!(offset_of!(PreviewGridLine, mark), 28);
-    assert_eq!(size_of::<PreviewTrailInfo>(), 16);
-    assert_eq!(size_of::<PreviewTrailVertex>(), 20);
-    assert_eq!(size_of::<MeshVertex>(), 32);
-    assert_eq!(size_of::<MeshInfo>(), 16);
+fn native_exports_match_abi() {
+    use crate::viewer::*;
+    use std::collections::BTreeSet;
+
+    // The reverse check catches new exports omitted from the ABI list.
+    let mut actual = BTreeSet::new();
+    for source in [include_str!("lib.rs"), include_str!("viewer.rs")] {
+        for (attribute, declaration) in source.lines().zip(source.lines().skip(1)) {
+            if attribute.trim() != "#[unsafe(no_mangle)]" {
+                continue;
+            }
+            let (prefix, declaration) = declaration.split_once("extern \"C\" fn ").unwrap();
+            let (name, _) = declaration.split_once('(').unwrap();
+            let safety = if prefix.ends_with("unsafe ") {
+                "unsafe"
+            } else {
+                ""
+            };
+            assert!(actual.insert((name, safety)));
+        }
+    }
+
+    // Rust type-checks each implementation against its ABI function pointer type.
+    macro_rules! check_signatures {
+        ($(
+            [$($safety:tt)?] fn $function:ident => $managed:ident $([$import_only:ident])? (
+                $($arg:ident : $ty:ty $(=> $managed_ty:literal)?,)*
+            ) -> $result:ty;
+        )*) => {
+            $(let _: $($safety)? extern "C" fn($($ty),*) -> $result = $function;)*
+            let expected = BTreeSet::from([$((stringify!($function), stringify!($($safety)?))),*]);
+            assert_eq!(actual, expected);
+        };
+    }
+    scriptsaber_abi::abi_functions!(check_signatures);
 }
 
 #[test]
@@ -256,7 +233,7 @@ adjust {{ length = 1.5 }}
             ),
             Status::Ok
         );
-        let mut saber = scriptsaber_app::SaberInfo::default();
+        let mut saber = SaberInfo::default();
         assert_eq!(
             viewer::scriptsaber_saber_v1(handle, 0, 1, &mut saber),
             Status::Ok
@@ -790,7 +767,7 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
 
 #[test]
 fn ai_command_and_capture_actions_round_trip_through_the_c_abi() {
-    assert_eq!(scriptsaber_app::ActionKind::CapturePreview as u32, 8);
+    assert_eq!(ActionKind::CapturePreview as u32, 8);
     assert!(
         include_str!("../include/scriptsaber.h").contains("SCRIPTSABER_ACTION_CAPTURE_PREVIEW = 8")
     );

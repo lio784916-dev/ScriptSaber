@@ -1,12 +1,9 @@
+use scriptsaber_abi::{ATLAS_SIZE, UI_PANEL, UI_SDF};
 use scriptsaber_model::{FrameHand, FrameNotification};
 
 use super::*;
-use scriptsaber_ui::{
-    editor::TEXT_ROW,
-    font::ATLAS_SIZE,
-    painter::{UI_PANEL, UI_SDF, rgba},
-    theme::THEME,
-};
+use scriptsaber_geometry::trail::project_centered;
+use scriptsaber_ui::{editor::TEXT_ROW, painter::rgba, theme::THEME};
 
 use scriptsaber_authoring::{TempoChange, builtin_examples};
 
@@ -2375,8 +2372,9 @@ trail {}",
     click_control(&mut app, UiAction::CyclePreviewHand);
     let initial = app.preview_scene();
     let clip = Rect(initial.clip_rect);
-    let project =
-        |scene: PreviewScene, point| scene.projection(clip).project_centered(point).unwrap();
+    let project = |scene: PreviewScene, point| {
+        project_centered(&scene::projection(scene, clip), point).unwrap()
+    };
     let vertical_scale = |scene: PreviewScene, x| {
         let [_, y, z] = initial.target_m;
         project(scene, [x, y, z + 0.01])[1] - project(scene, [x, y, z - 0.01])[1]
@@ -2493,7 +2491,7 @@ fn vr_zoom_axis_uses_the_latest_main_sample_and_stays_in_range() {
         app.push_input(Pane::Main, sample(1.0)).unwrap();
         send(&mut app, Pane::Main, Input::FocusLost, 1.0);
         assert_eq!(app.axial_drag.camera().zoom, 1.0);
-        if !host.uses_world_preview() {
+        if !uses_world_preview(host) {
             send(&mut app, Pane::Main, sample(1.0), 1.0);
             assert_eq!(app.axial_drag.camera().zoom, 1.0);
             continue;

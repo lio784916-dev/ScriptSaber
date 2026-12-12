@@ -1,3 +1,4 @@
+use crate::uses_world_preview;
 use scriptsaber_authoring::{Swing, diagnostic_value, millimeters};
 use std::collections::BTreeSet;
 
@@ -28,7 +29,7 @@ impl App {
     ) -> Result<()> {
         let agent = matches!(origin, Origin::Agent(_));
         let command = ai::parse(input, origin)?;
-        if self.host.uses_world_preview() {
+        if uses_world_preview(self.host) {
             return Err("AI commands require the desktop or web workspace".into());
         }
         let name = command.name();
@@ -57,7 +58,7 @@ impl App {
             angle: self.axial_drag.angle() as f32,
             camera: self.axial_drag.camera(),
             hand: self.preview_hand,
-            vr: self.host.uses_world_preview(),
+            vr: uses_world_preview(self.host),
             swing: self.swing,
             default_bpm: self.settings.swing_bpm,
         };

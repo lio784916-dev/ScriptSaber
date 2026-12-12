@@ -1,3 +1,4 @@
+use scriptsaber_abi::{HostKind, Pane};
 use scriptsaber_authoring::Swing;
 use scriptsaber_model::{Dimension, FRAME_EVENT_COMBO, SaberAdjustments};
 
@@ -11,7 +12,7 @@ use super::{
     views::{self, DisplayMode, Page, SlotId, StudioAction, UiAction},
 };
 use crate::{
-    App, HostKind, Pane,
+    App,
     render_data::rgb,
     settings::Language,
     studio::Studio,

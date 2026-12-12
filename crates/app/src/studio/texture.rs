@@ -422,7 +422,8 @@ fn byte(value: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scriptsaber_ui::painter::{UI_SOLID, UiMesh};
+    use scriptsaber_abi::UI_SOLID;
+    use scriptsaber_ui::painter::UiMesh;
 
     use crate::App;
     use scriptsaber_lang::{GeometryChange, geometry_steps};

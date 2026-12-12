@@ -1,11 +1,11 @@
+use scriptsaber_abi::MAX_SOURCE_BYTES;
 use scriptsaber_frame::FrameProgramExt;
 use scriptsaber_geometry::{build, build_handle};
 use scriptsaber_lang::{
     GeometryChange, evaluate_geometry, geometry_scene, geometry_steps, open, open_with_parameters,
 };
 use scriptsaber_model::{
-    BladeColor, FramePaint, FrameTarget, FrameUpdate, MAX_SOURCE_BYTES, Mesh, SaberAdjustments,
-    TrailColor, TrailKind,
+    BladeColor, FramePaint, FrameTarget, FrameUpdate, Mesh, SaberAdjustments, TrailColor, TrailKind,
 };
 
 const BODY: &str = "blade { let body = box(10mm, 20mm, 40mm) }\ngrip {}\ntrail {}\n";

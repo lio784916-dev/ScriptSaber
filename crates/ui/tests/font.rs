@@ -1,4 +1,5 @@
-use scriptsaber_ui::font::{ATLAS_SIZE, Atlas};
+use scriptsaber_abi::ATLAS_SIZE;
+use scriptsaber_ui::font::Atlas;
 
 #[test]
 fn bundled_font_produces_distinct_japanese_and_latin_distance_fields_on_demand() {

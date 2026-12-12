@@ -1,3 +1,4 @@
+use scriptsaber_abi::{HostKind, Pane};
 use scriptsaber_model::catalog::{ParameterForm, ParameterHint};
 use scriptsaber_model::{Dimension, ValueType};
 
@@ -9,7 +10,6 @@ use scriptsaber_ui::{
 };
 
 use crate::{
-    HostKind, Pane,
     settings::Language,
     ui::{DetailItem, Layout, SourceView, views::SlotId},
 };

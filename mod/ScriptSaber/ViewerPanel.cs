@@ -448,30 +448,30 @@ namespace ScriptSaber
             string text = Input.inputString;
             foreach (char character in text)
             {
-                uint key = character == '\b' ? 1u : character == '\n' || character == '\r' ? 7u : 0;
+                uint key = character == '\b' ? AbiConstants.KEY_BACKSPACE : character == '\n' || character == '\r' ? AbiConstants.KEY_ENTER : 0;
                 if (key != 0) SendKey(key);
             }
             string input = new string(Array.FindAll(text.ToCharArray(), character => !char.IsControl(character)));
             if (input.Length != 0) Runtime.Push(new InputEvent { Kind = InputKind.Text, Pane = TargetPane }, input);
-            if (Input.GetKeyDown(KeyCode.Delete)) SendKey(2);
+            if (Input.GetKeyDown(KeyCode.Delete)) SendKey(AbiConstants.KEY_DELETE);
             bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            if (Input.GetKeyDown(KeyCode.LeftArrow)) SendKey(shift ? 19u : 3u);
-            if (Input.GetKeyDown(KeyCode.RightArrow)) SendKey(shift ? 20u : 4u);
-            if (Input.GetKeyDown(KeyCode.UpArrow)) SendKey(shift ? 21u : 11u);
-            if (Input.GetKeyDown(KeyCode.DownArrow)) SendKey(shift ? 22u : 12u);
-            if (Input.GetKeyDown(KeyCode.Home)) SendKey(shift ? 23u : 5u);
-            if (Input.GetKeyDown(KeyCode.End)) SendKey(shift ? 24u : 6u);
-            if (Input.GetKeyDown(KeyCode.Tab)) SendKey(17);
-            if (Input.GetKeyDown(KeyCode.Escape)) SendKey(8);
+            if (Input.GetKeyDown(KeyCode.LeftArrow)) SendKey(shift ? AbiConstants.KEY_SELECT_LEFT : AbiConstants.KEY_LEFT);
+            if (Input.GetKeyDown(KeyCode.RightArrow)) SendKey(shift ? AbiConstants.KEY_SELECT_RIGHT : AbiConstants.KEY_RIGHT);
+            if (Input.GetKeyDown(KeyCode.UpArrow)) SendKey(shift ? AbiConstants.KEY_SELECT_UP : AbiConstants.KEY_UP);
+            if (Input.GetKeyDown(KeyCode.DownArrow)) SendKey(shift ? AbiConstants.KEY_SELECT_DOWN : AbiConstants.KEY_DOWN);
+            if (Input.GetKeyDown(KeyCode.Home)) SendKey(shift ? AbiConstants.KEY_SELECT_HOME : AbiConstants.KEY_HOME);
+            if (Input.GetKeyDown(KeyCode.End)) SendKey(shift ? AbiConstants.KEY_SELECT_END : AbiConstants.KEY_END);
+            if (Input.GetKeyDown(KeyCode.Tab)) SendKey(AbiConstants.KEY_TAB);
+            if (Input.GetKeyDown(KeyCode.Escape)) SendKey(AbiConstants.KEY_ESCAPE);
             if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
             {
-                if (Input.GetKeyDown(KeyCode.C)) SendKey(9);
-                if (Input.GetKeyDown(KeyCode.V)) SendKey(10);
-                if (Input.GetKeyDown(KeyCode.A)) SendKey(13);
-                if (Input.GetKeyDown(KeyCode.Z)) SendKey(shift ? 15u : 14u);
-                if (Input.GetKeyDown(KeyCode.Y)) SendKey(15);
-                if (Input.GetKeyDown(KeyCode.Space)) SendKey(16);
-                if (Input.GetKeyDown(KeyCode.X)) SendKey(18);
+                if (Input.GetKeyDown(KeyCode.C)) SendKey(AbiConstants.KEY_COPY);
+                if (Input.GetKeyDown(KeyCode.V)) SendKey(AbiConstants.KEY_PASTE);
+                if (Input.GetKeyDown(KeyCode.A)) SendKey(AbiConstants.KEY_SELECT_ALL);
+                if (Input.GetKeyDown(KeyCode.Z)) SendKey(shift ? AbiConstants.KEY_REDO : AbiConstants.KEY_UNDO);
+                if (Input.GetKeyDown(KeyCode.Y)) SendKey(AbiConstants.KEY_REDO);
+                if (Input.GetKeyDown(KeyCode.Space)) SendKey(AbiConstants.KEY_COMPLETE);
+                if (Input.GetKeyDown(KeyCode.X)) SendKey(AbiConstants.KEY_CUT);
             }
         }
 

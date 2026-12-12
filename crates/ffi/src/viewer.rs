@@ -1,50 +1,26 @@
-use scriptsaber_app::{
-    ContentKind, EvaluatedPaint, MaterialInfo, SaberInfo, TrailColorSample, TrailInfo,
-};
-use scriptsaber_geometry::trail::{TrailFrame, TrailProjection, TrailSection};
-use scriptsaber_model::{FrameContext, FrameEvent, FrameHand, FrameNotification, MAX_SOURCE_BYTES};
+use scriptsaber_abi::*;
+use scriptsaber_model::{FrameEvent, FrameHand, FrameNotification};
 
-use crate::{MeshInfo, MeshVertex, Output, Result, Status, buffer, session};
-
-/// Upper bound on the trail sample ages one color query may request.
-const MAX_TRAIL_AGES: u32 = 65_536;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct GameNotification {
-    time_s: f64,
-    kind: u32,
-    hand: u32,
-    value: u32,
-    reserved: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct FrameSample {
-    time_s: f64,
-    speed_mps: f32,
-    hand: u32,
-}
+use crate::{Output, Result, buffer, session};
 
 fn content_kind(code: u32) -> Result<ContentKind> {
     match code {
-        0 => Ok(ContentKind::Active),
-        1 => Ok(ContentKind::Preview),
+        CONTENT_ACTIVE => Ok(ContentKind::Active),
+        CONTENT_PREVIEW => Ok(ContentKind::Preview),
         _ => Err(Status::InvalidArgument),
     }
 }
 
 fn hand(code: u32) -> Result<FrameHand> {
     match code {
-        0 => Ok(FrameHand::Left),
-        1 => Ok(FrameHand::Right),
+        HAND_LEFT => Ok(FrameHand::Left),
+        HAND_RIGHT => Ok(FrameHand::Right),
         _ => Err(Status::InvalidArgument),
     }
 }
 
 unsafe fn id<'a>(bytes: *const u8, length: u32) -> Result<&'a str> {
-    std::str::from_utf8(unsafe { buffer::bytes(bytes, length, 4096)? })
+    std::str::from_utf8(unsafe { buffer::bytes(bytes, length, MAX_ID_BYTES)? })
         .map_err(|_| Status::InvalidArgument)
 }
 
@@ -60,7 +36,7 @@ fn copy_count<T: Copy>(ptr: *mut T, capacity: u32, count: *mut u32, data: &[T]) 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_register_catalog_source_v1(
+pub(super) unsafe extern "C" fn scriptsaber_register_catalog_source_v1(
     handle: u32,
     source_id: *const u8,
     id_length: u32,
@@ -94,7 +70,7 @@ pub(super) unsafe extern "C" fn scriptsaber_register_adjusted_source_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_catalog_list_v1(
+pub(super) unsafe extern "C" fn scriptsaber_catalog_list_v1(
     handle: u32,
     bytes: *mut u8,
     capacity: u32,
@@ -158,7 +134,7 @@ pub(super) unsafe extern "C" fn scriptsaber_saber_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_saber_mesh_v1(
+pub(super) unsafe extern "C" fn scriptsaber_saber_mesh_v1(
     handle: u32,
     kind: u32,
     hand_code: u32,
@@ -182,7 +158,7 @@ unsafe extern "C" fn scriptsaber_saber_mesh_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_saber_material_v1(
+pub(super) unsafe extern "C" fn scriptsaber_saber_material_v1(
     handle: u32,
     kind: u32,
     hand_code: u32,
@@ -201,7 +177,7 @@ unsafe extern "C" fn scriptsaber_saber_material_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_saber_trail_v1(
+pub(super) unsafe extern "C" fn scriptsaber_saber_trail_v1(
     handle: u32,
     kind: u32,
     hand_code: u32,
@@ -220,7 +196,7 @@ unsafe extern "C" fn scriptsaber_saber_trail_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_saber_name_v1(
+pub(super) unsafe extern "C" fn scriptsaber_saber_name_v1(
     handle: u32,
     kind: u32,
     hand_code: u32,
@@ -233,10 +209,10 @@ unsafe extern "C" fn scriptsaber_saber_name_v1(
     session(handle, |app| {
         let hand = hand(hand_code)?;
         let name = match target {
-            0 => app
+            PAINT_MESH => app
                 .saber_mesh(content_kind(kind)?, hand, index)
                 .map(|mesh| mesh.name.as_str()),
-            1 => app.saber_trail_name(content_kind(kind)?, index),
+            PAINT_TRAIL => app.saber_trail_name(content_kind(kind)?, index),
             _ => return Err(Status::InvalidArgument),
         }
         .ok_or(Status::NotFound)?;
@@ -245,7 +221,7 @@ unsafe extern "C" fn scriptsaber_saber_name_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_trail_pose_count_v1(
+pub(super) unsafe extern "C" fn scriptsaber_trail_pose_count_v1(
     handle: u32,
     kind: u32,
     hand_code: u32,
@@ -263,7 +239,7 @@ unsafe extern "C" fn scriptsaber_trail_pose_count_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_notify_game_v1(
+pub(super) unsafe extern "C" fn scriptsaber_notify_game_v1(
     handle: u32,
     notification: *const GameNotification,
 ) -> Status {
@@ -273,11 +249,13 @@ unsafe extern "C" fn scriptsaber_notify_game_v1(
             return Err(Status::InvalidArgument);
         }
         let event = match notification.kind {
-            0 if notification.hand == 2 => FrameNotification::Combo(notification.value),
-            5 if notification.hand == 2 => FrameNotification::FullCombo,
-            kind @ 1..=4 => FrameNotification::Cut {
+            EVENT_COMBO if notification.hand == HAND_SONG => {
+                FrameNotification::Combo(notification.value)
+            }
+            EVENT_FULL_COMBO if notification.hand == HAND_SONG => FrameNotification::FullCombo,
+            kind @ EVENT_NOTE_CUT..=EVENT_BOMB_CUT => FrameNotification::Cut {
                 hand: hand(notification.hand)?,
-                kind: FrameEvent::KINDS[(kind - 1) as usize],
+                kind: FrameEvent::from_code(kind).ok_or(Status::InvalidArgument)?,
             },
             _ => return Err(Status::InvalidArgument),
         };
@@ -287,12 +265,12 @@ unsafe extern "C" fn scriptsaber_notify_game_v1(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn scriptsaber_reset_song_v1(handle: u32) -> Status {
+pub(super) extern "C" fn scriptsaber_reset_song_v1(handle: u32) -> Status {
     session(handle, |app| Ok(app.reset_song()?))
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_song_time_v1(handle: u32, time_s: *mut f64) -> Status {
+pub(super) unsafe extern "C" fn scriptsaber_song_time_v1(handle: u32, time_s: *mut f64) -> Status {
     session(handle, |app| {
         let out = unsafe { Output::new(time_s, 1)? };
         out.write(app.song_time());
@@ -301,10 +279,10 @@ unsafe extern "C" fn scriptsaber_song_time_v1(handle: u32, time_s: *mut f64) -> 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_song_context_v1(
+pub(super) unsafe extern "C" fn scriptsaber_song_context_v1(
     handle: u32,
     frame: *const FrameSample,
-    context: *mut FrameContext,
+    context: *mut SongContext,
 ) -> Status {
     session(handle, |app| {
         let frame = unsafe { buffer::read(frame)? };
@@ -312,16 +290,26 @@ unsafe extern "C" fn scriptsaber_song_context_v1(
         if !frame.speed_mps.is_finite() || frame.speed_mps < 0.0 {
             return Err(Status::InvalidArgument);
         }
-        out.write(
-            app.song_context(hand(frame.hand)?, frame.time_s, frame.speed_mps)
-                .ok_or(Status::InvalidArgument)?,
-        );
+        let context = app
+            .song_context(hand(frame.hand)?, frame.time_s, frame.speed_mps)
+            .ok_or(Status::InvalidArgument)?;
+        out.write(SongContext {
+            speed_mps: context.speed_mps,
+            latest: context.latest().ok_or(Status::InvalidState)? as u32,
+            combo: context.combo,
+            reserved: 0,
+            events: context.events.map(|state| FrameEventState {
+                elapsed: state.elapsed,
+                count: state.count,
+                reserved: 0,
+            }),
+        });
         Ok(())
     })
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
+pub(super) unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
     handle: u32,
     kind: u32,
     frame: *const FrameSample,
@@ -342,7 +330,7 @@ unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn scriptsaber_reset_trails_v1(handle: u32, kind: u32) -> Status {
+pub(super) extern "C" fn scriptsaber_reset_trails_v1(handle: u32, kind: u32) -> Status {
     session(handle, |app| {
         app.reset_trails(content_kind(kind)?);
         Ok(())
@@ -350,7 +338,7 @@ extern "C" fn scriptsaber_reset_trails_v1(handle: u32, kind: u32) -> Status {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_trail_geometry_v1(
+pub(super) unsafe extern "C" fn scriptsaber_trail_geometry_v1(
     handle: u32,
     kind: u32,
     hand_code: u32,
@@ -393,7 +381,7 @@ unsafe extern "C" fn scriptsaber_trail_geometry_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_trail_colors_v1(
+pub(super) unsafe extern "C" fn scriptsaber_trail_colors_v1(
     handle: u32,
     kind: u32,
     index: u32,

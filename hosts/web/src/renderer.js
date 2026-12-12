@@ -1,7 +1,6 @@
-import { UI_VERTEX } from "./abi.js";
+import { BLEND_ALPHA, MeshVertex, NO_ATLAS_PAGE, PreviewTrailVertex, UiVertex } from "./abi.generated.js";
 import * as shader from "./shaders.js";
 
-const NO_ATLAS_PAGE = 0xffffffff;
 
 function program(gl, vertex, fragment) {
   const compiled = [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]].map(([type, source]) => {
@@ -216,12 +215,16 @@ export class Renderer {
     this.trail = program(gl, shader.trailVertex, shader.trailFragment);
     this.blur = program(gl, shader.fullscreenVertex, shader.blurFragment);
     this.composite = program(gl, shader.fullscreenVertex, shader.compositeFragment);
-    this.uiGeometry = createGeometry(gl, UI_VERTEX, [[2, gl.FLOAT, 0], [2, gl.FLOAT, 8],
-      [4, gl.UNSIGNED_BYTE, 16], [1, gl.UNSIGNED_INT, 20], [2, gl.FLOAT, 24],
-      [4, gl.UNSIGNED_BYTE, 32], [2, gl.FLOAT, 36]]);
-    this.surfaceAttributes = [[3, gl.FLOAT, 0], [3, gl.FLOAT, 12], [2, gl.FLOAT, 24]];
-    this.trailAttributes = [[3, gl.FLOAT, 0], [4, gl.UNSIGNED_BYTE, 12], [1, gl.FLOAT, 16]];
-    this.grid = createGeometry(gl, 20, this.trailAttributes);
+    this.uiGeometry = createGeometry(gl, UiVertex.size, [
+      [2, gl.FLOAT, UiVertex.pos], [2, gl.FLOAT, UiVertex.uv],
+      [4, gl.UNSIGNED_BYTE, UiVertex.color], [1, gl.UNSIGNED_INT, UiVertex.kind],
+      [2, gl.FLOAT, UiVertex.sdf_params], [4, gl.UNSIGNED_BYTE, UiVertex.border_color],
+      [2, gl.FLOAT, UiVertex.corner_radius],
+    ]);
+    this.surfaceAttributes = [[3, gl.FLOAT, MeshVertex.position], [3, gl.FLOAT, MeshVertex.normal], [2, gl.FLOAT, MeshVertex.uv]];
+    this.trailAttributes = [[3, gl.FLOAT, PreviewTrailVertex.position],
+      [4, gl.UNSIGNED_BYTE, PreviewTrailVertex.color], [1, gl.FLOAT, PreviewTrailVertex.bloom_alpha]];
+    this.grid = createGeometry(gl, PreviewTrailVertex.size, this.trailAttributes);
     this.atlas = [];
     this.meshes = [];
     this.trails = [];
@@ -259,18 +262,22 @@ export class Renderer {
     const gl = this.gl;
     const scene = this.scene = runtime.scene();
     const lines = runtime.grid(scene.gridCount).reverse();
-    const gridVertices = new ArrayBuffer(lines.length * 2 * 20);
+    const gridVertices = new ArrayBuffer(lines.length * 2 * PreviewTrailVertex.size);
+    const word = Uint32Array.BYTES_PER_ELEMENT;
+    const stride = PreviewTrailVertex.size / word;
     const points = new Float32Array(gridVertices);
     const colors = new Uint32Array(gridVertices);
     for (const [index, line] of lines.entries()) {
-      const offset = index * 10;
-      points.set(line.start, offset);
-      points.set(line.end, offset + 5);
-      colors[offset + 3] = colors[offset + 8] = line.color;
+      const first = index * 2 * stride;
+      const position = first + PreviewTrailVertex.position / word;
+      const color = first + PreviewTrailVertex.color / word;
+      points.set(line.start, position);
+      points.set(line.end, position + stride);
+      colors[color] = colors[color + stride] = line.color;
     }
     this.grid.upload({ vertices: gridVertices, indices: Uint32Array.from({ length: lines.length * 2 }, (_, i) => i) });
     for (let i = 0; i < scene.meshes; i++) {
-      const mesh = this.meshes[i] ?? (this.meshes[i] = createGeometry(gl, 32, this.surfaceAttributes));
+      const mesh = this.meshes[i] ?? (this.meshes[i] = createGeometry(gl, MeshVertex.size, this.surfaceAttributes));
       const material = runtime.material(i);
       const data = runtime.mesh(i);
       mesh.upload(data);
@@ -280,7 +287,7 @@ export class Renderer {
     while (this.meshes.length > scene.meshes) this.meshes.pop().dispose();
 
     for (let i = 0; i < scene.trails; i++) {
-      const trail = this.trails[i] ?? (this.trails[i] = createGeometry(gl, 20, this.trailAttributes));
+      const trail = this.trails[i] ?? (this.trails[i] = createGeometry(gl, PreviewTrailVertex.size, this.trailAttributes));
       const data = runtime.trail(i);
       trail.upload(data);
       trail.blend = data.blend;
@@ -388,7 +395,7 @@ export class Renderer {
     setCamera(t);
     for (const trail of this.trails) {
       if (!trail.count) continue;
-      const alpha = trail.blend === 1;
+      const alpha = trail.blend === BLEND_ALPHA;
       gl.uniform1f(t.uEmission, trail.emission);
       gl.uniform1i(t.uAlpha, Number(alpha));
       if (alpha) {

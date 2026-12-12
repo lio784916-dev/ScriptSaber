@@ -1,5 +1,6 @@
 //! 各画面の構造。表示データをノードに並べ、操作にアクションを割り当てる。
 
+use scriptsaber_abi::HostKind;
 mod adjustments;
 mod ai;
 mod events;
@@ -8,7 +9,7 @@ mod source;
 mod vr;
 mod workspace;
 
-use crate::{HostKind, settings::Language};
+use crate::settings::Language;
 use scriptsaber_authoring::TempoChange;
 
 type Node = scriptsaber_ui::engine::Node<SlotId, UiAction>;

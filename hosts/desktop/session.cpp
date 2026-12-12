@@ -371,7 +371,7 @@ JsonArray Desktop::scan(const SourceDirectory& directory) const {
         }
         if (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
         names.push_back(path.filename().native());
-        if (names.size() > 4096) throw std::runtime_error("More than 4096 scripts in the selected folder");
+        if (names.size() > SCRIPTSABER_MAX_CATALOG_ENTRIES) throw std::runtime_error("More than 4096 scripts in the selected folder");
     }
     std::ranges::sort(names);
     JsonArray result;

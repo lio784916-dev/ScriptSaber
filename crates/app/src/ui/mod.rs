@@ -1,11 +1,10 @@
+use scriptsaber_abi::Pane;
 mod model;
 pub(crate) mod views;
 
 use std::ops::Deref;
 
 use scriptsaber_ui::engine::ResolvedLayout;
-
-use crate::Pane;
 
 use views::{Page, SlotId, UiAction};
 

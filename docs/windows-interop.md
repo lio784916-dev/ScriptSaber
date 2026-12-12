@@ -11,7 +11,9 @@ cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scri
 dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release
 ```
 
-InteropSmoke は PC Mod と同じ C# の ABI 宣言を使う。日本語 SDF の線形 R8 ページ、クリップ付きメッシュ、52 × 32 × 700 mm の左右の角柱、名前と材質、曲内通知、評価色、トレイル断面と色・Bloom を照合する。容量不足時は必要件数が得られ、呼び出し側のデータバッファに書き込まれないことも確認する。別の DLL へ切り替える場合は `-p:ScriptSaberNativeDll=<scriptsaber.dll のパス>` を指定できる。
+InteropSmoke と PC Mod は、`crates/abi` から生成した C# の宣言を共有する。デスクトップは同じ定義から生成した C ヘッダーを使う。[ABI 宣言の生成と検査](commands.md#abi-宣言の生成と検査)
+
+InteropSmoke は日本語 SDF の線形 R8 ページ、クリップ付きメッシュ、52 × 32 × 700 mm の左右の角柱、名前と材質、曲内通知、評価色、トレイル断面と色・Bloom を照合する。容量不足時は必要件数が得られ、呼び出し側のデータバッファに書き込まれないことも確認する。別の DLL へ切り替える場合は `-p:ScriptSaberNativeDll=<scriptsaber.dll のパス>` を指定できる。
 
 ## セッションと所有権
 

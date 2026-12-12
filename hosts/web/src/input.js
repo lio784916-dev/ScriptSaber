@@ -1,11 +1,20 @@
-import { encode, MAX_SOURCE_BYTES } from "./abi.js";
+import { encode } from "./abi.js";
+import {
+  INPUT_FOCUS_LOST, INPUT_KEY, INPUT_MOVE, INPUT_PREEDIT, INPUT_PRESS,
+  INPUT_RELEASE, INPUT_SCROLL, INPUT_TEXT, KEY_BACKSPACE, KEY_COMPLETE,
+  KEY_COPY, KEY_CUT, KEY_DELETE, KEY_DOWN, KEY_END,
+  KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_PASTE,
+  KEY_REDO, KEY_RIGHT, KEY_SELECT_ALL, KEY_SELECT_DOWN, KEY_SELECT_END,
+  KEY_SELECT_HOME, KEY_SELECT_LEFT, KEY_SELECT_RIGHT, KEY_SELECT_UP, KEY_TAB,
+  KEY_UNDO, KEY_UP, MAX_SOURCE_BYTES,
+} from "./abi.generated.js";
 
 const keys = new Map([
-  ["Backspace", 1], ["Delete", 2], ["ArrowLeft", 3], ["ArrowRight", 4], ["Home", 5],
-  ["End", 6], ["Enter", 7], ["Escape", 8], ["ArrowUp", 11], ["ArrowDown", 12], ["Tab", 17],
+  ["Backspace", KEY_BACKSPACE], ["Delete", KEY_DELETE], ["ArrowLeft", KEY_LEFT], ["ArrowRight", KEY_RIGHT], ["Home", KEY_HOME],
+  ["End", KEY_END], ["Enter", KEY_ENTER], ["Escape", KEY_ESCAPE], ["ArrowUp", KEY_UP], ["ArrowDown", KEY_DOWN], ["Tab", KEY_TAB],
 ]);
 const selectKeys = new Map([
-  ["ArrowLeft", 19], ["ArrowRight", 20], ["ArrowUp", 21], ["ArrowDown", 22], ["Home", 23], ["End", 24],
+  ["ArrowLeft", KEY_SELECT_LEFT], ["ArrowRight", KEY_SELECT_RIGHT], ["ArrowUp", KEY_SELECT_UP], ["ArrowDown", KEY_SELECT_DOWN], ["Home", KEY_SELECT_HOME], ["End", KEY_SELECT_END],
 ]);
 
 export function connectInput(canvas, textarea, runtime, io, update, report) {
@@ -14,7 +23,7 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   let composing = false;
   let justCommitted;
   const queue = (kind, code, x, y, value, text) => runtime.input(kind, code, x, y, value, text);
-  const key = code => queue(4, code);
+  const key = code => queue(INPUT_KEY, code);
   const text = (kind, value) => {
     if (encode.encode(value).length > MAX_SOURCE_BYTES) {
       report("Text input exceeds 64 KiB");
@@ -33,7 +42,7 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
     if (pointer !== null && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
     pointer = null;
     resetComposition();
-    queue(7);
+    queue(INPUT_FOCUS_LOST);
     update();
   }
 
@@ -52,20 +61,20 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
     canvas.setPointerCapture(pointer);
     textarea.style.left = `${event.clientX}px`;
     textarea.style.top = `${event.clientY}px`;
-    point(event, 1);
+    point(event, INPUT_PRESS);
     update();
   });
   canvas.addEventListener("pointermove", event => {
     if (!event.isPrimary || (pointer !== null && event.pointerId !== pointer)) return;
-    point(event, 0);
+    point(event, INPUT_MOVE);
   });
   canvas.addEventListener("pointerleave", event => {
-    if (pointer === null && event.isPrimary) queue(0, 0, -1, -1);
+    if (pointer === null && event.isPrimary) queue(INPUT_MOVE, 0, -1, -1);
   });
   canvas.addEventListener("pointerup", event => {
     if (event.pointerId !== pointer) return;
     pointer = null;
-    point(event, 2);
+    point(event, INPUT_RELEASE);
     update();
   });
   canvas.addEventListener("pointercancel", event => {
@@ -77,7 +86,7 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
     const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
-    point(event, 3, event.deltaY * scale);
+    point(event, INPUT_SCROLL, event.deltaY * scale);
   }, { passive: false });
 
   window.addEventListener("blur", focusLost);
@@ -89,10 +98,10 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
     let code;
     if (event.ctrlKey || event.metaKey) {
       const name = event.key.toLowerCase();
-      if (name === "a") code = 13;
-      if (name === "z") code = event.shiftKey ? 15 : 14;
-      if (name === "y") code = 15;
-      if (event.code === "Space") code = 16;
+      if (name === "a") code = KEY_SELECT_ALL;
+      if (name === "z") code = event.shiftKey ? KEY_REDO : KEY_UNDO;
+      if (name === "y") code = KEY_REDO;
+      if (event.code === "Space") code = KEY_COMPLETE;
     } else {
       code = (event.shiftKey ? selectKeys.get(event.key) : undefined) ?? keys.get(event.key);
     }
@@ -107,13 +116,13 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
     justCommitted = undefined;
   });
   textarea.addEventListener("compositionupdate", event => {
-    text(6, event.data);
+    text(INPUT_PREEDIT, event.data);
     update();
   });
   textarea.addEventListener("compositionend", event => {
     composing = false;
-    text(6, "");
-    if (event.data) text(5, event.data);
+    text(INPUT_PREEDIT, "");
+    if (event.data) text(INPUT_TEXT, event.data);
     justCommitted = event.data;
     textarea.value = "";
     setTimeout(() => { justCommitted = undefined; }, 0);
@@ -122,12 +131,12 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   textarea.addEventListener("beforeinput", event => {
     if (composing || event.isComposing) return;
     const type = event.inputType;
-    if (type === "historyUndo") key(14);
-    else if (type === "historyRedo") key(15);
-    else if (type === "deleteContentBackward") key(1);
-    else if (type === "deleteContentForward") key(2);
-    else if (type === "insertLineBreak" || type === "insertParagraph") key(7);
-    else if (type !== "insertFromPaste" && event.data && event.data !== justCommitted) text(5, event.data);
+    if (type === "historyUndo") key(KEY_UNDO);
+    else if (type === "historyRedo") key(KEY_REDO);
+    else if (type === "deleteContentBackward") key(KEY_BACKSPACE);
+    else if (type === "deleteContentForward") key(KEY_DELETE);
+    else if (type === "insertLineBreak" || type === "insertParagraph") key(KEY_ENTER);
+    else if (type !== "insertFromPaste" && event.data && event.data !== justCommitted) text(INPUT_TEXT, event.data);
     event.preventDefault();
     if (!event.cancelable && event.data) textarea.value = "";
     update();
@@ -135,7 +144,7 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   // Composition and some mobile inputs can change the native value despite beforeinput.
   textarea.addEventListener("input", () => { if (!composing) textarea.value = ""; });
 
-  for (const [event, code] of [["copy", 9], ["paste", 10], ["cut", 18]]) {
+  for (const [event, code] of [["copy", KEY_COPY], ["paste", KEY_PASTE], ["cut", KEY_CUT]]) {
     textarea.addEventListener(event, action => {
       if (composing || !action.clipboardData) return;
       action.preventDefault();

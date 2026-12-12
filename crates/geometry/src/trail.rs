@@ -1,5 +1,6 @@
 //! Caller-owned geometry for plane and line trails, in meters and seconds.
 
+use scriptsaber_abi::{TRAIL_LINE, TRAIL_PLANE, TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_model::{BladeColor, GradientStop, TrailColor, TrailDefinition, TrailSample};
 
 mod curve;
@@ -23,14 +24,6 @@ pub struct TrailState {
 pub struct TrailHistorySample {
     pose: Pose,
     starts_strip: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TrailFrame {
-    pub time: f32,
-    pub bottom: [f32; 3],
-    pub tip: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -57,27 +50,6 @@ impl From<&TrailDefinition> for TrailSettings {
     }
 }
 
-/// Row-major world-to-clip matrix. A nonpositive viewport disables projection.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TrailProjection {
-    pub matrix: [[f32; 4]; 4],
-    pub width: f32,
-    pub height: f32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TrailSection {
-    pub time: f32,
-    pub first: [f32; 3],
-    pub second: [f32; 3],
-    pub direction: [f32; 3],
-    pub age: f32,
-    pub intensity: f32,
-    pub joins_previous: u32,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrailGeometryError {
     InvalidArgument,
@@ -99,7 +71,7 @@ pub fn update_trail_geometry(
     if state.sample_count > history.len().min(MAX_TRAIL_SAMPLES)
         || !state.now.is_finite()
         || state.break_before_next > 1
-        || !matches!(settings.kind, 1 | 2)
+        || !matches!(settings.kind, TRAIL_PLANE | TRAIL_LINE)
         || ![
             settings.bottom,
             settings.top,
@@ -240,7 +212,7 @@ impl Geometry {
 
     fn section_at(&self, curve: &Curve, u: f32) -> TrailSection {
         let pose = curve.evaluate(u);
-        let (first, second, direction) = if self.settings.kind == 1 {
+        let (first, second, direction) = if self.settings.kind == TRAIL_PLANE {
             (
                 pose.point_at(self.settings.bottom),
                 pose.point_at(self.settings.top),
@@ -279,10 +251,10 @@ impl Geometry {
             let quarter = self.section_at(curve, (from + halfway) * 0.5);
             let three_quarters = self.section_at(curve, (halfway + to) * 0.5);
             if [middle, quarter, three_quarters].iter().any(|sample| {
-                self.projection
-                    .exceeds_tolerance(sample.first, first.first, last.first)
-                    || (self.settings.kind == 1
-                        && self.projection.exceeds_tolerance(
+                exceeds_tolerance(&self.projection, sample.first, first.first, last.first)
+                    || (self.settings.kind == TRAIL_PLANE
+                        && exceeds_tolerance(
+                            &self.projection,
                             sample.second,
                             first.second,
                             last.second,
@@ -311,33 +283,44 @@ impl Geometry {
     }
 }
 
-impl TrailProjection {
-    /// Project to pixels relative to the viewport center, with +Y pointing up.
-    pub fn project_centered(&self, [x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
-        let [cx, cy, cz, w] = self.matrix.map(|r| r[0] * x + r[1] * y + r[2] * z + r[3]);
-        if w <= 0.0 || cz < -w || cz > w {
-            return None;
-        }
-        let pixel = [cx * (self.width * 0.5) / w, cy * (self.height * 0.5) / w];
-        pixel.iter().all(|value| value.is_finite()).then_some(pixel)
+/// Project to pixels relative to the viewport center, with +Y pointing up.
+pub fn project_centered(projection: &TrailProjection, [x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
+    let [cx, cy, cz, w] = projection
+        .matrix
+        .map(|r| r[0] * x + r[1] * y + r[2] * z + r[3]);
+    if w <= 0.0 || cz < -w || cz > w {
+        return None;
     }
+    let pixel = [
+        cx * (projection.width * 0.5) / w,
+        cy * (projection.height * 0.5) / w,
+    ];
+    pixel.iter().all(|value| value.is_finite()).then_some(pixel)
+}
 
-    fn project(&self, point: Vec3) -> Option<Vec3> {
-        let [x, y] = self.project_centered(point.0)?;
-        Some(Vec3([x, y, 0.0]))
-    }
+fn project(projection: &TrailProjection, point: Vec3) -> Option<Vec3> {
+    let [x, y] = project_centered(projection, point.0)?;
+    Some(Vec3([x, y, 0.0]))
+}
 
-    fn exceeds_tolerance(&self, point: [f32; 3], first: [f32; 3], last: [f32; 3]) -> bool {
-        let (point, first, last) = (Vec3(point), Vec3(first), Vec3(last));
-        if self.width > 0.0
-            && self.height > 0.0
-            && let (Some(p), Some(a), Some(b)) =
-                (self.project(point), self.project(first), self.project(last))
-        {
-            return distance_to_segment_squared(p, a, b) > 0.75 * 0.75;
-        }
-        distance_to_segment_squared(point, first, last) > 0.001 * 0.001
+fn exceeds_tolerance(
+    projection: &TrailProjection,
+    point: [f32; 3],
+    first: [f32; 3],
+    last: [f32; 3],
+) -> bool {
+    let (point, first, last) = (Vec3(point), Vec3(first), Vec3(last));
+    if projection.width > 0.0
+        && projection.height > 0.0
+        && let (Some(p), Some(a), Some(b)) = (
+            project(projection, point),
+            project(projection, first),
+            project(projection, last),
+        )
+    {
+        return distance_to_segment_squared(p, a, b) > 0.75 * 0.75;
     }
+    distance_to_segment_squared(point, first, last) > 0.001 * 0.001
 }
 
 fn distance_to_segment_squared(point: Vec3, first: Vec3, last: Vec3) -> f32 {

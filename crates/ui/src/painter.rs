@@ -1,4 +1,5 @@
 use super::{engine::ScrollList, theme::THEME};
+use scriptsaber_abi::{NO_ATLAS_PAGE, UI_PANEL, UI_SDF, UiDrawBatch, UiVertex};
 use std::borrow::Cow;
 
 use crate::{
@@ -67,35 +68,6 @@ impl Rect {
     pub fn has_area(self) -> bool {
         self.width() > 0.0 && self.height() > 0.0
     }
-}
-
-pub const UI_SOLID: u32 = 0;
-pub const UI_SDF: u32 = 1;
-pub const UI_PANEL: u32 = 3;
-pub const NO_ATLAS_PAGE: u32 = u32::MAX;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct UiVertex {
-    pub pos: [f32; 2],
-    pub uv: [f32; 2],
-    pub color: u32,
-    pub kind: u32,
-    pub sdf_params: [f32; 2],
-    pub border_color: u32,
-    pub corner_radius: f32,
-    pub border_width: f32,
-    pub reserved: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct UiDrawBatch {
-    pub index_offset: u32,
-    pub index_count: u32,
-    pub atlas_page: u32,
-    pub reserved: u32,
-    pub clip_rect: [f32; 4],
 }
 
 #[derive(Default)]

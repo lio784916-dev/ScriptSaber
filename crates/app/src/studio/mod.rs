@@ -1,3 +1,5 @@
+use crate::uses_world_preview;
+use scriptsaber_abi::{ActionKind, IoResult, MAX_SOURCE_BYTES, Pane, PreviewScene};
 use scriptsaber_authoring::{
     NEW_SOURCE_TEMPLATE, Result, Session, ViewSettings,
     catalog::{Entry, Work},
@@ -14,7 +16,7 @@ mod texture;
 use std::sync::Arc;
 
 use scriptsaber_lang::{GeometryChange, GeometryStep};
-use scriptsaber_model::{FrameHand, MAX_SOURCE_BYTES};
+use scriptsaber_model::FrameHand;
 use scriptsaber_ui::{
     Direction, Key,
     editor::{Editor, LABEL_LIMIT, TEXT_ROW, single_line},
@@ -24,7 +26,7 @@ use scriptsaber_ui::{
 use serde_json::{Value, json};
 
 use crate::{
-    ActionKind, App, AppError, Input, IoResult, Pane, PreviewMesh, PreviewScene, PreviewTrail,
+    App, AppError, Input, PreviewMesh, PreviewTrail,
     runtime::viewer_pose,
     ui::{
         Layout,
@@ -1295,7 +1297,7 @@ impl App {
                     return Err("Could not read the session TOML from the clipboard".into());
                 }
             }
-            if self.host.uses_world_preview() || self.source_is_saving() {
+            if uses_world_preview(self.host) || self.source_is_saving() {
                 return Err(
                     "Cannot import a session while saving or outside the desktop or web workspace"
                         .into(),

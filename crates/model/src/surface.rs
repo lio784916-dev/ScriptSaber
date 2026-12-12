@@ -41,9 +41,9 @@ impl Default for MeshMaterial {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureAxis {
     /// The first UV coordinate.
-    U = 0,
+    U = scriptsaber_abi::TEXTURE_U,
     /// The second UV coordinate.
-    V = 1,
+    V = scriptsaber_abi::TEXTURE_V,
 }
 
 /// A repeating pair of colors in mesh UV space.

@@ -1,5 +1,5 @@
+use scriptsaber_abi::MAX_SOURCE_BYTES;
 use scriptsaber_analysis::analyze;
-use scriptsaber_model::MAX_SOURCE_BYTES;
 
 #[test]
 fn analysis_counts_bom_utf8_metadata_and_adjustments_in_the_source_limit() {

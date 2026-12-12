@@ -1,7 +1,8 @@
+use scriptsaber_abi::UI_PANEL;
 use scriptsaber_ui::{
     engine::{Node, PointerState, ResolvedLayout, button, column, field, row, stack},
     font::Atlas,
-    painter::{Painter, Rect, UI_PANEL, UiMesh},
+    painter::{Painter, Rect, UiMesh},
     theme::THEME,
 };
 

@@ -1,13 +1,13 @@
+use scriptsaber_abi::{HostKind, UI_SOLID};
 use scriptsaber_model::{FrameEvent, FrameNotification};
 use scriptsaber_ui::{
     Viewport,
     editor::{FONT_SIZE, TEXT_ROW},
-    painter::{Rect, UI_SOLID, rgba},
+    painter::{Rect, rgba},
 };
 
 use super::*;
 use crate::{
-    HostKind,
     settings::Language,
     tests::{assert_resolved_ui, click_on_pane, pane_control, tip_bounds, vr_app},
     ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction},
@@ -429,7 +429,10 @@ fn material_mode_shows_the_selected_step_on_one_sphere() {
         assert_eq!(vertex.normal, sphere.normals[index]);
         assert_eq!(vertex.uv, sphere.uvs[index]);
     }
-    assert_eq!(mesh.material, first.value.into());
+    assert_eq!(
+        mesh.material,
+        crate::render_data::material_info(first.value)
+    );
     assert!(app.preview_mesh(1).is_none());
 
     let clip = Rect(app.preview_scene().clip_rect);

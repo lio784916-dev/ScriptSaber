@@ -11,9 +11,10 @@
 //! - 依存は lang、model、frame と Rust 標準ライブラリに限る。frame の演算を
 //!   式の推論でも使う。
 
+use scriptsaber_abi::MAX_SOURCE_BYTES;
 use std::{collections::HashSet, ops::Range};
 
-use scriptsaber_model::{MAX_SOURCE_BYTES, ValueType};
+use scriptsaber_model::ValueType;
 
 use scriptsaber_lang::{
     Diagnostic,

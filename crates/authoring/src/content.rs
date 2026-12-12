@@ -1,9 +1,9 @@
+use scriptsaber_abi::{TrailFrame, TrailProjection, TrailSection};
 use std::sync::Arc;
 
 use scriptsaber_geometry::trail::{
-    MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailFrame, TrailGeometryError, TrailHistorySample,
-    TrailProjection, TrailSection, TrailSettings, TrailState, sample_trail_color,
-    update_trail_geometry,
+    MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample, TrailSettings,
+    TrailState, sample_trail_color, update_trail_geometry,
 };
 use scriptsaber_model::{
     BladeColor, FrameHand, FramePaint, FrameProgram, SaberAdjustments, TrailColor, TrailDefinition,
@@ -167,7 +167,7 @@ impl SaberTrail {
 pub fn trail_paint(paints: &[ContentPaint], index: u32) -> Option<TrailColor> {
     paints
         .iter()
-        .rfind(|&&(target, trail, _)| target == 1 && trail == index)
+        .rfind(|&&(target, trail, _)| target == scriptsaber_abi::PAINT_TRAIL && trail == index)
         .map(|(_, _, paint)| frame_trail_color(paint))
 }
 

@@ -3,7 +3,7 @@ fn oversized_sources_preserve_session_and_history() {
     let prefix = "\u{feff}// 刀\r\nblade {} grip {} trail {}\n//";
     let valid = format!(
         "{prefix}{}",
-        " ".repeat(scriptsaber_model::MAX_SOURCE_BYTES - prefix.len())
+        " ".repeat(scriptsaber_abi::MAX_SOURCE_BYTES - prefix.len())
     );
     let oversized = format!("{valid} ");
     let mut session = super::Session::new("test.scriptsaber", valid.as_str()).unwrap();

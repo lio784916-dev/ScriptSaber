@@ -59,20 +59,20 @@ pub struct ParameterDefinition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrailKind {
     /// The game's standard trail for this hand.
-    Stock = 0,
+    Stock = scriptsaber_abi::TRAIL_STOCK,
     /// A zero-thickness ribbon following the swing plane.
-    Plane = 1,
+    Plane = scriptsaber_abi::TRAIL_PLANE,
     /// A camera-facing line following a tracked point on the blade.
-    Line = 2,
+    Line = scriptsaber_abi::TRAIL_LINE,
 }
 
 /// How a trail's fragments are combined with the scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrailBlend {
     /// Add the fragment color to the scene and Bloom inputs.
-    Additive = 0,
+    Additive = scriptsaber_abi::BLEND_ADDITIVE as isize,
     /// Cover the scene with the fragment color and add its Bloom input.
-    Alpha = 1,
+    Alpha = scriptsaber_abi::BLEND_ALPHA as isize,
 }
 
 /// A validated trail binding. Lengths and positions use saber-local meters and
@@ -239,8 +239,8 @@ pub struct MeshSource {
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MeshKind {
-    Blade = 0,
-    Grip = 1,
+    Blade = scriptsaber_abi::MESH_BLADE,
+    Grip = scriptsaber_abi::MESH_GRIP,
 }
 
 impl SaberDefinition {

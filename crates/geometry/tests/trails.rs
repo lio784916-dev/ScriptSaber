@@ -1,6 +1,6 @@
+use scriptsaber_abi::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_geometry::trail::{
-    TrailFrame, TrailHistorySample, TrailProjection, TrailSection, TrailSettings, TrailState,
-    update_trail_geometry,
+    TrailHistorySample, TrailSettings, TrailState, update_trail_geometry,
 };
 
 #[test]

@@ -5,7 +5,7 @@ namespace ScriptSaber.Interop
 {
     internal sealed unsafe class RuntimeSession : IDisposable
     {
-        internal const uint Left = 0, Right = 1, Song = 2;
+        internal const uint Left = AbiConstants.HAND_LEFT, Right = AbiConstants.HAND_RIGHT, Song = AbiConstants.HAND_SONG;
         private uint handle;
         private readonly NativeMethods native;
 
@@ -40,17 +40,19 @@ namespace ScriptSaber.Interop
                 Check(native.SelectSource(handle, data, (uint)bytes.Length));
         }
 
-        internal Status Register(string id, byte[] source) => RegisterSource(native.RegisterCatalogSource, id, source);
+        internal Status Register(string id, byte[] source) => RegisterSource(id, source, adjusted: false);
 
         internal Status RegisterAdjustedSource(string parentContentId, byte[] source) =>
-            RegisterSource(native.RegisterAdjustedSource, parentContentId, source);
+            RegisterSource(parentContentId, source, adjusted: true);
 
-        private Status RegisterSource(NativeMethods.RegisterSourceFn register, string id, byte[] source)
+        private Status RegisterSource(string id, byte[] source, bool adjusted)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(id);
             fixed (byte* name = bytes)
             fixed (byte* data = source)
-                return register(handle, name, (uint)bytes.Length, data, (uint)source.Length);
+                return adjusted
+                    ? native.RegisterAdjustedSource(handle, name, (uint)bytes.Length, data, (uint)source.Length)
+                    : native.RegisterCatalogSource(handle, name, (uint)bytes.Length, data, (uint)source.Length);
         }
 
         internal void Push(InputEvent input, string? text = null)

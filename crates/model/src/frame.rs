@@ -1,6 +1,7 @@
+use scriptsaber_abi::MAX_GRADIENT_STOPS;
 use std::{error::Error, fmt};
 
-use crate::{BladeColor, GradientStop, MAX_GRADIENT_STOPS, MeshKind};
+use crate::{BladeColor, GradientStop, MeshKind};
 
 /// Input mask bits returned with the extracted program.
 pub const FRAME_INPUT_SPEED: u32 = 1;
@@ -191,18 +192,18 @@ impl From<MeshKind> for FramePart {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrameEvent {
     #[default]
-    None = 0,
-    NoteCut = 1,
-    WrongDirection = 2,
-    WrongHand = 3,
-    BombCut = 4,
-    FullCombo = 5,
+    None = scriptsaber_abi::LATEST_NONE,
+    NoteCut = scriptsaber_abi::EVENT_NOTE_CUT,
+    WrongDirection = scriptsaber_abi::EVENT_WRONG_DIRECTION,
+    WrongHand = scriptsaber_abi::EVENT_WRONG_HAND,
+    BombCut = scriptsaber_abi::EVENT_BOMB_CUT,
+    FullCombo = scriptsaber_abi::EVENT_FULL_COMBO,
 }
 
 impl FrameEvent {
     pub const ALL_PATTERNS: u8 = (1 << (Self::KINDS.len() + 1)) - 1;
 
-    pub const KINDS: [Self; 5] = [
+    pub const KINDS: [Self; scriptsaber_abi::FRAME_EVENT_COUNT] = [
         Self::NoteCut,
         Self::WrongDirection,
         Self::WrongHand,
@@ -250,21 +251,15 @@ impl FrameEvent {
 }
 
 /// Time since the last event and the total number of such events in the song.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameEventState {
     pub elapsed: f64,
     pub count: u32,
-    reserved: u32,
 }
 
 impl FrameEventState {
     pub const fn new(elapsed: f64, count: u32) -> Self {
-        Self {
-            elapsed,
-            count,
-            reserved: 0,
-        }
+        Self { elapsed, count }
     }
 }
 
@@ -275,14 +270,12 @@ impl Default for FrameEventState {
 }
 
 /// An immutable view of the current hand's history and the song's shared events.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameContext {
     pub speed_mps: f32,
     latest: u32,
     pub combo: u32,
-    reserved: u32,
-    pub events: [FrameEventState; 5],
+    pub events: [FrameEventState; scriptsaber_abi::FRAME_EVENT_COUNT],
 }
 
 impl FrameContext {
@@ -290,13 +283,12 @@ impl FrameContext {
         speed_mps: f32,
         combo: u32,
         latest: FrameEvent,
-        events: [FrameEventState; 5],
+        events: [FrameEventState; scriptsaber_abi::FRAME_EVENT_COUNT],
     ) -> Self {
         Self {
             speed_mps,
             latest: latest as u32,
             combo,
-            reserved: 0,
             events,
         }
     }
@@ -306,7 +298,7 @@ impl FrameContext {
             speed_mps,
             0,
             FrameEvent::None,
-            [FrameEventState::default(); 5],
+            [FrameEventState::default(); scriptsaber_abi::FRAME_EVENT_COUNT],
         )
     }
 
@@ -319,16 +311,13 @@ impl FrameContext {
     }
 
     pub fn valid_events(&self) -> bool {
-        if self.reserved != 0
-            || !self.events.iter().all(|state| {
-                state.reserved == 0
-                    && if state.count == 0 {
-                        state.elapsed == f64::INFINITY
-                    } else {
-                        state.elapsed.is_finite() && state.elapsed >= 0.0
-                    }
-            })
-        {
+        if !self.events.iter().all(|state| {
+            if state.count == 0 {
+                state.elapsed == f64::INFINITY
+            } else {
+                state.elapsed.is_finite() && state.elapsed >= 0.0
+            }
+        }) {
             return false;
         }
         match self.latest() {
@@ -346,23 +335,11 @@ impl FrameContext {
     }
 }
 
-const _: () = {
-    use std::mem::{offset_of, size_of};
-    assert!(size_of::<FrameEventState>() == 16);
-    assert!(offset_of!(FrameEventState, count) == 8);
-    assert!(offset_of!(FrameEventState, reserved) == 12);
-    assert!(size_of::<FrameContext>() == 96);
-    assert!(offset_of!(FrameContext, latest) == 4);
-    assert!(offset_of!(FrameContext, combo) == 8);
-    assert!(offset_of!(FrameContext, reserved) == 12);
-    assert!(offset_of!(FrameContext, events) == 16);
-};
-
 /// The hand that made contact with a note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameHand {
-    Left,
-    Right,
+    Left = scriptsaber_abi::HAND_LEFT as isize,
+    Right = scriptsaber_abi::HAND_RIGHT as isize,
 }
 
 /// A game notification to apply at its song-relative timestamp.

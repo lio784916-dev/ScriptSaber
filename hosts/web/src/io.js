@@ -1,7 +1,10 @@
-import { encode, MAX_SOURCE_BYTES, utf8 } from "./abi.js";
+import { encode, utf8 } from "./abi.js";
+import {
+  ACTION_CHOOSE_FOLDER, ACTION_READ_SOURCE, ACTION_SAVE_STATE, ACTION_READ_CLIPBOARD,
+  ACTION_WRITE_CLIPBOARD, ACTION_SAVE_SOURCE, ACTION_SAVE_ADJUSTED, ACTION_CAPTURE_PREVIEW,
+  IO_CANCELED, IO_FAILED, IO_SUCCESS, MAX_CATALOG_ENTRIES, MAX_IO_BYTES, MAX_SOURCE_BYTES,
+} from "./abi.generated.js";
 
-const MAX_CATALOG_ENTRIES = 4096;
-const IO_LIMIT = 2 * 1024 * 1024;
 const EMPTY = new Uint8Array();
 const SETTINGS = "";
 const SOURCE_NAME = /^[^/\\\p{Cc}]+\.scriptsaber$/iu;
@@ -161,31 +164,31 @@ export class BrowserIo {
 
   async perform({ kind, bytes }, clipboard) {
     switch (kind) {
-      case 1: {
+      case ACTION_CHOOSE_FOLDER: {
         const files = await this.chooseFiles();
         if (!files.length) return null;
         await this.import(files);
         return EMPTY;
       }
-      case 2: {
+      case ACTION_READ_SOURCE: {
         const id = utf8.decode(bytes);
         const source = this.files.get(id);
         if (!source) throw new Error(`File not found in this browser (${id})`);
         return source;
       }
-      case 3:
+      case ACTION_SAVE_STATE:
         await this.store([[SETTINGS, bytes]]);
         return EMPTY;
-      case 4: {
+      case ACTION_READ_CLIPBOARD: {
         const text = clipboard?.type === "paste"
           ? clipboard.clipboardData.getData("text/plain")
           : await navigator.clipboard.readText();
         if (!text) return null;
         const data = encode.encode(text);
-        if (data.length > IO_LIMIT) throw new Error("Clipboard text exceeds 2 MiB");
+        if (data.length > MAX_IO_BYTES) throw new Error("Clipboard text exceeds 2 MiB");
         return data;
       }
-      case 5: {
+      case ACTION_WRITE_CLIPBOARD: {
         const text = utf8.decode(bytes);
         if (clipboard?.type === "copy" || clipboard?.type === "cut") {
           clipboard.clipboardData.setData("text/plain", text);
@@ -194,14 +197,14 @@ export class BrowserIo {
         }
         return EMPTY;
       }
-      case 6: {
+      case ACTION_SAVE_SOURCE: {
         const { id, source } = JSON.parse(utf8.decode(bytes));
         const data = encode.encode(source);
         await this.store([[id, data]]);
         download(id, data);
         return EMPTY;
       }
-      case 7: {
+      case ACTION_SAVE_ADJUSTED: {
         const { parentContentId, source } = JSON.parse(utf8.decode(bytes));
         if (typeof parentContentId !== "string" || !PARENT_ID.test(parentContentId) || typeof source !== "string") {
           throw new Error("Invalid adjusted source");
@@ -209,7 +212,7 @@ export class BrowserIo {
         await this.store([[`adjusted/${parentContentId}.scriptsaber`, source ? encode.encode(source) : null]]);
         return EMPTY;
       }
-      case 8: {
+      case ACTION_CAPTURE_PREVIEW: {
         if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
           throw new Error("This browser does not support PNG clipboard writes");
         }
@@ -238,11 +241,11 @@ export class BrowserIo {
         try {
           data = await this.perform(action, clipboard);
         } catch (error) {
-          this.runtime.complete(action.id, 2, encode.encode(error.message || String(error)));
+          this.runtime.complete(action.id, IO_FAILED, encode.encode(error.message || String(error)));
           update();
           continue;
         }
-        this.runtime.complete(action.id, data === null ? 1 : 0, data ?? EMPTY);
+        this.runtime.complete(action.id, data === null ? IO_CANCELED : IO_SUCCESS, data ?? EMPTY);
         update();
       }
     } finally {

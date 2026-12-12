@@ -331,11 +331,13 @@ impl Assembly {
                 .map_err(|_| AppError::InvalidSource)?;
             for update in &updates[..count] {
                 match update.target {
-                    FrameTarget::Mesh(index) => paints.push((0, index as u32, update.paint)),
+                    FrameTarget::Mesh(index) => {
+                        paints.push((scriptsaber_abi::PAINT_MESH, index as u32, update.paint))
+                    }
                     FrameTarget::Trail(index)
                         if !self.content.trails[index].definition.has_color_override =>
                     {
-                        paints.push((1, index as u32, update.paint));
+                        paints.push((scriptsaber_abi::PAINT_TRAIL, index as u32, update.paint));
                     }
                     FrameTarget::Trail(_) => {}
                 }
@@ -353,10 +355,11 @@ fn frame_error(error: scriptsaber_model::FrameEvaluationError) -> (AppError, Str
 mod tests {
     use super::*;
     use crate::{
-        App, Pane,
+        App,
         ui::views::{Page, UiAction},
         widgets::Widget,
     };
+    use scriptsaber_abi::Pane;
     use scriptsaber_model::FramePaint;
 
     #[test]

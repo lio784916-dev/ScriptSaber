@@ -1,3 +1,4 @@
+use scriptsaber_abi::MeshVertex;
 use scriptsaber_authoring::{
     SaberView, Session, Swing, blade_length,
     content::{FrameBindings, HANDS, SaberTrail},
@@ -10,7 +11,7 @@ use scriptsaber_model::{Mesh, MeshKind};
 
 use super::DisplayMode;
 use crate::{
-    MeshVertex, PreviewMesh,
+    PreviewMesh,
     ai::Focus,
     preview::{
         Display, HandSelection, PlacedPreview, Placement, PreviewSurface,

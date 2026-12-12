@@ -12,101 +12,11 @@ use std::{
 };
 
 use buffer::Output;
-use scriptsaber_app::{
-    App, AppError, HostKind, Input, IoResult, MaterialInfo, MeshInfo, MeshVertex, Pane,
-    PreviewGridLine, PreviewScene, PreviewTrailInfo, PreviewTrailVertex,
-};
-use scriptsaber_model::MAX_SOURCE_BYTES;
-use scriptsaber_ui::{
-    Direction, Key, Viewport,
-    font::ATLAS_SIZE,
-    painter::{UiDrawBatch, UiVertex},
-};
-
-const MAX_IO_BYTES: u32 = 2 * 1024 * 1024;
-const ALLOC_ALIGN: usize = 16;
-
-#[repr(u32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status {
-    Ok = 0,
-    BufferTooSmall = 1,
-    InvalidSource = 2,
-    InvalidState = 3,
-    InvalidArgument = 4,
-    InternalError = 5,
-    NotFound = 6,
-}
-
-impl From<AppError> for Status {
-    fn from(error: AppError) -> Self {
-        match error {
-            AppError::InvalidSource => Self::InvalidSource,
-            AppError::InvalidState => Self::InvalidState,
-            AppError::InvalidArgument => Self::InvalidArgument,
-            AppError::Internal => Self::InternalError,
-            AppError::NotFound => Self::NotFound,
-        }
-    }
-}
+use scriptsaber_abi::*;
+use scriptsaber_app::{App, Input};
+use scriptsaber_ui::{Direction, Key, Viewport};
 
 type Result<T = ()> = std::result::Result<T, Status>;
-
-#[repr(u32)]
-enum InputKind {
-    ZoomAxis = 9,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct InputEvent {
-    kind: u32,
-    code: u32,
-    x: f32,
-    y: f32,
-    value: f32,
-    pane: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct StepInfo {
-    flags: u32,
-    mesh_generations: [u32; 3],
-    atlas_generation: u32,
-    scene_generation: u32,
-    atlas_pages: u32,
-    pending_actions: u32,
-    text_focused: u32,
-    preview_content_generation: u32,
-    preview_handheld: u32,
-    preview_time_s: f64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct UiMeshInfo {
-    batch_count: u32,
-    vertex_count: u32,
-    index_count: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct AtlasInfo {
-    generation: u32,
-    width: u32,
-    height: u32,
-    byte_count: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ActionInfo {
-    id: u32,
-    kind: u32,
-    byte_count: u32,
-}
 
 #[derive(Default)]
 struct Registry {
@@ -172,10 +82,10 @@ unsafe extern "C" fn scriptsaber_free_v1(buffer: *mut u8, bytes: u32) -> Status 
 unsafe extern "C" fn scriptsaber_create_v1(host: u32, out_handle: *mut u32) -> Status {
     run(|| {
         let host = match host {
-            0 => HostKind::Vr,
-            1 => HostKind::Desktop,
-            2 => HostKind::Web,
-            3 => HostKind::VrSolo,
+            HOST_VR => HostKind::Vr,
+            HOST_DESKTOP => HostKind::Desktop,
+            HOST_WEB => HostKind::Web,
+            HOST_VR_SOLO => HostKind::VrSolo,
             _ => return Err(Status::InvalidArgument),
         };
         let out = unsafe { Output::new(out_handle, 1)? };
@@ -204,9 +114,9 @@ extern "C" fn scriptsaber_destroy_v1(handle: u32) -> Status {
 
 fn pane(code: u32) -> Result<Pane> {
     match code {
-        0 => Ok(Pane::Main),
-        1 => Ok(Pane::Left),
-        2 => Ok(Pane::Right),
+        PANE_MAIN => Ok(Pane::Main),
+        PANE_LEFT => Ok(Pane::Left),
+        PANE_RIGHT => Ok(Pane::Right),
         _ => Err(Status::InvalidArgument),
     }
 }
@@ -263,7 +173,7 @@ unsafe extern "C" fn scriptsaber_select_source_v1(
     length: u32,
 ) -> Status {
     session(handle, |app| {
-        let id = unsafe { buffer::bytes(id, length, 4096)? };
+        let id = unsafe { buffer::bytes(id, length, MAX_ID_BYTES)? };
         app.select_source(std::str::from_utf8(id).map_err(|_| Status::InvalidArgument)?)?;
         Ok(())
     })
@@ -280,7 +190,7 @@ unsafe extern "C" fn scriptsaber_save_source_v1(
 ) -> Status {
     session(handle, |app| {
         let out = unsafe { Output::new(out_action_id, 1)? };
-        let id = unsafe { buffer::bytes(id, id_length, 4096)? };
+        let id = unsafe { buffer::bytes(id, id_length, MAX_ID_BYTES)? };
         let id = std::str::from_utf8(id).map_err(|_| Status::InvalidArgument)?;
         let source = unsafe { buffer::bytes(source, source_length, MAX_IO_BYTES)? };
         out.write(app.save_source(id, source)?);
@@ -298,9 +208,9 @@ unsafe extern "C" fn scriptsaber_complete_io_v1(
 ) -> Status {
     session(handle, |app| {
         let result = match result {
-            0 => IoResult::Success,
-            1 => IoResult::Canceled,
-            2 => IoResult::Failed,
+            IO_SUCCESS => IoResult::Success,
+            IO_CANCELED => IoResult::Canceled,
+            IO_FAILED => IoResult::Failed,
             _ => return Err(Status::InvalidArgument),
         };
         app.complete_io(action_id, result, unsafe {
@@ -346,72 +256,62 @@ unsafe extern "C" fn scriptsaber_push_input_v1(
     session(handle, |app| {
         let event = unsafe { buffer::read(event)? };
         let pane = pane(event.pane)?;
-        if !matches!(event.kind, 5 | 6) && text_length != 0 {
+        if !matches!(event.kind, INPUT_TEXT | INPUT_PREEDIT) && text_length != 0 {
             return Err(Status::InvalidArgument);
         }
         let point = [event.x, event.y];
         let input = match event.kind {
-            0 => Input::Move(point),
-            1 => Input::Press(point),
-            2 => Input::Release(point),
-            3 => Input::Scroll {
+            INPUT_MOVE => Input::Move(point),
+            INPUT_PRESS => Input::Press(point),
+            INPUT_RELEASE => Input::Release(point),
+            INPUT_SCROLL => Input::Scroll {
                 position: point,
                 delta_y: event.value,
             },
-            4 => {
-                let key = match event.code {
-                    1 => Key::Backspace,
-                    2 => Key::Delete,
-                    3 => Key::Left,
-                    4 => Key::Right,
-                    5 => Key::Home,
-                    6 => Key::End,
-                    7 => Key::Enter,
-                    8 => Key::Escape,
-                    9 => Key::Copy,
-                    10 => Key::Paste,
-                    11 => Key::Up,
-                    12 => Key::Down,
-                    13 => Key::SelectAll,
-                    14 => Key::Undo,
-                    15 => Key::Redo,
-                    16 => Key::Complete,
-                    17 => Key::Tab,
-                    18 => Key::Cut,
-                    19..=24 => {
-                        let directions = [
-                            Direction::Left,
-                            Direction::Right,
-                            Direction::Up,
-                            Direction::Down,
-                            Direction::Home,
-                            Direction::End,
-                        ];
-                        return app
-                            .push_input(pane, Input::Select(directions[(event.code - 19) as usize]))
-                            .map_err(Into::into);
-                    }
-                    _ => return Err(Status::InvalidArgument),
-                };
-                Input::Key(key)
-            }
-            5 | 6 => {
+            INPUT_KEY => match event.code {
+                KEY_BACKSPACE => Input::Key(Key::Backspace),
+                KEY_DELETE => Input::Key(Key::Delete),
+                KEY_LEFT => Input::Key(Key::Left),
+                KEY_RIGHT => Input::Key(Key::Right),
+                KEY_HOME => Input::Key(Key::Home),
+                KEY_END => Input::Key(Key::End),
+                KEY_ENTER => Input::Key(Key::Enter),
+                KEY_ESCAPE => Input::Key(Key::Escape),
+                KEY_COPY => Input::Key(Key::Copy),
+                KEY_PASTE => Input::Key(Key::Paste),
+                KEY_UP => Input::Key(Key::Up),
+                KEY_DOWN => Input::Key(Key::Down),
+                KEY_SELECT_ALL => Input::Key(Key::SelectAll),
+                KEY_UNDO => Input::Key(Key::Undo),
+                KEY_REDO => Input::Key(Key::Redo),
+                KEY_COMPLETE => Input::Key(Key::Complete),
+                KEY_TAB => Input::Key(Key::Tab),
+                KEY_CUT => Input::Key(Key::Cut),
+                KEY_SELECT_LEFT => Input::Select(Direction::Left),
+                KEY_SELECT_RIGHT => Input::Select(Direction::Right),
+                KEY_SELECT_UP => Input::Select(Direction::Up),
+                KEY_SELECT_DOWN => Input::Select(Direction::Down),
+                KEY_SELECT_HOME => Input::Select(Direction::Home),
+                KEY_SELECT_END => Input::Select(Direction::End),
+                _ => return Err(Status::InvalidArgument),
+            },
+            INPUT_TEXT | INPUT_PREEDIT => {
                 let text = unsafe { buffer::bytes(text, text_length, MAX_SOURCE_BYTES as u32)? };
                 let text = std::str::from_utf8(text)
                     .map_err(|_| Status::InvalidArgument)?
                     .to_owned();
-                if event.kind == 5 {
+                if event.kind == INPUT_TEXT {
                     Input::Text(text)
                 } else {
                     Input::Preedit(text)
                 }
             }
-            7 => Input::FocusLost,
-            8 => Input::RotationAxis {
+            INPUT_FOCUS_LOST => Input::FocusLost,
+            INPUT_ROTATION_AXIS => Input::RotationAxis {
                 position: point,
                 axis: event.value,
             },
-            kind if kind == InputKind::ZoomAxis as u32 => Input::ZoomAxis {
+            INPUT_ZOOM_AXIS => Input::ZoomAxis {
                 position: point,
                 axis: event.value,
             },

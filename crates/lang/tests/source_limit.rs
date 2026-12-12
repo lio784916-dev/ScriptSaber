@@ -1,7 +1,7 @@
+use scriptsaber_abi::MAX_SOURCE_BYTES;
 use scriptsaber_lang::{
     evaluate_geometry, geometry_scene, geometry_steps, open, open_with_parameters,
 };
-use scriptsaber_model::MAX_SOURCE_BYTES;
 
 #[test]
 fn source_limit_counts_bom_and_utf8_bytes_at_every_lang_entry() {

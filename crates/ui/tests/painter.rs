@@ -1,3 +1,4 @@
+use scriptsaber_abi::{NO_ATLAS_PAGE, UI_PANEL, UiVertex};
 use scriptsaber_ui::{font::Atlas, painter::*};
 
 #[test]

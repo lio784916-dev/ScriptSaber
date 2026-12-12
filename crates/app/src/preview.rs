@@ -1,18 +1,20 @@
+use scriptsaber_abi::PreviewScene;
 use scriptsaber_authoring::{
     SaberView, Swing,
     content::{ContentPaint, HANDS, trail_paint},
 };
 use std::sync::{Arc, Weak};
 
+use scriptsaber_abi::{PREVIEW_BOTH, PREVIEW_LEFT, PREVIEW_RIGHT, PreviewGridLine};
 use scriptsaber_model::{FrameHand, FramePaint};
 use scriptsaber_ui::{painter::Rect, theme::THEME};
 
 use crate::{
-    PreviewMesh, PreviewScene, PreviewTrail,
+    PreviewMesh, PreviewTrail,
     ai::Focus,
     render_data::SaberContent,
     render_data::rgb,
-    scene::{AxialDrag, Bounds, OrbitFit, PreviewCamera, PreviewFit, PreviewGridLine, grid_lines},
+    scene::{AxialDrag, Bounds, OrbitFit, PreviewCamera, PreviewFit, grid_lines},
 };
 
 #[derive(Default)]
@@ -35,9 +37,9 @@ pub(crate) enum Display {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum HandSelection {
     #[default]
-    Both,
-    Right,
-    Left,
+    Both = PREVIEW_BOTH,
+    Right = PREVIEW_RIGHT,
+    Left = PREVIEW_LEFT,
 }
 
 impl HandSelection {
@@ -208,9 +210,10 @@ impl PlacedPreview {
                 } else {
                     rgb(player_colors[index])
                 };
-                if let Some((_, _, FramePaint::Solid(paint))) = paints
-                    .iter()
-                    .rfind(|&&(target, index, _)| target == 0 && index as usize == index_in_hand)
+                if let Some((_, _, FramePaint::Solid(paint))) =
+                    paints.iter().rfind(|&&(target, index, _)| {
+                        target == scriptsaber_abi::PAINT_MESH && index as usize == index_in_hand
+                    })
                 {
                     color = rgb(*paint);
                 }

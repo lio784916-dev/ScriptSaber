@@ -1,31 +1,12 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::AppError;
-
-#[repr(u32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActionKind {
-    ChooseFolder = 1,
-    ReadSource = 2,
-    SaveState = 3,
-    ReadClipboard = 4,
-    WriteClipboard = 5,
-    SaveSource = 6,
-    SaveAdjusted = 7,
-    CapturePreview = 8,
-}
+use scriptsaber_abi::{ActionKind, MAX_PENDING_ACTIONS};
 
 pub struct Action {
     pub id: u32,
     pub kind: ActionKind,
     pub payload: Vec<u8>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IoResult {
-    Success,
-    Canceled,
-    Failed,
 }
 
 #[derive(Default)]
@@ -37,7 +18,7 @@ pub(crate) struct Actions {
 
 impl Actions {
     pub fn reserve(&self, count: u32) -> Result<(), AppError> {
-        if self.pending.len() + self.in_flight.len() + count as usize > 128
+        if self.pending.len() + self.in_flight.len() + count as usize > MAX_PENDING_ACTIONS
             || self.sequence.checked_add(count).is_none()
         {
             return Err(AppError::InvalidState);

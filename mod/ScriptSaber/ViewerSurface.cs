@@ -74,7 +74,7 @@ namespace ScriptSaber
                     UiVertex b = data.Vertices[data.Indices[i + 1]];
                     UiVertex c = data.Vertices[data.Indices[i + 2]];
                     UiVertex d = data.Vertices[data.Indices[i + 5]];
-                    if (a.Kind == 0)
+                    if (a.Kind == AbiConstants.UI_SOLID)
                     {
                         // A section line may run along the second edge instead of the first.
                         if (Mathf.Abs(d.X - a.X) > Mathf.Abs(b.X - a.X)) (a, b, c, d) = (b, c, d, a);

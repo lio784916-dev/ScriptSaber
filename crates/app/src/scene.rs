@@ -1,7 +1,12 @@
+use scriptsaber_abi::TrailProjection;
+use scriptsaber_abi::{
+    MaterialInfo, MeshInfo, MeshVertex, PreviewGridLine, PreviewScene, PreviewTrailInfo,
+    PreviewTrailVertex,
+};
 use scriptsaber_authoring::{RenderTrail, Rotation, SWING_HALF_ANGLE_DEG, SaberView};
 use scriptsaber_geometry::{
     build_mesh, mirror_x,
-    trail::{TrailProjection, TrailSettings},
+    trail::{TrailSettings, project_centered},
 };
 use scriptsaber_model::{BladeColor, FrameHand, MeshDefinition, MeshMaterial, TrailKind};
 
@@ -12,25 +17,8 @@ use scriptsaber_ui::{
 
 use crate::{
     Input,
-    render_data::{MaterialInfo, rgb},
+    render_data::{material_info, rgb},
 };
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct MeshVertex {
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub uv: [f32; 2],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct MeshInfo {
-    pub vertex_count: u32,
-    pub index_count: u32,
-    pub part: u32,
-    pub color: u32,
-}
 
 #[derive(Clone, PartialEq)]
 pub struct PreviewMesh {
@@ -86,93 +74,61 @@ impl PreviewMesh {
                 part: kind as u32,
                 color,
             },
-            material: material.into(),
+            material: material_info(material),
             vertices,
             indices,
         }
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PreviewScene {
-    pub clip_rect: [f32; 4],
-    pub eye_m: [f32; 3],
-    pub target_m: [f32; 3],
-    pub up: [f32; 3],
-    pub fov_y_radians: f32,
-    pub near_m: f32,
-    pub far_m: f32,
-    pub fit_center_m: [f32; 3],
-    pub fit_half_size_m: [f32; 3],
-    pub model_scale: f32,
-    pub model_zoom_min: f32,
-    pub model_zoom_max: f32,
-    pub mesh_count: u32,
-    pub visible: u32,
-    pub speed_mps: f32,
-    pub studio: u32,
-    pub trail_count: u32,
-    pub grid_count: u32,
-    pub hand: u32,
+pub(crate) fn project_grid(
+    scene: PreviewScene,
+    lines: &[PreviewGridLine],
+) -> Option<ProjectedGrid> {
+    let clip = Rect(scene.clip_rect);
+    if lines.is_empty() || !clip.has_area() {
+        return None;
+    }
+    let projection = projection(scene, clip);
+    let mut marks = lines.iter().filter(|line| line.mark != 0);
+    let labels = std::array::from_fn(|_| {
+        let [x, y] = project_centered(&projection, marks.next()?.end_m)?;
+        let point = [clip.left() + clip.width() * 0.5 + x, clip.center_y() - y];
+        clip.contains(point).then_some(point)
+    });
+    Some(ProjectedGrid { clip, labels })
 }
 
-impl PreviewScene {
-    pub(crate) fn project_grid(self, lines: &[PreviewGridLine]) -> Option<ProjectedGrid> {
-        let clip = Rect(self.clip_rect);
-        if lines.is_empty() || !clip.has_area() {
-            return None;
-        }
-        let projection = self.projection(clip);
-        let mut marks = lines.iter().filter(|line| line.mark != 0);
-        let labels = std::array::from_fn(|_| {
-            let [x, y] = projection.project_centered(marks.next()?.end_m)?;
-            let point = [clip.left() + clip.width() * 0.5 + x, clip.center_y() - y];
-            clip.contains(point).then_some(point)
-        });
-        Some(ProjectedGrid { clip, labels })
-    }
-
-    pub(crate) fn projection(self, clip: Rect) -> TrailProjection {
-        let eye = self.eye_m.map(f64::from);
-        let back = unit(std::array::from_fn(|axis| {
-            eye[axis] - f64::from(self.target_m[axis])
-        }));
-        let right = unit(cross(self.up.map(f64::from), back));
-        let up = cross(back, right);
-        let focal = f64::from(self.fov_y_radians * 0.5).tan().recip();
-        let aspect = f64::from(clip.width()) / f64::from(clip.height());
-        let [near, far] = [self.near_m, self.far_m].map(f64::from);
-        let depth = (far + near) / (near - far);
-        let row = |axis: [f64; 3], scale: f64, bias: f64| {
-            let offset = axis.into_iter().zip(eye).map(|(a, b)| a * b).sum::<f64>();
-            let [x, y, z] = axis.map(|value| value * scale);
-            [x, y, z, bias - offset * scale].map(|value| value as f32)
-        };
-        TrailProjection {
-            matrix: [
-                row(right, focal / aspect, 0.0),
-                row(up, focal, 0.0),
-                row(back, depth, 2.0 * near * far / (near - far)),
-                row(back, -1.0, 0.0),
-            ],
-            width: clip.width(),
-            height: clip.height(),
-        }
+pub(crate) fn projection(scene: PreviewScene, clip: Rect) -> TrailProjection {
+    let eye = scene.eye_m.map(f64::from);
+    let back = unit(std::array::from_fn(|axis| {
+        eye[axis] - f64::from(scene.target_m[axis])
+    }));
+    let right = unit(cross(scene.up.map(f64::from), back));
+    let up = cross(back, right);
+    let focal = f64::from(scene.fov_y_radians * 0.5).tan().recip();
+    let aspect = f64::from(clip.width()) / f64::from(clip.height());
+    let [near, far] = [scene.near_m, scene.far_m].map(f64::from);
+    let depth = (far + near) / (near - far);
+    let row = |axis: [f64; 3], scale: f64, bias: f64| {
+        let offset = axis.into_iter().zip(eye).map(|(a, b)| a * b).sum::<f64>();
+        let [x, y, z] = axis.map(|value| value * scale);
+        [x, y, z, bias - offset * scale].map(|value| value as f32)
+    };
+    TrailProjection {
+        matrix: [
+            row(right, focal / aspect, 0.0),
+            row(up, focal, 0.0),
+            row(back, depth, 2.0 * near * far / (near - far)),
+            row(back, -1.0, 0.0),
+        ],
+        width: clip.width(),
+        height: clip.height(),
     }
 }
 
 const GRID_STEP_M: f64 = 0.1;
 const GRID_TOP: i32 = 10;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PreviewGridLine {
-    pub start_m: [f32; 3],
-    pub end_m: [f32; 3],
-    pub color: u32,
-    pub mark: u32,
-}
 
 pub(crate) fn grid_lines(
     hands: [SaberView; 2],
@@ -675,23 +631,6 @@ impl AxialDrag {
     pub fn rotation(&self, pose: SaberView) -> Rotation {
         Rotation::new(pose.rotation_deg).with_local_z(self.radians)
     }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PreviewTrailVertex {
-    pub position: [f32; 3],
-    pub color: u32,
-    pub bloom_alpha: f32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PreviewTrailInfo {
-    pub vertex_count: u32,
-    pub index_count: u32,
-    pub blend: u32,
-    pub emission: f32,
 }
 
 pub struct PreviewTrail {

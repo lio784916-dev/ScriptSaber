@@ -140,7 +140,7 @@ namespace ScriptSaber
             for (int index = 0; index < count; index++)
             {
                 var update = paints[index];
-                if (update.Target == 0)
+                if (update.Target == AbiConstants.PAINT_MESH)
                     frameColors[update.Index] = SaberShaders.ResolveColor(update.Paint.First.Source, update.Paint.First.Color, playerColor);
                 else
                     foreach (var trail in trails)

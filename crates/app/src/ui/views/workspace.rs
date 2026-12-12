@@ -1,7 +1,9 @@
 use super::{
     DisplayMode, Node, Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source,
 };
-use crate::{HostKind, preview::HandSelection};
+use crate::preview::HandSelection;
+use crate::uses_world_preview;
+use scriptsaber_abi::HostKind;
 use scriptsaber_authoring::TempoChange;
 
 use scriptsaber_ui::{
@@ -145,7 +147,7 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
     .height(36.0);
     let mut content = Vec::new();
     let mut field = field(SlotId::Preview, THEME.palette.preview_bg).below(SlotId::FileMenu);
-    let vr = vm.host.uses_world_preview();
+    let vr = uses_world_preview(vm.host);
     if vm.page.uses_studio() {
         content.push(source::preview_controls(vm));
         let mut surface = slot(SlotId::SourcePreviewContent);

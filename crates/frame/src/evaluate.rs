@@ -1,10 +1,11 @@
+use scriptsaber_abi::MAX_GRADIENT_STOPS;
 use std::sync::Arc;
 
 use scriptsaber_model::{
     Binary, BladeColor, FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameContext, FrameEvaluationError,
     FrameEvent, FrameEventState, FrameGradient, FramePaint, FramePart, FrameProgram, FrameTarget,
-    FrameUpdate, GradientStop, MAX_FRAME_DEPTH, MAX_FRAME_STEPS, MAX_GRADIENT_STOPS, MAX_MESHES,
-    MAX_TRAILS, frame_bytecode::*,
+    FrameUpdate, GradientStop, MAX_FRAME_DEPTH, MAX_FRAME_STEPS, MAX_MESHES, MAX_TRAILS,
+    frame_bytecode::*,
 };
 
 use crate::{

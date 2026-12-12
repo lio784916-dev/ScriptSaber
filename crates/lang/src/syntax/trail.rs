@@ -1,8 +1,9 @@
+use scriptsaber_abi::MAX_GRADIENT_STOPS;
 use std::collections::HashMap;
 
 use scriptsaber_model::{
-    BladeColor, Dimension, FramePart, GradientStop, MAX_EMISSION, MAX_GRADIENT_STOPS, MAX_TRAILS,
-    MeshDefinition, TrailBlend, TrailColor, TrailDefinition, TrailKind,
+    BladeColor, Dimension, FramePart, GradientStop, MAX_EMISSION, MAX_TRAILS, MeshDefinition,
+    TrailBlend, TrailColor, TrailDefinition, TrailKind,
 };
 
 use super::{

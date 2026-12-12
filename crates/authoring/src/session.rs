@@ -914,10 +914,10 @@ fn cursor_position(text: &str, offset: usize) -> (usize, usize) {
 }
 
 fn validate_source(text: &str) -> Result<()> {
-    if text.len() > scriptsaber_model::MAX_SOURCE_BYTES {
+    if text.len() > scriptsaber_abi::MAX_SOURCE_BYTES {
         return Err(format!(
             "source exceeds the {}-byte limit",
-            scriptsaber_model::MAX_SOURCE_BYTES
+            scriptsaber_abi::MAX_SOURCE_BYTES
         )
         .into());
     }

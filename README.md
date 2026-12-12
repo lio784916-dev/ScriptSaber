@@ -11,6 +11,7 @@ ScriptSaber は、Beat Saber のカスタムセイバーを単一の UTF-8 テ�
 
 | 構成 | 責務 |
 | --- | --- |
+| [`crates/abi`](crates/abi)（`scriptsaber-abi`） | C ABI の型・定数・関数シグネチャと C・C#・JS 宣言の生成元 |
 | [`crates/model`](crates/model)（`scriptsaber-model`） | セイバーの定義、言語カタログ、フレームプログラムと入出力の共有データ契約 |
 | [`crates/geometry`](crates/geometry)（`scriptsaber-geometry`） | メッシュ生成・変換、押し出し、回転体、トレイル断面生成 |
 | [`crates/frame`](crates/frame)（`scriptsaber-frame`） | `.onFrame` の実行時評価、曲とパーツのイベント履歴 |
@@ -28,12 +29,14 @@ ScriptSaber は、Beat Saber のカスタムセイバーを単一の UTF-8 テ�
 
 ```text
 crates/
+├── abi/                    C ABI の契約と宣言生成
 ├── model/                  処理系とアプリの共有データ契約
 ├── geometry/               メッシュとトレイル断面の生成
 ├── frame/                  フレーム評価とイベント履歴
 ├── lang/                   構文解析、静的評価、フレームコンパイル
 ├── analysis/               編集中の文書解析と補完
 ├── ui/                     2D UI キット
+├── authoring/              作品カタログと編集・評価セッション
 ├── app/                    共通ランタイムと Studio
 └── ffi/                    C ABI
 hosts/

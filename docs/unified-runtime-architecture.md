@@ -33,6 +33,7 @@ flowchart TD
         Geometry["crates/geometry/ (scriptsaber-geometry / rlib)<br/>メッシュ・トレイル断面生成"]
         Frame["crates/frame/ (scriptsaber-frame / rlib)<br/>フレーム評価・イベント履歴"]
         Model["crates/model/ (scriptsaber-model / rlib)<br/>共有定義・言語カタログ・フレームデータ"]
+        Abi["crates/abi/ (scriptsaber-abi / rlib)<br/>C ABI の型・値・関数シグネチャ"]
         Facade --> App
         Facade --> Ui
         App --> Ui
@@ -47,7 +48,15 @@ flowchart TD
         Analysis --> Lang
         Analysis --> Model
         Analysis --> Frame
-        Facade --> Geometry
+        Facade --> Abi
+        App --> Abi
+        Ui --> Abi
+        Geometry --> Abi
+        Model --> Abi
+        Authoring --> Abi
+        Analysis --> Abi
+        Lang --> Abi
+        Frame --> Abi
         App --> Geometry
         Lang --> Geometry
         App --> Frame
@@ -70,15 +79,16 @@ flowchart TD
 
 | 層 | パス / クレート | 責務と制約 |
 | --- | --- | --- |
-| 共有データ契約 | `crates/model/` (`scriptsaber-model`) | セイバーの定義、上限、言語カタログ、フレームプログラムと入出力。依存クレートゼロ。 |
-| 形状生成 | `crates/geometry/` (`scriptsaber-geometry`) | メッシュ生成・変換、断面の押し出し、回転体、トレイル断面と色のサンプリング。依存クレートは `scriptsaber-model` のみ。 |
-| フレーム実行 | `crates/frame/` (`scriptsaber-frame`) | `.onFrame` の評価、イベント履歴、コンパイラと共有する演算とバイトコードの検証。依存クレートは `scriptsaber-model` のみ。 |
+| ABI 契約 | `crates/abi/` (`scriptsaber-abi`) | C ABI の型・値・関数シグネチャの単一ソース。C・C#・JS の宣言をテストで生成・照合する。依存クレートゼロ。 |
+| 共有データ契約 | `crates/model/` (`scriptsaber-model`) | セイバーの定義、上限、言語カタログ、フレームプログラムと入出力。共有するコードと上限を `scriptsaber-abi` から参照する。 |
+| 形状生成 | `crates/geometry/` (`scriptsaber-geometry`) | メッシュ生成・変換、断面の押し出し、回転体、トレイル断面と色のサンプリング。共有データ契約と ABI の型・定数を参照する。 |
+| フレーム実行 | `crates/frame/` (`scriptsaber-frame`) | `.onFrame` の評価、イベント履歴、コンパイラと共有する演算とバイトコードの検証。共有データ契約と ABI の上限を参照する。 |
 | 言語処理 | `crates/lang/` (`scriptsaber-lang`) | 構文解析・静的検証と評価・フレームプログラムのコンパイル。生成したバイトコードの検証にはフレーム実行クレートのデコーダーを使う。 |
 | 編集解析 | `crates/analysis/` (`scriptsaber-analysis`) | 文書解析・回復・補完。厳密な検証は `scriptsaber-lang` に委ね、式の評価では `scriptsaber-frame` と演算を共有する。 |
-| 2D UI キット | `crates/ui/` (`scriptsaber-ui`) | レイアウト、ヒット判定、スクロール、2D メッシュ、SDF アトラス、テキスト編集部品。`ttf-parser` にのみ依存する。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
+| 2D UI キット | `crates/ui/` (`scriptsaber-ui`) | レイアウト、ヒット判定、スクロール、2D メッシュ、SDF アトラス、テキスト編集部品。ABI の描画型を使い、フォント解析は `ttf-parser` に委ねる。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
 | 作品制作 | `crates/authoring/` (`scriptsaber-authoring`) | カタログ、調整版、本文と編集履歴、TOML の保存・復元、ステップ・試射・スイング・描画用形状の評価を担当する。`wasm32` 対応。 |
 | アプリ本体 | `crates/app/` (`scriptsaber-app`) | ホストとの入出力、ゲームプレイ、宣言 UI、カメラとシーンの合成を担当する。`wasm32` 対応・OS/Unity 非依存。 |
-| 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。アプリの処理を呼び、`scriptsaber-ui` の入力・描画型、`scriptsaber-model` の共有入力型・上限、`scriptsaber-geometry` のトレイル入出力型を参照する。Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
+| 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。`scriptsaber-abi` の型と関数シグネチャに従って、ホストの入力を検証し、アプリの処理を呼び出す。Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
 | VR ホスト | `mod/ScriptSaber/` | `Libs/Native/scriptsaber.dll` をロードし、BSML の `MenuButtons` で左の Mod 一覧に専用画面の入口を、`GameplaySetup` で Solo の Mods 内にタブを登録する。UI は共通の本体から受け取る。レーザー入力転送、`Ui.shader` による 2D UI 描画、本物の 3D セイバー＆トレイル描画のみを行う。 |
 | Desktop ホスト | `hosts/desktop/` | `scriptsaber.dll` をロードする Direct3D 11 の exe（`ScriptSaber.exe`）。Beat Saber フォルダの `UserData/ScriptSaber/` だけでなく、ユーザーが指定した任意ディレクトリの `.scriptsaber` も一覧・読み込み・保存できる。GUI 起動に加え、**コマンドで同じ exe を操作するライブ操作モード（名前付きパイプ）とヘッドレスバッチモード（オフスクリーン GPU 描画＋PNG/JSON 出力）**を備える。 |
 | Web ホスト | `hosts/web/` | HTML と JavaScript による静的サイト。`scriptsaber.wasm` をロードし、WebGL2 で 2D UI と 3D プレビューを描画する。日本語 IME・クリップボードは隠し `<textarea>` 経由の最小ブリッジで渡し、ファイルは D&D とダウンロードで扱う。 |

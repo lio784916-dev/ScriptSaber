@@ -141,7 +141,7 @@ impl Catalog {
         label: fn(&str) -> String,
     ) -> Result<(), InvalidCatalog> {
         let mut ids = HashSet::new();
-        if external.len() > 4096 {
+        if external.len() > scriptsaber_abi::MAX_CATALOG_ENTRIES {
             return Err(InvalidCatalog);
         }
         for entry in &mut external {
@@ -178,5 +178,7 @@ impl Catalog {
 }
 
 pub fn valid_catalog_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control)
+    !id.is_empty()
+        && id.len() <= scriptsaber_abi::MAX_ID_BYTES as usize
+        && !id.chars().any(char::is_control)
 }

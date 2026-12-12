@@ -38,13 +38,9 @@ pub use surface::{
     ColorTexture, MeshMaterial, Noise, NormalMap, Stripes, TextureAxis, TextureValue,
 };
 
-/// Maximum UTF-8 source size in bytes, including a leading BOM.
-pub const MAX_SOURCE_BYTES: usize = 65_536;
-
 pub const MAX_EMISSION: u32 = 8;
 pub const MAX_MESHES: usize = 32;
 pub const MAX_TRAILS: usize = 32;
-pub const MAX_GRADIENT_STOPS: usize = 4;
 /// Maximum live mesh vertices per hand.
 pub const MAX_VERTICES: usize = 20_000;
 pub const MAX_STRIPE_REPEAT: u32 = 256;

@@ -6,7 +6,7 @@ use crate::painter::Rect;
 
 const FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansMonoCJKjp-Regular.otf");
 
-pub const ATLAS_SIZE: usize = 1024;
+use scriptsaber_abi::ATLAS_SIZE;
 pub const SDF_RANGE: f32 = 5.0;
 const GLYPH_EM: f32 = 40.0;
 const BORDER: i32 = SDF_RANGE as i32 + 1;

@@ -1,25 +1,14 @@
+import {
+  ActionInfo, AtlasInfo, InputEvent, MaterialInfo, MeshInfo, MeshVertex, PreviewGridLine,
+  PreviewScene, PreviewTrailInfo, PreviewTrailVertex, StepInfo, UiDrawBatch, UiMeshInfo, UiVertex,
+  BUFFER_TOO_SMALL as SMALL, HOST_WEB, INVALID_SOURCE, NOT_FOUND, OK, PANE_MAIN,
+  TEXTURE_NOISE, TEXTURE_STRIPES,
+} from "./abi.generated.js";
+
 export const encode = new TextEncoder();
 export const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-export const MAX_SOURCE_BYTES = 65_536;
-
-// These layouts are defined by crates/ffi/include/scriptsaber.h. Offsets below are words.
-const INPUT = 24;
-const STEP = 56;
-const ACTION = 12;
-const UI_BATCH = 32;
-export const UI_VERTEX = 48;
-const PREVIEW_SCENE = 128;
-const GRID_LINE = 32;
-const MESH_VERTEX = 32;
-const MATERIAL = 84;
-const TRAIL_VERTEX = 20;
-
-const OK = 0;
-const SMALL = 1;
-const INVALID_SOURCE = 2;
-const NOT_FOUND = 6;
-const HOST_WEB = 2;
-const PANE_MAIN = 0;
+const WORD = Uint32Array.BYTES_PER_ELEMENT;
+const word = offset => offset / WORD;
 
 function check(status, name, allowed = OK) {
   if (status !== OK && status !== allowed) throw new Error(`ScriptSaber ${name} (${status})`);
@@ -40,7 +29,7 @@ export class Runtime {
     this.exports = exports;
     this.memory = exports.memory;
     this.regions = new Map();
-    const out = this.region("result", 96);
+    const out = this.region("result", WORD);
     check(exports.scriptsaber_create_v1(HOST_WEB, out), "create");
     this.handle = this.words(out, 1)[0];
   }
@@ -94,7 +83,7 @@ export class Runtime {
     const payload = encode.encode(source);
     const namePtr = this.region("studioCommand", name.length);
     const payloadPtr = this.region("studioSource", payload.length);
-    const count = this.region("result", 4);
+    const count = this.region("result", WORD);
     this.bytes(namePtr, name.length).set(name);
     this.bytes(payloadPtr, payload.length).set(payload);
     const args = [namePtr, name.length, payloadPtr, payload.length];
@@ -128,25 +117,37 @@ export class Runtime {
   }
 
   input(kind, code = 0, x = 0, y = 0, value = 0, text = "") {
-    const ptr = this.region("inputEvent", INPUT);
-    this.words(ptr, 6).set([kind, code, 0, 0, 0, PANE_MAIN]);
-    this.floats(ptr, 6).set([x, y, value], 2);
+    const ptr = this.region("inputEvent", InputEvent.size);
+    const u = this.words(ptr, word(InputEvent.size));
+    const f = this.floats(ptr, u.length);
+    u[word(InputEvent.kind)] = kind;
+    u[word(InputEvent.code)] = code;
+    f[word(InputEvent.x)] = x;
+    f[word(InputEvent.y)] = y;
+    f[word(InputEvent.value)] = value;
+    u[word(InputEvent.pane)] = PANE_MAIN;
     check(this.send("push_input", encode.encode(text), ptr), "input");
   }
 
   step(seconds) {
-    const out = this.region("result", STEP);
+    const out = this.region("result", StepInfo.size);
     check(this.call("step", seconds, out), "step");
-    const [, ui, , , atlas, scene, pages, pending, focused, previewContent] = this.words(out, STEP / 4);
-    return { ui, atlas, scene, pages, pending, previewContent, focused: Boolean(focused) };
+    const u = this.words(out, StepInfo.size / WORD);
+    return {
+      ui: u[word(StepInfo.mesh_generations) + PANE_MAIN],
+      atlas: u[word(StepInfo.atlas_generation)], scene: u[word(StepInfo.scene_generation)],
+      pages: u[word(StepInfo.atlas_pages)], pending: u[word(StepInfo.pending_actions)],
+      previewContent: u[word(StepInfo.preview_content_generation)], focused: Boolean(u[word(StepInfo.text_focused)]),
+    };
   }
 
   action() {
-    const out = this.region("result", ACTION);
+    const out = this.region("result", ActionInfo.size);
     const status = this.call("poll_action", 0, 0, out);
     if (status === NOT_FOUND) return null;
     check(status, "poll action", SMALL);
-    const [id, kind, size] = this.words(out, ACTION / 4);
+    const u = this.words(out, ActionInfo.size / WORD);
+    const id = u[word(ActionInfo.id)], kind = u[word(ActionInfo.kind)], size = u[word(ActionInfo.byte_count)];
     const ptr = this.region("action", size);
     if (status === SMALL) check(this.call("poll_action", ptr, size, out), "read action");
     return { id, kind, bytes: this.bytes(ptr, size).slice() };
@@ -157,29 +158,36 @@ export class Runtime {
   }
 
   uiMesh() {
-    const out = this.region("result", 12);
+    const out = this.region("result", UiMeshInfo.size);
     check(this.call("ui_mesh", PANE_MAIN, 0, 0, 0, 0, 0, 0, out), "query UI mesh", SMALL);
-    const [batchCount, vertexCount, indexCount] = this.words(out, 3);
-    const batches = this.region("uiBatches", batchCount * UI_BATCH);
-    const vertices = this.region("uiVertices", vertexCount * UI_VERTEX);
-    const indices = this.region("uiIndices", indexCount * 4);
+    const u = this.words(out, word(UiMeshInfo.size));
+    const batchCount = u[word(UiMeshInfo.batch_count)], vertexCount = u[word(UiMeshInfo.vertex_count)];
+    const indexCount = u[word(UiMeshInfo.index_count)];
+    const batches = this.region("uiBatches", batchCount * UiDrawBatch.size);
+    const vertices = this.region("uiVertices", vertexCount * UiVertex.size);
+    const indices = this.region("uiIndices", indexCount * WORD);
     check(this.call("ui_mesh", PANE_MAIN, batches, batchCount, vertices, vertexCount, indices, indexCount, out), "read UI mesh");
-    const batchWords = this.words(batches, batchCount * UI_BATCH / 4);
+    const batchWords = this.words(batches, batchCount * UiDrawBatch.size / WORD);
     const batchFloats = this.floats(batches, batchWords.length);
     return {
       batches: Array.from({ length: batchCount }, (_, i) => {
-        const first = i * UI_BATCH / 4;
-        const [offset, count, page] = batchWords.subarray(first, first + 3);
-        return { offset, count, page, clip: batchFloats.slice(first + 4, first + 8) };
+        const first = i * UiDrawBatch.size / WORD;
+        const offset = batchWords[first + word(UiDrawBatch.index_offset)];
+        const count = batchWords[first + word(UiDrawBatch.index_count)];
+        const page = batchWords[first + word(UiDrawBatch.atlas_page)];
+        const clip = first + word(UiDrawBatch.clip_rect);
+        return { offset, count, page, clip: batchFloats.slice(clip, clip + 4) };
       }),
-      vertices: this.bytes(vertices, vertexCount * UI_VERTEX), indices: this.words(indices, indexCount),
+      vertices: this.bytes(vertices, vertexCount * UiVertex.size), indices: this.words(indices, indexCount),
     };
   }
 
   atlasPage(index, currentGeneration) {
-    const out = this.region("result", 16);
+    const out = this.region("result", AtlasInfo.size);
     check(this.call("ui_atlas", index, 0, 0, out), "query SDF atlas", SMALL);
-    const [generation, width, height, size] = this.words(out, 4);
+    const u = this.words(out, word(AtlasInfo.size));
+    const generation = u[word(AtlasInfo.generation)], width = u[word(AtlasInfo.width)];
+    const height = u[word(AtlasInfo.height)], size = u[word(AtlasInfo.byte_count)];
     if (generation === currentGeneration) return null;
     const ptr = this.region("atlasPage", size);
     check(this.call("ui_atlas", index, ptr, size, out), "read SDF atlas");
@@ -187,38 +195,44 @@ export class Runtime {
   }
 
   scene() {
-    const out = this.region("result", PREVIEW_SCENE);
+    const out = this.region("result", PreviewScene.size);
     check(this.call("preview_scene", out), "preview scene");
-    const f = this.floats(out, PREVIEW_SCENE / 4);
+    const f = this.floats(out, PreviewScene.size / WORD);
     const u = this.words(out, f.length);
+    const vector = (offset, length) => f.slice(word(offset), word(offset) + length);
     return {
-      clip: f.slice(0, 4), eyeM: f.slice(4, 7), targetM: f.slice(7, 10), up: f.slice(10, 13),
-      fov: f[13], nearM: f[14], farM: f[15],
-      meshes: u[25], visible: Boolean(u[26]), speed: f[27], studio: Boolean(u[28]), trails: u[29],
-      gridCount: u[30], hand: u[31],
+      clip: vector(PreviewScene.clip_rect, 4), eyeM: vector(PreviewScene.eye_m, 3),
+      targetM: vector(PreviewScene.target_m, 3), up: vector(PreviewScene.up, 3),
+      fov: f[word(PreviewScene.fov_y_radians)], nearM: f[word(PreviewScene.near_m)], farM: f[word(PreviewScene.far_m)],
+      meshes: u[word(PreviewScene.mesh_count)], visible: Boolean(u[word(PreviewScene.visible)]),
+      speed: f[word(PreviewScene.speed_mps)], studio: Boolean(u[word(PreviewScene.studio)]),
+      trails: u[word(PreviewScene.trail_count)], gridCount: u[word(PreviewScene.grid_count)], hand: u[word(PreviewScene.hand)],
     };
   }
 
   grid(count) {
     if (!count) return [];
-    const out = this.region("previewGrid", count * GRID_LINE);
+    const out = this.region("previewGrid", count * PreviewGridLine.size);
     check(this.call("preview_grid", out, count), "preview grid");
-    const values = this.floats(out, count * GRID_LINE / 4);
+    const values = this.floats(out, count * PreviewGridLine.size / WORD);
     const words = this.words(out, values.length);
     return Array.from({ length: count }, (_, index) => {
-      const offset = index * GRID_LINE / 4;
-      return { start: values.subarray(offset, offset + 3), end: values.subarray(offset + 3, offset + 6),
-        color: words[offset + 6] };
+      const offset = index * PreviewGridLine.size / WORD;
+      const start = offset + word(PreviewGridLine.start_m), end = offset + word(PreviewGridLine.end_m);
+      return { start: values.subarray(start, start + 3), end: values.subarray(end, end + 3),
+        color: words[offset + word(PreviewGridLine.color)] };
     });
   }
 
-  geometry(name, index, stride) {
-    const out = this.region("result", 16);
+  geometry(name, index, stride, layout, modeOffset, valueOffset) {
+    const out = this.region("result", layout.size);
     check(this.call(name, index, 0, 0, 0, 0, out), "query " + name, SMALL);
-    const [vertexCount, indexCount, mode, color] = this.words(out, 4);
-    const emission = this.floats(out, 4)[3];
+    const u = this.words(out, word(layout.size));
+    const vertexCount = u[word(layout.vertex_count)], indexCount = u[word(layout.index_count)];
+    const mode = u[word(modeOffset)], color = u[word(valueOffset)];
+    const emission = this.floats(out, u.length)[word(valueOffset)];
     const vertices = this.region("previewVertices", vertexCount * stride);
-    const indices = this.region("previewIndices", indexCount * 4);
+    const indices = this.region("previewIndices", indexCount * WORD);
     check(this.call(name, index, vertices, vertexCount, indices, indexCount, out), "read " + name);
     return {
       vertices: this.bytes(vertices, vertexCount * stride), indices: this.words(indices, indexCount),
@@ -227,23 +241,30 @@ export class Runtime {
   }
 
   mesh(index) {
-    return this.geometry("preview_mesh", index, MESH_VERTEX);
+    return this.geometry("preview_mesh", index, MeshVertex.size, MeshInfo, MeshInfo.part, MeshInfo.color);
   }
 
   trail(index) {
-    return this.geometry("preview_trail", index, TRAIL_VERTEX);
+    return this.geometry("preview_trail", index, PreviewTrailVertex.size, PreviewTrailInfo, PreviewTrailInfo.blend, PreviewTrailInfo.emission);
   }
 
   material(index) {
-    const out = this.region("result", MATERIAL);
+    const out = this.region("result", MaterialInfo.size);
     check(this.call("preview_material", index, out), "preview material");
-    const f = this.floats(out, MATERIAL / 4);
+    const f = this.floats(out, MaterialInfo.size / WORD);
     const u = this.words(out, f.length);
+    const texture = u[word(MaterialInfo.texture)];
+    const colors = word(MaterialInfo.stripe_colors), range = word(MaterialInfo.noise_range);
     return {
-      color: u[1], emission: f[2], optics: f.slice(3, 6), bloom: f[6], unlit: u[7],
-      stripes: [u[8] === 1 ? u[10] : 0, u[9]], stripeA: u[11], stripeB: u[12],
-      noise: [u[8] === 2 ? f[13] : 0, f[15], f[16]], noiseSeed: u[14],
-      normals: [u[17] ? f[18] : 0, f[20]], normalSeed: u[19],
+      color: u[word(MaterialInfo.color)], emission: f[word(MaterialInfo.emission)],
+      optics: Float32Array.of(f[word(MaterialInfo.metallic)], f[word(MaterialInfo.roughness)], f[word(MaterialInfo.fresnel)]),
+      bloom: f[word(MaterialInfo.bloom)], unlit: u[word(MaterialInfo.unlit)],
+      stripes: [texture === TEXTURE_STRIPES ? u[word(MaterialInfo.stripe_repeat)] : 0, u[word(MaterialInfo.stripe_axis)]],
+      stripeA: u[colors], stripeB: u[colors + 1],
+      noise: [texture === TEXTURE_NOISE ? f[word(MaterialInfo.noise_scale)] : 0, f[range], f[range + 1]],
+      noiseSeed: u[word(MaterialInfo.noise_seed)],
+      normals: [u[word(MaterialInfo.normal_map)] ? f[word(MaterialInfo.normal_scale)] : 0, f[word(MaterialInfo.normal_height)]],
+      normalSeed: u[word(MaterialInfo.normal_seed)],
     };
   }
 

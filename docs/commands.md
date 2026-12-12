@@ -35,6 +35,18 @@ Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を
 
 対象を絞るには `cargo test --offline --locked -p scriptsaber-lang --test trails` 、`cargo test --offline --locked -p scriptsaber-analysis --test author_completion`、`cargo test --offline --locked -p scriptsaber-authoring --test swing`、`cargo test --offline --locked -p scriptsaber-app <名前の一部>` を使う。
 
+### ABI 宣言の生成と検査
+
+`cargo test --offline --locked -p scriptsaber-abi` は C・C#・JS の生成結果と追跡済みファイルを照合する。同じ検査をワークスペーステストと CI でも実行する。ABI を編集したときは、Windows PowerShell から次の手順で再生成する。
+
+```powershell
+$env:SCRIPTSABER_ABI_BLESS = '1'
+try { cargo test --offline --locked -p scriptsaber-abi }
+finally { Remove-Item Env:SCRIPTSABER_ABI_BLESS }
+```
+
+POSIX シェルでは `SCRIPTSABER_ABI_BLESS=1 cargo test --offline --locked -p scriptsaber-abi` を使う。再生成後に環境変数なしでテストを実行する。
+
 ## Rust CI と精読予算
 
 GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。

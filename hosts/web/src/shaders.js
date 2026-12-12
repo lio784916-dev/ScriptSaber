@@ -1,3 +1,5 @@
+import { UI_PANEL, UI_SDF } from "./abi.generated.js";
+
 const linearToSrgb = `
 vec3 linearToSrgb(vec3 linearRgb) {
   vec3 rgb = max(linearRgb, vec3(0.0));
@@ -311,11 +313,11 @@ uniform sampler2D uAtlas;
 out vec4 fragment;
 void main() {
   vec4 color = vColor;
-  if (vKind == 1u) {
+  if (vKind == ${UI_SDF}u) {
     float distance = texture(uAtlas, vUv).r;
     float width = max(0.5 * fwidth(distance), 1.0 / 255.0);
     color.a *= smoothstep(vSdfParams.y - width, vSdfParams.y + width, distance);
-  } else if (vKind == 3u) {
+  } else if (vKind == ${UI_PANEL}u) {
     vec2 halfSize = vSdfParams;
     float r = min(vPanelParams.x, min(halfSize.x, halfSize.y));
     vec2 q = abs(vUv) - (halfSize - r);

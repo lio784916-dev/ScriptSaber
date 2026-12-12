@@ -1,5 +1,5 @@
 use super::{Node, Page, ViewModel, workspace::*};
-use crate::Pane;
+use scriptsaber_abi::Pane;
 
 use scriptsaber_ui::{engine::*, theme::THEME};
 

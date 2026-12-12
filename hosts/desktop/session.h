@@ -3,8 +3,8 @@
 #include "renderer.h"
 
 namespace desktop {
-constexpr uint32_t source_limit = 65536;
-constexpr uint32_t io_limit = 2 * 1024 * 1024;
+constexpr uint32_t source_limit = SCRIPTSABER_MAX_SOURCE_BYTES;
+constexpr uint32_t io_limit = SCRIPTSABER_MAX_IO_BYTES;
 
 struct SourceDirectory {
     explicit SourceDirectory(const fs::path& path, bool follow_links = true);

@@ -131,12 +131,12 @@ pub fn open_with_parameters(
 }
 
 fn parser(bytes: &[u8]) -> Result<Parser<'_>, Diagnostic> {
-    if bytes.len() > scriptsaber_model::MAX_SOURCE_BYTES {
+    if bytes.len() > scriptsaber_abi::MAX_SOURCE_BYTES {
         return Err(Diagnostic::at(
             "",
             format!(
                 "source exceeds the {}-byte limit",
-                scriptsaber_model::MAX_SOURCE_BYTES
+                scriptsaber_abi::MAX_SOURCE_BYTES
             ),
         ));
     }

@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <Compile Include="../ScriptSaber/Interop/ScriptSaberNative.cs" Link="ScriptSaberNative.cs" />
+    <Compile Include="../ScriptSaber/Interop/ScriptSaberAbi.g.cs" Link="ScriptSaberAbi.g.cs" />
     <None Include="$(ScriptSaberNativeDll)" Link="scriptsaber.dll" CopyToOutputDirectory="Always" />
   </ItemGroup>
 

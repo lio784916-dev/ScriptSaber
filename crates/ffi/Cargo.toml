@@ -8,7 +8,7 @@ rust-version = "1.88"
 crate-type = ["cdylib"]
 
 [dependencies]
+scriptsaber-abi = { path = "../abi" }
 scriptsaber-app = { path = "../app" }
-scriptsaber-geometry = { path = "../geometry" }
 scriptsaber-model = { path = "../model" }
 scriptsaber-ui = { path = "../ui" }

@@ -13,8 +13,8 @@ namespace ScriptSaber
     {
         private const string StateName = "runtime-state.json";
         private const string SourceExtension = ".scriptsaber";
-        private const int MaxStateBytes = 2 * 1024 * 1024;
-        private const int MaxSourceBytes = 65536;
+        private const int MaxStateBytes = (int)AbiConstants.MAX_IO_BYTES;
+        private const int MaxSourceBytes = (int)AbiConstants.MAX_SOURCE_BYTES;
         private readonly string directory;
         private readonly string adjustedDirectory;
         private readonly Action<string> warn;
@@ -51,7 +51,7 @@ namespace ScriptSaber
             paths.Clear();
             foreach (string path in Directory.GetFiles(directory).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
             {
-                if (paths.Count == 4096) break;
+                if (paths.Count == AbiConstants.MAX_CATALOG_ENTRIES) break;
                 if (Path.GetExtension(path).Equals(SourceExtension, StringComparison.OrdinalIgnoreCase)
                     && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
                     paths.Add(Path.GetFileName(path), path);
@@ -117,7 +117,7 @@ namespace ScriptSaber
             while (runtime.TryAction(out ActionInfo action, out byte[] payload))
             {
                 byte[]? response = null;
-                uint result = 0;
+                uint result = AbiConstants.IO_SUCCESS;
                 try
                 {
                     switch (action.Kind)
@@ -156,11 +156,11 @@ namespace ScriptSaber
                             SaveAdjusted(payload, registeredAdjusted);
                             break;
                         case ActionKind.CapturePreview:
-                            result = 2;
+                            result = AbiConstants.IO_FAILED;
                             response = Encoding.UTF8.GetBytes("Preview capture is unsupported in VR");
                             break;
                         default:
-                            result = 1;
+                            result = AbiConstants.IO_CANCELED;
                             break;
                     }
                 }
@@ -168,7 +168,7 @@ namespace ScriptSaber
                 {
                     warn(error.Message);
                     response = Encoding.UTF8.GetBytes(error.Message);
-                    result = 2;
+                    result = AbiConstants.IO_FAILED;
                 }
 
                 Status status = runtime.Complete(action, result, response);
@@ -177,7 +177,7 @@ namespace ScriptSaber
                 else
                     RuntimeSession.Check(status);
 
-                if (status == Status.Ok && action.Kind == ActionKind.ReadSource && result == 0
+                if (status == Status.Ok && action.Kind == ActionKind.ReadSource && result == AbiConstants.IO_SUCCESS
                     && response != null && onRead != null)
                 {
                     try

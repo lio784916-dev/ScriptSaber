@@ -8,4 +8,5 @@ rust-version = "1.88"
 crate-type = ["rlib"]
 
 [dependencies]
+scriptsaber-abi = { path = "../abi" }
 scriptsaber-model = { path = "../model" }

@@ -16,9 +16,14 @@ use std::{
 
 use actions::Actions;
 use preview::{Display, HandSelection, PlacedPreview, Placement, PreviewSurface};
-use render_data::{SaberContent, evaluated, rgb};
+use render_data::{SaberContent, evaluated, rgb, trail_info};
 use runtime::{Assembly, VIEWER_PLAYER_COLORS, viewer_pose};
 use scene::{AxialDrag, ProjectedGrid};
+use scriptsaber_abi::{
+    ActionKind, ContentKind, EvaluatedPaint, HostKind, IoResult, MAX_SOURCE_BYTES, Pane,
+    PreviewGridLine, PreviewScene, STEP_SCENE_CHANGED, SaberInfo, Status, TrailColorSample,
+    TrailFrame, TrailInfo, TrailProjection, TrailSection,
+};
 use scriptsaber_authoring::catalog::{Catalog, Work, valid_catalog_id};
 use scriptsaber_authoring::content::{ContentPaint, HANDS, TrailPlayback, TrailPlaybackError};
 use scriptsaber_authoring::{Swing, adjusted};
@@ -29,16 +34,9 @@ use ui::{
 };
 use widgets::{Adjustment, Widget};
 
-pub use actions::{Action, ActionKind, IoResult};
-pub use render_data::ContentKind;
-pub use render_data::{
-    ColorStop, EvaluatedPaint, MaterialInfo, PaintInfo, SaberInfo, TrailColorSample, TrailInfo,
-};
-pub use scene::{
-    MeshInfo, MeshVertex, PreviewGridLine, PreviewMesh, PreviewScene, PreviewTrail,
-    PreviewTrailInfo, PreviewTrailVertex,
-};
-use scriptsaber_geometry::trail::{TrailFrame, TrailProjection, TrailSection};
+pub use actions::Action;
+pub use scene::{PreviewMesh, PreviewTrail};
+
 use scriptsaber_model::{FrameContext, FrameHand, FrameNotification};
 use scriptsaber_ui::{
     Direction, Key, Viewport,
@@ -47,7 +45,7 @@ use scriptsaber_ui::{
     painter::{Rect, TextTip, UiMesh},
 };
 
-const IO_LIMIT: usize = 2 * 1024 * 1024;
+const IO_LIMIT: usize = scriptsaber_abi::MAX_IO_BYTES as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppError {
@@ -56,6 +54,18 @@ pub enum AppError {
     InvalidArgument,
     Internal,
     NotFound,
+}
+
+impl From<AppError> for Status {
+    fn from(error: AppError) -> Self {
+        match error {
+            AppError::InvalidSource => Self::InvalidSource,
+            AppError::InvalidState => Self::InvalidState,
+            AppError::InvalidArgument => Self::InvalidArgument,
+            AppError::Internal => Self::InternalError,
+            AppError::NotFound => Self::NotFound,
+        }
+    }
 }
 
 pub enum Input {
@@ -86,39 +96,8 @@ pub struct Step {
     pub preview_time_s: f64,
 }
 
-#[repr(u32)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum HostKind {
-    Vr = 0,
-    Desktop = 1,
-    Web = 2,
-    VrSolo = 3,
-}
-
-impl HostKind {
-    fn uses_world_preview(self) -> bool {
-        matches!(self, Self::Vr | Self::VrSolo)
-    }
-}
-
-#[repr(u32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pane {
-    Main = 0,
-    Left = 1,
-    Right = 2,
-}
-
-impl Pane {
-    const ALL: [Self; 3] = [Self::Main, Self::Left, Self::Right];
-
-    const fn flag(self) -> u32 {
-        match self {
-            Self::Main => 1,
-            Self::Left => 4,
-            Self::Right => 8,
-        }
-    }
+fn uses_world_preview(host: HostKind) -> bool {
+    matches!(host, HostKind::Vr | HostKind::VrSolo)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -579,10 +558,7 @@ impl App {
     }
 
     pub fn save_source(&mut self, id: &str, bytes: &[u8]) -> Result<u32, AppError> {
-        if !valid_catalog_id(id)
-            || id.starts_with("builtin/")
-            || bytes.len() > scriptsaber_model::MAX_SOURCE_BYTES
-        {
+        if !valid_catalog_id(id) || id.starts_with("builtin/") || bytes.len() > MAX_SOURCE_BYTES {
             return Err(AppError::InvalidArgument);
         }
         let source = std::str::from_utf8(bytes).map_err(|_| AppError::InvalidArgument)?;
@@ -598,9 +574,7 @@ impl App {
             Input::RotationAxis { position, axis } | Input::ZoomAxis { position, axis } => {
                 valid_point(position) && axis.is_finite()
             }
-            Input::Text(text) | Input::Preedit(text) => {
-                text.len() <= scriptsaber_model::MAX_SOURCE_BYTES
-            }
+            Input::Text(text) | Input::Preedit(text) => text.len() <= MAX_SOURCE_BYTES,
             Input::Key(_) | Input::Select(_) | Input::FocusLost => true,
         };
         if !valid || !self.has_pane(pane) {
@@ -688,7 +662,7 @@ impl App {
                 self.scene_dirty |= self.axial_drag.axis(axis, dt);
             }
             if let Some((position, axis)) = zoom_axis
-                && self.host.uses_world_preview()
+                && uses_world_preview(self.host)
                 && active(position)
                 && self.axial_drag.zoom_axis(axis, dt)
             {
@@ -712,7 +686,7 @@ impl App {
         let ui_dirty = std::mem::take(&mut self.ui_dirty);
         let pane_ui_dirty = std::mem::take(&mut self.pane_ui_dirty);
         let scene_changed = std::mem::take(&mut self.scene_dirty);
-        let mut flags = if scene_changed { 2 } else { 0 };
+        let mut flags = if scene_changed { STEP_SCENE_CHANGED } else { 0 };
         for pane in Pane::ALL {
             if !self.has_pane(pane) || (!ui_dirty && pane_ui_dirty & pane.flag() == 0) {
                 continue;
@@ -775,7 +749,7 @@ impl App {
     fn preview_clip(&self, layout: &Layout) -> Rect {
         self.active_source()
             .map_or(layout.slot(SlotId::Preview), |studio| {
-                studio.rotation_clip(layout, self.host.uses_world_preview())
+                studio.rotation_clip(layout, uses_world_preview(self.host))
             })
     }
 
@@ -810,7 +784,7 @@ impl App {
         let mut scene = self
             .active_source()
             .map_or(self.preview.scene, studio::Studio::scene);
-        if self.host.uses_world_preview() && scene.mesh_count == 0 && scene.trail_count == 0 {
+        if uses_world_preview(self.host) && scene.mesh_count == 0 && scene.trail_count == 0 {
             scene.grid_count = 0;
         }
         scene
@@ -852,7 +826,7 @@ impl App {
         PreviewSurface {
             clip,
             player_colors: self.preview_player_colors,
-            world: self.host.uses_world_preview(),
+            world: uses_world_preview(self.host),
         }
     }
 
@@ -886,10 +860,10 @@ impl App {
     }
 
     fn update_preview_grid(&mut self) {
-        let grid = if self.host.uses_world_preview() {
+        let grid = if uses_world_preview(self.host) {
             None
         } else {
-            self.preview_scene().project_grid(self.preview_grid())
+            scene::project_grid(self.preview_scene(), self.preview_grid())
         };
         if self.projected_grid != grid {
             self.projected_grid = grid;
@@ -944,7 +918,7 @@ impl App {
     }
 
     pub fn saber_trail(&self, kind: ContentKind, index: u32) -> Option<TrailInfo> {
-        self.content(kind).trail(index).ok().map(TrailInfo::from)
+        self.content(kind).trail(index).ok().map(trail_info)
     }
 
     pub fn saber_trail_name(&self, kind: ContentKind, index: u32) -> Option<&str> {
@@ -1171,7 +1145,7 @@ impl App {
                     let clip = self.preview_clip(layout);
                     if self
                         .axial_drag
-                        .pointer(input, clip, point, !self.host.uses_world_preview())
+                        .pointer(input, clip, point, !uses_world_preview(self.host))
                     {
                         self.preview_view_changed();
                     }
@@ -1252,7 +1226,7 @@ impl App {
                         .active_source()
                         .is_none_or(|studio| !studio.blocks_preview_scroll(layout, point))
                 {
-                    let vr = self.host.uses_world_preview();
+                    let vr = uses_world_preview(self.host);
                     let aiming = if vr {
                         None
                     } else {

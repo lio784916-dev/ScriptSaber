@@ -1,6 +1,7 @@
+use scriptsaber_abi::MAX_GRADIENT_STOPS;
 use scriptsaber_frame::{ops::FrameValue, validate_bytecode};
 use scriptsaber_model::{
-    Binary, BladeColor, FrameEvent, FramePart, FrameProgram, MAX_GRADIENT_STOPS, frame_bytecode::*,
+    Binary, BladeColor, FrameEvent, FramePart, FrameProgram, frame_bytecode::*,
 };
 
 #[derive(Clone, Copy)]

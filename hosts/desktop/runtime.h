@@ -4,8 +4,6 @@
 #include "scriptsaber.h"
 
 namespace desktop {
-static_assert(sizeof(ScriptSaberStepInfo) == 56);
-static_assert(sizeof(ScriptSaberPreviewScene) == 128);
 
 struct UiData {
     std::vector<ScriptSaberUiDrawBatch> batches;

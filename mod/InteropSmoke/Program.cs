@@ -9,8 +9,8 @@ using ScriptSaber.Interop;
 
 internal sealed unsafe class Program
 {
-    private const uint LeftHand = 0;
-    private const uint RightHand = 1;
+    private const uint LeftHand = AbiConstants.HAND_LEFT;
+    private const uint RightHand = AbiConstants.HAND_RIGHT;
     private const string Catalog = "[{\"id\":\"sample.scriptsaber\",\"name\":\"Sample\"}]";
     private const string Prism = "let core = material().bloom(1)\n"
         + "blade { let body = box(52mm, 32mm, 700mm).move(z = 350mm).material(core) }\n"
@@ -206,7 +206,7 @@ internal sealed unsafe class Program
         fixed (UiVertex* vertex = vertices)
         fixed (uint* index = indices)
             Check(native.UiMesh(handle, Pane.Main, batch, counts.BatchCount, vertex, counts.VertexCount, index, counts.IndexCount, out _));
-        Require(batches.Any(batch => batch.AtlasPage == 0) && vertices.Any(vertex => vertex.Kind == 1)
+        Require(batches.Any(batch => batch.AtlasPage == 0) && vertices.Any(vertex => vertex.Kind == AbiConstants.UI_SDF)
             && indices.All(index => index < vertices.Length), "clipped vector UI");
         Require(native.UiAtlas(handle, 0, null, 0, out AtlasInfo atlas) == Status.BufferTooSmall
             && atlas.Width == 1024 && atlas.Height == 1024, "Japanese SDF atlas");

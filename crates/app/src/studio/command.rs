@@ -1,3 +1,4 @@
+use crate::uses_world_preview;
 use serde_json::{Value, json};
 
 use scriptsaber_authoring::diagnostic_value;
@@ -37,7 +38,7 @@ impl App {
             let surface = if command == "ai-capture-begin" {
                 if !self.page.uses_studio()
                     || self.studio.is_none()
-                    || self.host.uses_world_preview()
+                    || uses_world_preview(self.host)
                 {
                     return Err("No Studio preview to capture".into());
                 }
@@ -49,7 +50,7 @@ impl App {
             if self.capture_surface != surface {
                 self.capture_surface = surface;
                 self.scene_dirty = true;
-                self.pane_ui_dirty |= crate::Pane::Main.flag();
+                self.pane_ui_dirty |= scriptsaber_abi::Pane::Main.flag();
             }
             return Ok(());
         }

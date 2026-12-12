@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 
 [dependencies]
+scriptsaber-abi = { path = "../abi" }
 scriptsaber-authoring = { path = "../authoring" }
 scriptsaber-analysis = { path = "../analysis" }
 scriptsaber-lang = { path = "../lang" }
