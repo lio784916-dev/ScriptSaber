@@ -66,7 +66,7 @@ pub(crate) struct EventRow {
 pub(crate) struct SourceView {
     pub display: DisplayMode,
     pub available_modes: [bool; DisplayMode::ALL.len()],
-    pub section_plane: Option<scriptsaber_core::SectionPlane>,
+    pub section_plane: Option<scriptsaber_lang::SectionPlane>,
     pub step: String,
     pub isolated: bool,
     pub status: String,

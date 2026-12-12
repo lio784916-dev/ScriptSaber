@@ -54,7 +54,7 @@ pub(super) fn preview_modes(vm: &ViewModel) -> Node {
                 DisplayMode::Preview => (vm.tr("3D preview", "3D 表示"), [84.0, 62.0]),
                 DisplayMode::Section => {
                     let caption = match source.and_then(|source| source.section_plane) {
-                        Some(scriptsaber_core::SectionPlane::Rz) => vm.tr("RZ section", "RZ 断面"),
+                        Some(scriptsaber_lang::SectionPlane::Rz) => vm.tr("RZ section", "RZ 断面"),
                         _ => vm.tr("XY section", "XY 断面"),
                     };
                     (caption, [84.0, 62.0])

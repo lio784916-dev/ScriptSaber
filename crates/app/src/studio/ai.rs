@@ -1,9 +1,8 @@
 use std::collections::BTreeSet;
 
-use scriptsaber_core::{
-    GeometryChange, GeometryStep, PartialGeometry, SceneMesh,
-    analysis::{Analysis, analyze, completion::CompletionKind},
-    evaluate_geometry,
+use scriptsaber_analysis::{Analysis, analyze, completion::CompletionKind};
+use scriptsaber_lang::{
+    GeometryChange, GeometryStep, PartialGeometry, SceneMesh, evaluate_geometry,
 };
 use scriptsaber_model::{FrameNotification, MAX_VERTICES};
 use serde_json::{Value, json};

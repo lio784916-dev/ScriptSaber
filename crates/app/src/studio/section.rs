@@ -1,4 +1,4 @@
-use scriptsaber_core::SceneSection;
+use scriptsaber_lang::SceneSection;
 
 use crate::{
     authoring::Session,
@@ -50,7 +50,7 @@ impl Plane {
         self,
         section: &SceneSection,
         point: [f32; 2],
-    ) -> Option<&scriptsaber_core::SceneHandle> {
+    ) -> Option<&scriptsaber_lang::SceneHandle> {
         section
             .handles
             .iter()

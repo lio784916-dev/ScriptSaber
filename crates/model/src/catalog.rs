@@ -1,6 +1,6 @@
 //! 型・次元と DSL の演算・引数に関する共有カタログ。
 
-use crate::{MAX_EMISSION, MAX_STRIPE_REPEAT};
+use crate::{FrameEvent, MAX_EMISSION, MAX_STRIPE_REPEAT};
 
 /// The physical dimension of a numeric value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -776,4 +776,51 @@ impl Binary {
             _ => None,
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AdjustmentKey<'a> {
+    Thickness,
+    Length,
+    TrailLength,
+    TrailOpacity,
+    TrailColor,
+    ShowTrail,
+    Parameter(&'a str),
+}
+
+pub const ADJUSTMENT_FIELDS: &[(&str, AdjustmentKey<'static>)] = &[
+    ("thickness", AdjustmentKey::Thickness),
+    ("length", AdjustmentKey::Length),
+    ("trailLength", AdjustmentKey::TrailLength),
+    ("trailOpacity", AdjustmentKey::TrailOpacity),
+    ("trailColor", AdjustmentKey::TrailColor),
+    ("showTrail", AdjustmentKey::ShowTrail),
+];
+
+impl AdjustmentKey<'_> {
+    pub fn value_type(self) -> ValueType {
+        match self {
+            Self::TrailColor => ValueType::Color,
+            Self::ShowTrail => ValueType::Bool,
+            Self::Parameter(_) => ValueType::Unknown,
+            _ => ValueType::Number(Dimension::Scalar),
+        }
+    }
+}
+
+pub fn frame_reserved(name: &str) -> bool {
+    matches!(
+        name,
+        "self"
+            | "saber"
+            | "events"
+            | "match"
+            | "mix"
+            | "context"
+            | "if"
+            | "else"
+            | "true"
+            | "false"
+    ) || FrameEvent::from_name(name).is_some()
 }

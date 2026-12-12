@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use scriptsaber_core::{
+use scriptsaber_lang::{
     GeometryChange, GeometryScene, GeometryStep, PartialGeometry, SceneHandle, SceneMaterial,
 };
 use scriptsaber_model::TextureValue;
@@ -293,7 +293,7 @@ impl Session {
         )
     }
 
-    pub(crate) fn selected_operation(&self) -> Option<&scriptsaber_core::GeometryStep> {
+    pub(crate) fn selected_operation(&self) -> Option<&scriptsaber_lang::GeometryStep> {
         let preview = self.active_preview();
         preview
             .displayed
@@ -755,7 +755,7 @@ impl Session {
         })
     }
 
-    pub(crate) fn preview_geometry(&self) -> &Arc<scriptsaber_core::PartialGeometry> {
+    pub(crate) fn preview_geometry(&self) -> &Arc<scriptsaber_lang::PartialGeometry> {
         &self.active_preview().displayed.geometry
     }
 
@@ -978,7 +978,7 @@ mod tests {
 
     use super::*;
 
-    const ETCHED: &str = include_str!("../../../core/tests/fixtures/etched-saber.scriptsaber");
+    const ETCHED: &str = include_str!("../../../lang/tests/fixtures/etched-saber.scriptsaber");
 
     #[test]
     fn stale_commands_and_failed_changes_preserve_the_active_drag() {
@@ -1054,7 +1054,7 @@ mod tests {
 
     #[test]
     fn failed_steps_preserve_the_position_and_an_incomplete_whole_edit_keeps_the_old_view() {
-        let text = include_str!("../../../core/tests/fixtures/compact-prism-core.scriptsaber");
+        let text = include_str!("../../../lang/tests/fixtures/compact-prism.scriptsaber");
         let mut session = Session::new("working.scriptsaber", text).unwrap();
         let mut out = Vec::new();
         let final_stop = session.steps().steps.len();

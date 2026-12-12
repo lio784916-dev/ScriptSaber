@@ -27,11 +27,11 @@ Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を
 
 | ID | コマンド |
 | --- | --- |
-| `core-test` | `cargo test --workspace --offline --locked` |
-| `core-lint` | `cargo fmt --all -- --check` と `cargo clippy --workspace --offline --locked --all-targets -- -D warnings` |
+| `rust-test` | `cargo test --workspace --offline --locked` |
+| `rust-lint` | `cargo fmt --all --check` と `cargo clippy --workspace --offline --locked --all-targets -- -D warnings` |
 | `app-dll` | `cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber` |
 
-対象を絞るには `cargo test --offline --locked -p scriptsaber-core --test trails` や `cargo test --offline --locked -p scriptsaber-app <名前の一部>` を使う。
+対象を絞るには `cargo test --offline --locked -p scriptsaber-lang --test trails` 、`cargo test --offline --locked -p scriptsaber-analysis --test author_completion`、`cargo test --offline --locked -p scriptsaber-app <名前の一部>` を使う。
 
 ## Rust CI と精読予算
 
@@ -100,4 +100,4 @@ $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instan
 
 ## 全体確認
 
-`full` では `doc-links`、`core-test`、`core-lint`、`web-build`、`web-harness`、`app-dll`、`cs-build`、`interop` を順に実行する。対象変更に応じてデスクトップのライブ・バッチ検証と `device` を加える。
+`full` では `doc-links`、`rust-test`、`rust-lint`、`web-build`、`web-harness`、`app-dll`、`cs-build`、`interop` を順に実行する。対象変更に応じてデスクトップのライブ・バッチ検証と `device` を加える。

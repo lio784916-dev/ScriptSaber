@@ -10,7 +10,7 @@ ScriptSaber は、**作品の選択・調整・ソース編集を 1 つの Rust 
 
 ## 設計の制約
 
-- **単一本体・単一窓口。** すべてのホストは、単一の公開窓口クレート `scriptsaber`（`cdylib`）だけを呼び出す。`cdylib` やホストが内部の `scriptsaber-core` を直接呼ぶバイパス経路は作らない。
+- **単一本体・単一窓口。** すべてのホストは、単一の公開窓口クレート `scriptsaber`（`cdylib`）だけを呼び出す。C ABI はアプリ本体を経由してセイバーを処理する。
 - **Windows は物理的に同一の DLL。** Beat Saber PC Mod と Windows デスクトップアプリ（`ScriptSaber.exe`）は、物理的に同一の `scriptsaber.dll` をロードし、同一の C ABI を通す。デスクトップアプリでの動作確認（GUI・コマンド操作）が、そのまま Mod が使う DLL と C ABI の検証になる。
 - **Web は同一本体の WASM ビルド。** ブラウザー仕様上 `.dll` は直接読めないため、まったく同じ `scriptsaber` クレート・同一の単一窓口を `wasm32-unknown-unknown` でビルドした `scriptsaber.wasm` を極薄の HTML/JS から呼ぶ。
 - **共通ベクター UI。** 本体は 2D 三角形メッシュと動的 SDF フォントアトラスを出力し、ホストは画面や曲面パネルに描画する。既定の同梱フォントは Noto Sans Mono CJK JP Regular（OTF、SIL OFL 1.1）。`theme.rs` が参照する同梱ファイルを TTF または OTF に差し替えて再ビルドできる。字形と送り幅の読み取りは `ttf-parser` が担う。
@@ -19,27 +19,32 @@ ScriptSaber は、**作品の選択・調整・ソース編集を 1 つの Rust 
 
 ## モジュール・クレート構成
 
-3 ホストは `scriptsaber` の C ABI を経由して `scriptsaber-app` を呼ぶ。言語処理と静的評価は `scriptsaber-core`、純粋な形状生成は `scriptsaber-geometry`、フレーム実行は `scriptsaber-frame` が担う。Rust の各層は必要な共有データ契約を `scriptsaber-model` から直接参照する。
+3 ホストは `scriptsaber` の C ABI を経由して `scriptsaber-app` を呼ぶ。構文解析・静的評価・フレームコンパイルは `scriptsaber-lang`、文書解析と補完は `scriptsaber-analysis`、形状生成は `scriptsaber-geometry`、フレーム実行は `scriptsaber-frame` が担う。Rust の各層は必要な共有データ契約を `scriptsaber-model` から直接参照する。
 
 ```mermaid
 flowchart TD
     subgraph Body["ScriptSaber 本体（唯一の公開窓口）"]
         Facade["crates/ffi/ (scriptsaber / cdylib)<br/>唯一の公開窓口（単一 ABI / 契約）<br/>Windows: scriptsaber.dll / Web: scriptsaber.wasm"]
         App["crates/app/ (scriptsaber-app / rlib)<br/>作品の選択・調整・ソース編集・セイバー実行<br/>宣言 UI・2D メッシュ・SDF アトラス・3D シーン"]
-        Core["crates/core/ (scriptsaber-core / rlib)<br/>言語処理・静的評価・フレームプログラムのコンパイル"]
+        Lang["crates/lang/ (scriptsaber-lang / rlib)<br/>構文解析・静的評価・フレームプログラムのコンパイル"]
+        Analysis["crates/analysis/ (scriptsaber-analysis / rlib)<br/>文書解析・回復・補完"]
         Geometry["crates/geometry/ (scriptsaber-geometry / rlib)<br/>メッシュ・トレイル断面生成"]
         Frame["crates/frame/ (scriptsaber-frame / rlib)<br/>フレーム評価・イベント履歴"]
         Model["crates/model/ (scriptsaber-model / rlib)<br/>共有定義・言語カタログ・フレームデータ"]
         Facade --> App
-        App --> Core
+        App --> Lang
+        App --> Analysis
+        Analysis --> Lang
+        Analysis --> Model
+        Analysis --> Frame
         Facade --> Geometry
         App --> Geometry
-        Core --> Geometry
+        Lang --> Geometry
         App --> Frame
-        Core --> Frame
+        Lang --> Frame
         Facade --> Model
         App --> Model
-        Core --> Model
+        Lang --> Model
         Geometry --> Model
         Frame --> Model
     end
@@ -58,7 +63,8 @@ flowchart TD
 | 共有データ契約 | `crates/model/` (`scriptsaber-model`) | セイバーの定義、上限、言語カタログ、フレームプログラムと入出力。依存クレートゼロ。 |
 | 形状生成 | `crates/geometry/` (`scriptsaber-geometry`) | メッシュ生成・変換、断面の押し出し、回転体、トレイル断面と色のサンプリング。依存クレートは `scriptsaber-model` のみ。 |
 | フレーム実行 | `crates/frame/` (`scriptsaber-frame`) | `.onFrame` の評価、イベント履歴、コンパイラと共有する演算とバイトコードの検証。依存クレートは `scriptsaber-model` のみ。 |
-| 言語処理系 | `crates/core/` (`scriptsaber-core`) | 構文解析・回復・補完・静的検証と評価・フレームプログラムのコンパイル。生成したバイトコードの検証にはフレーム実行クレートのデコーダーを使う。 |
+| 言語処理 | `crates/lang/` (`scriptsaber-lang`) | 構文解析・静的検証と評価・フレームプログラムのコンパイル。生成したバイトコードの検証にはフレーム実行クレートのデコーダーを使う。 |
+| 編集解析 | `crates/analysis/` (`scriptsaber-analysis`) | 文書解析・回復・補完。厳密な検証は `scriptsaber-lang` に委ね、式の評価では `scriptsaber-frame` と演算を共有する。 |
 | アプリ本体 | `crates/app/` (`scriptsaber-app`) | 作品の選択・調整、ソース編集、セイバー実行（イベント個別 ON/OFF・フレーム評価・トレイル断面生成）を担当する。ソースの編集状態と評価は `crates/app/src/authoring/`、宣言 UI は `crates/app/src/ui/` に置く。`wasm32` 対応・OS/Unity 非依存。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
 | 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。アプリの処理を呼び、`scriptsaber-model` の共有入力型・上限と `scriptsaber-geometry` のトレイル入出力型を参照する。Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
 | VR ホスト | `mod/ScriptSaber/` | `Libs/Native/scriptsaber.dll` をロードし、BSML の `MenuButtons` で左の Mod 一覧に専用画面の入口を、`GameplaySetup` で Solo の Mods 内にタブを登録する。UI は共通の本体から受け取る。レーザー入力転送、`Ui.shader` による 2D UI 描画、本物の 3D セイバー＆トレイル描画のみを行う。 |

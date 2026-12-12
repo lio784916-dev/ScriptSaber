@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock, Weak};
 
-use scriptsaber_core::{PartialGeometry, SceneMaterial};
 use scriptsaber_geometry::build_sphere;
+use scriptsaber_lang::{PartialGeometry, SceneMaterial};
 use scriptsaber_model::{Mesh, MeshKind};
 
 use super::DisplayMode;
@@ -40,7 +40,7 @@ pub(super) struct CaptureFraming {
 
 pub(super) fn focus_points<'a>(
     focus: &'a Focus,
-    mesh: &'a scriptsaber_core::SceneMesh,
+    mesh: &'a scriptsaber_lang::SceneMesh,
 ) -> impl Iterator<Item = [f64; 3]> + 'a {
     mesh_focus_points(
         focus,

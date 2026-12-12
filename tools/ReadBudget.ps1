@@ -1,11 +1,11 @@
-param([switch]$Strict)
+﻿param([switch]$Strict)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $budget = 200000
 $warningThreshold = 160000
 $exceptions = @{
-    # 'crates/name' = @{ Limit = 250000; Reason = 'Reason for the higher limit' }
+    'crates/lang' = @{ Limit = 300000; Reason = 'Parser を共有する一体の再帰下降解析で、分割すると公開面が広がるため' }
 }
 foreach ($unit in $exceptions.Keys) {
     $exception = $exceptions[$unit]

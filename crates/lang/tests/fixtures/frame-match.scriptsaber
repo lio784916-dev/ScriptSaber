@@ -1,0 +1,22 @@
+blade { let body = box(1mm, 1mm, 1mm).onFrame {
+    let latest = events.latest()
+    let amount = match latest {
+        noteCut => events.noteCut.count / 4,
+        none => events.noteCut.elapsed / 250ms,
+        _ => events.combo / 10,
+    }
+    let shade = match latest {
+        noteCut => #400000,
+        _ => #000000,
+    }
+    self.color(mix(shade, #FFFFFF, amount))
+} }
+grip {}
+trail { let ribbon = plane(bottom = 0mm, top = 5mm).onFrame {
+    let amount = match events.latest() {
+        noteCut => events.noteCut.count / 4,
+        none => events.noteCut.elapsed / 250ms,
+        _ => events.combo / 10,
+    }
+    self.color(gradient(0 #FF0000, amount #0000FF))
+} }

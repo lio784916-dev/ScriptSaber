@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use scriptsaber_core::{CoordinateProvenance, SceneHandle};
+use scriptsaber_lang::{CoordinateProvenance, SceneHandle};
 use serde_json::{Value, json};
 
 use crate::authoring::{Result, geometry};
@@ -202,7 +202,7 @@ pub fn move_offset(offset: usize, edits: &[Replacement], reverse: &[Replacement]
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scriptsaber_core::{CoordinateReference, EditableCoordinate};
+    use scriptsaber_lang::{CoordinateReference, EditableCoordinate};
 
     #[test]
     fn ranges_use_original_utf8_coordinates_across_boundary_insertions() {

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use scriptsaber_core::analysis::{
+use scriptsaber_analysis::{
     AnalysisDiagnostic, analyze,
     completion::{Completion, SignatureHelp},
 };

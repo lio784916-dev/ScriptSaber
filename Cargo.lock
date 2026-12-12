@@ -124,27 +124,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "scriptsaber-analysis"
+version = "0.1.0"
+dependencies = [
+ "scriptsaber-frame",
+ "scriptsaber-lang",
+ "scriptsaber-model",
+]
+
+[[package]]
 name = "scriptsaber-app"
 version = "0.1.0"
 dependencies = [
- "scriptsaber-core",
+ "scriptsaber-analysis",
  "scriptsaber-frame",
  "scriptsaber-geometry",
+ "scriptsaber-lang",
  "scriptsaber-model",
  "serde",
  "serde_json",
  "sha2",
  "toml",
  "ttf-parser",
-]
-
-[[package]]
-name = "scriptsaber-core"
-version = "0.1.0"
-dependencies = [
- "scriptsaber-frame",
- "scriptsaber-geometry",
- "scriptsaber-model",
 ]
 
 [[package]]
@@ -158,6 +159,15 @@ dependencies = [
 name = "scriptsaber-geometry"
 version = "0.1.0"
 dependencies = [
+ "scriptsaber-model",
+]
+
+[[package]]
+name = "scriptsaber-lang"
+version = "0.1.0"
+dependencies = [
+ "scriptsaber-frame",
+ "scriptsaber-geometry",
  "scriptsaber-model",
 ]
 

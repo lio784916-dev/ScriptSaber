@@ -1,13 +1,13 @@
 # 描画・形状の再現契約
 
-ScriptSaber のメッシュは `scriptsaber-core` が生成する。PC Mod は Unity のメッシュに変換する。Windows と Web は共通のカメラ・形状・材質を ABI で受け取り、Direct3D 11 と WebGL2 で描画する。[プレビュー ABI](unified-runtime-abi.md#アクティブセイバーとプレビュー) · [Studio の描画シーン](studio-architecture.md#描画シーンとレンダラー)
+ScriptSaber のメッシュは `scriptsaber-geometry` が生成する。PC Mod は Unity のメッシュに変換する。Windows と Web は共通のカメラ・形状・材質を ABI で受け取り、Direct3D 11 と WebGL2 で描画する。[プレビュー ABI](unified-runtime-abi.md#アクティブセイバーとプレビュー) · [Studio の描画シーン](studio-architecture.md#描画シーンとレンダラー)
 
 ## 座標系と上限
 
 v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,536 バイト。
 
 - セイバーのローカル座標は XY が断面、+Z が刃先方向。位置は m（`mm` は 1/1000 m、`cm` は 1/100 m）。頂点は `f32` の位置・外向き法線・無次元の UV を持つ。インデックスは 0 始まりの `u32` で、3 個ずつ三角形を作る。表面の巻き順は Unity の時計回り。以下の頂点順と外向き法線をそのまま Unity に渡す。[メッシュ生成](../crates/geometry/src/mesh.rs) · [Unity 変換](../mod/ScriptSaber/Unity/UnityMeshAdapter.cs)
-- `path2` の始点と各 `lineTo` の終点はそれぞれ 1 点。`cubicTo` は `t = i/segments`（`i = 1…segments`）で等間隔に評価し、`f64` の結果を `f32` に丸める。閉鎖前の上限は始点を含めて断面ごとに 512 点。[断面の構文](../crates/core/src/syntax.rs) · [曲線の分割](../crates/geometry/src/extrusion.rs)
+- `path2` の始点と各 `lineTo` の終点はそれぞれ 1 点。`cubicTo` は `t = i/segments`（`i = 1…segments`）で等間隔に評価し、`f64` の結果を `f32` に丸める。閉鎖前の上限は始点を含めて断面ごとに 512 点。[断面の構文](../crates/lang/src/syntax.rs) · [曲線の分割](../crates/geometry/src/extrusion.rs)
 - `blade` と `grip` の合計で、同時に存在できるメッシュは片手あたり 32 個、頂点は合計 20,000 個。`delete` は個数と頂点数の枠を戻す。`merge` は結合元を 1 個にまとめ、頂点数の合計を保つ。生成・展開前に必要頂点数を検査し、`.radial`、`.linear`、`.mirror`、`.flat()` の上限超過時には必要数の内訳とほかの生存メッシュの使用数を診断に含める。Studio の `ai get` と `ai bounds` は右手の使用数と、16,000 頂点以上で有効になる警告を返す。[頂点予算の仕様](geometry-dsl.md#5-頂点予算の検査と可視化)
 
 ## 形状と UV
@@ -46,7 +46,7 @@ v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,5
 - `.twist(angle)` は現在の Z 範囲の下端で回転 0、上端で指定角度となるよう Z 軸まわりにねじる。角度は ±3600° 以内。曲げとねじりはそれぞれの位置変換のヤコビ行列の逆転置で法線を変換し、正規化する。角度または Z 範囲の長さが 0 の場合は恒等変換になる。
 - `.flat()` は三角形ごとに 3 頂点を確保し、既存の巻き順から求めた外向き面法線を各頂点に割り当てる。元の UV を複製し、頂点展開前に新しい頂点数を片手あたりの予算と照合する。
 
-直交移動の距離はメートルの `f32` に変換してから使う。頂点への各変換は `f64` で実行し、出力は `f32` に丸める。各ステップと `adjust` の適用後に、出力の有限性、法線の向きと三角形の縮退を検査する。`.scale`、`.move`、`.rotate`、`.bend`、`.twist` では UV とインデックスを保つ。Studio の 3D 境界は変換後の頂点から求め、2D 編集には押し出しや回転体の元の輪郭を使う。カスタムトレイルはセイバーのローカル Z 軸に沿い、`plane` の `bottom` と `top` は指定距離で決まる。[変換の計算](../crates/geometry/src/mesh.rs) · [形状ステップ](../crates/core/src/syntax/geometry_steps.rs) · [角度と法線の式](geometry-dsl.md#3-原点基準の変換と変形)
+直交移動の距離はメートルの `f32` に変換してから使う。頂点への各変換は `f64` で実行し、出力は `f32` に丸める。各ステップと `adjust` の適用後に、出力の有限性、法線の向きと三角形の縮退を検査する。`.scale`、`.move`、`.rotate`、`.bend`、`.twist` では UV とインデックスを保つ。Studio の 3D 境界は変換後の頂点から求め、2D 編集には押し出しや回転体の元の輪郭を使う。カスタムトレイルはセイバーのローカル Z 軸に沿い、`plane` の `bottom` と `top` は指定距離で決まる。[変換の計算](../crates/geometry/src/mesh.rs) · [形状ステップ](../crates/lang/src/syntax/geometry_steps.rs) · [角度と法線の式](geometry-dsl.md#3-原点基準の変換と変形)
 
 ### 部品の複製と結合
 
@@ -98,7 +98,7 @@ v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,5
 
 `close()` は重複する終点と直線上の余分な中間点を除き、面積が 0 でない単純多角形を確定する。負の符号付き面積は始点を保って点順を反転する。端面は決定的に三角形化し、Z = 0 側の巻き順を反転する。[輪郭の確定と三角形化](../crates/geometry/src/extrusion.rs)
 
-- `section.extrude(L, endScale = s, segments = 1)` は元の断面を Z = 0 に置き、XY 原点を基準に一様に `s` 倍した断面を Z = L に置く。`0 < s ≤ 1` で既定値は 1。両端面の UV は元の断面の XY 最小値と最大値で各軸を 0〜1 に正規化した同じ値を使う。法線は Z = 0 で −Z、Z = L で +Z。[押し出しの既定値](../crates/core/src/syntax/static_scene.rs) · [端面の生成](../crates/geometry/src/extrusion.rs)
+- `section.extrude(L, endScale = s, segments = 1)` は元の断面を Z = 0 に置き、XY 原点を基準に一様に `s` 倍した断面を Z = L に置く。`0 < s ≤ 1` で既定値は 1。両端面の UV は元の断面の XY 最小値と最大値で各軸を 0〜1 に正規化した同じ値を使う。法線は Z = 0 で −Z、Z = L で +Z。[押し出しの既定値](../crates/lang/src/syntax/static_scene.rs) · [端面の生成](../crates/geometry/src/extrusion.rs)
 - 側面の U は元の断面の先頭からの累積辺長を全周長で割った値。先頭点の継ぎ目で U = 0 と U = 1 を使い、側面を Z 方向に `segments` 分割し、各リングの倍率を 1 から `endScale` まで線形補間する。V も 0 から 1 まで線形補間する。隣接する側面間で頂点を分け、側面内では分割の境界の頂点を共有する。根元の辺を `(dx,dy)`、その辺の始点から先端への XY 差を `(tx,ty)` とすると、面の法線は `(dy·L, -dx·L, dx·ty - dy·tx)` を正規化したもの。三次ベジェの区間内部の点では、隣り合う側面の単位法線の和が非ゼロなら正規化して使う。`path2` の始点、直線の終点、三次ベジェの終点では各側面の法線を使う。[側面と法線の生成](../crates/geometry/src/extrusion.rs)
 
 ### 回転体
@@ -115,7 +115,7 @@ v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,5
 
 ## 色、発光、Bloom
 
-固定色と `.onFrame` の更新色は sRGB の RGB 各 8 bit。`context.playerColor` は PC の各手のゲーム設定色で、Studio では左 `(255,50,65)` と右 `(45,127,255)`。既定の材質は照明ありで、`context.playerColor`、`emission = 1`、`metallic = 0`、`roughness = 0.5`、`fresnel = 0.04`、Bloom 0。`emission` は 0〜8 の定数で、更新色にも同じ倍率を使う。[材質の既定値](../crates/model/src/surface.rs) · [発光の値域](../crates/core/src/syntax.rs) · [Studio の色](../crates/app/src/authoring/session/scene.rs)
+固定色と `.onFrame` の更新色は sRGB の RGB 各 8 bit。`context.playerColor` は PC の各手のゲーム設定色で、Studio では左 `(255,50,65)` と右 `(45,127,255)`。既定の材質は照明ありで、`context.playerColor`、`emission = 1`、`metallic = 0`、`roughness = 0.5`、`fresnel = 0.04`、Bloom 0。`emission` は 0〜8 の定数で、更新色にも同じ倍率を使う。[材質の既定値](../crates/model/src/surface.rs) · [発光の値域](../crates/lang/src/syntax.rs) · [Studio の色](../crates/app/src/authoring/session/scene.rs)
 
 `.onFrame` の `mix` は補間係数を 0〜1 に収め、sRGB バイトを成分ごとに補間する。最も近い整数へ丸め、整数の中間なら大きい方を使う。PC と Studio は、手ごとの速度と履歴に曲共通のイベントを組み合わせて左右別に評価し、更新がなければ基本色を使う。PC は同じ Unity フレームの左右で同じ曲内時刻と履歴を参照し、一時停止中は時刻を進めず、曲の開始やシークで履歴を初期化する。Studio はスイングの再生状態にかかわらず、試射時計の現在時刻までの入力列から履歴を再現する。フレーム評価の失敗時は、PC は両手のメッシュとトレイルをゲーム標準へ戻し、Studio は失敗した手のメッシュとトレイルを基本色で表示し続ける。これは v1 の描画差として認める。`.onFrame` のメッシュ更新は材質の有効色だけを置き換える。トレイルの単色更新は固定 sRGB で Bloom アルファ 0、グラデーション更新は停止色にプレイヤー色の印を持てる。[色の補間](../crates/frame/src/evaluate.rs) · [Studio のフレーム評価](../crates/app/src/authoring/session/scene.rs) · [PC のフレーム更新](../mod/ScriptSaber/Plugin.cs)
 
@@ -146,7 +146,7 @@ Bloom 寄与があるとき、各辺を半分に切り上げた解像度で、�
 
 ### UV 縞の積分
 
-`repeat` は選んだ UV 軸 1 単位あたりの色の組の数（整数 1〜256）。選んだ軸の座標を `c` とし、`p = c * repeat`、`f = fwidth(c) * repeat` とする。`fwidth(c) = abs(dFdx(c)) + abs(dFdy(c))`。第 1 色は周期の前半、第 2 色は後半。第 2 色の被覆率 `coverage` を画素の位相幅で平均し、`mix(色1, 色2, coverage)` を RGB に掛ける。[表面の構文](../crates/core/src/syntax/surface.rs) · [Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
+`repeat` は選んだ UV 軸 1 単位あたりの色の組の数（整数 1〜256）。選んだ軸の座標を `c` とし、`p = c * repeat`、`f = fwidth(c) * repeat` とする。`fwidth(c) = abs(dFdx(c)) + abs(dFdy(c))`。第 1 色は周期の前半、第 2 色は後半。第 2 色の被覆率 `coverage` を画素の位相幅で平均し、`mix(色1, 色2, coverage)` を RGB に掛ける。[表面の構文](../crates/lang/src/syntax/surface.rs) · [Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
 
 ```text
 I(t) = 0.5 * floor(t) + max(fract(t) - 0.5, 0)
@@ -173,7 +173,7 @@ h ^= h >> 16
 格子点の値 = (h >> 8) / 16777215
 ```
 
-セルの 8 隅を、軸ごとに `b = f*f*(3 - 2*f)` を使って X、Y、Z の順に線形補間する。格子座標での解析勾配は、各軸の対向面の補間値の差に、その軸の `6*f*(1 - f)` を掛ける。色倍率は `mix(min, max, ノイズ値)`。`.range(min, max)` の条件は `0 ≤ min ≤ max ≤ 1` で、指定を省略した色ノイズは `[0, 1]` を使う。色と法線の間隔・シードが同じ場合は値と勾配を同じサンプルから使う。[ノイズ範囲の構文](../crates/core/src/syntax/surface.rs) · [Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
+セルの 8 隅を、軸ごとに `b = f*f*(3 - 2*f)` を使って X、Y、Z の順に線形補間する。格子座標での解析勾配は、各軸の対向面の補間値の差に、その軸の `6*f*(1 - f)` を掛ける。色倍率は `mix(min, max, ノイズ値)`。`.range(min, max)` の条件は `0 ≤ min ≤ max ≤ 1` で、指定を省略した色ノイズは `[0, 1]` を使う。色と法線の間隔・シードが同じ場合は値と勾配を同じサンプルから使う。[ノイズ範囲の構文](../crates/lang/src/syntax/surface.rs) · [Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
 
 ### 法線摂動と視点固定照明
 

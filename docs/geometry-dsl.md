@@ -1,6 +1,6 @@
 # v1 造形 DSL 仕様（形状・変換・変形・複製結合）
 
-ScriptSaber v1 のメッシュ造形システム（`blade` / `grip` ブロック内）の言語契約・数式・上限・診断規則を定める。実装本体は `scriptsaber-core` に集約し、PC Mod・Windows・Web の 3 ホストで同一の頂点・法線・UV・インデックスを再現する。[描画・形状の再現契約](rendering-contract.md) · [開発ロードマップ](development-roadmap.md)
+ScriptSaber v1 のメッシュ造形システム（`blade` / `grip` ブロック内）の言語契約・数式・上限・診断規則を定める。構文解析と静的評価を `scriptsaber-lang`、形状生成を `scriptsaber-geometry` で共有し、PC Mod・Windows・Web の 3 ホストで同一の頂点・法線・UV・インデックスを再現する。[描画・形状の再現契約](rendering-contract.md) · [開発ロードマップ](development-roadmap.md)
 
 ## 1. 全体の 3 層モデル
 

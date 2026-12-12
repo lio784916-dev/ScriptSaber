@@ -8,8 +8,8 @@ $runId = [guid]::NewGuid().ToString('N')
 $output = "target/desktop/runs/$runId"
 $fixture = "$output/library"
 $sample = 'sample.scriptsaber'
-$original = 'crates/core/tests/fixtures/compact-prism-core.scriptsaber'
-$studioFixture = 'crates/core/tests/fixtures/etched-saber.scriptsaber'
+$original = 'crates/lang/tests/fixtures/compact-prism.scriptsaber'
+$studioFixture = 'crates/lang/tests/fixtures/etched-saber.scriptsaber'
 
 function Invoke-Desktop {
     param([string]$Arguments, [string]$Name, [string]$Commands, [string]$InputPath)

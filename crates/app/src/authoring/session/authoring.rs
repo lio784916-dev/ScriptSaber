@@ -1,4 +1,4 @@
-use scriptsaber_core::analysis::{Analysis, AnalysisDiagnostic, Scope, analyze};
+use scriptsaber_analysis::{Analysis, AnalysisDiagnostic, Scope, analyze};
 use scriptsaber_model::{Dimension, ValueType};
 use serde_json::{Value, json};
 

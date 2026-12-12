@@ -422,10 +422,10 @@ fn byte(value: f32) -> u8 {
 mod tests {
     use super::*;
     use crate::{App, ui::UiMesh};
-    use scriptsaber_core::{GeometryChange, geometry_steps};
+    use scriptsaber_lang::{GeometryChange, geometry_steps};
 
     fn etched_textures() -> [TextureValue; 4] {
-        let source = include_bytes!("../../../core/tests/fixtures/etched-saber.scriptsaber");
+        let source = include_bytes!("../../../lang/tests/fixtures/etched-saber.scriptsaber");
         geometry_steps(source)
             .unwrap()
             .into_iter()

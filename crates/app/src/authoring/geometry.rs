@@ -3,7 +3,7 @@ use std::fmt::{self, Display, Formatter, Write};
 use std::ops::Range;
 use std::sync::Arc;
 
-use scriptsaber_core::{GeometryChange, GeometryStep};
+use scriptsaber_lang::{GeometryChange, GeometryStep};
 use serde_json::{Value, json};
 
 pub fn span(range: &Range<usize>) -> Value {

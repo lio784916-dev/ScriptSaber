@@ -9,7 +9,7 @@ mod texture;
 
 use std::sync::Arc;
 
-use scriptsaber_core::{GeometryChange, GeometryStep};
+use scriptsaber_lang::{GeometryChange, GeometryStep};
 use scriptsaber_model::{FrameHand, MAX_SOURCE_BYTES};
 use serde_json::{Value, json};
 

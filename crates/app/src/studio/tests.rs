@@ -390,7 +390,7 @@ fn material_mode_shows_the_selected_step_on_one_sphere() {
     }
 
     let mut app = App::new().unwrap();
-    let source = include_str!("../../../core/tests/fixtures/etched-saber.scriptsaber");
+    let source = include_str!("../../../lang/tests/fixtures/etched-saber.scriptsaber");
     command(&mut app, "open", source);
     let step = session(&app)
         .steps()
@@ -613,7 +613,7 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
     run(
         &mut app,
         "open",
-        include_str!("../../../core/tests/fixtures/blade-and-grip.scriptsaber"),
+        include_str!("../../../lang/tests/fixtures/blade-and-grip.scriptsaber"),
     );
     let capture = run(
         &mut app,
@@ -742,7 +742,7 @@ fn isolate_tracks_the_selected_mesh_step_and_falls_back_for_other_steps() {
 
 #[test]
 fn source_and_diagnostics_share_painted_positions_with_pointer_input() {
-    use scriptsaber_core::analysis::AnalysisDiagnostic;
+    use scriptsaber_analysis::AnalysisDiagnostic;
     let mut app = App::new().unwrap();
     for (width, height) in [(960.0, 600.0), (1280.0, 720.0)] {
         app.set_viewport(
@@ -1756,7 +1756,7 @@ fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
     hit(&mut app, StudioAction::PreviewMode(DisplayMode::Section));
     let scene = session(&app).render_scene();
     let section = scene.section.unwrap();
-    assert_eq!(section.plane, scriptsaber_core::SectionPlane::Rz);
+    assert_eq!(section.plane, scriptsaber_lang::SectionPlane::Rz);
     assert!(!section.closed);
     assert_eq!(section.points_m.len(), 3);
     assert_eq!(section.handles.len(), 3);
@@ -2390,7 +2390,7 @@ fn ai_write_preserves_exact_source_and_is_one_undoable_edit_with_live_diagnostic
 
     let (line, column) = (4, 25);
     let offset = session(&app).byte_at(line, column).unwrap();
-    let expected = scriptsaber_core::analysis::analyze(&source).complete(offset);
+    let expected = scriptsaber_analysis::analyze(&source).complete(offset);
     assert!(expected.signature.is_some());
     let result = chat_result(
         &mut app,
@@ -2726,7 +2726,7 @@ fn ai_trials_step_rotate_and_capture_the_live_preview() {
         json!({"swing":null,"previewTime":0.25})
     );
 
-    let source = include_str!("../../../core/tests/fixtures/etched-saber.scriptsaber");
+    let source = include_str!("../../../lang/tests/fixtures/etched-saber.scriptsaber");
     assert_eq!(
         chat_result(&mut app, &format!("write\n{source}"))["diagnostics"],
         json!([])
