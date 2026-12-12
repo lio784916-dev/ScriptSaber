@@ -46,7 +46,8 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
                 assert_eq!(local.indices, placed.indices);
                 let mut material = local.material;
                 if material.color_source != 0 {
-                    material.color = crate::render_data::rgb(app.preview_player_colors[hand_index]);
+                    material.color =
+                        scriptsaber_preview::rgb(app.preview_player_colors[hand_index]);
                     material.color_source = 0;
                 }
                 if let Some(update) = paints.iter().find(|p| p.target == 0 && p.index == index) {

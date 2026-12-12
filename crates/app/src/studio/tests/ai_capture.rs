@@ -177,14 +177,14 @@ fn ai_capture_selects_the_requested_mode_and_only_highlights_on_request() {
     let right = app.preview_mesh(1).unwrap();
     assert_eq!(
         right.info.color,
-        crate::render_data::rgb([0x11, 0x22, 0x33])
+        scriptsaber_preview::rgb([0x11, 0x22, 0x33])
     );
     let upright = right.vertices[0].position;
     let highlighted = reply(&mut app, "ai capture mode 3d step blade.body highlight", "");
     assert_eq!(highlighted["result"]["highlight"], true);
     assert_ne!(
         app.preview_mesh(1).unwrap().info.color,
-        crate::render_data::rgb([0x11, 0x22, 0x33])
+        scriptsaber_preview::rgb([0x11, 0x22, 0x33])
     );
     assert_eq!(app.preview_mesh(1).unwrap().vertices[0].position, upright);
 
@@ -197,7 +197,7 @@ fn ai_capture_selects_the_requested_mode_and_only_highlights_on_request() {
     );
     assert_ne!(
         app.preview_mesh(1).unwrap().info.color,
-        crate::render_data::rgb(crate::runtime::VIEWER_PLAYER_COLORS[1])
+        scriptsaber_preview::rgb(scriptsaber_preview::VIEWER_PLAYER_COLORS[1])
     );
 }
 
@@ -230,19 +230,19 @@ fn ai_trials_step_rotate_and_capture_the_live_preview() {
     assert_eq!(chat_result(&mut app, "event note-cut")["hand"], "right");
     assert_eq!(
         app.preview_mesh(1).unwrap().info.color,
-        crate::render_data::rgb([255, 0, 0])
+        scriptsaber_preview::rgb([255, 0, 0])
     );
     let swing = chat_result(&mut app, "swing play 120 advance 0.125");
     assert_eq!(swing["swing"], json!({"bpm":120.0,"phase":0.5}));
     assert_eq!(swing["previewTime"], 0.125);
     assert_eq!(
         app.preview_mesh(1).unwrap().info.color,
-        crate::render_data::rgb([17, 34, 51])
+        scriptsaber_preview::rgb([17, 34, 51])
     );
     assert_eq!(chat_result(&mut app, "combo 42")["combo"], 42);
     assert_eq!(
         app.preview_mesh(1).unwrap().info.color,
-        crate::render_data::rgb([0, 255, 0])
+        scriptsaber_preview::rgb([0, 255, 0])
     );
     assert_eq!(
         chat_result(&mut app, "event full-combo")["event"],

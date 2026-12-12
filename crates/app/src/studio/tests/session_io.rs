@@ -62,8 +62,8 @@ trail { let ribbon = plane(bottom = 0mm, top = 1m, duration = 100ms) }
     );
     hit(&mut app, StudioAction::StepEnd);
     let color = |app: &App| app.preview_mesh(1).unwrap().info.color;
-    let base = crate::render_data::rgb([0x11, 0x22, 0x33]);
-    let glow = crate::render_data::rgb([0xFF; 3]);
+    let base = scriptsaber_preview::rgb([0x11, 0x22, 0x33]);
+    let glow = scriptsaber_preview::rgb([0xFF; 3]);
     assert_eq!(right_pose(&app), (0.0, 0.0));
     assert_eq!(color(&app), base);
     let studio = app.studio.as_mut().unwrap();

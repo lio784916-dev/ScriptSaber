@@ -1,5 +1,5 @@
-use crate::uses_world_preview;
 use scriptsaber_authoring::{Swing, diagnostic_value, millimeters};
+use scriptsaber_preview::{Bounds, Focus, HandSelection, PreviewCamera, uses_world_preview};
 use std::collections::BTreeSet;
 
 use scriptsaber_analysis::{Analysis, analyze, completion::CompletionKind};
@@ -9,11 +9,7 @@ use scriptsaber_lang::{
 use scriptsaber_model::{FrameNotification, MAX_VERTICES};
 use serde_json::{Value, json};
 
-use crate::{
-    ai::{self, Capture, Command, Focus, Origin, Stop},
-    preview::HandSelection,
-    scene::{Bounds, PreviewCamera},
-};
+use crate::ai::{self, Capture, Command, Origin, Stop};
 
 use super::{
     preview::{CaptureFraming, CaptureView, focus_points},

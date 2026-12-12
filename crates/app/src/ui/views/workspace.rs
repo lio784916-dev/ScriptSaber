@@ -1,10 +1,10 @@
 use super::{
     DisplayMode, Node, Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source,
 };
-use crate::preview::HandSelection;
-use crate::uses_world_preview;
 use scriptsaber_abi::HostKind;
 use scriptsaber_authoring::TempoChange;
+use scriptsaber_preview::HandSelection;
+use scriptsaber_preview::uses_world_preview;
 
 use scriptsaber_ui::{
     engine::*,

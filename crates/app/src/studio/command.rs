@@ -1,4 +1,4 @@
-use crate::uses_world_preview;
+use scriptsaber_preview::uses_world_preview;
 use serde_json::{Value, json};
 
 use scriptsaber_authoring::diagnostic_value;

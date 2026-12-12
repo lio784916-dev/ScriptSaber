@@ -1,0 +1,15 @@
+[package]
+name = "scriptsaber-preview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[lints]
+workspace = true
+
+[dependencies]
+scriptsaber-abi = { path = "../abi" }
+scriptsaber-authoring = { path = "../authoring" }
+scriptsaber-geometry = { path = "../geometry" }
+scriptsaber-model = { path = "../model" }
+scriptsaber-ui = { path = "../ui" }

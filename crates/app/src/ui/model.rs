@@ -1,6 +1,7 @@
 use scriptsaber_abi::{HostKind, Pane};
 use scriptsaber_authoring::Swing;
 use scriptsaber_model::{Dimension, FRAME_EVENT_COMBO, SaberAdjustments};
+use scriptsaber_preview::rgb;
 
 use scriptsaber_ui::{
     engine::{PointerState, ResolvedLayout},
@@ -13,7 +14,6 @@ use super::{
 };
 use crate::{
     App,
-    render_data::rgb,
     settings::Language,
     studio::Studio,
     widgets::{Adjustment, Widget},
@@ -27,7 +27,7 @@ pub(crate) struct ViewModel {
     pub status: String,
     pub playback: &'static str,
     pub tempo: String,
-    pub preview_hand: crate::preview::HandSelection,
+    pub preview_hand: scriptsaber_preview::HandSelection,
     pub preview_handheld: bool,
     pub file_menu: bool,
     pub enabled: bool,

@@ -74,7 +74,7 @@ fn capture_camera_stays_live_through_manual_input_and_reset() {
     let reset = app.preview_scene();
     assert_eq!(reset.mesh_count, 2);
     assert_ne!(reset.grid_count, 0);
-    assert_eq!(reset.hand, crate::preview::HandSelection::Left as u32);
+    assert_eq!(reset.hand, scriptsaber_preview::HandSelection::Left as u32);
     assert_eq!(reset.eye_m[2], reset.target_m[2]);
 }
 

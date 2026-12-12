@@ -14,4 +14,5 @@ crate-type = ["cdylib"]
 scriptsaber-abi = { path = "../abi" }
 scriptsaber-app = { path = "../app" }
 scriptsaber-model = { path = "../model" }
+scriptsaber-preview = { path = "../preview" }
 scriptsaber-ui = { path = "../ui" }

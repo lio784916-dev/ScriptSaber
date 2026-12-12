@@ -1,9 +1,6 @@
 mod actions;
 mod ai;
-mod preview;
-mod render_data;
 mod runtime;
-mod scene;
 mod settings;
 mod studio;
 mod ui;
@@ -15,10 +12,7 @@ use std::{
 };
 
 use actions::Actions;
-use preview::{Display, HandSelection, PlacedPreview, Placement, PreviewSurface};
-use render_data::{SaberContent, evaluated, rgb, trail_info};
-use runtime::{Assembly, VIEWER_PLAYER_COLORS, viewer_pose};
-use scene::{AxialDrag, ProjectedGrid};
+use runtime::Assembly;
 use scriptsaber_abi::{
     ActionKind, ContentKind, EvaluatedPaint, HostKind, IoResult, MAX_SOURCE_BYTES, Pane,
     PreviewGridLine, PreviewScene, STEP_SCENE_CHANGED, SaberInfo, Status, TrailColorSample,
@@ -27,6 +21,11 @@ use scriptsaber_abi::{
 use scriptsaber_authoring::catalog::{Catalog, Work, valid_catalog_id};
 use scriptsaber_authoring::content::{ContentPaint, HANDS, TrailPlayback, TrailPlaybackError};
 use scriptsaber_authoring::{Swing, adjusted};
+use scriptsaber_preview::{
+    AxialDrag, Display, Focus, HandSelection, PlacedPreview, Placement, PointerPhase, PreviewMesh,
+    PreviewSurface, PreviewTrail, ProjectedGrid, SaberContent, VIEWER_PLAYER_COLORS, evaluated,
+    project_grid, rgb, trail_info, uses_world_preview, viewer_pose,
+};
 use settings::{Language, Settings};
 use ui::{
     Layout,
@@ -35,7 +34,6 @@ use ui::{
 use widgets::{Adjustment, Widget};
 
 pub use actions::Action;
-pub use scene::{PreviewMesh, PreviewTrail};
 
 use scriptsaber_model::{FrameContext, FrameHand, FrameNotification};
 use scriptsaber_ui::{
@@ -94,10 +92,6 @@ pub struct Step {
     pub text_focused: bool,
     pub preview_handheld: bool,
     pub preview_time_s: f64,
-}
-
-fn uses_world_preview(host: HostKind) -> bool {
-    matches!(host, HostKind::Vr | HostKind::VrSolo)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -851,7 +845,7 @@ impl App {
                 surface,
                 blade_length: assembly.blade_length,
                 fit_trails,
-                focus: &ai::Focus::All,
+                focus: &Focus::All,
                 isolate: false,
                 highlight: None,
             },
@@ -863,7 +857,7 @@ impl App {
         let grid = if uses_world_preview(self.host) {
             None
         } else {
-            scene::project_grid(self.preview_scene(), self.preview_grid())
+            project_grid(self.preview_scene(), self.preview_grid())
         };
         if self.projected_grid != grid {
             self.projected_grid = grid;
@@ -918,13 +912,12 @@ impl App {
     }
 
     pub fn saber_trail(&self, kind: ContentKind, index: u32) -> Option<TrailInfo> {
-        self.content(kind).trail(index).ok().map(trail_info)
+        self.content(kind).trail(index).map(trail_info)
     }
 
     pub fn saber_trail_name(&self, kind: ContentKind, index: u32) -> Option<&str> {
         self.content(kind)
             .trail(index)
-            .ok()
             .map(|trail| trail.definition.name.as_str())
     }
 
@@ -1024,7 +1017,7 @@ impl App {
         player: [u8; 3],
         ages: &[f32],
     ) -> Result<Vec<TrailColorSample>, AppError> {
-        let trail = self.content(kind).trail(index)?;
+        let trail = self.content(kind).trail(index).ok_or(AppError::NotFound)?;
         if !ages.iter().all(|age| age.is_finite()) {
             return Err(AppError::InvalidArgument);
         }
@@ -1143,9 +1136,14 @@ impl App {
                 let point = [u * view.width, v * view.height];
                 if pane == Pane::Main {
                     let clip = self.preview_clip(layout);
+                    let phase = match input {
+                        Input::Press(_) => PointerPhase::Press,
+                        Input::Release(_) => PointerPhase::Release,
+                        _ => PointerPhase::Move,
+                    };
                     if self
                         .axial_drag
-                        .pointer(input, clip, point, !uses_world_preview(self.host))
+                        .pointer(phase, clip, point, !uses_world_preview(self.host))
                     {
                         self.preview_view_changed();
                     }

@@ -5,7 +5,7 @@ use scriptsaber_ui::{
     painter::{Painter, Rect, ellipsize},
 };
 
-use crate::render_data::rgb;
+use scriptsaber_preview::rgb;
 
 use super::draw::{BUTTON_PADDING, HEADING_SIZE, MUTED, heading};
 

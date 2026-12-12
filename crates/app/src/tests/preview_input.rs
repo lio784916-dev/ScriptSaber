@@ -53,13 +53,19 @@ fn preview_pitch_and_wheel_zoom_update_only_the_active_3d_clip() {
     scroll(&mut app, center, 100_000.0);
     assert_eq!(app.axial_drag.camera().zoom, 0.25);
     app.load_state(b"{}").unwrap();
-    assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
+    assert_eq!(
+        app.axial_drag.camera(),
+        scriptsaber_preview::PreviewCamera::default()
+    );
     assert_eq!(app.preview_scene(), baseline);
     scroll(&mut app, center, -120.0);
     app.sync_catalog(br#"[{"id":"other","name":"Other"}]"#)
         .unwrap();
     app.select_source("other").unwrap();
-    assert_eq!(app.axial_drag.camera(), scene::PreviewCamera::default());
+    assert_eq!(
+        app.axial_drag.camera(),
+        scriptsaber_preview::PreviewCamera::default()
+    );
 }
 
 #[test]
@@ -80,7 +86,7 @@ trail {}",
     let initial = app.preview_scene();
     let clip = Rect(initial.clip_rect);
     let project = |scene: PreviewScene, point| {
-        project_centered(&scene::projection(scene, clip), point).unwrap()
+        project_centered(&scriptsaber_preview::projection(scene, clip), point).unwrap()
     };
     let vertical_scale = |scene: PreviewScene, x| {
         let [_, y, z] = initial.target_m;

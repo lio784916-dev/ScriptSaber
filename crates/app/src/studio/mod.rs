@@ -1,8 +1,10 @@
-use crate::uses_world_preview;
 use scriptsaber_abi::{ActionKind, IoResult, MAX_SOURCE_BYTES, Pane, PreviewScene};
 use scriptsaber_authoring::{
     NEW_SOURCE_TEMPLATE, Result, Session, ViewSettings,
     catalog::{Entry, Work},
+};
+use scriptsaber_preview::{
+    PlacedPreview, PreviewMesh, PreviewTrail, SaberContent, uses_world_preview, viewer_pose,
 };
 mod ai;
 mod command;
@@ -26,8 +28,7 @@ use scriptsaber_ui::{
 use serde_json::{Value, json};
 
 use crate::{
-    App, AppError, Input, PreviewMesh, PreviewTrail,
-    runtime::viewer_pose,
+    App, AppError, Input,
     ui::{
         Layout,
         views::{DisplayMode, Page, SlotId, StudioAction, UiAction},
@@ -175,7 +176,7 @@ impl Studio {
         self.pending_save.is_some()
     }
 
-    pub(crate) fn preview_content(&self) -> &Arc<crate::render_data::SaberContent> {
+    pub(crate) fn preview_content(&self) -> &Arc<SaberContent> {
         &self.preview.content
     }
 
@@ -185,7 +186,7 @@ impl Studio {
 
     pub(crate) fn preview_paints(
         &self,
-        content: &crate::render_data::SaberContent,
+        content: &SaberContent,
         hand: FrameHand,
         time: f64,
         speed: f32,
@@ -241,7 +242,7 @@ impl Studio {
         })
     }
 
-    pub(crate) fn placed_preview(&self) -> &crate::preview::PlacedPreview {
+    pub(crate) fn placed_preview(&self) -> &PlacedPreview {
         &self.preview.placed
     }
 

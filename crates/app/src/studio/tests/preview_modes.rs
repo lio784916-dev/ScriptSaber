@@ -56,7 +56,7 @@ fn material_mode_shows_the_selected_step_on_one_sphere() {
     }
     assert_eq!(
         mesh.material,
-        crate::render_data::material_info(first.value)
+        scriptsaber_preview::material_info(first.value)
     );
     assert!(app.preview_mesh(1).is_none());
 

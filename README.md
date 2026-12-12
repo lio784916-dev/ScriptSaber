@@ -19,7 +19,8 @@ ScriptSaber は、Beat Saber のカスタムセイバーを単一の UTF-8 テ�
 | [`crates/analysis`](crates/analysis)（`scriptsaber-analysis`） | 編集中の文書解析、診断の回復、補完 |
 | [`crates/ui`](crates/ui)（`scriptsaber-ui`） | 2D UI のレイアウト、ヒット判定、メッシュ、フォントアトラス、テキスト編集部品 |
 | [`crates/authoring`](crates/authoring)（`scriptsaber-authoring`） | 作品カタログ、調整版、画面なしの編集・評価セッション |
-| [`crates/app`](crates/app)（`scriptsaber-app`） | ホスト入出力、Studio UI、プレビューの配置と描画データの生成 |
+| [`crates/preview`](crates/preview)（`scriptsaber-preview`） | Viewer と Studio が共有するシーン配置、カメラ、描画データの生成 |
+| [`crates/app`](crates/app)（`scriptsaber-app`） | ホスト入出力、Viewer と Studio の制御、UI とプレビューの合成 |
 | [`crates/ffi`](crates/ffi)（`scriptsaber`） | ホスト向けの単一の C ABI。Windows DLL と WebAssembly を生成 |
 | [`mod/ScriptSaber`](mod/ScriptSaber) | Beat Saber 1.40.8（Windows x64）と Unity の入力・描画、ソロプレイ中の外観反映 |
 | [`hosts/desktop`](hosts/desktop) | Windows の入出力、Direct3D 11 描画、CLI によるライブ操作とバッチ実行 |

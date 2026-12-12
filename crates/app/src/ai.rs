@@ -5,7 +5,8 @@ use scriptsaber_model::{FrameEvent, FrameHand};
 use scriptsaber_ui::painter::Rect;
 use serde::Deserialize;
 
-use crate::{preview::HandSelection, settings::Language, ui::views::DisplayMode};
+use crate::{settings::Language, ui::views::DisplayMode};
+use scriptsaber_preview::{Focus, HandSelection};
 
 pub(crate) use interface::State;
 
@@ -127,66 +128,32 @@ pub(crate) enum Stop<'a> {
     Target(&'a str),
 }
 
-#[derive(Clone, Default, PartialEq)]
-pub(crate) enum Focus {
-    #[default]
-    All,
-    Blade,
-    Grip,
-    Part(String),
-    Z {
-        name: String,
-        range: [f32; 2],
-    },
+fn named_focus(text: &str) -> Focus {
+    match text {
+        "all" => Focus::All,
+        "blade" => Focus::Blade,
+        "grip" => Focus::Grip,
+        name => Focus::Part(name.to_owned()),
+    }
 }
 
-impl Focus {
-    fn named(text: &str) -> Self {
-        match text {
-            "all" => Self::All,
-            "blade" => Self::Blade,
-            "grip" => Self::Grip,
-            name => Self::Part(name.to_owned()),
-        }
+fn parse_focus(text: &str) -> Result<Focus> {
+    let Some(z) = text.strip_prefix("z=") else {
+        return Ok(named_focus(text));
+    };
+    let [min, max] = if let Some((min, max)) = z.split_once("..") {
+        [parse_length(min)?, parse_length(max)?]
+    } else {
+        let center = parse_length(z)?;
+        [center - 0.06, center + 0.06]
+    };
+    if min > max {
+        return Err("focus Z range requires min <= max".into());
     }
-
-    fn parse(text: &str) -> Result<Self> {
-        let Some(z) = text.strip_prefix("z=") else {
-            return Ok(Self::named(text));
-        };
-        let [min, max] = if let Some((min, max)) = z.split_once("..") {
-            [parse_length(min)?, parse_length(max)?]
-        } else {
-            let center = parse_length(z)?;
-            [center - 0.06, center + 0.06]
-        };
-        if min > max {
-            return Err("focus Z range requires min <= max".into());
-        }
-        Ok(Self::Z {
-            name: text.to_owned(),
-            range: [min, max],
-        })
-    }
-
-    pub fn name(&self) -> &str {
-        match self {
-            Self::All => "all",
-            Self::Blade => "blade",
-            Self::Grip => "grip",
-            Self::Part(name) | Self::Z { name, .. } => name,
-        }
-    }
-
-    pub fn matches(&self, name: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::Blade => name.starts_with("blade."),
-            Self::Grip => name.starts_with("grip."),
-            Self::Part(target) => target == name,
-            Self::Z { .. } => false,
-        }
-    }
+    Ok(Focus::Z {
+        name: text.to_owned(),
+        range: [min, max],
+    })
 }
 
 pub(crate) const GET_FIELDS: &[&str] = &[
@@ -318,7 +285,7 @@ pub(crate) fn parse<'a>(input: &'a str, origin: Origin<'a>) -> Result<Command<'a
         }
         ["diagnostics"] => Command::Diagnostics,
         ["bounds"] => Command::Bounds(Focus::All),
-        ["bounds", target] => Command::Bounds(Focus::named(target)),
+        ["bounds", target] => Command::Bounds(named_focus(target)),
         ["complete", line, col] => Command::Complete(
             line.parse()
                 .map_err(|_| "complete requires a 1-based line and column")?,
@@ -483,7 +450,7 @@ fn parse_capture<'a>(mut fields: &[&'a str]) -> Result<Capture<'a>> {
                 rest
             }
             ["focus", focus, rest @ ..] if capture.focus.is_none() => {
-                capture.focus = Some(Focus::parse(focus)?);
+                capture.focus = Some(parse_focus(focus)?);
                 rest
             }
             ["size", size, rest @ ..] if capture.size.is_none() => {

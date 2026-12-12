@@ -15,6 +15,7 @@ scriptsaber-lang = { path = "../lang" }
 scriptsaber-frame = { path = "../frame" }
 scriptsaber-geometry = { path = "../geometry" }
 scriptsaber-model = { path = "../model" }
+scriptsaber-preview = { path = "../preview" }
 scriptsaber-ui = { path = "../ui" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -11,14 +11,13 @@ use scriptsaber_ui::{painter::Rect, theme::THEME};
 
 use crate::{
     PreviewMesh, PreviewTrail,
-    ai::Focus,
     render_data::SaberContent,
     render_data::rgb,
     scene::{AxialDrag, Bounds, OrbitFit, PreviewCamera, PreviewFit, grid_lines},
 };
 
 #[derive(Default)]
-pub(crate) struct PlacedPreview {
+pub struct PlacedPreview {
     pub scene: PreviewScene,
     pub meshes: Vec<PreviewMesh>,
     pub trails: Vec<PreviewTrail>,
@@ -27,7 +26,7 @@ pub(crate) struct PlacedPreview {
     fit: PreviewFit,
 }
 
-pub(crate) enum Display {
+pub enum Display {
     Viewer,
     Studio { visible: bool },
     Material { radius_m: f32 },
@@ -35,7 +34,7 @@ pub(crate) enum Display {
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum HandSelection {
+pub enum HandSelection {
     #[default]
     Both = PREVIEW_BOTH,
     Right = PREVIEW_RIGHT,
@@ -71,13 +70,13 @@ impl HandSelection {
     }
 }
 
-pub(crate) struct PreviewSurface {
+pub struct PreviewSurface {
     pub clip: Rect,
     pub player_colors: [[u8; 3]; 2],
     pub world: bool,
 }
 
-pub(crate) struct Placement<'a> {
+pub struct Placement<'a> {
     pub display: Display,
     pub hands: [SaberView; 2],
     pub hand: HandSelection,
@@ -345,7 +344,7 @@ impl SweepBounds {
     }
 }
 
-pub(crate) fn focus_points<'a>(
+pub fn focus_points<'a>(
     focus: &'a Focus,
     name: &str,
     positions: impl Fn(usize) -> [f32; 3] + Copy + 'a,
@@ -381,4 +380,38 @@ pub(crate) fn focus_points<'a>(
     vertices
         .map(|point| point.map(f64::from))
         .chain(intersections)
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub enum Focus {
+    #[default]
+    All,
+    Blade,
+    Grip,
+    Part(String),
+    Z {
+        name: String,
+        range: [f32; 2],
+    },
+}
+
+impl Focus {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::All => "all",
+            Self::Blade => "blade",
+            Self::Grip => "grip",
+            Self::Part(name) | Self::Z { name, .. } => name,
+        }
+    }
+
+    pub fn matches(&self, name: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Blade => name.starts_with("blade."),
+            Self::Grip => name.starts_with("grip."),
+            Self::Part(target) => target == name,
+            Self::Z { .. } => false,
+        }
+    }
 }

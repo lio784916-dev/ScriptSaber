@@ -508,7 +508,7 @@ unsafe extern "C" fn scriptsaber_preview_trail_v1(
 }
 
 fn copy_mesh(
-    mesh: Option<&scriptsaber_app::PreviewMesh>,
+    mesh: Option<&scriptsaber_preview::PreviewMesh>,
     vertices: *mut MeshVertex,
     vertex_capacity: u32,
     indices: *mut u32,

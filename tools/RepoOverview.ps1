@@ -76,6 +76,7 @@ function Get-Area([string]$rel) {
     if ($rel -like 'crates/ui/*') { return 'crates/ui (Rust)' }
     if ($rel -like 'mod/*') { return 'mod (C#)' }
     if ($rel -like 'crates/authoring/*') { return 'crates/authoring (Rust)' }
+    if ($rel -like 'crates/preview/*') { return 'crates/preview (Rust)' }
     if ($rel -like 'crates/app/*') { return 'crates/app (Rust)' }
     if ($rel -like 'crates/ffi/*') { return 'crates/ffi (Rust/C)' }
     if ($rel -like 'hosts/desktop/*') { return 'desktop host (C++)' }

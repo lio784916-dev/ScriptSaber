@@ -4,13 +4,13 @@ use scriptsaber_model::{
     TrailKind,
 };
 
-use crate::{AppError, PreviewMesh};
+use crate::PreviewMesh;
 use scriptsaber_abi::{
     COLOR_FIXED, COLOR_PLAYER, ColorStop, EvaluatedPaint, MaterialInfo, PaintInfo, SaberInfo,
     TEXTURE_NOISE, TEXTURE_STRIPES, TrailInfo,
 };
 
-pub(crate) fn rgb(color: [u8; 3]) -> u32 {
+pub fn rgb(color: [u8; 3]) -> u32 {
     u32::from_le_bytes([color[0], color[1], color[2], 255])
 }
 
@@ -21,7 +21,7 @@ fn color_source(color: BladeColor) -> (u32, u32) {
     }
 }
 
-pub(crate) fn material_info(material: MeshMaterial) -> MaterialInfo {
+pub fn material_info(material: MeshMaterial) -> MaterialInfo {
     let (color_source, color) = color_source(material.color);
     let mut info = MaterialInfo {
         color_source,
@@ -101,7 +101,7 @@ fn gradient(stops: &[GradientStop]) -> PaintInfo {
     paint
 }
 
-pub(crate) fn evaluated(paints: Vec<ContentPaint>) -> Vec<EvaluatedPaint> {
+pub fn evaluated(paints: Vec<ContentPaint>) -> Vec<EvaluatedPaint> {
     paints
         .into_iter()
         .map(|(target, index, paint)| EvaluatedPaint {
@@ -113,7 +113,7 @@ pub(crate) fn evaluated(paints: Vec<ContentPaint>) -> Vec<EvaluatedPaint> {
 }
 
 #[derive(Default, PartialEq)]
-pub(crate) struct SaberContent {
+pub struct SaberContent {
     pub meshes: [Vec<PreviewMesh>; 2],
     pub trails: Vec<SaberTrail>,
     pub frame: Option<FrameBindings>,
@@ -137,12 +137,12 @@ impl SaberContent {
         &self.meshes[hand as usize]
     }
 
-    pub fn trail(&self, index: u32) -> Result<&SaberTrail, AppError> {
-        self.trails.get(index as usize).ok_or(AppError::NotFound)
+    pub fn trail(&self, index: u32) -> Option<&SaberTrail> {
+        self.trails.get(index as usize)
     }
 }
 
-pub(crate) fn trail_info(trail: &SaberTrail) -> TrailInfo {
+pub fn trail_info(trail: &SaberTrail) -> TrailInfo {
     let definition = &trail.definition;
     TrailInfo {
         kind: definition.kind() as u32,

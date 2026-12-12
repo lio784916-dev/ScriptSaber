@@ -16,7 +16,7 @@ use scriptsaber_ui::{
 };
 
 use crate::{
-    Input,
+    VIEWER_PLAYER_COLORS,
     render_data::{material_info, rgb},
 };
 
@@ -29,7 +29,7 @@ pub struct PreviewMesh {
     pub indices: Vec<u32>,
 }
 
-pub(crate) fn build(definition: &MeshDefinition, hand: FrameHand) -> PreviewMesh {
+pub fn build(definition: &MeshDefinition, hand: FrameHand) -> PreviewMesh {
     let mut mesh = build_mesh(definition);
     if hand == FrameHand::Left {
         mirror_x(&mut mesh.positions, &mut mesh.normals, &mut mesh.indices);
@@ -54,7 +54,7 @@ pub(crate) fn build(definition: &MeshDefinition, hand: FrameHand) -> PreviewMesh
 }
 
 impl PreviewMesh {
-    pub(crate) fn from_local(
+    pub fn from_local(
         name: &str,
         kind: scriptsaber_model::MeshKind,
         material: MeshMaterial,
@@ -64,7 +64,7 @@ impl PreviewMesh {
     ) -> Self {
         let color = rgb(match material.color {
             BladeColor::FixedSrgb(color) => color,
-            BladeColor::PlayerColor => crate::runtime::VIEWER_PLAYER_COLORS[hand as usize],
+            BladeColor::PlayerColor => VIEWER_PLAYER_COLORS[hand as usize],
         });
         Self {
             name: name.to_owned(),
@@ -81,10 +81,7 @@ impl PreviewMesh {
     }
 }
 
-pub(crate) fn project_grid(
-    scene: PreviewScene,
-    lines: &[PreviewGridLine],
-) -> Option<ProjectedGrid> {
+pub fn project_grid(scene: PreviewScene, lines: &[PreviewGridLine]) -> Option<ProjectedGrid> {
     let clip = Rect(scene.clip_rect);
     if lines.is_empty() || !clip.has_area() {
         return None;
@@ -99,7 +96,7 @@ pub(crate) fn project_grid(
     Some(ProjectedGrid { clip, labels })
 }
 
-pub(crate) fn projection(scene: PreviewScene, clip: Rect) -> TrailProjection {
+pub fn projection(scene: PreviewScene, clip: Rect) -> TrailProjection {
     let eye = scene.eye_m.map(f64::from);
     let back = unit(std::array::from_fn(|axis| {
         eye[axis] - f64::from(scene.target_m[axis])
@@ -177,9 +174,9 @@ pub(crate) fn grid_lines(
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct ProjectedGrid {
+pub struct ProjectedGrid {
     clip: Rect,
-    pub(crate) labels: [Option<[f32; 2]>; 2],
+    pub labels: [Option<[f32; 2]>; 2],
 }
 
 impl ProjectedGrid {
@@ -207,7 +204,7 @@ impl ProjectedGrid {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Bounds {
+pub struct Bounds {
     low: [f64; 3],
     high: [f64; 3],
 }
@@ -327,7 +324,7 @@ fn fit_distance(half_size: [f64; 3], clip: Rect, camera: PreviewCamera) -> f64 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PreviewCamera {
+pub struct PreviewCamera {
     pub pitch: f32,
     pub zoom: f32,
 }
@@ -357,7 +354,7 @@ impl PreviewCamera {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct OrbitFit {
+pub struct OrbitFit {
     clip: Rect,
     center: [f64; 3],
     half_size: [f64; 3],
@@ -494,8 +491,15 @@ fn orbit_extent(a: f64, b: f64) -> [f64; 2] {
     [min, max]
 }
 
+#[derive(Clone, Copy)]
+pub enum PointerPhase {
+    Move,
+    Press,
+    Release,
+}
+
 #[derive(Default)]
-pub(crate) struct AxialDrag {
+pub struct AxialDrag {
     radians: f64,
     camera: PreviewCamera,
     target_z: Option<f64>,
@@ -505,13 +509,13 @@ pub(crate) struct AxialDrag {
 impl AxialDrag {
     pub fn pointer(
         &mut self,
-        input: &Input,
+        phase: PointerPhase,
         clip: Rect,
         point: [f32; 2],
         allow_pitch: bool,
     ) -> bool {
         let inside = clip.contains(point);
-        if matches!(input, Input::Press(_)) {
+        if matches!(phase, PointerPhase::Press) {
             self.previous = inside.then_some(point);
             return false;
         }
@@ -520,7 +524,7 @@ impl AxialDrag {
             return false;
         }
         const MIN_PITCH_DRAG_PX: f64 = 0.25;
-        let released = matches!(input, Input::Release(_));
+        let released = matches!(phase, PointerPhase::Release);
         if released && !inside {
             return false;
         }

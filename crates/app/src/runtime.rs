@@ -1,5 +1,4 @@
 use scriptsaber_authoring::{
-    SaberView,
     catalog::Work,
     content::{ContentPaint, FrameBindings, HANDS, SaberTrail, TrailPlayback},
 };
@@ -11,24 +10,15 @@ use scriptsaber_model::{
     FrameTarget, FrameUpdate,
 };
 
-use crate::{AppError, render_data::SaberContent, scene::build};
+use crate::AppError;
+use scriptsaber_preview::{SaberContent, build};
 
 pub(crate) const PARTS: [FramePart; 3] = [FramePart::Blade, FramePart::Grip, FramePart::Trail];
-pub(crate) const VIEWER_PLAYER_COLORS: [[u8; 3]; 2] = [[234, 71, 85], [95, 190, 255]];
 
 struct SelectedProgram {
     program: Arc<FrameProgram>,
     history: FrameHistory<'static>,
     preview_history: FrameHistory<'static>,
-}
-
-pub(crate) fn viewer_pose(hand: FrameHand) -> SaberView {
-    SaberView {
-        visible: true,
-        speed_mps: 0.0,
-        position_m: [0.0, if hand == FrameHand::Left { 0.12 } else { -0.12 }, 0.0],
-        rotation_deg: [0.0; 3],
-    }
 }
 
 #[derive(Default)]

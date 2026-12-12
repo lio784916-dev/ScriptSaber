@@ -10,15 +10,9 @@ use scriptsaber_lang::{PartialGeometry, SceneMaterial};
 use scriptsaber_model::{Mesh, MeshKind};
 
 use super::DisplayMode;
-use crate::{
-    PreviewMesh,
-    ai::Focus,
-    preview::{
-        Display, HandSelection, PlacedPreview, Placement, PreviewSurface,
-        focus_points as mesh_focus_points,
-    },
-    render_data::SaberContent,
-    scene::AxialDrag,
+use scriptsaber_preview::{
+    AxialDrag, Display, Focus, HandSelection, PlacedPreview, Placement, PreviewMesh,
+    PreviewSurface, SaberContent, focus_points as mesh_focus_points,
 };
 
 #[derive(Default)]
