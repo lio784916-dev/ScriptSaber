@@ -1,10 +1,13 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Execution.Contracts;
+using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -12,6 +15,152 @@ namespace ScriptSaber.TestHarness
 {
     internal sealed class MotionCapture : IDisposable
     {
+        internal sealed class PlayerColorOverride
+        {
+            internal PlayerColorOverride()
+            {
+                Scheme = SaberObservation.MakeColorScheme("HarnessColorOverride", Left, Right);
+            }
+
+            internal Color Left { get; } = new Color32(0xFF, 0x32, 0xB4, 0xFF);
+            internal Color Right { get; } = new Color32(0x11, 0xFF, 0x24, 0xFF);
+            internal ColorScheme Scheme { get; }
+        }
+
+        internal static IEnumerator RunCase(SoloGameplay solo, CaseContext context, string expectedInputSha256,
+            SaberExpectation? expectedSaber, RequiredPartPixels[] requirePixels, bool measureSurface,
+            PlayerColorOverride? playerOverride, string? menuProbeMode, SaberMenuProbe.Measurements? menuMeasurements,
+            (object Observation, bool Passed)? disabled, SurfaceReflectionProbe? surfaceReflectionCheck, Action? observeFinalFrame)
+        {
+            var gameplay = solo.Scene;
+            var loadedKey = solo.Setup.beatmapKey;
+            Camera camera = solo.Camera;
+            SaberManager sabers = solo.Sabers;
+            IReadOnlyList<TrailDefinition>? expectedTrails = expectedSaber?.Trails;
+            using var capture = new MotionCapture(sabers, camera, solo.Effect, context.WriteImage, expectedSaber, measureSurface);
+            var captureSteps = capture.Run(context.Deadline, observeFinalFrame);
+            try
+            {
+                while (captureSteps.MoveNext())
+                    yield return captureSteps.Current;
+            }
+            finally
+            {
+                (captureSteps as IDisposable)?.Dispose();
+            }
+            surfaceReflectionCheck?.Capture("gameplay", SurfaceReflectionProbe.GameplayRenderers(sabers));
+
+            var reference = capture.Reference;
+            object? colorOverrideObserved = null;
+            bool colorOverrideApplied = false;
+            bool dynamicSaberColorTracked = false;
+            if (playerOverride != null)
+            {
+                SaberVisual? leftVisual = SaberFeature.GetGameplayBlade(sabers.leftSaber);
+                SaberVisual? rightVisual = SaberFeature.GetGameplayBlade(sabers.rightSaber);
+                colorOverrideApplied = leftVisual != null && rightVisual != null
+                    && SaberObservation.ColorMatches(leftVisual.PlayerColor, playerOverride.Left)
+                    && SaberObservation.ColorMatches(rightVisual.PlayerColor, playerOverride.Right)
+                    && SaberObservation.RgbaMatches(reference.Left.PlayerColorRgba, playerOverride.Left)
+                    && SaberObservation.RgbaMatches(reference.Right.PlayerColorRgba, playerOverride.Right);
+                foreach (object? step in SaberObservation.VerifyDynamicSaberColors(sabers,
+                    (passed, details) =>
+                    {
+                        dynamicSaberColorTracked = passed;
+                        colorOverrideObserved = details;
+                    }))
+                    yield return step;
+            }
+            var (sourceReads, inputSha256) = context.FinishSourceRead();
+            var assertions = new Dictionary<string, bool>
+            {
+                ["inputMatchesRequest"] = sourceReads == 1 && inputSha256 == expectedInputSha256,
+                ["expectedDefinitionOpened"] = expectedSaber != null,
+            };
+            int replacementRendererCount = MotionCapture.CountReplacementRenderers();
+            foreach (var assertion in capture.BuildAssertions(replacementRendererCount))
+                assertions.Add(assertion.Key, assertion.Value);
+            if (surfaceReflectionCheck != null)
+            {
+                var stages = surfaceReflectionCheck.Stages;
+                string[] expectedStages = menuProbeMode == "handheld"
+                    ? new[] { "menu-model", "menu-handheld", "gameplay" } : new[] { "gameplay" };
+                assertions["surfaceNotesReflectionBound"] = expectedStages.All(stage =>
+                    stages.TryGetValue(stage, out var sample) && sample.NotesReflectionBound);
+                assertions["surfaceReflectionPattern"] = QualitySettings.activeColorSpace == ColorSpace.Linear
+                    && expectedStages.All(stage => stages.TryGetValue(stage, out var sample) && sample.PatternVisible);
+            }
+            if (playerOverride != null)
+            {
+                assertions["colorOverrideApplied"] = colorOverrideApplied;
+                assertions["dynamicSaberColorTracked"] = dynamicSaberColorTracked;
+            }
+            bool? enabledEvents = menuMeasurements == null ? null
+                : SaberMenuProbe.CompareGameplay(solo, reference, expectedSaber, disabled, assertions);
+
+            string? appliedInputSha256 = assertions["allFramesPartPresence"]
+                && assertions["replacementRendererCounts"] && sourceReads == 1 ? inputSha256 : null;
+            var frames = capture.Frames;
+            var warnings = capture.Warnings;
+            SaberObservation left = reference.Left;
+            SaberObservation right = reference.Right;
+            var observed = new
+            {
+                scene = gameplay.name,
+                gameplaySceneHandle = gameplay.handle,
+                mode = solo.Setup.gameMode,
+                levelId = loadedKey.levelId,
+                song = solo.Setup.beatmapLevel.songName,
+                characteristic = loadedKey.beatmapCharacteristic.serializedName,
+                difficulty = loadedKey.difficulty.ToString(),
+                environment = solo.Setup.targetEnvironmentInfo.serializedName,
+                environmentScene = solo.Setup.targetEnvironmentInfo.sceneInfo.sceneName,
+                processId = context.ProcessId,
+                inputSha256,
+                expectedInputSha256,
+                menuCheck = menuMeasurements,
+                colorOverride = colorOverrideObserved,
+                modOff = disabled?.Observation,
+                modOnEventsApplied = enabledEvents,
+                appliedInputSha256,
+                sourceReads,
+                expectedParts = expectedSaber?.ExpectedPartsJson,
+                requirePixels = requirePixels.Select(part => part.ToString()).ToArray(),
+                expectedTrails = expectedTrails?.Select(trail => new
+                {
+                    name = trail.Name,
+                    kind = trail.Kind.ToString().ToLowerInvariant(),
+                    bottomMm = trail.Bottom * 1000f,
+                    topMm = trail.Top * 1000f,
+                    zMm = trail.Z * 1000f,
+                    widthMm = trail.Width * 1000f,
+                    durationMs = trail.Duration * 1000f,
+                    opacity = trail.Opacity,
+                    colorSource = trail.Material.ColorSource == BladeColorSource.PlayerColor
+                        ? "context.playerColor" : "fixedSrgb",
+                    colorRgb = trail.Material.ColorSource == BladeColorSource.PlayerColor
+                        ? null : new[] { (int)trail.Material.Red, (int)trail.Material.Green, (int)trail.Material.Blue },
+                    emission = trail.Material.Emission,
+                }),
+                stockTrailExpected = expectedTrails?.Any(trail => trail.Kind == TrailKind.Stock),
+                activeColorSpace = QualitySettings.activeColorSpace.ToString(),
+                replacementRendererCount,
+                standardFallbackShown = replacementRendererCount == 0
+                    && frames.All(frame => frame.Left.ReplacementRendererCount == 0
+                        && frame.Right.ReplacementRendererCount == 0
+                        && frame.Left.StandardRenderersShown && frame.Right.StandardRenderersShown),
+                fpfc = true,
+                camera = camera.name,
+                frame = reference.Frame,
+                width = reference.Width,
+                height = reference.Height,
+                left,
+                right,
+            };
+
+            context.Complete(new MotionCaseResult(assertions, reference.Image, observed, frames, warnings, capture.CustomTrailFailure));
+        }
+
         private const double SwingSeconds = 0.8;
         private const double SettleSeconds = 0.6;
         private const double SlowFrameMilliseconds = 1000.0 / 30;

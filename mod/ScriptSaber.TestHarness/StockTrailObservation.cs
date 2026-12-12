@@ -1,6 +1,7 @@
 using System;
 using HarmonyLib;
 using ScriptSaber.Interop;
+using ScriptSaber.Sabers;
 using ScriptSaber.Unity;
 using UnityEngine;
 
@@ -8,6 +9,26 @@ namespace ScriptSaber.TestHarness
 {
     internal sealed class StockTrailObservation
     {
+        internal static bool RestoresStockTrail(Saber saber)
+        {
+            var visual = SaberFeature.GetGameplayBlade(saber);
+            Behaviour? original = visual != null ? SaberObservation.GetStockTrail(visual.Model) : null;
+            if (visual == null || original == null) return false;
+            float originalDuration = Read<float>(original, "_trailDuration");
+            Color originalColor = Read<Color>(original, "_color");
+            Vector3 logicRoot = saber.saberBladeBottomPosForLogic;
+            Vector3 logicTip = saber.saberBladeTopPosForLogic;
+            visual.Hide();
+            try
+            {
+                return original.isActiveAndEnabled && SaberObservation.GetAdjustedStockTrail(original) == null
+                    && Read<float>(original, "_trailDuration") == originalDuration
+                    && Read<Color>(original, "_color") == originalColor
+                    && saber.saberBladeBottomPosForLogic == logicRoot && saber.saberBladeTopPosForLogic == logicTip;
+            }
+            finally { visual.Show(); }
+        }
+
         internal StockTrailObservation(Behaviour original, Behaviour adjusted)
         {
             OriginalEnabled = original.enabled;

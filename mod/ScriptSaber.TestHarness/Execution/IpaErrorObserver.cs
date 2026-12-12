@@ -3,7 +3,7 @@ using System.Threading;
 using HarmonyLib;
 using IPA.Logging;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Execution
 {
     internal sealed class IpaErrorObserver : IDisposable
     {

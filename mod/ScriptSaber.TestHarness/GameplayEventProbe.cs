@@ -5,6 +5,8 @@ using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Execution.Contracts;
+using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
@@ -13,6 +15,80 @@ namespace ScriptSaber.TestHarness
 {
     internal sealed class GameplayEventProbe : IDisposable
     {
+        internal static IEnumerator RunCase(string check, string expectedHash, bool definitionOpened,
+            GameFlow flow, BeatmapKey key, SoloGameplay solo, CaseContext context, Action? observeFirstCut)
+        {
+            bool fullCombo = check == "FullCombo";
+            var frames = new List<Frame>();
+            GameplayEventProbe CreateProbe(SoloGameplay level) => new GameplayEventProbe(level.Scene, level.Setup,
+                level.Sabers, level.Camera, level.Effect, context.Deadline, frames, context.WriteImage);
+
+            var levelInfo = new
+            {
+                scene = solo.Scene.name,
+                gameplaySceneHandle = solo.Scene.handle,
+                mode = solo.Setup.gameMode,
+                levelId = key.levelId,
+                song = solo.Setup.beatmapLevel.songName,
+                characteristic = key.beatmapCharacteristic.serializedName,
+                difficulty = key.difficulty.ToString(),
+                environment = solo.Setup.targetEnvironmentInfo.serializedName,
+                fpfc = true,
+                camera = solo.CameraName,
+            };
+            context.SetPhase("gameplayEvents");
+            context.WriteLog($"Running the opt-in {check} gameplay events check.");
+            using var probe = CreateProbe(solo);
+            context.ReportDiagnostics(() => new { check, levelInfo, frames, notes = probe.Notes,
+                comboChanges = probe.ComboChanges, finishes = probe.Finishes });
+            foreach (object step in probe.Run(fullCombo, observeFirstCut))
+                yield return step;
+
+            var assertions = new Dictionary<string, bool>
+            {
+                ["expectedDefinitionOpened"] = definitionOpened,
+                ["gameNoteNotifications"] = probe.CutInputsMatched && probe.Notes.Count == (fullCombo ? 2 : 9),
+            };
+            if (fullCombo)
+                assertions["naturalFullCombo"] = probe.NaturalFullCombo;
+            else
+            {
+                assertions["pauseAndResume"] = probe.PauseAndResumeMatched;
+                assertions["seekResetsHistory"] = probe.SeekMatched;
+                flow.RestartLevel();
+                probe.Dispose();
+
+                SoloGameplay restarted = null!;
+                foreach (object? step in flow.WaitForSolo(key, solo.Scene.handle, value => restarted = value))
+                    yield return step;
+                using (var restartedProbe = CreateProbe(restarted))
+                    foreach (object step in restartedProbe.Capture("restart"))
+                        yield return step;
+                var restart = frames[frames.Count - 1];
+                assertions["restartStartsFresh"] = probe.RestartRequested && restart.Name == "restart"
+                    && restart.SceneHandle != solo.Scene.handle && restart.SongTime < 4f && restart.HistoryMatches;
+            }
+
+            var (sourceReads, inputSha256) = context.FinishSourceRead();
+            assertions["inputMatchesRequest"] = sourceReads == (fullCombo ? 1 : 2) && inputSha256 == expectedHash;
+            assertions["eventFrames"] = frames.Count == (fullCombo ? 4 : 15) && frames.All(frame => frame.HistoryMatches);
+            assertions["eventRenderers"] = frames.All(frame => frame.MaterialMatches);
+            assertions["eventPixels"] = frames.All(frame => frame.PixelsMatch);
+            var observations = new
+            {
+                eventCheck = check,
+                levelInfo,
+                processId = context.ProcessId,
+                inputSha256,
+                expectedInputSha256 = expectedHash,
+                sourceReads,
+                notes = probe.Notes,
+                comboChanges = probe.ComboChanges,
+                finishes = probe.Finishes,
+            };
+            context.Complete(new EventCaseResult(check, assertions, () => frames[frames.Count - 1].Image, observations, frames));
+        }
+
         private static readonly Cut[] CutPlan =
         {
             new Cut("left-cut", 4, SaberType.SaberA, 1),

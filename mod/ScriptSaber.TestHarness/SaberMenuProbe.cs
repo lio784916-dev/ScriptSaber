@@ -14,10 +14,14 @@ using HMUI;
 using IPA.Utilities;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.Interop;
+using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Execution.Contracts;
+using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using ScriptSaber.Viewer;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using VRUIControls;
 using Object = UnityEngine.Object;
@@ -26,6 +30,76 @@ namespace ScriptSaber.TestHarness
 {
     internal sealed partial class SaberMenuProbe : IDisposable
     {
+        internal static IEnumerable CheckDisabledGameplay(SoloGameplay off, BeatmapDifficulty difficulty, CaseContext context,
+            Action<(object Observation, bool Passed)> report)
+        {
+            int gameplaySceneHandle = off.Scene.handle;
+            using (var cutProbe = new GameplayEventProbe(off.Scene, off.Setup, off.Sabers, off.Camera, off.Effect,
+                context.Deadline, new List<GameplayEventProbe.Frame>(), context.WriteImage))
+            {
+                foreach (object? step in cutProbe.CheckFirstCut()) yield return step;
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                var note = cutProbe.Notes.Single();
+                var leftOff = SaberObservation.ObserveStandard(off.Sabers.leftSaber, off.Camera);
+                var rightOff = SaberObservation.ObserveStandard(off.Sabers.rightSaber, off.Camera);
+                int replacements = MotionCapture.CountReplacementRenderers();
+                bool eventsSubscribed = GameplayEventsFor(off.Scene);
+                var runtime = (RuntimeSession?)AccessTools.Field(typeof(SaberFeature), "gameplay").GetValue(ActiveSaberFeature())
+                    ?? throw new InvalidDataException("ScriptSaber did not initialize its gameplay runtime.");
+                FrameContext frame = runtime.SongContext(new FrameSample { Hand = RuntimeSession.Left, Time = note.SongTime + 0.1 });
+                uint cutEvents = frame.NoteCut.Count;
+                var disabled = new
+                {
+                    gameplaySceneHandle,
+                    difficulty = difficulty.ToString(),
+                    note,
+                    replacementRendererCount = replacements,
+                    eventsSubscribed,
+                    noteCutEvents = cutEvents,
+                    left = new { leftOff.StandardBody, leftOff.StandardTrailRendererId },
+                    right = new { rightOff.StandardBody, rightOff.StandardTrailRendererId },
+                };
+                bool offPassed = cutProbe.CutInputsMatched && note.AllOK == true && cutEvents == 0
+                    && replacements == 0 && !eventsSubscribed
+                    && leftOff.StandardBody && rightOff.StandardBody
+                    && leftOff.StandardTrailRendererId.HasValue && rightOff.StandardTrailRendererId.HasValue
+                    && leftOff.StandardTrailRendererId != rightOff.StandardTrailRendererId;
+                Texture2D image = ScreenCapture.CaptureScreenshotAsTexture();
+                try { context.WriteImage("gameplay-mod-off.png", MotionCapture.EncodeDisplayPng(image, image.GetPixels32())); }
+                finally { UnityEngine.Object.Destroy(image); }
+                report((disabled, offPassed));
+            }
+        }
+
+        internal static bool? CompareGameplay(SoloGameplay solo, MotionFrame reference, SaberExpectation? expectedSaber,
+            (object Observation, bool Passed)? disabled, Dictionary<string, bool> assertions)
+        {
+            SaberManager sabers = solo.Sabers;
+            assertions["menuStockTrailRestored"] = expectedSaber?.StockTrail == null
+                || (StockTrailObservation.RestoresStockTrail(sabers.leftSaber)
+                    && StockTrailObservation.RestoresStockTrail(sabers.rightSaber));
+
+            if (!disabled.HasValue)
+                return null;
+
+            assertions["modOffPreservesStandard"] = disabled.Value.Passed;
+            bool enabledEvents = GameplayEventsFor(solo.Scene) && reference.Left.AppliedEventFrame != null
+                && reference.Right.AppliedEventFrame != null;
+            assertions["modOnRestoresCustom"] = enabledEvents && reference.Left.ReplacementRendererCount > 0
+                && reference.Right.ReplacementRendererCount > 0;
+            return enabledEvents;
+        }
+
+        private static object ActiveSaberFeature() => AccessTools.Field(typeof(SaberFeature), "active").GetValue(null)
+            ?? throw new InvalidDataException("The ScriptSaber saber feature was not active.");
+
+        private static bool GameplayEventsFor(Scene scene)
+        {
+            return AccessTools.Field(typeof(SaberFeature), "gameplayEvents").GetValue(ActiveSaberFeature()) is GameplayEvents events
+                && events.SceneHandle == scene.handle;
+        }
+
         private const string Source = "active.scriptsaber";
         private static readonly string UserDirectory = Path.Combine(UnityGame.UserDataPath, "ScriptSaber");
         internal static readonly string[] ImageNames = {
@@ -147,9 +221,11 @@ namespace ScriptSaber.TestHarness
         }
 
 
-        internal IEnumerable Run(string mode, byte[] input, float deadline, Measurements measured, Action<string, byte[]> write,
+        internal IEnumerable Run(string mode, byte[] input, CaseContext context, Measurements measured,
             SurfaceReflectionProbe? reflections)
         {
+            float deadline = context.Deadline;
+            Action<string, byte[]> write = context.WriteImage;
             measured.Mode = mode;
             string parentHash = Hash(input);
             string parentId = ContentId(input);
@@ -303,8 +379,9 @@ namespace ScriptSaber.TestHarness
             measured.Hits = hits;
         }
 
-        internal IEnumerable EnableFromSolo(float deadline, Measurements measured)
+        internal IEnumerable EnableFromSolo(CaseContext context, Measurements measured)
         {
+            float deadline = context.Deadline;
             MainMenuViewController mainMenu = MainMenu();
             ViewerPanel compact = null!;
             Tab mods = null!;

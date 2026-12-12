@@ -1,8 +1,10 @@
+// BSIPA looks up the plugin type in the manifest namespace, so this entry point stays at the root.
 using System;
 using System.Globalization;
 using System.IO;
 using IPA;
 using UnityEngine;
+using ScriptSaber.TestHarness.Execution;
 using Logger = IPA.Logging.Logger;
 
 namespace ScriptSaber.TestHarness

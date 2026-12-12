@@ -9,11 +9,11 @@ using BGLib.DotnetExtension.CommandLine;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
+using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using Logger = IPA.Logging.Logger;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Execution
 {
     internal sealed class HarnessSession : MonoBehaviour
     {
@@ -93,7 +93,7 @@ namespace ScriptSaber.TestHarness
             float deadline = Time.realtimeSinceStartup + readyTimeoutSeconds;
             GameScenesManager scenes;
             MenuTransitionsHelper transitions;
-            while (!TryGetMenu(out scenes, out transitions))
+            while (!GameFlow.TryGetMenu(out scenes, out transitions))
             {
                 if (Time.realtimeSinceStartup >= deadline)
                     throw new TimeoutException("The initialized main menu did not become available.");
@@ -178,20 +178,10 @@ namespace ScriptSaber.TestHarness
                 }
 
                 phase = "returnToMenu";
-                if (!run.MenuRestored || !TryGetMenu(out scenes, out transitions))
+                if (!run.MenuRestored || !GameFlow.TryGetMenu(out scenes, out transitions))
                     throw new InvalidOperationException($"Run {requestedId} did not restore the initialized menu.");
                 phase = "request";
             }
-        }
-
-        internal static bool TryGetMenu(out GameScenesManager scenes, out MenuTransitionsHelper transitions)
-        {
-            scenes = FindObjectOfType<GameScenesManager>();
-            transitions = FindObjectOfType<MenuTransitionsHelper>();
-            var menu = FindObjectOfType<MainMenuViewController>();
-            return scenes != null && !scenes.isInTransition && menu != null && menu.isActiveAndEnabled
-                && menu.isActivated && !menu.isInTransition && transitions != null && transitions.isActiveAndEnabled
-                && !SceneManager.GetSceneByName(HarnessRun.GameplaySceneName).isLoaded;
         }
 
         internal static bool Advance(IEnumerator steps, out Exception? failure)

@@ -9,7 +9,7 @@ $exceptions = @{
     'crates/lang' = @{ Limit = 300000; Reason = 'Parser を共有する一体の再帰下降解析で、分割すると公開面が広がるため' }
 }
 $bodyRatchets = @{
-    'mod/ScriptSaber.TestHarness' = @{ Limit = 368552; Reason = 'TestHarness 本体の分割まで' }
+    'mod/ScriptSaber.TestHarness' = @{ Limit = 332198; Reason = 'TestHarness 直下の検査を分割するまで' }
 }
 foreach ($unit in $exceptions.Keys) {
     $exception = $exceptions[$unit]
@@ -125,10 +125,17 @@ $rows = @(
         $unit = "$modUnit/$feature"
         Measure-Unit $unit ($modBody | Where-Object Path -Like "$unit/*")
     }
-    foreach ($unit in 'mod/ScriptSaber.TestHarness', 'mod/InteropSmoke') {
-        $body = Get-SourceFiles (Join-Path $root $unit) $modExtensions $modExclude
-        Measure-Unit $unit $body
+    $harnessUnit = 'mod/ScriptSaber.TestHarness'
+    $harnessBody = Get-SourceFiles (Join-Path $root $harnessUnit) $modExtensions $modExclude
+    Measure-Unit $harnessUnit ($harnessBody | Where-Object Path -NotMatch "^$harnessUnit/(Execution|Observation)/")
+    Measure-Unit "$harnessUnit/Execution" ($harnessBody | Where-Object Path -Match "^$harnessUnit/Execution/(?!Contracts/)")
+    foreach ($folder in 'Execution/Contracts', 'Observation') {
+        $unit = "$harnessUnit/$folder"
+        Measure-Unit $unit ($harnessBody | Where-Object Path -Like "$unit/*")
     }
+
+    $unit = 'mod/InteropSmoke'
+    Measure-Unit $unit (Get-SourceFiles (Join-Path $root $unit) $modExtensions $modExclude)
 
     $web = Join-Path $root 'hosts/web'
     $webExtensions = @('.js', '.mjs', '.html', '.css')
