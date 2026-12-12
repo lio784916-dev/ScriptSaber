@@ -1,4 +1,0 @@
-developer_instructions = """
-作業モデルへの委任には Codex の組み込みサブエージェントを使い、Codex 内で完結させる。
-親が直接担当するか委任するか、およびモデルと推論レベルは docs/codex-model-routing.md に従って決める。
-"""

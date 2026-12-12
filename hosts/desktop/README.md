@@ -55,6 +55,8 @@ AI タブの **Chat AI** で **Copy AI guide** を押し、ガイドをチャッ
 
 検証スクリプトは派生の保存・再読込・初期化、ソースコマンド、AI ガイドとコマンド、プレビュー PNG の寸法を確認し、960×600 と 1280×720 の英語・日本語で 5 タブとファイルメニューを GPU から撮影します。PNG とコマンド結果は `target/desktop/runs/<runId>/` に出力します。バッチだけを実行する場合は `-BatchOnly` を付けます。
 
+Windows の通常ウィンドウでの手操作と、OS が表示する IME 候補ウィンドウは自動検証の範囲外です。
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Test.ps1
 ```

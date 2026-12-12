@@ -2,7 +2,7 @@
 
 Windows x64 の Beat Saber 1.40.8、BSIPA 4.3.6、BeatSaberMarkupLanguage（BSML）1.12.5 を使う。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、Unity Editor 2022.3.22f1 を用意する。[シェーダーのビルド手順](pc-mod.md)
 
-BSIPA と BSML を導入したゲームのコピーを検証専用に用意し、Steam の `steamapps\common` 以外のローカルドライブに置く。ジャンクションやシンボリックリンクを経由しないパスを指定する。ゲームを終了した状態で、リポジトリのルートから Windows PowerShell で実行する。
+BSIPA と BSML を導入したゲームのコピーを検証専用に用意し、Steam の `steamapps\common` 以外のローカルドライブに置く。ジャンクションやシンボリックリンクを経由しないパスを指定する。検証専用のコピーのパスを `$harnessDir` に設定し、`-BeatSaberDir` に渡す。ゲームを終了した状態で、リポジトリのルートから Windows PowerShell で実行する。
 
 ```powershell
 $harnessDir = 'C:\path\to\ScriptSaber-TestHarness\1.40.8'
@@ -165,7 +165,7 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Sour
     -MeasureSurface -RequirePixels blade.matte,blade.metal,blade.glow,blade.player,grip.updated
 ```
 
-WSL のリポジトリルートで Web 版をビルドし、`SCRIPTSABER_PC_SURFACE_RESULTS=/mnt/c/.../result.json node hosts/web/tests/run.mjs` を実行すると、同じ視点空間法線・基本色・光学値・発光倍率を WebGL2 の製品シェーダーへ渡す。Linear RGB は独立計算と両シェーダーの結果を比較し、各チャンネル差 0.003 以下とする。PC の実測値は法線をメッシュとカメラから求め直すため明るいほど誤差が増え、0.003 と基準値の最大チャンネルの 1% の大きい方を許容差とする。Bloom を無効にしたケースの非飽和面は、PC の画面と WebGL の sRGB 出力の各チャンネル差 2/255 以下とする。複数の結果は変数内でパスを `:` で区切る。PC の framebuffer の A は Bloom 重み、Web の Bloom 出力は `rgb × bloom` として照合する。[Web のビルドと検証手順](../hosts/web/README.md#chromium-での検証)
+Web の検証環境でリポジトリのルートから Web 版をビルドする。環境変数 `SCRIPTSABER_PC_SURFACE_RESULTS` にその環境から読める `result.json` のパスを設定し、`node hosts/web/tests/run.mjs` を実行すると、同じ視点空間法線・基本色・光学値・発光倍率を WebGL2 の製品シェーダーへ渡す。Linear RGB は独立計算と両シェーダーの結果を比較し、各チャンネル差 0.003 以下とする。PC の実測値は法線をメッシュとカメラから求め直すため明るいほど誤差が増え、0.003 と基準値の最大チャンネルの 1% の大きい方を許容差とする。Bloom を無効にしたケースの非飽和面は、PC の画面と WebGL の sRGB 出力の各チャンネル差 2/255 以下とする。複数の結果を照合する場合は、OS の `PATH` と同じ区切り文字（Windows は `;`、Linux などは `:`）でパスを区切る。PC の framebuffer の A は Bloom 重み、Web の Bloom 出力は `rgb × bloom` として照合する。[Web のビルドと検証手順](../hosts/web/README.md#chromium-での検証)
 
 にじみの強さは入力の `.bloom(0.25)` を `.bloom(0)` と `.bloom(1)` に変更したケースと比べる。同じゲームプロセスの `RunCase.ps1 -MeasureSurface` で測り、同座標でポスト処理前の背景 RGB が等しい箇所の画面値を照合する。
 
@@ -244,15 +244,15 @@ try {
 | 0 | アサーションに合格し、成果物を照合できた |
 | 2 | アサーションに不合格 |
 | 1 | セットアップ、ビルド、起動、通信、ハーネスの実行、または待機期限で失敗 |
-| 3 | 人が VR で遊んでいるため中断した（`phase` は `vr-busy`）。失敗ではない |
+| 3 | SteamVR の `vrmonitor` または `vrcompositor` の稼働を検出し、実機検証を中断した（`phase` は `vr-busy`） |
 
-### VR プレイ中は起動しない
+### SteamVR 稼働を検出した場合
 
 `Run.ps1`・`Start.ps1`・`RunCase.ps1`・`Watch.ps1` は、ビルドと起動の前、および起動準備とケース実行の待機中に SteamVR の `vrmonitor` か `vrcompositor` を検出すると終了コード 3 を返す。自分が起動したゲームは猶予なく止める。常駐セッションへのケース実行で検出した場合は `Stop.ps1` でセッションを止め、その要約を `sessionStop` に入れる。`Stop.ps1` は検出の対象外で、常に停止できる。
 
-FPFC のゲームも XR の初期化で `vrserver` を起動し、`vrserver` はゲームの終了後も残る。人のプレイと区別できないため判定に使わない。
+FPFC のゲームも XR の初期化で `vrserver` を起動し、`vrserver` はゲームの終了後も残る。判定には `vrmonitor` と `vrcompositor` を使う。
 
-終了コード 3 は正当な中断であり、失敗や連続失敗には数えない。受け取ったら再試行や待機をせず、常駐セッションが残っていれば `Stop.ps1` で止め、ビルドや後続作業も中断する。次のセッションが迷わず再開できる形で途中経過を残して終了する（委任先の作業モデルであれば直ちに作業をやめ、途中経過を親へ返す）。原則は [AGENTS.md](../AGENTS.md#pc-版の実機検証と-vr-プレイ保護) を参照。
+終了コード 3 は正当な中断であり、失敗や連続失敗には数えない。再試行や待機をせず実機検証を中断し、常駐セッションが残っていれば `Stop.ps1` で止める。SteamVR は止めず、実行したコマンドと中断時の状況を記録する。[実機検証の原則](../AGENTS.md#pc-版の実機検証と-steamvr)
 
 `result.json` の `observed.expectedParts` には、コアから得た部品の一覧（名前、種類、頂点数、インデックス数、境界、色の取得元、色、`emission`、`.onFrame` の有無、表面の期待値）が入る。`observed.requirePixels` は要求の値。`frames[]` には視点・位相・フレーム番号・フレーム間隔・撮影処理の所要時間 `captureWorkMilliseconds`・カメラ姿勢が入る。`frames[].left.parts` と `frames[].right.parts` には、部品ごとの名前・種類、レンダラー・メッシュ・材質のインスタンス ID、表示、ビューポート内かどうか、形状の一致、刃元からのずれ、向きのずれ、拡大率のずれ、シェーダー、材質の RGBA、期待色、表面の観測値と期待値、画素、縞が入る。CLI は合格した結果について、これらをコアの期待値と照合する。
 

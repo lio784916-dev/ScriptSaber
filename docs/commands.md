@@ -13,9 +13,9 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
 
 ## Web の準備
 
-Web のビルドは Node.js 20 以降と `wasm32-unknown-unknown` を追加済みの Rust を使う。リポジトリの開発環境では WSL の Ubuntu で実行する。ブラウザー検証には Chromium の OS 依存パッケージを事前に用意する。[ビルドと Chromium の準備](../hosts/web/README.md#chromium-での検証)
+Web のビルドは Node.js 20 以降と `wasm32-unknown-unknown` を追加済みの Rust を使う。Windows では、必要なツールを用意した WSL 環境でも実行できる。ブラウザー検証には Chromium の OS 依存パッケージを事前に用意する。[ビルドと Chromium の準備](../hosts/web/README.md#chromium-での検証)
 
-ブラウザーテスト用の `node_modules` が欠けているかロックファイルが変わった場合は、WSL で `npm ci --prefix hosts/web/tests` を実行する。Chromium の実行ファイルが欠けているか Playwright が更新された場合は、同じ環境で `npm exec --prefix hosts/web/tests -- playwright install chromium` を実行する。OS パッケージの追加は環境を準備する人が行う。
+ブラウザーテスト用の `node_modules` が欠けているかロックファイルが変わった場合は、検証を実行する環境で `npm ci --prefix hosts/web/tests` を実行する。Chromium の実行ファイルが欠けているか Playwright が更新された場合は、同じ環境で `npm exec --prefix hosts/web/tests -- playwright install chromium` を実行する。
 
 ## 配布ファイルを作る
 
@@ -51,7 +51,7 @@ POSIX シェルでは `SCRIPTSABER_ABI_BLESS=1 cargo test --offline --locked -p 
 
 GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。
 
-`./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` 配下を含めて 1 ファイル 30,000 バイト以内とする。T-137 までの分割待ちは計測値を暫定上限とし、標準上限を超えて暫定上限以内なら `ratchet` と表示する。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
+`./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` 配下を含めて 1 ファイル 30,000 バイト以内とする。[分割待ちの本体とテスト](development-roadmap.md#残る分割課題) は計測値を暫定上限とし、標準上限を超えて暫定上限以内なら `ratchet` と表示する。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
 
 ## デスクトップ（`hosts/desktop`）
 
@@ -59,7 +59,7 @@ GitHub Actions は全ブランチへの push と pull request で、ロック済
 
 ## Web（`hosts/web`）
 
-WSL のシェルでリポジトリのルートから実行する。Windows PowerShell からは `wsl.exe --cd "$PWD" bash -lc '<コマンド>'` で起動する。
+準備した環境のシェルでリポジトリのルートから実行する。Windows PowerShell から WSL を使う場合は、たとえば `wsl.exe --cd "$PWD" bash -lc '<コマンド>'` で実行できる。
 
 | ID | コマンド |
 | --- | --- |
@@ -70,25 +70,25 @@ WSL のシェルでリポジトリのルートから実行する。Windows Power
 
 ## C#（PC Mod・TestHarness・InteropSmoke）
 
-ビルド参照用の Beat Saber 1.40.8 には BSIPA 4.3.6 と BSML 1.12.5 を導入しておく。
+BSIPA 4.3.6 と BSML 1.12.5 を導入した Beat Saber 1.40.8 を用意し、そのフォルダーのパスを `$beatSaberDir` に設定する。
 
 | ID | コマンド |
 | --- | --- |
-| `cs-build` | `dotnet build ScriptSaber.sln -c Release -m:1 --disable-build-servers "-p:BeatSaberDir=$PWD\target\harness\instance"` |
+| `cs-build` | `dotnet build ScriptSaber.sln -c Release -m:1 --disable-build-servers "-p:BeatSaberDir=$beatSaberDir"` |
 | `interop` | `app-dll` の後に `dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release --no-build` |
 
 Windows のサンドボックス環境（AppContainer・制限トークン）では、MSBuild 並列ワーカーノード（`MSBuild<pid>`）と Roslyn 共有コンパイラサーバー（`VBCSCompiler`）の名前付きパイプ接続が `Access to the path is denied` で拒否され、既定の並列ビルドが 0 エラーのまま終了コード 1（`MSB5021`）で取り消される。`-m:1 --disable-build-servers`（および `Directory.Build.props` の既定 `UseSharedCompilation=false`）により単一プロセスで安定してビルドでき、サーバープロセスも残留しない。`%AppData%\NuGet\NuGet.Config` を読めないサンドボックス内で `project.assets.json` が生成済みの場合は、`cs-build` に `--no-restore` を付ける。
 
 ## 実機（Beat Saber FPFC、`device`）
 
-検証用のゲームのコピーは `target/harness/instance`（Git 管理外）にある。手順と引数の詳細は [実機検証の手順](test-harness.md) を参照。原則と VR プレイ保護は [AGENTS.md](../AGENTS.md#pc-版の実機検証と-vr-プレイ保護) に従う。
+[実機検証の手順](test-harness.md) に沿って検証専用のゲームのコピーを用意し、そのフォルダーのパスを `$harnessDir` に設定して `-BeatSaberDir` に渡す。[実機検証の原則](../AGENTS.md#pc-版の実機検証と-steamvr)
 
 ```powershell
 # 単発：ビルド・配置・起動・1 ケース・終了
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir .\target\harness\instance -InputPath <入力.scriptsaber> -RequirePixels <blade.名前,grip.名前>
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -InputPath <入力.scriptsaber> -RequirePixels <blade.名前,grip.名前>
 
 # 常駐：同じプロセスで複数ケース（入力だけを差し替える）
-$session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instance | ConvertFrom-Json
+$session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir $harnessDir | ConvertFrom-Json
 & .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId -InputPath <入力> -RequirePixels <blade.名前,grip.名前>
 & .\tools\TestHarness\Stop.ps1 -SessionId $session.sessionId
 ```
@@ -99,7 +99,7 @@ $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir .\target\harness\instan
 
 - 実行前に、ゲームが起動していないことを確認する。DLL を変えたら `Stop.ps1` で終了を確かめてから起動し直す（`Run.ps1 -RestartSessionId` でもよい）。
 - 判定は出力 JSON の `ok` と `exitCode` で行う。PNG は、定量判定に合格したケースの `runId` のものだけを開く。
-- 終了コード 3 は、人が VR で遊んでいる（SteamVR 起動中）ための中断で、失敗ではない。再試行せず、[AGENTS.md](../AGENTS.md#pc-版の実機検証と-vr-プレイ保護) と [VR プレイ中は起動しない](test-harness.md#vr-プレイ中は起動しない) に従って即座に止まり、再開できる状況を残す。
+- 終了コード 3（`vr-busy`）は SteamVR の稼働検出による中断を示す。再試行や待機をせず実機検証を中断し、状況を記録する。[SteamVR 検出時の手順](test-harness.md#steamvr-稼働を検出した場合)
 - 一時的な入力ファイルは `target/harness/` 以下に置く。
 - 終了時は、自分が起動したセッションを必ず `Stop.ps1` で止める。
 

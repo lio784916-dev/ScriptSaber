@@ -55,7 +55,7 @@ tools/                       ビルド・梱包・検証用スクリプト
 
 ## ビルド・テスト・配布
 
-リポジトリのルートから実行します。Web のビルドと検証は、Windows の開発環境では WSL で実行します。
+リポジトリのルートから実行します。Web のビルドと検証は、Node.js と必要な開発ツールを用意した環境で実行します。
 
 | 対象 | コマンド |
 | --- | --- |
@@ -75,20 +75,7 @@ tools/                       ビルド・梱包・検証用スクリプト
 | 言語・描画仕様 | [造形 DSL](docs/geometry-dsl.md) · [パーツイベント](docs/part-events.md) · [描画・形状の再現契約](docs/rendering-contract.md) |
 | 設計・実装境界 | [統合ランタイム](docs/unified-runtime-architecture.md) · [C ABI](docs/unified-runtime-abi.md) · [Studio の編集・解析](docs/studio-architecture.md) · [Windows DLL と C# の接続](docs/windows-interop.md) |
 | ホスト開発 | [Windows アプリ](hosts/desktop/README.md) · [Web Studio と GitHub Pages](hosts/web/README.md) |
-| 開発運用 | [開発ロードマップ](docs/development-roadmap.md) · [申し送り](docs/handoff.md) · [リポジトリ診断](docs/repo-diagnosis-guide.md) · [将来構想](docs/future-vision.md) |
-
-## 作業モデルへの委任
-
-親が調査・実装の境界と完了条件を決め、調査の根拠、実装の差分、検証結果を確認します。Codex 内では組み込みサブエージェントを使用します。[エージェント指針](AGENTS.md#委任とモデル選択) · [Codex モデル選択ガイド](docs/codex-model-routing.md)
-
-外部の呼び出し元からは、認証済みの Codex CLI を使う `tools/ai.ps1` を利用できます。調査には `-ReadOnly`、指示ファイルには `-File`、会話の再開には `-Session` を使います。
-
-```powershell
-.\tools\ai.ps1 -ReadOnly "<調査の指示>"
-.\tools\ai.ps1 -File "<合意済みの実装指示ファイル>"
-```
-
-実行記録は Git 管理外の `.local-notes/ai/runs/<試行ID>/` に保存されます。判定の記録には `tools/ai-log.ps1 -Review`、一覧には `-List` を使います。[委任 CLI](tools/ai.ps1) · [実行ログ CLI](tools/ai-log.ps1)
+| 開発運用 | [開発ロードマップ](docs/development-roadmap.md) · [検証コマンド](docs/commands.md) · [リポジトリ診断](docs/repo-diagnosis-guide.md) · [将来構想](docs/future-vision.md) |
 
 ## ライセンス
 

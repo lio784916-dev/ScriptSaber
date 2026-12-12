@@ -9,13 +9,13 @@ $exceptions = @{
     'crates/lang' = @{ Limit = 300000; Reason = 'Parser を共有する一体の再帰下降解析で、分割すると公開面が広がるため' }
 }
 $bodyRatchets = @{
-    'crates/app' = @{ Limit = 356778; Reason = 'T-137' }
-    'mod/ScriptSaber' = @{ Limit = 234921; Reason = 'T-137' }
-    'mod/ScriptSaber.TestHarness' = @{ Limit = 368032; Reason = 'T-137' }
+    'crates/app' = @{ Limit = 356778; Reason = 'App の責務分割まで' }
+    'mod/ScriptSaber' = @{ Limit = 234921; Reason = 'PC Mod 本体の分割まで' }
+    'mod/ScriptSaber.TestHarness' = @{ Limit = 368032; Reason = 'TestHarness 本体の分割まで' }
 }
 $testRatchets = @{
-    'crates/app/src/tests.rs' = @{ Limit = 111483; Reason = 'T-137' }
-    'crates/app/src/studio/tests.rs' = @{ Limit = 105803; Reason = 'T-137' }
+    'crates/app/src/tests.rs' = @{ Limit = 111483; Reason = 'アプリのテストファイルの分割まで' }
+    'crates/app/src/studio/tests.rs' = @{ Limit = 105803; Reason = 'Studio のテストファイルの分割まで' }
 }
 foreach ($unit in $exceptions.Keys) {
     $exception = $exceptions[$unit]

@@ -80,8 +80,8 @@ function Assert-GameStopped([string] $Executable) {
     }
 }
 
-# SteamVR running means the user is playing in VR. The harness must not start or keep its game alive then.
-# vrserver alone is not a sign of play: the FPFC game's XR initialization starts it and it outlives the game.
+# Detect vrmonitor or vrcompositor before starting or while waiting on a harness game.
+# FPFC's XR initialization starts vrserver, which can outlive the game, so it is excluded.
 $steamVrProcessNames = @('vrmonitor', 'vrcompositor')
 $vrBusyExitCode = 3
 
@@ -90,7 +90,7 @@ function Assert-SteamVrStopped {
         ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
     if ($running.Count) {
         $exception = [InvalidOperationException]::new(
-            "SteamVR is running ($($running -join ', ')). The user is playing in VR, so TestHarness does not run Beat Saber.")
+            "SteamVR processes detected ($($running -join ', ')). TestHarness is stopping the run.")
         $exception.Data['ScriptSaberVrBusy'] = $true
         throw $exception
     }
