@@ -1,6 +1,6 @@
-use super::{DisplayMode, SlotId, StudioAction, UiAction, ViewModel};
+use super::{DisplayMode, Node, SlotId, StudioAction, UiAction, ViewModel};
 use crate::settings::Language;
-use crate::ui::{
+use scriptsaber_ui::{
     engine::*,
     painter::Align,
     theme::{ButtonStyle, THEME},
@@ -93,7 +93,8 @@ pub(super) fn body(vm: &ViewModel) -> Node {
         .gap(s.sm);
     };
     let toolbar = row([
-        field(SlotId::FileInput)
+        field(SlotId::FileInput, THEME.palette.field)
+            .hit_full_rect()
             .action(UiAction::Studio(File))
             .disabled(vm.saving)
             .grow(2.5),
@@ -124,7 +125,8 @@ fn edit(vm: &ViewModel) -> Node {
     .gap(s.xs)
     .height(34.0);
     let editor = column([
-        field(SlotId::CodeEditor)
+        field(SlotId::CodeEditor, THEME.palette.field)
+            .hit_full_rect()
             .action(UiAction::Studio(Source))
             .disabled(vm.saving),
         slot(SlotId::Shortcuts)

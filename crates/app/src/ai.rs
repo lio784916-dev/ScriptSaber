@@ -1,13 +1,14 @@
 mod interface;
 
 use scriptsaber_model::{FrameEvent, FrameHand};
+use scriptsaber_ui::painter::Rect;
 use serde::Deserialize;
 
 use crate::{
     authoring::{Result, Swing},
     preview::HandSelection,
     settings::Language,
-    ui::{Rect, views::DisplayMode},
+    ui::views::DisplayMode,
 };
 
 pub(crate) use interface::State;

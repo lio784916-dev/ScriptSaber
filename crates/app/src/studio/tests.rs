@@ -1,13 +1,16 @@
 use scriptsaber_model::{FrameEvent, FrameNotification};
+use scriptsaber_ui::{
+    Viewport,
+    editor::{FONT_SIZE, TEXT_ROW},
+    painter::{Rect, UI_SOLID, rgba},
+};
 
 use super::*;
 use crate::{
-    HostKind, Viewport,
-    editor::{FONT_SIZE, TEXT_ROW},
+    HostKind,
     settings::Language,
     tests::{assert_resolved_ui, click_on_pane, pane_control, tip_bounds, vr_app},
     ui::views::{Page as WorkspacePage, UiAction as WorkspaceAction},
-    ui::{Rect, UI_SOLID, rgba},
 };
 
 const SECTION: &str = r#"blade {
@@ -32,7 +35,7 @@ fn normal_texture_highlight_uses_the_full_rgb_range() {
     assert!(colors.eq([[128; 3]; 2]));
 }
 
-fn source_layout(app: &App) -> ResolvedLayout {
+fn source_layout(app: &App) -> Layout {
     assert_eq!(app.page, Page::Source);
     app.layout(Pane::Main)
 }
@@ -176,7 +179,7 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
             let layout = studio_layout(&app, pane);
             assert_resolved_ui(&app, &layout);
             let mut studio_controls = 0;
-            for region in &layout.hits {
+            for region in layout.hits() {
                 let UiAction::Studio(action) = region.action else {
                     continue;
                 };
@@ -239,7 +242,7 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
     tab(&mut app, WorkspacePage::Adjustments);
     assert!(
         studio_layout(&app, Pane::Main)
-            .hits
+            .hits()
             .iter()
             .all(|region| !matches!(region.action, UiAction::Studio(_)))
     );
@@ -2098,7 +2101,7 @@ fn studio_fits_both_hands_and_rotates_in_saber_space_during_playback() {
 
 #[test]
 fn source_highlighting_keeps_utf8_ranges_and_ignores_comment_markers_in_strings() {
-    use crate::ui::theme::THEME;
+    use scriptsaber_ui::theme::THEME;
     let source = "let 日本語 = tint(#80fFa0, 0.25mps, 1e-3s, \"\\\"//\") // 色\nstock";
     let tokens: Vec<_> = syntax::tokens(source)
         .map(|(range, color)| (&source[range], color))

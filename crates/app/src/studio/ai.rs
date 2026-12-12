@@ -175,7 +175,7 @@ impl Studio {
     fn run_ai(
         &mut self,
         command: Command<'_>,
-        layout: &ResolvedLayout,
+        layout: &Layout,
         atlas: &Atlas,
         controls: &mut Controls,
         publish: impl FnOnce(Value) -> Result<()>,
@@ -414,7 +414,7 @@ impl Studio {
     fn capture_ai(
         &mut self,
         options: Capture<'_>,
-        layout: &ResolvedLayout,
+        layout: &Layout,
         atlas: &Atlas,
         controls: &mut Controls,
         publish: impl FnOnce(Value) -> Result<()>,

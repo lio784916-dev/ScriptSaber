@@ -5,7 +5,7 @@
 ## 現在の成果物と検証
 
 - Windows と PC Mod は同じ `scriptsaber.dll` を使い、Web は同じクレートから生成した `scriptsaber.wasm` を使う。作品選択と調整は自動保存され、ソースタブで本文編集・補完・断面操作・セッション TOML の共有ができる。[アーキテクチャ](unified-runtime-architecture.md) · [編集・解析設計](studio-architecture.md)
-- 共通 UI は `crates/app/src/ui/theme.rs` の配色・寸法・同梱フォント、`views/*.rs` の画面宣言、`engine.rs` / `painter.rs` のレイアウト・ヒット判定・メッシュ生成で構成する。同梱 TTF/OTF は `ttf-parser` で読み取り、ビルド時に差し替えられる。画面はフォルダー型タブ、連結セグメント、見出し付き `group(...)` を使う。[アーキテクチャ](unified-runtime-architecture.md#アプリの画面構成)
+- `crates/ui/` は配色・寸法・同梱フォント、レイアウト・ヒット判定・メッシュ生成とテキスト編集部品を提供する。画面宣言は `crates/app/src/ui/views/` にあり、フォルダー型タブ、連結セグメント、見出し付き `group(...)` を使う。同梱 TTF/OTF は `ttf-parser` で読み取り、ビルド時に差し替えられる。[アーキテクチャ](unified-runtime-architecture.md#アプリの画面構成)
 - PC Mod の専用画面は 3 ペイン、Solo 選曲中はクイックタブ。TestHarness はペインごとの曲面・照準・展示との距離、Mod 無効時の標準描画、有効化後のカスタム描画、派生版の復元と Reset を検証する。[実機検証](test-harness.md)
 - デスクトップの Windows 検証では、日本語の本文とファイル名、保存の往復、ライブ・バッチでの GPU 撮影を確認した。Web は Chromium の WebGL2 で配信サブパス起動、IME・履歴、入出力、SDF とプレビューを確認した。Web の試験結果は `target/web/runs/<runId>/` に保存する。[Windows](../hosts/desktop/README.md) · [Web](../hosts/web/README.md#chromium-での検証)
 - 編集中の TOML と UI を含む描画シーンは `scriptsaber-app` が担当する。`.onFrame` の実行は `scriptsaber-frame` が担い、DSL からコンパイルしたプログラムの 1 フレームの評価でヒープ確保が 0 回であることを `scriptsaber-lang` の統合テストで検証する。[描画契約](rendering-contract.md) · [パーツ所属イベント](part-events.md)
@@ -20,7 +20,7 @@
 ## 次のフェーズと残課題
 
 - **当面の最優先（`v0.x` 実運用検証）**：公開版への実ユーザーからのフィードバックを集め、不具合や使いにくさを解消する。十分な実運用で問題が出ないことを確認するまで `v1.0` 宣言・後方互換保証は行わない。
-- **`v0.x` 期間の地盤固め（実運用の不具合対応を優先して並行）**：共有データ契約を `crates/model`、形状生成を `crates/geometry`、フレーム評価を `crates/frame`、構文解析と静的評価を `crates/lang`、編集解析と補完を `crates/analysis` に切り出した。精読予算に沿って、次は `crates/app` の 2D UI キットと画面なしセッションを切り出す。その後、ABI を単一ソースから C/C#/JS へ生成し、Clippy の禁止規則と予算超過を CI で検査する。[開発ロードマップ](development-roadmap.md#開発中に守る設計方針)
+- **`v0.x` 期間の地盤固め（実運用の不具合対応を優先して並行）**：共有データ契約を `crates/model`、形状生成を `crates/geometry`、フレーム評価を `crates/frame`、構文解析と静的評価を `crates/lang`、編集解析と補完を `crates/analysis`、2D UI キットを `crates/ui` に切り出した。次は精読予算に沿って画面なしセッションを切り出す。その後、ABI を単一ソースから C/C#/JS へ生成し、Clippy の禁止規則と予算超過を CI で検査する。[開発ロードマップ](development-roadmap.md#開発中に守る設計方針)
 - **Beat Saber 他バージョンへの対応**：`releases.json` の `mods` に対応版 Mod ZIP を追加する。利用者の要望に応じて地盤固めとは別に進める。
 - **`v1.0` 宣言後**：資材対応と将来構想（ノーツ・カメラ・プラットフォーム／ライティング）へ進む。[将来構想](future-vision.md)
 - VR ヘッドセットでは、3 ペインの視認性（文字の読みやすさと左右の見渡しやすさ）、立体視でのパネルと正面展示の奥行き、スティック（左右回転・上下ズーム）とレーザー縦ドラッグの操作感、正面の模型の位置と大きさ、手持ちで振ったときの見え方と操作の邪魔にならないこと、金属の映り込みを手動確認する。

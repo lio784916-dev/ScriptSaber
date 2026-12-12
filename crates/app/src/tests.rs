@@ -1,10 +1,14 @@
 use scriptsaber_model::{FrameHand, FrameNotification};
 
 use super::*;
-use crate::{
-    authoring::{TempoChange, builtin_examples},
-    ui::theme::THEME,
+use scriptsaber_ui::{
+    editor::TEXT_ROW,
+    font::ATLAS_SIZE,
+    painter::{UI_PANEL, UI_SDF, rgba},
+    theme::THEME,
 };
+
+use crate::authoring::{TempoChange, builtin_examples};
 
 const PRISM: &[u8] = include_bytes!("../../lang/tests/fixtures/compact-prism.scriptsaber");
 
@@ -12,11 +16,11 @@ fn point(view: Viewport, x: f32, y: f32) -> [f32; 2] {
     [x / view.width, y / view.height]
 }
 
-fn click(app: &mut App, rect: ui::Rect) {
+fn click(app: &mut App, rect: Rect) {
     click_on_pane(app, Pane::Main, rect);
 }
 
-pub(crate) fn click_on_pane(app: &mut App, pane: Pane, rect: ui::Rect) -> Step {
+pub(crate) fn click_on_pane(app: &mut App, pane: Pane, rect: Rect) -> Step {
     let point = point(
         app.views[pane as usize],
         rect.left() + rect.width() * 0.5,
@@ -27,11 +31,11 @@ pub(crate) fn click_on_pane(app: &mut App, pane: Pane, rect: ui::Rect) -> Step {
     app.step(0.016).unwrap()
 }
 
-pub(crate) fn viewer_control(app: &App, control: UiAction) -> ui::Rect {
+pub(crate) fn viewer_control(app: &App, control: UiAction) -> Rect {
     pane_control(app, Pane::Main, control)
 }
 
-pub(crate) fn pane_control(app: &App, pane: Pane, control: UiAction) -> ui::Rect {
+pub(crate) fn pane_control(app: &App, pane: Pane, control: UiAction) -> Rect {
     app.layout(pane)
         .action_rect(control)
         .expect("control on the active workspace tab")
@@ -76,7 +80,7 @@ fn click_control(app: &mut App, control: UiAction) {
 
 const WORKSPACE_SIZES: [(f32, f32); 2] = [(960.0, 600.0), (1280.0, 720.0)];
 
-pub(crate) fn tip_bounds(app: &App) -> Option<ui::Rect> {
+pub(crate) fn tip_bounds(app: &App) -> Option<Rect> {
     app.ui_mesh(Pane::Main)
         .unwrap()
         .vertices
@@ -84,11 +88,11 @@ pub(crate) fn tip_bounds(app: &App) -> Option<ui::Rect> {
         .0
         .iter()
         .find_map(|quad| {
-            if quad[0].color == ui::rgba(0x172838) && quad[0].kind == UI_PANEL {
+            if quad[0].color == rgba(0x172838) && quad[0].kind == UI_PANEL {
                 let [x, y] = quad[0].pos;
                 let [u, v] = quad[0].uv;
                 let [half_w, half_h] = quad[0].sdf_params;
-                let panel = ui::Rect::new(
+                let panel = Rect::new(
                     x - u - half_w,
                     y - v - half_h,
                     x - u + half_w,
@@ -101,14 +105,14 @@ pub(crate) fn tip_bounds(app: &App) -> Option<ui::Rect> {
         })
 }
 
-fn has_glyph(app: &mut App, rect: ui::Rect, character: char, size: f32) -> bool {
+fn has_glyph(app: &mut App, rect: Rect, character: char, size: f32) -> bool {
     pane_has_glyph(app, Pane::Main, rect, character, size)
 }
 
 pub(crate) fn pane_has_glyph(
     app: &mut App,
     pane: Pane,
-    rect: ui::Rect,
+    rect: Rect,
     character: char,
     size: f32,
 ) -> bool {
@@ -170,7 +174,7 @@ fn retained_ui_has_valid_indices_catalog_clips_and_stable_atlas_pages() {
         ui.batches
             .iter()
             .filter(|batch| {
-                let clip = ui::Rect(batch.clip_rect);
+                let clip = Rect(batch.clip_rect);
                 batch.atlas_page == 0 && clip.intersect(row) == clip
             })
             .count()
@@ -274,7 +278,7 @@ fn workspace_controls_fit_in_both_languages_at_supported_sizes() {
     }
 }
 
-pub(crate) fn assert_resolved_ui(app: &App, layout: &ResolvedLayout) {
+pub(crate) fn assert_resolved_ui(app: &App, layout: &Layout) {
     for (text, bounds, size, slant, padding) in layout.labels() {
         let required = app.atlas.measure(text, size) + 2.0 * (padding + size * slant.abs());
         assert!(
@@ -310,7 +314,7 @@ fn assert_vr_layout_labels(app: &App, pane: Pane) {
     assert_resolved_ui(app, &layout);
 }
 
-fn assert_folder_tabs(layout: &ResolvedLayout, pages: &[Page]) {
+fn assert_folder_tabs(layout: &Layout, pages: &[Page]) {
     let panel = layout.slot(SlotId::TabsPanel);
     let mut right = panel.left();
     for &page in pages {
@@ -354,7 +358,7 @@ fn assert_widget_rows(app: &mut App, pane: Pane) {
     app.scroll[app.page as usize] = previous;
 }
 
-pub(crate) fn assert_disjoint_regions(viewport: ui::Rect, regions: &[ui::Rect]) {
+pub(crate) fn assert_disjoint_regions(viewport: Rect, regions: &[Rect]) {
     let regions: Vec<_> = regions
         .iter()
         .filter(|rect| rect.width() > 0.0 && rect.height() > 0.0)
@@ -411,7 +415,7 @@ fn vr_layout_fits_both_languages_and_publishes_each_pane_separately() {
                     .all(|&index| (index as usize) < mesh.vertices.len())
             );
             assert!(mesh.batches.iter().all(|batch| {
-                let clip = ui::Rect(batch.clip_rect);
+                let clip = Rect(batch.clip_rect);
                 clip.intersect(layout.viewport) == clip
             }));
             let mut view = app.views[pane as usize];
@@ -587,20 +591,17 @@ fn vr_solo_fits_three_tabs_and_uses_quick_controls_in_both_languages() {
             assert_eq!(layout.page, page);
             assert_eq!(
                 layout
-                    .hits
+                    .hits()
                     .iter()
                     .filter(|hit| matches!(hit.action, UiAction::Page(_)))
                     .count(),
                 3
             );
-            assert!(layout.hits.iter().all(|hit| !matches!(
+            assert!(layout.hits().iter().all(|hit| !matches!(
                 hit.action,
                 UiAction::Page(Page::Source | Page::Ai) | UiAction::NewSource
             )));
-            assert_eq!(
-                layout.slot(SlotId::SourcePreviewControls),
-                ui::Rect::default()
-            );
+            assert_eq!(layout.slot(SlotId::SourcePreviewControls), Rect::default());
             assert!(layout.slot(SlotId::Title).right() <= layout.slot(SlotId::Status).left());
             assert!(layout.slot(SlotId::Status).bottom() < layout.slot(SlotId::TabsPanel).top());
             assert!(layout.slot(SlotId::Preview).right() < layout.slot(SlotId::TabsPanel).left());
@@ -1942,7 +1943,7 @@ pub(crate) fn assert_preview_fits(app: &App) {
     assert_eq!(scene.up, [0.0, 0.0, 1.0]);
     assert!(scene.eye_m[0] < 0.0);
     assert_eq!(scene.eye_m[1..], scene.target_m[1..]);
-    let clip = ui::Rect(scene.clip_rect);
+    let clip = Rect(scene.clip_rect);
     let tangent = (scene.fov_y_radians * 0.5).tan();
     let aspect = clip.width() / clip.height();
     let points = (0..scene.mesh_count)
@@ -1974,7 +1975,7 @@ pub(crate) fn framing(app: &App) -> ([f32; 3], [f32; 3], f32) {
 }
 
 pub(crate) fn preview_point(app: &App, u: f32, v: f32) -> [f32; 2] {
-    let rect = ui::Rect(app.preview_scene().clip_rect);
+    let rect = Rect(app.preview_scene().clip_rect);
     point(
         app.views[Pane::Main as usize],
         rect.left() + u * rect.width(),
@@ -2009,7 +2010,7 @@ trail {}",
         .unwrap();
         app.step(0.0).unwrap();
         let scene = app.preview_scene();
-        let clip = ui::Rect(scene.clip_rect);
+        let clip = Rect(scene.clip_rect);
         let lines = app.preview_grid().to_owned();
         assert_eq!(lines.len(), 2 + 7 + 9);
         let marks: Vec<_> = lines.iter().filter(|line| line.mark != 0).collect();
@@ -2427,7 +2428,7 @@ trail {}",
     app.step(0.0).unwrap();
     click_control(&mut app, UiAction::CyclePreviewHand);
     let initial = app.preview_scene();
-    let clip = ui::Rect(initial.clip_rect);
+    let clip = Rect(initial.clip_rect);
     let project =
         |scene: PreviewScene, point| scene.projection(clip).project_centered(point).unwrap();
     let vertical_scale = |scene: PreviewScene, x| {
@@ -2659,9 +2660,9 @@ fn rotation_axis_is_analog_and_only_applies_for_the_current_panel_sample() {
     }
 }
 
-pub(crate) fn assert_slanted_hit(layout: &ResolvedLayout, action: UiAction) {
+pub(crate) fn assert_slanted_hit(layout: &Layout, action: UiAction) {
     let region = layout
-        .hits
+        .hits()
         .iter()
         .find(|region| region.action == action)
         .unwrap();
@@ -2858,15 +2859,15 @@ fn ai_modes_fit_the_workspace_and_follow_host_visibility() {
             let chat = app.layout(Pane::Main);
             assert_resolved_ui(&app, &chat);
             assert_folder_tabs(&chat, &Page::ALL);
-            assert!(chat.slot(SlotId::AiCommand).height() >= 3.0 * editor::TEXT_ROW);
-            assert!(chat.slot(SlotId::AiResult).height() >= 3.0 * editor::TEXT_ROW);
+            assert!(chat.slot(SlotId::AiCommand).height() >= 3.0 * TEXT_ROW);
+            assert!(chat.slot(SlotId::AiResult).height() >= 3.0 * TEXT_ROW);
             assert!(chat.slot(SlotId::AiCommand).bottom() < chat.slot(SlotId::AiResult).top());
 
             click_control(&mut app, UiAction::Ai(AiAction::Agent));
             let agent = app.layout(Pane::Main);
             assert_resolved_ui(&app, &agent);
             for slot in [SlotId::AiRequest, SlotId::AiPrompt, SlotId::AiActivity] {
-                assert!(agent.slot(slot).height() >= editor::TEXT_ROW);
+                assert!(agent.slot(slot).height() >= TEXT_ROW);
             }
             assert!(!agent.slot(SlotId::AiCommand).has_area());
 
@@ -2884,7 +2885,7 @@ fn ai_modes_fit_the_workspace_and_follow_host_visibility() {
     assert_eq!(app.page, Page::Source);
     let vr = app.layout(Pane::Right);
     assert_eq!(
-        vr.hits
+        vr.hits()
             .iter()
             .filter(|hit| matches!(hit.action, UiAction::Page(_)))
             .count(),

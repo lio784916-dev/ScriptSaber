@@ -1,5 +1,5 @@
-use super::{SlotId, UiAction, ViewModel};
-use crate::ui::{engine::*, theme::THEME};
+use super::{Node, SlotId, UiAction, ViewModel};
+use scriptsaber_ui::{engine::*, theme::THEME};
 
 pub(super) fn list(vm: &ViewModel) -> Node {
     if vm.events.is_empty() && vm.trial_combo.is_none() {

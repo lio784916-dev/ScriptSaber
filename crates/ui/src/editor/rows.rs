@@ -1,18 +1,18 @@
 use std::ops::Range;
 
-use crate::{authoring::document_lines, font::Atlas};
+use crate::font::Atlas;
 
 use super::FONT_SIZE;
 
 #[derive(Default)]
-pub(crate) struct DisplayRows {
+pub struct DisplayRows {
     pub revision: u64,
     pub width: f32,
     pub rows: Vec<DisplayRow>,
     composition: Option<Composition>,
 }
 
-pub(crate) struct DisplayRow {
+pub struct DisplayRow {
     pub start: usize,
     pub end: usize,
     pub number: Option<usize>,
@@ -26,7 +26,7 @@ struct Composition {
 }
 
 impl DisplayRows {
-    pub(crate) fn new(
+    pub fn new(
         source: &str,
         revision: u64,
         width: f32,
@@ -69,7 +69,7 @@ impl DisplayRows {
         }
     }
 
-    pub(crate) fn preedit(&self) -> Option<(usize, &str)> {
+    pub fn preedit(&self) -> Option<(usize, &str)> {
         self.composition.as_ref().map(|composition| {
             let range = &composition.range;
             (range.start, &composition.text[range.clone()])
@@ -98,13 +98,13 @@ impl DisplayRows {
         })
     }
 
-    pub(crate) fn to_source(&self, offset: usize) -> usize {
+    pub fn to_source(&self, offset: usize) -> usize {
         self.composition.as_ref().map_or(offset, |composition| {
             offset - (offset.saturating_sub(composition.range.start)).min(composition.range.len())
         })
     }
 
-    pub(crate) fn row_at(&self, offset: usize, upstream: bool) -> usize {
+    pub fn row_at(&self, offset: usize, upstream: bool) -> usize {
         let index = self
             .rows
             .partition_point(|row| row.start <= offset)
@@ -139,7 +139,21 @@ fn wrap_at(text: &str, width: f32, atlas: &Atlas) -> usize {
     text.len()
 }
 
-pub(crate) fn lines(source: &str) -> impl Iterator<Item = (usize, &str)> {
+pub fn document_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut remaining = Some(text);
+    std::iter::from_fn(move || {
+        let text = remaining.take()?;
+        if let Some(end) = text.find(['\r', '\n']) {
+            let (line, rest) = text.split_at(end);
+            remaining = Some(rest.strip_prefix("\r\n").unwrap_or(&rest[1..]));
+            Some(line)
+        } else {
+            Some(text)
+        }
+    })
+}
+
+pub fn lines(source: &str) -> impl Iterator<Item = (usize, &str)> {
     document_lines(source).map(move |line| {
         let start = line.as_ptr() as usize - source.as_ptr() as usize;
         let line = if start == 0 {
@@ -151,7 +165,7 @@ pub(crate) fn lines(source: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-pub(crate) fn previous(source: &str, cursor: usize) -> usize {
+pub fn previous(source: &str, cursor: usize) -> usize {
     if source[..cursor].ends_with("\r\n") {
         return cursor - 2;
     }
@@ -163,14 +177,14 @@ pub(crate) fn previous(source: &str, cursor: usize) -> usize {
         .max(floor)
 }
 
-pub(crate) fn next(source: &str, cursor: usize) -> usize {
+pub fn next(source: &str, cursor: usize) -> usize {
     if source[cursor..].starts_with("\r\n") {
         return cursor + 2;
     }
     cursor + source[cursor..].chars().next().map_or(0, char::len_utf8)
 }
 
-pub(crate) fn hit_x(line: &str, x: f32, atlas: &Atlas) -> usize {
+pub fn hit_x(line: &str, x: f32, atlas: &Atlas) -> usize {
     let mut width = 0.0;
     for (index, ch) in line.char_indices() {
         let advance = atlas.advance(ch) * FONT_SIZE;

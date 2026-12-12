@@ -4,6 +4,7 @@ use scriptsaber_lang::{
     GeometryChange, GeometryScene, GeometryStep, PartialGeometry, SceneHandle, SceneMaterial,
 };
 use scriptsaber_model::TextureValue;
+use scriptsaber_ui::editor::rows::document_lines;
 use serde_json::{Value as Json, json};
 
 use crate::authoring::{
@@ -846,20 +847,6 @@ fn whole_replace(before: &str, after: &str) -> ([Replacement; 1], [Replacement; 
 
 fn is_control(handle: &SceneHandle, step: usize, role: &str) -> bool {
     handle.step == step && handle.role == role
-}
-
-pub(crate) fn document_lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut remaining = Some(text);
-    std::iter::from_fn(move || {
-        let text = remaining.take()?;
-        if let Some(end) = text.find(['\r', '\n']) {
-            let (line, rest) = text.split_at(end);
-            remaining = Some(rest.strip_prefix("\r\n").unwrap_or(&rest[1..]));
-            Some(line)
-        } else {
-            Some(text)
-        }
-    })
 }
 
 fn checked_cursor(text: &str, line: i64, column: i64) -> Result<(usize, usize)> {

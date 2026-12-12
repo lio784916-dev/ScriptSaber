@@ -123,7 +123,7 @@ WASM ホストは線形メモリに読み書きする領域を `scriptsaber_allo
 
 字形の内側ほど値が大きく、種類 `1` の `UiVertex.sdf_params` は `[距離の片側幅（テクセル）, エッジ閾値]` です。現在は `[5, 0.5]` です。サンプル値を `s`、閾値を `e` として `w = max(0.5 * fwidth(s), 1.0 / 255.0)` とし、`smoothstep(e - w, e + w, s)` を頂点色のアルファに乗算します。
 
-既定の同梱 OTF は Noto Sans Mono CJK JP Regular です。ビルド時に差し替えられる同梱 TTF または OTF の字形・送り幅を `ttf-parser` で取得します。文字列を縦方向に中央揃えするときは、アセンダーと負のディセンダーの平均を em 単位に換算してベースラインを置きます。未収録の Unicode スカラー値には同フォントの U+FFFD を使います。既定フォントの著作権表示と利用条件は `crates/app/assets/OFL-1.1.txt` にあります。
+既定の同梱 OTF は Noto Sans Mono CJK JP Regular です。ビルド時に差し替えられる同梱 TTF または OTF の字形・送り幅を `ttf-parser` で取得します。文字列を縦方向に中央揃えするときは、アセンダーと負のディセンダーの平均を em 単位に換算してベースラインを置きます。未収録の Unicode スカラー値には同フォントの U+FFFD を使います。既定フォントの著作権表示と利用条件は `crates/ui/assets/OFL-1.1.txt` にあります。
 
 ## アクティブセイバーとプレビュー
 

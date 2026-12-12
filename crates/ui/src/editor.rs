@@ -1,14 +1,15 @@
-pub(crate) mod rows;
+pub mod rows;
+pub mod text_area;
 
-use crate::{font::Atlas, ui::Rect};
+use crate::{font::Atlas, painter::Rect};
 
-pub(crate) const LABEL_LIMIT: usize = 512;
-pub(crate) const FONT_SIZE: f32 = crate::ui::theme::THEME.text.code;
-pub(crate) const TEXT_ROW: f32 = 23.0;
-pub(crate) const FIELD_PADDING: f32 = 8.0;
+pub const LABEL_LIMIT: usize = 512;
+pub const FONT_SIZE: f32 = crate::theme::THEME.text.code;
+pub const TEXT_ROW: f32 = 23.0;
+pub const FIELD_PADDING: f32 = 8.0;
 
 #[derive(Default)]
-pub(crate) struct Editor {
+pub struct Editor {
     pub text: String,
     pub preedit: String,
     pub caret: usize,
@@ -87,7 +88,7 @@ impl Editor {
     }
 }
 
-pub(crate) fn single_line(text: &str, limit: usize) -> String {
+pub fn single_line(text: &str, limit: usize) -> String {
     let mut size = 0;
     text.chars()
         .filter(|c| !c.is_control())

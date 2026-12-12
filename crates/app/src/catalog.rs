@@ -5,13 +5,11 @@ use std::{
 
 use scriptsaber_lang::{Diagnostic, open};
 use scriptsaber_model::SaberDefinition;
+use scriptsaber_ui::editor::{LABEL_LIMIT, single_line};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{
-    AppError, LABEL_LIMIT, authoring::builtin_examples, editor::single_line, read_json,
-    valid_catalog_id,
-};
+use crate::{AppError, authoring::builtin_examples, read_json, valid_catalog_id};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

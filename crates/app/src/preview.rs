@@ -1,6 +1,7 @@
 use std::sync::{Arc, Weak};
 
 use scriptsaber_model::{FrameHand, FramePaint};
+use scriptsaber_ui::{painter::Rect, theme::THEME};
 
 use crate::{
     PreviewMesh, PreviewScene, PreviewTrail,
@@ -9,7 +10,6 @@ use crate::{
     content::{ContentPaint, HANDS, SaberContent, trail_paint},
     render_data::rgb,
     scene::{AxialDrag, Bounds, OrbitFit, PreviewCamera, PreviewFit, PreviewGridLine, grid_lines},
-    ui::{Rect, theme::THEME},
 };
 
 #[derive(Default)]

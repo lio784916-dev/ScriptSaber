@@ -1,15 +1,12 @@
 use super::{
-    DisplayMode, Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source,
+    DisplayMode, Node, Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source,
 };
-use crate::{
-    HostKind,
-    authoring::TempoChange,
-    preview::HandSelection,
-    ui::{
-        engine::*,
-        painter::Align,
-        theme::{ButtonStyle, THEME},
-    },
+use crate::{HostKind, authoring::TempoChange, preview::HandSelection};
+
+use scriptsaber_ui::{
+    engine::*,
+    painter::Align,
+    theme::{ButtonStyle, THEME},
 };
 
 pub(crate) fn workspace_view(vm: &ViewModel) -> (Node, Option<Node>) {
@@ -32,7 +29,7 @@ pub(crate) fn workspace_view(vm: &ViewModel) -> (Node, Option<Node>) {
 }
 
 pub(crate) fn capture_view() -> Node {
-    field(SlotId::Preview)
+    field(SlotId::Preview, THEME.palette.preview_bg)
         .slant(0.0)
         .children([slot(SlotId::SourcePreviewContent)])
 }
@@ -146,7 +143,7 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
     .gap(s.xs)
     .height(36.0);
     let mut content = Vec::new();
-    let mut field = field(SlotId::Preview).below(SlotId::FileMenu);
+    let mut field = field(SlotId::Preview, THEME.palette.preview_bg).below(SlotId::FileMenu);
     let vr = vm.host.uses_world_preview();
     if vm.page.uses_studio() {
         content.push(source::preview_controls(vm));

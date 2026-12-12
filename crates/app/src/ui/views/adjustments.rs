@@ -1,8 +1,7 @@
-use super::{AdjustmentRow, SlotId, UiAction, ViewModel, workspace::reset};
-use crate::{
-    HostKind,
-    ui::{engine::*, theme::THEME},
-};
+use super::{AdjustmentRow, Node, SlotId, UiAction, ViewModel, workspace::reset};
+use crate::HostKind;
+
+use scriptsaber_ui::{engine::*, theme::THEME};
 
 pub(super) fn list(vm: &ViewModel) -> Node {
     let list = scroll_list(

@@ -1,30 +1,34 @@
-mod text_area;
-
 use std::collections::VecDeque;
 
+use scriptsaber_ui::{
+    Key,
+    editor::{
+        Editor, LABEL_LIMIT, single_line,
+        text_area::{TextArea, TextInput},
+    },
+    painter::Painter,
+    theme::THEME,
+};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    ActionKind, App, HostKind, Input, IoResult, Key, Pane,
-    editor::{Editor, LABEL_LIMIT, single_line},
+    ActionKind, App, HostKind, IO_LIMIT, Input, IoResult, Pane,
     settings::Language,
     ui::{
-        Painter, ResolvedLayout,
-        theme::THEME,
+        Layout,
         views::{AiAction, SlotId, UiAction},
     },
 };
 
 use super::{Host, Origin, chat_guide};
-use text_area::{CommandInput, TextArea};
 
 #[derive(Default)]
 pub(crate) struct State {
     pub host: Host,
     agent: bool,
     focus: Option<AiAction>,
-    command: CommandInput,
+    command: TextInput<IO_LIMIT>,
     request: Editor,
     result: TextArea,
     result_kind: ResultKind,
@@ -103,7 +107,7 @@ impl State {
     pub fn draw(
         &mut self,
         painter: &mut Painter<'_>,
-        layout: &ResolvedLayout,
+        layout: &Layout,
         host: HostKind,
         lang: Language,
     ) {
@@ -162,7 +166,7 @@ impl State {
 }
 
 impl App {
-    pub(crate) fn ai_input(&mut self, input: &Input, layout: &ResolvedLayout) {
+    pub(crate) fn ai_input(&mut self, input: &Input, layout: &Layout) {
         let state = &mut self.ai;
         let rect = layout.slot(SlotId::AiCommand);
         let mut copy = None;

@@ -1,10 +1,11 @@
 use scriptsaber_model::{ColorTexture, NormalMap, Stripes, TextureAxis, TextureValue};
 
-use crate::{
+use scriptsaber_ui::{
     editor::{LABEL_LIMIT, single_line},
-    render_data::rgb,
-    ui::{Painter, Rect, ellipsize},
+    painter::{Painter, Rect, ellipsize},
 };
+
+use crate::render_data::rgb;
 
 use super::draw::{BUTTON_PADDING, HEADING_SIZE, MUTED, heading};
 
@@ -421,7 +422,9 @@ fn byte(value: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{App, ui::UiMesh};
+    use scriptsaber_ui::painter::{UI_SOLID, UiMesh};
+
+    use crate::App;
     use scriptsaber_lang::{GeometryChange, geometry_steps};
 
     fn etched_textures() -> [TextureValue; 4] {
@@ -479,7 +482,7 @@ mod tests {
                 .mesh
                 .vertices
                 .iter()
-                .filter(|vertex| vertex.kind == crate::ui::UI_SOLID)
+                .filter(|vertex| vertex.kind == UI_SOLID)
                 .count()
         };
         let large = Rect::new(0.0, 0.0, 1000.0, 800.0);

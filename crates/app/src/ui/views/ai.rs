@@ -1,10 +1,9 @@
-use super::{AiAction, SlotId, UiAction, ViewModel};
-use crate::{
-    HostKind,
-    ui::{
-        engine::*,
-        theme::{ButtonStyle, THEME},
-    },
+use super::{AiAction, Node, SlotId, UiAction, ViewModel};
+use crate::HostKind;
+
+use scriptsaber_ui::{
+    engine::*,
+    theme::{ButtonStyle, THEME},
 };
 
 pub(super) fn body(vm: &ViewModel) -> Node {
@@ -49,7 +48,7 @@ fn chat(vm: &ViewModel) -> Node {
         group(
             vm.tr("2. Run AI command", "2. AI コマンドを実行"),
             [
-                field(SlotId::AiCommand).action(UiAction::Ai(Command)),
+                field(SlotId::AiCommand, THEME.palette.field).action(UiAction::Ai(Command)),
                 row([
                     button(vm.tr("Paste & Run", "貼り付けて実行"))
                         .style(ButtonStyle::Primary)
@@ -65,7 +64,7 @@ fn chat(vm: &ViewModel) -> Node {
         group(
             vm.tr("3. Result (auto-copied)", "3. 実行結果（自動コピー）"),
             [
-                field(SlotId::AiResult),
+                field(SlotId::AiResult, THEME.palette.field),
                 button(vm.tr("Copy result", "結果をコピー"))
                     .action(UiAction::Ai(CopyResult))
                     .disabled(!vm.ai_has_result)
@@ -80,7 +79,7 @@ fn agent(vm: &ViewModel) -> Node {
     column([
         group(
             vm.tr("Request (optional)", "やりたいこと（任意）"),
-            [field(SlotId::AiRequest)
+            [field(SlotId::AiRequest, THEME.palette.field)
                 .action(UiAction::Ai(AiAction::Request))
                 .height(34.0)],
         )
@@ -88,7 +87,7 @@ fn agent(vm: &ViewModel) -> Node {
         group(
             vm.tr("Agent prompt", "エージェントへの依頼文"),
             [
-                field(SlotId::AiPrompt),
+                field(SlotId::AiPrompt, THEME.palette.field),
                 button(vm.tr("Copy prompt", "依頼文をコピー"))
                     .style(ButtonStyle::Primary)
                     .action(UiAction::Ai(AiAction::CopyPrompt))
@@ -98,7 +97,7 @@ fn agent(vm: &ViewModel) -> Node {
         .grow(1.35),
         group(
             vm.tr("Recent agent activity", "エージェントの実行履歴"),
-            [field(SlotId::AiActivity)],
+            [field(SlotId::AiActivity, THEME.palette.field)],
         ),
     ])
     .gap(THEME.space.sm)

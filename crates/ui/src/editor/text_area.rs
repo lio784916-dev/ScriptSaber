@@ -1,17 +1,18 @@
 use std::ops::Range;
 
 use crate::{
-    Direction, IO_LIMIT, Key,
+    Direction, Key,
     editor::{
         Editor, FIELD_PADDING, FONT_SIZE, TEXT_ROW,
         rows::{DisplayRows, hit_x, next, previous},
     },
     font::Atlas,
-    ui::{Painter, Rect, theme::THEME},
+    painter::{Painter, Rect},
+    theme::THEME,
 };
 
 #[derive(Default)]
-pub(super) struct TextArea {
+pub struct TextArea {
     pub text: String,
     pub scroll: f32,
     revision: u64,
@@ -99,7 +100,7 @@ impl TextArea {
 }
 
 #[derive(Default)]
-pub(super) struct CommandInput {
+pub struct TextInput<const MAX_BYTES: usize> {
     pub area: TextArea,
     pub caret: usize,
     pub preedit: String,
@@ -107,7 +108,7 @@ pub(super) struct CommandInput {
     upstream: bool,
 }
 
-impl CommandInput {
+impl<const MAX_BYTES: usize> TextInput<MAX_BYTES> {
     pub fn replace(&mut self, text: String) {
         self.area.replace(text);
         self.caret = self.area.text.len();
@@ -174,7 +175,7 @@ impl CommandInput {
     fn replace_range(&mut self, range: Range<usize>, text: &str, rect: Rect, atlas: &Atlas) {
         let mut limit = text
             .len()
-            .min(IO_LIMIT - (self.area.text.len() - range.len()));
+            .min(MAX_BYTES.saturating_sub(self.area.text.len() - range.len()));
         while !text.is_char_boundary(limit) {
             limit -= 1;
         }

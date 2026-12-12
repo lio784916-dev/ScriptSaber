@@ -17,7 +17,6 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub(crate) use geometry::millimeters;
 pub(crate) use session::{
     NEW_SOURCE_TEMPLATE, TrailAppearance, blade_length, build_trail, diagnostic_value,
-    document_lines,
 };
 pub(crate) use view::{MIN_TEMPO, SWING_HALF_ANGLE_DEG, SwingCycle, valid_tempo};
 

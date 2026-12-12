@@ -1,5 +1,3 @@
-pub const FONT_BYTES: &[u8] = include_bytes!("../../assets/NotoSansMonoCJKjp-Regular.otf");
-
 use super::painter::rgba;
 
 /// UI 全体の配色、形状、文字サイズ。色は `rgba(0xRRGGBB)` で指定する。
@@ -165,7 +163,7 @@ pub struct TextSizes {
 
 /// ボタンの用途。ビューではここから役割を選ぶ。
 #[derive(Clone, Copy)]
-pub(crate) enum ButtonStyle {
+pub enum ButtonStyle {
     Primary,
     Secondary,
     Ghost,

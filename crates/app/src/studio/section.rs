@@ -1,9 +1,11 @@
 use scriptsaber_lang::SceneSection;
 
-use crate::{
-    authoring::Session,
-    ui::{Painter, Rect, theme::THEME},
+use scriptsaber_ui::{
+    painter::{Painter, Rect},
+    theme::THEME,
 };
+
+use crate::authoring::Session;
 
 #[derive(Clone, Copy)]
 pub(super) struct Plane {

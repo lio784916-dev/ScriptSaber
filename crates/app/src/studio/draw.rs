@@ -3,15 +3,17 @@ use scriptsaber_model::{
     catalog::{ParameterForm, ParameterHint},
 };
 
+use scriptsaber_ui::{
+    editor::{Editor, FONT_SIZE, LABEL_LIMIT, TEXT_ROW, single_line},
+    engine::PointerState,
+    painter::{Painter, Rect},
+    theme::THEME,
+};
+
 use crate::{
     HostKind, Pane,
-    editor::{Editor, FONT_SIZE, LABEL_LIMIT, TEXT_ROW, single_line},
     settings::Language,
-    ui::{
-        DetailItem, Interaction, Painter, Rect, ResolvedLayout, SourceView,
-        theme::THEME,
-        views::{SlotId, UiAction},
-    },
+    ui::{DetailItem, Layout, SourceView, views::SlotId},
 };
 
 use super::{DisplayMode, Studio, StudioAction, section::Plane, source::text_left, syntax};
@@ -25,11 +27,14 @@ pub(super) const BUTTON_PADDING: f32 = THEME.space.xs;
 pub(super) const HEADING_SIZE: f32 = THEME.text.subtitle;
 
 impl Studio {
-    pub(crate) fn interaction(&self, pane: Pane) -> Interaction {
+    pub(crate) fn pointer_state(&self, pane: Pane, action: StudioAction) -> PointerState {
         let pointer = self.pointers[pane as usize];
-        Interaction {
-            hover: pointer.hover.map(UiAction::Studio),
-            pressed: pointer.pressed.map(UiAction::Studio),
+        if pointer.pressed == Some(action) {
+            PointerState::Pressed
+        } else if pointer.hover == Some(action) {
+            PointerState::Hovered
+        } else {
+            PointerState::Idle
         }
     }
 
@@ -161,7 +166,7 @@ impl Studio {
     pub(crate) fn draw_slots(
         &mut self,
         painter: &mut Painter<'_>,
-        layout: &ResolvedLayout,
+        layout: &Layout,
         language: Language,
     ) {
         let code = layout.slot(SlotId::CodeEditor);

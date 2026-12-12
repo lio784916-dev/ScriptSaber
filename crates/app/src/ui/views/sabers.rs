@@ -1,5 +1,5 @@
-use super::{SlotId, UiAction, ViewModel};
-use crate::ui::{
+use super::{Node, SlotId, UiAction, ViewModel};
+use scriptsaber_ui::{
     engine::*,
     theme::{ButtonStyle, THEME},
 };

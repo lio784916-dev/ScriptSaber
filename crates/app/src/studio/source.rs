@@ -5,16 +5,17 @@ use scriptsaber_analysis::{
     completion::{Completion, SignatureHelp},
 };
 
-use crate::{
+use scriptsaber_ui::{
     Direction, Key,
-    authoring::Session,
     editor::{
         Editor, TEXT_ROW,
         rows::{DisplayRows, hit_x, lines, next, previous},
     },
     font::Atlas,
-    ui::Rect,
+    painter::Rect,
 };
+
+use crate::authoring::Session;
 
 pub(super) const GUTTER: f32 = 67.0;
 

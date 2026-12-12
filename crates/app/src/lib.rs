@@ -4,8 +4,6 @@ mod ai;
 pub mod authoring;
 mod catalog;
 mod content;
-mod editor;
-mod font;
 mod preview;
 mod render_data;
 mod runtime;
@@ -24,22 +22,18 @@ use actions::Actions;
 use authoring::Swing;
 use catalog::{Catalog, Work};
 use content::{ContentPaint, HANDS, SaberContent, TrailPlayback, evaluated};
-use editor::{LABEL_LIMIT, single_line};
-use font::Atlas;
 use preview::{Display, HandSelection, PlacedPreview, Placement, PreviewSurface};
 use runtime::{Assembly, VIEWER_PLAYER_COLORS, viewer_pose};
 use scene::{AxialDrag, ProjectedGrid};
 use settings::{Language, Settings};
-use ui::Rect;
 use ui::{
-    ResolvedLayout,
+    Layout,
     views::{Page, SlotId, UiAction},
 };
 use widgets::{Adjustment, Widget};
 
 pub use actions::{Action, ActionKind, IoResult};
 pub use content::ContentKind;
-pub use font::{ATLAS_SIZE, AtlasPage};
 pub use render_data::{
     ColorStop, EvaluatedPaint, MaterialInfo, PaintInfo, SaberInfo, TrailColorSample, TrailInfo,
 };
@@ -49,8 +43,12 @@ pub use scene::{
 };
 use scriptsaber_geometry::trail::{TrailFrame, TrailProjection, TrailSection};
 use scriptsaber_model::{FrameContext, FrameHand, FrameNotification};
-pub use ui::Viewport;
-pub use ui::{NO_ATLAS_PAGE, UI_PANEL, UI_SDF, UI_SOLID, UiDrawBatch, UiMesh, UiVertex};
+use scriptsaber_ui::{
+    Direction, Key, Viewport,
+    editor::{LABEL_LIMIT, single_line},
+    font::{Atlas, AtlasPage},
+    painter::{Rect, TextTip, UiMesh},
+};
 
 const IO_LIMIT: usize = 2 * 1024 * 1024;
 
@@ -61,38 +59,6 @@ pub enum AppError {
     InvalidArgument,
     Internal,
     NotFound,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    Backspace,
-    Delete,
-    Left,
-    Right,
-    Home,
-    End,
-    Enter,
-    Escape,
-    Copy,
-    Paste,
-    Up,
-    Down,
-    SelectAll,
-    Undo,
-    Redo,
-    Complete,
-    Tab,
-    Cut,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    Left,
-    Right,
-    Up,
-    Down,
-    Home,
-    End,
 }
 
 pub enum Input {
@@ -193,7 +159,7 @@ pub struct App {
     scroll: [f32; Page::ALL.len()],
     pointers: [Pointer; 3],
     catalog_focus: Option<usize>,
-    row_tip: ui::TextTip,
+    row_tip: TextTip,
     text_focused: bool,
     status: String,
     ui_dirty: bool,
@@ -249,7 +215,7 @@ impl App {
             scroll: [0.0; Page::ALL.len()],
             pointers: [Pointer::default(); 3],
             catalog_focus: None,
-            row_tip: ui::TextTip::default(),
+            row_tip: TextTip::default(),
             text_focused: false,
             status: String::new(),
             ui_dirty: true,
@@ -273,7 +239,15 @@ impl App {
         if self.host != host {
             self.host = host;
             if !self.main_view_set {
-                self.views[Pane::Main as usize] = Viewport::for_host(host);
+                self.views[Pane::Main as usize] = if host == HostKind::VrSolo {
+                    Viewport {
+                        width: 840.0,
+                        height: 480.0,
+                        ..Viewport::default()
+                    }
+                } else {
+                    Viewport::default()
+                };
             }
             self.inputs.clear();
             self.clear_pointer();
@@ -765,10 +739,10 @@ impl App {
                     0
                 }
             }),
-            atlas_generation: self.atlas.generation,
+            atlas_generation: self.atlas.generation(),
             scene_generation: self.scene_generation,
             preview_content_generation: self.preview_content_generation,
-            atlas_pages: self.atlas.pages.len() as u32,
+            atlas_pages: self.atlas.pages().len() as u32,
             pending_actions: self.actions.len() as u32,
             text_focused: self.text_focused && !self.file_menu_open,
             preview_handheld: self.host == HostKind::Vr && self.preview_handheld,
@@ -790,7 +764,7 @@ impl App {
     }
 
     pub fn atlas_page(&self, index: u32) -> Option<&AtlasPage> {
-        self.atlas.pages.get(index as usize)
+        self.atlas.pages().get(index as usize)
     }
 
     fn active_source(&self) -> Option<&studio::Studio> {
@@ -799,7 +773,7 @@ impl App {
             .filter(|_| self.page.for_host(self.host).uses_studio())
     }
 
-    fn preview_clip(&self, layout: &ResolvedLayout) -> Rect {
+    fn preview_clip(&self, layout: &Layout) -> Rect {
         self.active_source()
             .map_or(layout.slot(SlotId::Preview), |studio| {
                 studio.rotation_clip(layout, self.host.uses_world_preview())
@@ -1168,7 +1142,7 @@ impl App {
         self.set_status(self.settings.language.text(en, ja));
     }
 
-    fn handle_input(&mut self, input: &Input, layout: &ResolvedLayout, pane: Pane) {
+    fn handle_input(&mut self, input: &Input, layout: &Layout, pane: Pane) {
         let index = pane as usize;
         let view = self.views[index];
         let list = layout.list(SlotId::RowsList);
@@ -1338,7 +1312,7 @@ impl App {
         self.ui_dirty = true;
     }
 
-    fn handle_file_menu(&mut self, input: &Input, layout: &ResolvedLayout, pane: Pane) -> bool {
+    fn handle_file_menu(&mut self, input: &Input, layout: &Layout, pane: Pane) -> bool {
         let index = pane as usize;
         match *input {
             Input::Move([x, y]) | Input::Press([x, y]) | Input::Release([x, y]) => {

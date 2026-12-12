@@ -2,15 +2,17 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
-use crate::ui::{Rect, theme::FONT_BYTES};
+use crate::painter::Rect;
+
+const FONT_BYTES: &[u8] = include_bytes!("../assets/NotoSansMonoCJKjp-Regular.otf");
 
 pub const ATLAS_SIZE: usize = 1024;
 pub const SDF_RANGE: f32 = 5.0;
-pub(crate) const GLYPH_EM: f32 = 40.0;
+const GLYPH_EM: f32 = 40.0;
 const BORDER: i32 = SDF_RANGE as i32 + 1;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GlyphImage {
+pub struct GlyphImage {
     pub bounds: [f32; 4],
     pub uv: [f32; 4],
     pub page: u32,
@@ -55,15 +57,23 @@ impl AtlasPage {
     }
 }
 
-pub(crate) struct Atlas {
+pub struct Atlas {
     face: &'static Face<'static>,
     baseline_offset: f32,
     images: HashMap<GlyphId, Option<GlyphImage>>,
-    pub pages: Vec<AtlasPage>,
-    pub generation: u32,
+    pages: Vec<AtlasPage>,
+    generation: u32,
 }
 
 impl Atlas {
+    pub fn pages(&self) -> &[AtlasPage] {
+        &self.pages
+    }
+
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
     pub fn new() -> Option<Self> {
         static FACE: OnceLock<Option<Face<'static>>> = OnceLock::new();
         let face = FACE
@@ -340,86 +350,5 @@ fn bounded(start: f32, end: f32, limit: usize) -> std::ops::Range<usize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bundled_font_produces_distinct_japanese_and_latin_distance_fields_on_demand() {
-        let mut atlas = Atlas::new().unwrap();
-        assert!(atlas.pages.is_empty());
-        assert_eq!(atlas.advance('W'), 0.5);
-        assert_eq!(atlas.advance('i'), 0.5);
-        assert_eq!(atlas.advance('語'), 1.0);
-        assert!(atlas.image(' ').is_none());
-        assert_eq!(atlas.generation, 0);
-
-        let mut signatures = Vec::new();
-        for c in [
-            'A', 'O', 'i', 'W', '日', '本', '語', '剣', 'あ', 'ア', '、', '𠮷',
-        ] {
-            let glyph = atlas
-                .image(c)
-                .unwrap_or_else(|| panic!("Missing outline for {c}"));
-            let [left, top, right, bottom] = glyph.uv.map(|v| (v * ATLAS_SIZE as f32) as usize);
-            let page = &atlas.pages[glyph.page as usize];
-            let pixels: Vec<_> = (top..bottom)
-                .flat_map(|y| &page.pixels[y * ATLAS_SIZE + left..y * ATLAS_SIZE + right])
-                .copied()
-                .collect();
-            assert!(pixels.contains(&0), "{c}");
-            assert!(pixels.iter().any(|&pixel| pixel > 127), "{c}");
-            assert!(pixels.iter().any(|&pixel| (1..127).contains(&pixel)), "{c}");
-            if c == 'O' {
-                let width = right - left;
-                assert!(pixels[((bottom - top) / 2) * width + width / 2] < 127);
-            }
-            assert!(!signatures.contains(&pixels), "{c}");
-            signatures.push(pixels);
-        }
-        assert_eq!(atlas.generation, 12);
-        assert!(atlas.image('語').is_some());
-        assert_eq!(atlas.generation, 12);
-    }
-
-    #[test]
-    fn bundled_font_outlines_all_mapped_glyphs() {
-        let atlas = Atlas::new().unwrap();
-        let mut decoded = std::collections::HashSet::new();
-        let scale = GLYPH_EM / f32::from(atlas.face.units_per_em());
-        for subtable in atlas.face.tables().cmap.unwrap().subtables {
-            if !subtable.is_unicode() {
-                continue;
-            }
-            subtable.codepoints(|codepoint| {
-                if let Some(glyph) = subtable.glyph_index(codepoint)
-                    && decoded.insert(glyph)
-                {
-                    let mut builder = GlyphOutline::new(scale);
-                    let bounds = atlas.face.outline_glyph(glyph, &mut builder);
-                    // Blank glyphs may have no edges or bounds.
-                    assert!(
-                        builder.edges.is_empty() || bounds.is_some(),
-                        "U+{codepoint:04X}"
-                    );
-                }
-            });
-        }
-        assert!(decoded.len() > 10_000);
-    }
-
-    #[test]
-    fn quadratic_outline_rasterizes_a_closed_shape() {
-        let mut builder = GlyphOutline::new(0.5);
-        builder.move_to(0.0, 0.0);
-        builder.quad_to(20.0, 40.0, 40.0, 0.0);
-        builder.close();
-
-        assert!(builder.edges.len() > 2);
-        assert_eq!(builder.edges.last(), Some(&[[20.0, 0.0], [0.0, 0.0]]));
-        let ([left, top, _, _], [width, _], pixels) = rasterize(&builder.edges).unwrap();
-        let sample = |x: i32, y: i32| pixels[(y - top) as usize * width + (x - left) as usize];
-        assert!(sample(10, -5) > 127);
-        assert!(sample(10, 2) < 127);
-        assert!(sample(10, -12) < 127);
-    }
-}
+#[path = "../tests/font/outline.rs"]
+mod tests;

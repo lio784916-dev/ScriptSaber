@@ -4,11 +4,15 @@ use scriptsaber_geometry::{
 };
 use scriptsaber_model::{BladeColor, FrameHand, MeshDefinition, MeshMaterial, TrailKind};
 
+use scriptsaber_ui::{
+    painter::{Painter, Rect},
+    theme::THEME,
+};
+
 use crate::{
     Input,
     authoring::{RenderTrail, Rotation, SWING_HALF_ANGLE_DEG, SaberView},
     render_data::{MaterialInfo, rgb},
-    ui::{Painter, Rect, theme::THEME},
 };
 
 #[repr(C)]

@@ -1,13 +1,11 @@
 use super::{
     painter::{Align, Painter, Rect, TextStyle},
     theme::{ButtonState, ButtonStyle, THEME},
-    views::{Page, SlotId, UiAction},
 };
-use crate::Pane;
-use std::collections::HashMap;
+use std::{collections::HashMap, hash::Hash};
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct ScrollList {
+pub struct ScrollList {
     pub rect: Rect,
     pub height: f32,
     pub count: usize,
@@ -60,80 +58,64 @@ impl ScrollList {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct HitRegion {
-    pub action: UiAction,
+pub struct HitRegion<A> {
+    pub action: A,
     pub rect: Rect,
     pub clip: Rect,
     pub slant: f32,
 }
 
-impl HitRegion {
+impl<A> HitRegion<A> {
     pub fn contains(self, point: [f32; 2]) -> bool {
         self.clip.contains(point) && self.rect.contains_slanted(point, self.slant)
     }
 }
 
-#[derive(Default)]
-pub(crate) struct SlotRects(HashMap<SlotId, Rect>);
-
-impl SlotRects {
-    pub fn get(&self, id: SlotId) -> Rect {
-        self.0.get(&id).copied().unwrap_or_default()
-    }
-}
-
-struct SliderTrack {
-    action: UiAction,
+struct SliderTrack<A> {
+    action: A,
     rect: Rect,
 }
 
-pub(crate) struct ResolvedLayout {
-    pub pane: Pane,
-    pub page: Page,
+pub struct ResolvedLayout<S, A> {
     pub viewport: Rect,
-    pub hits: Vec<HitRegion>,
-    pub slots: SlotRects,
-    lists: HashMap<SlotId, ScrollList>,
-    tracks: Vec<SliderTrack>,
-    paint: Vec<Paint>,
+    hits: Vec<HitRegion<A>>,
+    slots: HashMap<S, Rect>,
+    lists: HashMap<S, ScrollList>,
+    tracks: Vec<SliderTrack<A>>,
+    paint: Vec<Paint<A>>,
     overlay: usize,
     overlay_hits: usize,
-    pointer: Interaction,
-    studio_pointer: Interaction,
-    tips: Vec<(UiAction, Rect, String)>,
+    tips: Vec<(A, Rect, String)>,
 }
 
-impl ResolvedLayout {
+impl<S: Copy + Eq + Hash, A: Copy + Eq> ResolvedLayout<S, A> {
     pub fn new(
-        base: Node,
-        overlay: Option<Node>,
+        base: Node<S, A>,
+        overlay: Option<Node<S, A>>,
         viewport: Rect,
-        pane: Pane,
-        page: Page,
-        pointer: Interaction,
-        studio_pointer: Interaction,
+        pointer_state: impl Fn(A) -> PointerState,
     ) -> Self {
         let mut layout = Self {
-            pane,
-            page,
             viewport,
             hits: Vec::new(),
-            slots: SlotRects::default(),
+            slots: HashMap::new(),
             lists: HashMap::new(),
             tracks: Vec::new(),
             paint: Vec::new(),
             overlay: 0,
             overlay_hits: 0,
-            pointer,
-            studio_pointer,
             tips: Vec::new(),
         };
+        let mut builder = LayoutBuilder {
+            layout: &mut layout,
+            pointer_state: &pointer_state,
+        };
         if let Some(overlay) = overlay {
-            layout.place(overlay, viewport, viewport, None);
+            builder.place(overlay, viewport, viewport, None);
         }
-        let overlay_paint = layout.paint.len();
-        let overlay_hits = layout.hits.len();
-        layout.place(base, viewport, viewport, None);
+        let overlay_paint = builder.layout.paint.len();
+        let overlay_hits = builder.layout.hits.len();
+        builder.place(base, viewport, viewport, None);
         layout.paint.rotate_left(overlay_paint);
         layout.hits.rotate_left(overlay_hits);
         layout.overlay = layout.paint.len() - overlay_paint;
@@ -141,15 +123,15 @@ impl ResolvedLayout {
         layout
     }
 
-    pub fn slot(&self, id: SlotId) -> Rect {
-        self.slots.get(id)
+    pub fn slot(&self, id: S) -> Rect {
+        self.slots.get(&id).copied().unwrap_or_default()
     }
 
-    pub fn list(&self, id: SlotId) -> ScrollList {
+    pub fn list(&self, id: S) -> ScrollList {
         self.lists.get(&id).copied().unwrap_or_default()
     }
 
-    pub fn hit(&self, point: [f32; 2]) -> Option<UiAction> {
+    pub fn hit(&self, point: [f32; 2]) -> Option<A> {
         self.hits
             .iter()
             .rev()
@@ -157,7 +139,7 @@ impl ResolvedLayout {
             .map(|hit| hit.action)
     }
 
-    pub fn hit_overlay(&self, point: [f32; 2]) -> Option<UiAction> {
+    pub fn hit_overlay(&self, point: [f32; 2]) -> Option<A> {
         self.hits[self.overlay_hits..]
             .iter()
             .rev()
@@ -165,7 +147,12 @@ impl ResolvedLayout {
             .map(|hit| hit.action)
     }
 
-    pub fn amount(&self, action: UiAction, x: f32) -> Option<f32> {
+    /// Resolved hit regions in paint order, including the overlay.
+    pub fn hits(&self) -> &[HitRegion<A>] {
+        &self.hits
+    }
+
+    pub fn amount(&self, action: A, x: f32) -> Option<f32> {
         let track = self
             .tracks
             .iter()
@@ -174,11 +161,7 @@ impl ResolvedLayout {
         (track.width() > 0.0).then(|| ((x - track.left()) / track.width()).clamp(0.0, 1.0))
     }
 
-    pub fn paint_base(
-        &self,
-        painter: &mut Painter<'_>,
-        target: Option<UiAction>,
-    ) -> Option<(Rect, &str)> {
+    pub fn paint_base(&self, painter: &mut Painter<'_>, target: Option<A>) -> Option<(Rect, &str)> {
         painter.fill(self.viewport, THEME.palette.bg);
         self.draw(painter, &self.paint[..self.overlay], target)
     }
@@ -190,8 +173,8 @@ impl ResolvedLayout {
     fn draw(
         &self,
         painter: &mut Painter<'_>,
-        commands: &[Paint],
-        target: Option<UiAction>,
+        commands: &[Paint<A>],
+        target: Option<A>,
     ) -> Option<(Rect, &str)> {
         let mut clipped = false;
         let previous = painter.clip;
@@ -204,28 +187,25 @@ impl ResolvedLayout {
         if clipped { self.tip(target?) } else { None }
     }
 
-    pub fn tip(&self, target: UiAction) -> Option<(Rect, &str)> {
+    pub fn tip(&self, target: A) -> Option<(Rect, &str)> {
         self.tips
             .iter()
             .find(|(action, _, _)| *action == target)
             .map(|(_, rect, text)| (*rect, text.as_str()))
     }
 
-    #[cfg(test)]
-    pub fn hit_layers(&self) -> [&[HitRegion]; 2] {
+    pub fn hit_layers(&self) -> [&[HitRegion<A>]; 2] {
         [
             &self.hits[..self.overlay_hits],
             &self.hits[self.overlay_hits..],
         ]
     }
 
-    #[cfg(test)]
     pub fn labels(&self) -> impl Iterator<Item = (&str, Rect, f32, f32, f32)> {
         self.paint.iter().filter_map(Paint::label_metrics)
     }
 
-    #[cfg(test)]
-    pub fn action_rect(&self, action: UiAction) -> Option<Rect> {
+    pub fn action_rect(&self, action: A) -> Option<Rect> {
         self.hits
             .iter()
             .rev()
@@ -247,7 +227,7 @@ enum Choice {
     Segment,
 }
 
-enum Content {
+enum Content<S, A> {
     Empty,
     Panel(u32),
     Surface {
@@ -255,7 +235,7 @@ enum Content {
         border: u32,
         radius: f32,
     },
-    FolderTabs(Box<Node>),
+    FolderTabs(Box<Node<S, A>>),
     Segmented,
     Choice(Choice, String),
     Label(String, f32, u32),
@@ -275,10 +255,10 @@ enum Content {
     },
 }
 
-pub(crate) struct Node {
+pub struct Node<S, A> {
     flow: Flow,
-    content: Content,
-    children: Vec<Node>,
+    content: Content<S, A>,
+    children: Vec<Node<S, A>>,
     size: [Option<f32>; 2],
     padding: [f32; 2],
     gap: f32,
@@ -289,19 +269,20 @@ pub(crate) struct Node {
     surface: Option<ButtonStyle>,
     selected: bool,
     disabled: bool,
-    action: Option<UiAction>,
-    slot: Option<SlotId>,
+    action: Option<A>,
+    slot: Option<S>,
     tip: Option<String>,
-    below: Option<SlotId>,
+    below: Option<S>,
+    hit_full_rect: bool,
 }
 
-impl Node {
+impl<S, A> Node<S, A> {
     fn has_slider(&self) -> bool {
         (self.action.is_some() && matches!(self.content, Content::Slider { .. }))
             || self.children.iter().any(Self::has_slider)
     }
 
-    fn new(content: Content) -> Self {
+    fn new(content: Content<S, A>) -> Self {
         Self {
             flow: Flow::Column,
             content,
@@ -320,6 +301,7 @@ impl Node {
             slot: None,
             tip: None,
             below: None,
+            hit_full_rect: false,
         }
     }
     pub fn width(mut self, px: f32) -> Self {
@@ -369,16 +351,21 @@ impl Node {
         self.disabled = disabled;
         self
     }
-    pub fn action(mut self, action: UiAction) -> Self {
+    pub fn action(mut self, action: A) -> Self {
         self.action = Some(action);
         self
     }
-    pub fn slot(mut self, id: SlotId) -> Self {
+    /// Use the full unslanted allocation for hit testing.
+    pub fn hit_full_rect(mut self) -> Self {
+        self.hit_full_rect = true;
+        self
+    }
+    pub fn slot(mut self, id: S) -> Self {
         self.slot = Some(id);
         self
     }
     /// Reserve vertical space for an overlay that physically occludes this slot.
-    pub fn below(mut self, overlay: SlotId) -> Self {
+    pub fn below(mut self, overlay: S) -> Self {
         self.below = Some(overlay);
         self
     }
@@ -390,57 +377,55 @@ impl Node {
         self.tip = Some(text);
         self
     }
-    pub fn children(mut self, children: impl IntoIterator<Item = Node>) -> Self {
+    pub fn children(mut self, children: impl IntoIterator<Item = Node<S, A>>) -> Self {
         self.children = children.into_iter().collect();
         self
     }
 }
 
-pub(crate) fn row(children: impl IntoIterator<Item = Node>) -> Node {
+pub fn row<S, A>(children: impl IntoIterator<Item = Node<S, A>>) -> Node<S, A> {
     let mut node = column(children);
     node.flow = Flow::Row;
     node
 }
-pub(crate) fn column(children: impl IntoIterator<Item = Node>) -> Node {
+pub fn column<S, A>(children: impl IntoIterator<Item = Node<S, A>>) -> Node<S, A> {
     Node::new(Content::Empty).children(children)
 }
-pub(crate) fn stack(children: impl IntoIterator<Item = Node>) -> Node {
+pub fn stack<S, A>(children: impl IntoIterator<Item = Node<S, A>>) -> Node<S, A> {
     let mut node = column(children);
     node.flow = Flow::Stack;
     node
 }
-pub(crate) fn panel(children: impl IntoIterator<Item = Node>) -> Node {
+pub fn panel<S, A>(children: impl IntoIterator<Item = Node<S, A>>) -> Node<S, A> {
     Node::new(Content::Panel(THEME.palette.panel)).children(children)
 }
-pub(crate) fn field(id: SlotId) -> Node {
-    let color = if id == SlotId::Preview {
-        THEME.palette.preview_bg
-    } else {
-        THEME.palette.field
-    };
+pub fn field<S, A>(id: S, color: u32) -> Node<S, A> {
     Node::new(Content::Panel(color))
         .slot(id)
         .slant(THEME.slant.editor)
 }
-pub(crate) fn scroll_list(
-    id: SlotId,
+pub fn scroll_list<S, A>(
+    id: S,
     offset: f32,
     row_height: f32,
-    children: impl IntoIterator<Item = Node>,
-) -> Node {
+    children: impl IntoIterator<Item = Node<S, A>>,
+) -> Node<S, A> {
     Node::new(Content::Scroll { offset, row_height })
         .slot(id)
         .children(children)
 }
-pub(crate) fn label(text: impl Into<String>, size: f32, color: u32) -> Node {
+pub fn label<S, A>(text: impl Into<String>, size: f32, color: u32) -> Node<S, A> {
     Node::new(Content::Label(text.into(), size, color))
 }
-pub(crate) fn button(text: impl Into<String>) -> Node {
+pub fn button<S, A>(text: impl Into<String>) -> Node<S, A> {
     Node::new(Content::Button(text.into()))
         .align_x(Align::Center)
         .style(ButtonStyle::Secondary)
 }
-pub(crate) fn folder_tabs(tabs: impl IntoIterator<Item = Node>, body: Node) -> Node {
+pub fn folder_tabs<S, A>(
+    tabs: impl IntoIterator<Item = Node<S, A>>,
+    body: Node<S, A>,
+) -> Node<S, A> {
     let body = surface(
         THEME.palette.tab_surface,
         THEME.palette.panel_border,
@@ -453,19 +438,22 @@ pub(crate) fn folder_tabs(tabs: impl IntoIterator<Item = Node>, body: Node) -> N
         .padding_xy(4.0, 0.0)
         .gap(THEME.space.xs)
 }
-pub(crate) fn folder_tab(text: impl Into<String>, selected: bool) -> Node {
+pub fn folder_tab<S, A>(text: impl Into<String>, selected: bool) -> Node<S, A> {
     choice(Choice::FolderTab, text, selected)
 }
-pub(crate) fn segmented(items: impl IntoIterator<Item = Node>) -> Node {
+pub fn segmented<S, A>(items: impl IntoIterator<Item = Node<S, A>>) -> Node<S, A> {
     Node::new(Content::Segmented)
         .children(items)
         .padding(2.0)
         .gap(2.0)
 }
-pub(crate) fn segment(text: impl Into<String>, selected: bool) -> Node {
+pub fn segment<S, A>(text: impl Into<String>, selected: bool) -> Node<S, A> {
     choice(Choice::Segment, text, selected)
 }
-pub(crate) fn group(title: impl Into<String>, children: impl IntoIterator<Item = Node>) -> Node {
+pub fn group<S, A>(
+    title: impl Into<String>,
+    children: impl IntoIterator<Item = Node<S, A>>,
+) -> Node<S, A> {
     let header = label(title, THEME.text.small, THEME.palette.accent).height(18.0);
     surface(
         THEME.palette.group_bg,
@@ -476,7 +464,7 @@ pub(crate) fn group(title: impl Into<String>, children: impl IntoIterator<Item =
     .gap(THEME.space.xs)
     .children(std::iter::once(header).chain(children))
 }
-fn surface(fill: u32, border: u32, radius: f32) -> Node {
+fn surface<S, A>(fill: u32, border: u32, radius: f32) -> Node<S, A> {
     Node::new(Content::Surface {
         fill,
         border,
@@ -484,15 +472,15 @@ fn surface(fill: u32, border: u32, radius: f32) -> Node {
     })
     .slant(THEME.slant.editor)
 }
-fn choice(kind: Choice, text: impl Into<String>, selected: bool) -> Node {
+fn choice<S, A>(kind: Choice, text: impl Into<String>, selected: bool) -> Node<S, A> {
     Node::new(Content::Choice(kind, text.into()))
         .align_x(Align::Center)
         .selected(selected)
 }
-pub(crate) fn toggle(text: impl Into<String>, checked: bool) -> Node {
+pub fn toggle<S, A>(text: impl Into<String>, checked: bool) -> Node<S, A> {
     Node::new(Content::Toggle(text.into(), checked)).style(ButtonStyle::Toggle)
 }
-pub(crate) fn slider(text: impl Into<String>, value: impl Into<String>, amount: f32) -> Node {
+pub fn slider<S, A>(text: impl Into<String>, value: impl Into<String>, amount: f32) -> Node<S, A> {
     Node::new(Content::Slider {
         label: text.into(),
         value: value.into(),
@@ -500,16 +488,16 @@ pub(crate) fn slider(text: impl Into<String>, value: impl Into<String>, amount: 
     })
     .style(ButtonStyle::Ghost)
 }
-pub(crate) fn color_swatch(color: u32) -> Node {
+pub fn color_swatch<S, A>(color: u32) -> Node<S, A> {
     Node::new(Content::Swatch(color))
 }
-pub(crate) fn divider() -> Node {
+pub fn divider<S, A>() -> Node<S, A> {
     Node::new(Content::Divider).height(1.0)
 }
-pub(crate) fn spacer() -> Node {
+pub fn spacer<S, A>() -> Node<S, A> {
     Node::new(Content::Empty)
 }
-pub(crate) fn slot(id: SlotId) -> Node {
+pub fn slot<S, A>(id: S) -> Node<S, A> {
     spacer().slot(id)
 }
 
@@ -531,12 +519,12 @@ fn fitted_panel(rect: Rect, slant: f32, max_shift: f32) -> (Rect, f32) {
     (inner(rect, [shift + 1.5, 1.5]), slant)
 }
 
-fn child_layout(
+fn child_layout<S, A>(
     flow: Flow,
-    children: Vec<Node>,
+    children: Vec<Node<S, A>>,
     rect: Rect,
     gap: f32,
-) -> impl Iterator<Item = (Node, Rect)> {
+) -> impl Iterator<Item = (Node<S, A>, Rect)> {
     let axis = usize::from(!matches!(flow, Flow::Row));
     let lengths = [rect.width(), rect.height()];
     let gap = gap.min(lengths[axis] / children.len().max(1) as f32);
@@ -568,10 +556,10 @@ fn child_layout(
     })
 }
 
-struct Paint {
+struct Paint<A> {
     rect: Rect,
     clip: Rect,
-    tip: Option<UiAction>,
+    tip: Option<A>,
     drawing: Drawing,
 }
 
@@ -583,7 +571,7 @@ enum Drawing {
     Slider(f32, f32),
 }
 
-impl Paint {
+impl<A> Paint<A> {
     fn draw(&self, painter: &mut Painter<'_>) -> bool {
         let p = &THEME.palette;
         let r = self.rect;
@@ -666,7 +654,6 @@ impl Paint {
         false
     }
 
-    #[cfg(test)]
     fn label_metrics(&self) -> Option<(&str, Rect, f32, f32, f32)> {
         let Drawing::Label(text, style) = &self.drawing else {
             return None;
@@ -681,23 +668,31 @@ impl Paint {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Interaction {
-    pub hover: Option<UiAction>,
-    pub pressed: Option<UiAction>,
+/// The pointer state for an action, supplied by the caller during layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerState {
+    #[default]
+    Idle,
+    Hovered,
+    Pressed,
 }
 
-impl ResolvedLayout {
+struct LayoutBuilder<'a, S, A> {
+    layout: &'a mut ResolvedLayout<S, A>,
+    pointer_state: &'a dyn Fn(A) -> PointerState,
+}
+
+impl<S: Copy + Eq + Hash, A: Copy + Eq> LayoutBuilder<'_, S, A> {
     fn place(
         &mut self,
-        mut node: Node,
+        mut node: Node<S, A>,
         rect: Rect,
         parent_clip: Rect,
-        inherited_tip: Option<UiAction>,
+        inherited_tip: Option<A>,
     ) {
         let mut rect = rect;
         if let Some(overlay) = node.below
-            && let Some(obstacle) = self.slots.0.get(&overlay)
+            && let Some(obstacle) = self.layout.slots.get(&overlay)
             && rect.intersect(*obstacle).has_area()
         {
             let top = (obstacle.bottom() + THEME.space.xs).min(rect.bottom());
@@ -706,7 +701,7 @@ impl ResolvedLayout {
         let clip = rect.intersect(parent_clip);
         let tip = if let (Some(action), Some(text)) = (node.action, node.tip.take()) {
             if clip.has_area() {
-                self.tips.push((action, clip, text));
+                self.layout.tips.push((action, clip, text));
             }
             Some(action)
         } else {
@@ -714,7 +709,7 @@ impl ResolvedLayout {
         };
         if let Some(id) = node.slot {
             if clip.has_area() {
-                self.slots.0.insert(id, clip);
+                self.layout.slots.insert(id, clip);
             }
             if let Content::Scroll { offset, row_height } = node.content {
                 self.place_list(id, node.children, rect, clip, offset, row_height);
@@ -729,13 +724,8 @@ impl ResolvedLayout {
         } else {
             (rect, node.slant)
         };
-        let (hit_rect, hit_slant) = if matches!(
-            node.action,
-            Some(UiAction::Studio(
-                super::views::StudioAction::Source | super::views::StudioAction::File
-            ))
-        ) {
-            (rect, THEME.slant.editor)
+        let (hit_rect, hit_slant) = if node.hit_full_rect {
+            (rect, 0.0)
         } else {
             (shape, slant)
         };
@@ -744,7 +734,7 @@ impl ResolvedLayout {
             && hit_rect.has_area()
             && !node.disabled
         {
-            self.hits.push(HitRegion {
+            self.layout.hits.push(HitRegion {
                 action,
                 rect: hit_rect,
                 clip: if matches!(node.content, Content::Choice(..)) {
@@ -856,26 +846,22 @@ impl ResolvedLayout {
         self.place_children(node.flow, node.children, content, clip, node.gap, tip);
     }
 
-    fn button_state(&self, node: &Node) -> ButtonState {
-        let pointer = if matches!(node.action, Some(UiAction::Studio(_))) {
-            self.studio_pointer
-        } else {
-            self.pointer
-        };
+    fn button_state(&self, node: &Node<S, A>) -> ButtonState {
+        let pointer = node.action.map(self.pointer_state).unwrap_or_default();
         if node.disabled {
             ButtonState::Disabled
-        } else if node.action.is_some() && pointer.pressed == node.action {
+        } else if pointer == PointerState::Pressed {
             ButtonState::Pressed
         } else if node.selected {
             ButtonState::Active
-        } else if node.action.is_some() && pointer.hover == node.action {
+        } else if pointer == PointerState::Hovered {
             ButtonState::Hover
         } else {
             ButtonState::Normal
         }
     }
 
-    fn place_segmented(&mut self, node: Node, rect: Rect, clip: Rect, tip: Option<UiAction>) {
+    fn place_segmented(&mut self, node: Node<S, A>, rect: Rect, clip: Rect, tip: Option<A>) {
         let p = &THEME.palette;
         let slant = node.slant;
         let track = inner(rect, [rect.height() * 0.5 * slant.abs(), 0.0]);
@@ -912,11 +898,11 @@ impl ResolvedLayout {
 
     fn place_choice(
         &mut self,
-        node: &Node,
+        node: &Node<S, A>,
         kind: Choice,
         rect: Rect,
         clip: Rect,
-        tip: Option<UiAction>,
+        tip: Option<A>,
     ) {
         if !rect.intersect(clip).has_area() {
             return;
@@ -1013,8 +999,8 @@ impl ResolvedLayout {
 
     fn place_list(
         &mut self,
-        id: SlotId,
-        children: Vec<Node>,
+        id: S,
+        children: Vec<Node<S, A>>,
         rect: Rect,
         clip: Rect,
         offset: f32,
@@ -1051,17 +1037,17 @@ impl ResolvedLayout {
                 Drawing::Panel(THEME.palette.accent, 0, THEME.radius.pill, 0.0, 0.0),
             );
         }
-        self.lists.insert(id, list);
+        self.layout.lists.insert(id, list);
     }
 
     fn place_children(
         &mut self,
         flow: Flow,
-        children: Vec<Node>,
+        children: Vec<Node<S, A>>,
         rect: Rect,
         clip: Rect,
         gap: f32,
-        tip: Option<UiAction>,
+        tip: Option<A>,
     ) {
         if children.is_empty() {
             return;
@@ -1075,11 +1061,11 @@ impl ResolvedLayout {
 
     fn place_control(
         &mut self,
-        node: &Node,
+        node: &Node<S, A>,
         rect: Rect,
         clip: Rect,
         color: u32,
-        tip: Option<UiAction>,
+        tip: Option<A>,
     ) {
         let slant = node.slant;
         let style = TextStyle {
@@ -1124,7 +1110,7 @@ impl ResolvedLayout {
                 )
                 .intersect(rect);
                 if let Some(action) = node.action {
-                    self.tracks.push(SliderTrack {
+                    self.layout.tracks.push(SliderTrack {
                         action,
                         rect: track,
                     });
@@ -1159,7 +1145,7 @@ impl ResolvedLayout {
 
     fn add(&mut self, rect: Rect, clip: Rect, drawing: Drawing) {
         if rect.has_area() && clip.has_area() {
-            self.paint.push(Paint {
+            self.layout.paint.push(Paint {
                 rect,
                 clip,
                 drawing,
@@ -1174,10 +1160,10 @@ impl ResolvedLayout {
         rect: Rect,
         text: String,
         style: TextStyle,
-        tip: Option<UiAction>,
+        tip: Option<A>,
     ) {
         if !text.is_empty() && rect.intersect(clip).has_area() {
-            self.paint.push(Paint {
+            self.layout.paint.push(Paint {
                 rect,
                 clip,
                 drawing: Drawing::Label(text, style),

@@ -29,7 +29,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $product 'ScriptSaber.dll') -Destination (Join-Path $stage 'Plugins')
     Copy-Item -LiteralPath (Join-Path $root 'target/x86_64-pc-windows-msvc/release/scriptsaber.dll') -Destination (Join-Path $stage 'Libs/Native')
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'UserData/ScriptSaber/LICENSE')
-    Copy-Item -LiteralPath (Join-Path $root 'crates/app/assets/OFL-1.1.txt') -Destination (Join-Path $stage 'UserData/ScriptSaber/OFL-1.1.txt')
+    Copy-Item -LiteralPath (Join-Path $root 'crates/ui/assets/OFL-1.1.txt') -Destination (Join-Path $stage 'UserData/ScriptSaber/OFL-1.1.txt')
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $package = Join-Path $build $name
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $package)

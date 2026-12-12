@@ -114,7 +114,7 @@ try {
     return png;
   };
 
-  // Logical CSS pixels from crates/app/src/ui/views/ and crates/app/src/ui/engine.rs, independent of DPR.
+  // Logical CSS pixels from crates/app/src/ui/views/ and crates/ui/src/engine.rs, independent of DPR.
   const pages = ["sabers", "adjustments", "events", "source", "ai"];
   const previewWidth = () => (page.viewportSize().width - 36) * 0.48;
   const workArea = () => {

@@ -1,7 +1,12 @@
 use scriptsaber_model::{Dimension, FRAME_EVENT_COMBO, SaberAdjustments};
 
+use scriptsaber_ui::{
+    engine::{PointerState, ResolvedLayout},
+    painter::{Painter, Rect, UiMesh},
+};
+
 use super::{
-    Interaction, Painter, Rect, ResolvedLayout, UiMesh,
+    Layout,
     views::{self, DisplayMode, Page, SlotId, StudioAction, UiAction},
 };
 use crate::{
@@ -289,23 +294,24 @@ fn display_value(value: f64, dimension: Option<Dimension>) -> String {
 }
 
 impl App {
-    pub(crate) fn layout(&self, pane: Pane) -> ResolvedLayout {
+    pub(crate) fn layout(&self, pane: Pane) -> Layout {
         self.layout_for_page(pane, self.page)
     }
 
-    pub(crate) fn layout_for_page(&self, pane: Pane, page: Page) -> ResolvedLayout {
+    pub(crate) fn layout_for_page(&self, pane: Pane, page: Page) -> Layout {
         if pane == Pane::Main
             && let Some(size) = self.capture_surface
         {
-            return ResolvedLayout::new(
-                views::capture_view(),
-                None,
-                crate::ai::capture_rect(size),
+            return Layout {
                 pane,
                 page,
-                Interaction::default(),
-                Interaction::default(),
-            );
+                resolved: ResolvedLayout::new(
+                    views::capture_view(),
+                    None,
+                    crate::ai::capture_rect(size),
+                    |_| PointerState::Idle,
+                ),
+            };
         }
         let view = self.views[pane as usize];
         let viewport = Rect::new(0.0, 0.0, view.width, view.height);
@@ -316,25 +322,27 @@ impl App {
             HostKind::Desktop | HostKind::Web => views::workspace_view(&model),
         };
         let pointer = self.pointers[pane as usize];
-        let studio = self
-            .studio
-            .as_ref()
-            .map_or_else(Interaction::default, |studio| studio.interaction(pane));
-        ResolvedLayout::new(
-            base,
-            overlay,
-            viewport,
+        let resolved = ResolvedLayout::new(base, overlay, viewport, |action| {
+            if let UiAction::Studio(action) = action {
+                self.studio.as_ref().map_or(PointerState::Idle, |studio| {
+                    studio.pointer_state(pane, action)
+                })
+            } else if pointer.captured == Some(action) {
+                PointerState::Pressed
+            } else if pointer.hover == Some(action) {
+                PointerState::Hovered
+            } else {
+                PointerState::Idle
+            }
+        });
+        Layout {
             pane,
-            model.page,
-            Interaction {
-                hover: pointer.hover,
-                pressed: pointer.captured,
-            },
-            studio,
-        )
+            page: model.page,
+            resolved,
+        }
     }
 
-    pub(crate) fn render(&mut self, layout: &ResolvedLayout) {
+    pub(crate) fn render(&mut self, layout: &Layout) {
         let pane = layout.pane;
         let editor_pane = self.catalog_pane();
         let catalog = pane == editor_pane && layout.page == Page::Sabers;

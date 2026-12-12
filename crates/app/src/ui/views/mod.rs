@@ -10,6 +10,8 @@ mod workspace;
 
 use crate::{HostKind, authoring::TempoChange, settings::Language};
 
+type Node = scriptsaber_ui::engine::Node<SlotId, UiAction>;
+
 pub(crate) use super::model::{AdjustmentRow, ViewModel};
 pub(crate) use vr::{vr_pane_view, vr_solo_view};
 pub(crate) use workspace::{capture_view, workspace_view};

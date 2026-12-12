@@ -1,8 +1,7 @@
-use super::{Page, ViewModel, workspace::*};
-use crate::{
-    Pane,
-    ui::{engine::*, theme::THEME},
-};
+use super::{Node, Page, ViewModel, workspace::*};
+use crate::Pane;
+
+use scriptsaber_ui::{engine::*, theme::THEME};
 
 pub(crate) fn vr_pane_view(vm: &ViewModel, pane: Pane) -> Node {
     let s = &THEME.space;

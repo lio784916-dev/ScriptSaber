@@ -11,18 +11,21 @@ use std::sync::Arc;
 
 use scriptsaber_lang::{GeometryChange, GeometryStep};
 use scriptsaber_model::{FrameHand, MAX_SOURCE_BYTES};
+use scriptsaber_ui::{
+    Direction, Key,
+    editor::{Editor, LABEL_LIMIT, TEXT_ROW, single_line},
+    font::Atlas,
+    painter::{Rect, TextTip},
+};
 use serde_json::{Value, json};
 
 use crate::{
-    ActionKind, App, AppError, Direction, Input, IoResult, Key, Pane, PreviewMesh, PreviewScene,
-    PreviewTrail,
+    ActionKind, App, AppError, Input, IoResult, Pane, PreviewMesh, PreviewScene, PreviewTrail,
     authoring::{NEW_SOURCE_TEMPLATE, Result, Session, ViewSettings},
     catalog::{Entry, Work},
-    editor::{Editor, LABEL_LIMIT, TEXT_ROW, single_line},
-    font::Atlas,
     runtime::viewer_pose,
     ui::{
-        Rect, ResolvedLayout, TextTip,
+        Layout,
         views::{DisplayMode, Page, SlotId, StudioAction, UiAction},
     },
 };
@@ -257,7 +260,7 @@ impl Studio {
         )
     }
 
-    pub(crate) fn rotation_clip(&self, layout: &ResolvedLayout, vr: bool) -> Rect {
+    pub(crate) fn rotation_clip(&self, layout: &Layout, vr: bool) -> Rect {
         if self.display_mode() == DisplayMode::Preview || !vr && self.display_mode().is_3d() {
             layout.slot(SlotId::SourcePreviewContent)
         } else {
@@ -265,7 +268,7 @@ impl Studio {
         }
     }
 
-    pub(crate) fn blocks_preview_scroll(&self, layout: &ResolvedLayout, point: [f32; 2]) -> bool {
+    pub(crate) fn blocks_preview_scroll(&self, layout: &Layout, point: [f32; 2]) -> bool {
         self.diagnostic_tip.keeps_hover(point)
             || [SlotId::CodeEditor, SlotId::DetailsPanel]
                 .into_iter()
@@ -305,7 +308,7 @@ impl Studio {
         }
     }
 
-    fn fit_viewport(&mut self, layout: &ResolvedLayout, atlas: &Atlas, editor_pane: Pane) {
+    fn fit_viewport(&mut self, layout: &Layout, atlas: &Atlas, editor_pane: Pane) {
         self.cancel_pane_pointer(layout.pane, editor_pane);
         self.refresh_preview |= layout.pane == Pane::Main;
         if layout.slot(SlotId::CodeEditor).height() > 0.0 {
@@ -336,7 +339,7 @@ impl Studio {
     fn input(
         &mut self,
         input: Input,
-        layout: &ResolvedLayout,
+        layout: &Layout,
         atlas: &Atlas,
         editor_pane: Pane,
     ) -> Result<Intent> {
@@ -525,7 +528,7 @@ impl Studio {
         Ok(Intent::None)
     }
 
-    fn hit(&self, layout: &ResolvedLayout, point: [f32; 2]) -> Option<StudioAction> {
+    fn hit(&self, layout: &Layout, point: [f32; 2]) -> Option<StudioAction> {
         match layout.hit(point) {
             Some(UiAction::Studio(action)) => Some(action),
             _ => None,
@@ -539,7 +542,7 @@ impl Studio {
         }
     }
 
-    fn key(&mut self, key: Key, layout: &ResolvedLayout, atlas: &Atlas) -> Result<Intent> {
+    fn key(&mut self, key: Key, layout: &Layout, atlas: &Atlas) -> Result<Intent> {
         let had_diagnostic_focus = self.diagnostic_focus.take().is_some();
         self.diagnostic_tip.reset();
         if !self.source.composing.is_empty() {
@@ -670,13 +673,7 @@ impl Studio {
         Ok(Intent::None)
     }
 
-    fn history(
-        &mut self,
-        undo: bool,
-        revision: u64,
-        layout: &ResolvedLayout,
-        atlas: &Atlas,
-    ) -> Result<()> {
+    fn history(&mut self, undo: bool, revision: u64, layout: &Layout, atlas: &Atlas) -> Result<()> {
         if undo {
             self.session.undo(revision)?;
         } else {
@@ -687,7 +684,7 @@ impl Studio {
         Ok(())
     }
 
-    fn source_changed(&mut self, layout: &ResolvedLayout, atlas: &Atlas) {
+    fn source_changed(&mut self, layout: &Layout, atlas: &Atlas) {
         self.preview.capture = None;
         self.preview.highlight = false;
         self.refresh_preview = true;
@@ -699,12 +696,7 @@ impl Studio {
         self.status.clear();
     }
 
-    fn reveal_range(
-        &mut self,
-        range: std::ops::Range<usize>,
-        layout: &ResolvedLayout,
-        atlas: &Atlas,
-    ) {
+    fn reveal_range(&mut self, range: std::ops::Range<usize>, layout: &Layout, atlas: &Atlas) {
         self.step_scroll_pending = false;
         self.change_focus(Some(StudioAction::Source));
         self.source.select(&mut self.session, range.start, false);
@@ -730,7 +722,7 @@ impl Studio {
     fn activate(
         &mut self,
         control: StudioAction,
-        layout: &ResolvedLayout,
+        layout: &Layout,
         atlas: &Atlas,
     ) -> Result<Intent> {
         use StudioAction::*;
@@ -790,7 +782,7 @@ impl Studio {
     fn select_step(
         &mut self,
         stop: usize,
-        layout: &ResolvedLayout,
+        layout: &Layout,
         atlas: &Atlas,
         publish: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
@@ -799,7 +791,7 @@ impl Studio {
         Ok(())
     }
 
-    fn step_changed(&mut self, layout: &ResolvedLayout, atlas: &Atlas) {
+    fn step_changed(&mut self, layout: &Layout, atlas: &Atlas) {
         self.preview.capture = None;
         self.preview.highlight = true;
         self.refresh_preview = true;
@@ -808,7 +800,7 @@ impl Studio {
         self.status.clear();
     }
 
-    fn follow_section_line(&mut self, layout: &ResolvedLayout, atlas: &Atlas) -> Result<()> {
+    fn follow_section_line(&mut self, layout: &Layout, atlas: &Atlas) -> Result<()> {
         let (_, _, stale) = self.session.selected_step();
         if stale {
             return Ok(());
@@ -831,7 +823,7 @@ impl Studio {
         Ok(())
     }
 
-    fn start_drag(&mut self, rect: crate::ui::Rect, point: [f32; 2]) -> Result<()> {
+    fn start_drag(&mut self, rect: Rect, point: [f32; 2]) -> Result<()> {
         let Some(section) = &self.session.scene().section else {
             return Ok(());
         };
@@ -862,13 +854,7 @@ impl Studio {
         Ok(())
     }
 
-    fn paste(
-        &mut self,
-        kind: Paste,
-        text: &str,
-        layout: &ResolvedLayout,
-        atlas: &Atlas,
-    ) -> Result<()> {
+    fn paste(&mut self, kind: Paste, text: &str, layout: &Layout, atlas: &Atlas) -> Result<()> {
         match kind {
             Paste::Source => self.source.insert(&mut self.session, text.to_owned())?,
             Paste::File => {
@@ -1093,7 +1079,7 @@ impl App {
         }
     }
 
-    pub(crate) fn studio_input(&mut self, input: Input, workspace: &ResolvedLayout) {
+    pub(crate) fn studio_input(&mut self, input: Input, workspace: &Layout) {
         let editor_pane = self.catalog_pane();
         let studio = self.studio.as_mut().expect("source input has a workspace");
         let pane = workspace.pane;

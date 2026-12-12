@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::ui::theme::THEME;
+use scriptsaber_ui::theme::THEME;
 
 /// Token colors for the editor. The compiler remains responsible for grammar and diagnostics.
 pub(super) fn tokens(source: &str) -> impl Iterator<Item = (Range<usize>, u32)> + '_ {
