@@ -31,7 +31,7 @@ Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を
 | `rust-lint` | `cargo fmt --all --check` と `cargo clippy --workspace --offline --locked --all-targets -- -D warnings` |
 | `app-dll` | `cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber` |
 
-対象を絞るには `cargo test --offline --locked -p scriptsaber-lang --test trails` 、`cargo test --offline --locked -p scriptsaber-analysis --test author_completion`、`cargo test --offline --locked -p scriptsaber-app <名前の一部>` を使う。
+対象を絞るには `cargo test --offline --locked -p scriptsaber-lang --test trails` 、`cargo test --offline --locked -p scriptsaber-analysis --test author_completion`、`cargo test --offline --locked -p scriptsaber-authoring --test swing`、`cargo test --offline --locked -p scriptsaber-app <名前の一部>` を使う。
 
 ## Rust CI と精読予算
 

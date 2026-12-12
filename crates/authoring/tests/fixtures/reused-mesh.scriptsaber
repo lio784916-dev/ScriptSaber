@@ -1,0 +1,10 @@
+blade {
+        let rib = box(2mm, 2mm, 30mm).color(#777777)
+        delete rib
+        let rib = cylinder(2mm, 30mm).onFrame {
+            self.color(#001122)
+            self.color(#334455)
+        }
+    }
+    grip { let rib = box(3mm, 3mm, 20mm).onFrame { self.color(#667788) } }
+    trail {}

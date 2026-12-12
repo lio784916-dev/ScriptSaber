@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::{authoring::Result, settings::Language};
+use crate::Result;
 
 const POSITION_LIMIT_M: f64 = 1_000_000.0;
 const ROTATION_LIMIT_DEG: f64 = 360.0;
@@ -30,7 +30,7 @@ impl Rotation {
             .map(|axis| axis[0] * point[0] + axis[1] * point[1] + axis[2] * point[2])
     }
 
-    pub(crate) fn with_local_z(self, radians: f64) -> Self {
+    pub fn with_local_z(self, radians: f64) -> Self {
         let (s, c) = radians.sin_cos();
         Self {
             axes: self
@@ -118,9 +118,9 @@ pub struct SwingCycle {
     phase: f64,
 }
 
-pub(crate) const MIN_TEMPO: f64 = 15.0;
+pub const MIN_TEMPO: f64 = 15.0;
 const UPRIGHT_PHASE: f64 = 0.25;
-pub(crate) const SWING_HALF_ANGLE_DEG: f64 = 60.0;
+pub const SWING_HALF_ANGLE_DEG: f64 = 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TempoChange {
@@ -128,16 +128,7 @@ pub enum TempoChange {
     Faster,
 }
 
-impl TempoChange {
-    pub(crate) fn caption(self, language: Language) -> &'static str {
-        match self {
-            Self::Slower => language.text("Slower", "遅く"),
-            Self::Faster => language.text("Faster", "速く"),
-        }
-    }
-}
-
-pub(crate) fn valid_tempo(bpm: f64) -> bool {
+pub fn valid_tempo(bpm: f64) -> bool {
     bpm.is_finite() && bpm >= MIN_TEMPO
 }
 
@@ -152,7 +143,7 @@ impl Swing {
         Ok(Self::Playing(SwingCycle { bpm, phase }))
     }
 
-    pub(crate) fn upright(bpm: f64) -> Self {
+    pub fn upright(bpm: f64) -> Self {
         debug_assert!(valid_tempo(bpm));
         Self::Playing(SwingCycle {
             bpm,
@@ -160,14 +151,14 @@ impl Swing {
         })
     }
 
-    pub(crate) fn bpm(self) -> Option<f64> {
+    pub fn bpm(self) -> Option<f64> {
         match self {
             Self::Stopped => None,
             Self::Playing(cycle) => Some(cycle.bpm),
         }
     }
 
-    pub(crate) fn advance(&mut self, dt: f64) -> bool {
+    pub fn advance(&mut self, dt: f64) -> bool {
         let Self::Playing(cycle) = self else {
             return false;
         };
@@ -185,7 +176,7 @@ impl Swing {
         }
     }
 
-    pub(crate) fn pose(self, mut saber: SaberView, blade_length: f64) -> SaberView {
+    pub fn pose(self, mut saber: SaberView, blade_length: f64) -> SaberView {
         saber.speed_mps = 0.0;
         if let Self::Playing(cycle) = self {
             saber.rotation_deg[0] += cycle.angle_deg(0.0);
@@ -221,19 +212,6 @@ impl Swing {
         Ok(())
     }
 
-    pub(crate) fn tempo_label(bpm: f64) -> String {
-        let value = if bpm >= 10_000.0 {
-            format!("{bpm:.2e}")
-        } else {
-            let decimal = format!("{bpm:.2}");
-            decimal
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_owned()
-        };
-        format!("{value} BPM")
-    }
-
     pub fn json(self) -> Value {
         match self {
             Self::Stopped => Value::Null,
@@ -243,7 +221,7 @@ impl Swing {
 }
 
 impl SwingCycle {
-    pub(crate) fn bpm(self) -> f64 {
+    pub fn bpm(self) -> f64 {
         self.bpm
     }
 

@@ -537,7 +537,7 @@ trail {
         ("let", Preview, None),
         ("delete", Preview, None),
     ];
-    assert_eq!(session(&app).steps().steps.len(), expectations.len());
+    assert_eq!(session(&app).steps().operations().len(), expectations.len());
     hit(&mut app, StudioAction::StepStart);
     let assert_mode = |app: &App, operation, automatic, additional| {
         let studio = app.studio.as_ref().unwrap();
@@ -1553,7 +1553,7 @@ grip {{}} trail {{}}
 
 #[test]
 fn swing_controls_play_from_upright_and_stop_the_preview() {
-    use crate::authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_authoring::TempoChange::{Faster, Slower};
     let mut app = App::new().unwrap();
     open_source(&mut app);
     assert_eq!(right_pose(&app), (0.0, 0.0));
@@ -1582,7 +1582,7 @@ fn swing_controls_play_from_upright_and_stop_the_preview() {
 
 #[test]
 fn importing_a_playing_session_saves_its_tempo() {
-    use crate::authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_authoring::TempoChange::{Faster, Slower};
     let mut app = App::new().unwrap();
     open_source(&mut app);
     workspace_hit(&mut app, WorkspaceAction::Tempo(Faster));
@@ -1610,7 +1610,7 @@ fn importing_a_playing_session_saves_its_tempo() {
 
 #[test]
 fn importing_a_session_restores_its_trial_event_clock() {
-    use crate::authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_authoring::TempoChange::{Faster, Slower};
     const SOURCE: &str = r#"blade {
     event pulse = when events.noteCut.elapsed == 0ms
     let body = box(10mm, 10mm, 1000mm).move(z = 500mm).onFrame {
@@ -2003,12 +2003,10 @@ fn clicking_a_path_line_in_section_mode_selects_its_operation() {
 
 #[test]
 fn studio_fits_both_hands_and_rotates_in_saber_space_during_playback() {
-    use crate::{
-        authoring::{
-            Rotation,
-            TempoChange::{Faster, Slower},
-        },
-        tests::{assert_preview_fits, framing, preview_point},
+    use crate::tests::{assert_preview_fits, framing, preview_point};
+    use scriptsaber_authoring::{
+        Rotation,
+        TempoChange::{Faster, Slower},
     };
     const SOURCE: &str = "blade { let body = box(40mm, 20mm, 1000mm).move(z = 500mm) }\ngrip {}\ntrail { let ribbon = plane(bottom = 0mm, top = 1.2m, duration = 150ms) }";
     let mut app = App::new().unwrap();
@@ -2342,7 +2340,7 @@ fn chat_and_agent_share_the_dsl_and_command_reference() {
         chat.split_once("\nAI commands").unwrap().1,
         guide.split_once("\nAI commands").unwrap().1,
     );
-    assert!(guide.ends_with(include_str!("../authoring/session/dsl-reference.txt")));
+    assert!(guide.ends_with(include_str!("../ai/dsl-reference.txt")));
 }
 
 #[test]

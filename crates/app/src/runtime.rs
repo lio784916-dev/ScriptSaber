@@ -1,3 +1,8 @@
+use scriptsaber_authoring::{
+    SaberView,
+    catalog::Work,
+    content::{ContentPaint, FrameBindings, HANDS, SaberTrail, TrailPlayback},
+};
 use std::sync::Arc;
 
 use scriptsaber_frame::{FrameHistory, FrameProgramExt, SongEventHistory};
@@ -6,13 +11,7 @@ use scriptsaber_model::{
     FrameTarget, FrameUpdate,
 };
 
-use crate::{
-    AppError,
-    authoring::SaberView,
-    catalog::Work,
-    content::{ContentPaint, FrameBindings, HANDS, SaberContent, SaberTrail, TrailPlayback},
-    scene::build,
-};
+use crate::{AppError, render_data::SaberContent, scene::build};
 
 pub(crate) const PARTS: [FramePart; 3] = [FramePart::Blade, FramePart::Grip, FramePart::Trail];
 pub(crate) const VIEWER_PLAYER_COLORS: [[u8; 3]; 2] = [[234, 71, 85], [95, 190, 255]];
@@ -156,8 +155,10 @@ impl Assembly {
                 .flat_map(|mesh| &mesh.vertices)
                 .map(|vertex| f64::from(vertex.position[2]))
                 .fold(0.0, f64::max);
-            self.trails
-                .replace(&content, same_parent.then_some(&*self.content));
+            self.trails.replace(
+                &content.trails,
+                same_parent.then_some(self.content.trails.as_slice()),
+            );
             self.content = Arc::new(content);
         }
         self.work = work;
@@ -332,7 +333,7 @@ impl Assembly {
                 match update.target {
                     FrameTarget::Mesh(index) => paints.push((0, index as u32, update.paint)),
                     FrameTarget::Trail(index)
-                        if self.content.trails[index].info.has_color_override == 0 =>
+                        if !self.content.trails[index].definition.has_color_override =>
                     {
                         paints.push((1, index as u32, update.paint));
                     }

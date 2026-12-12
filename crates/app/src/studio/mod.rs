@@ -1,3 +1,7 @@
+use scriptsaber_authoring::{
+    NEW_SOURCE_TEMPLATE, Result, Session, ViewSettings,
+    catalog::{Entry, Work},
+};
 mod ai;
 mod command;
 mod draw;
@@ -21,8 +25,6 @@ use serde_json::{Value, json};
 
 use crate::{
     ActionKind, App, AppError, Input, IoResult, Pane, PreviewMesh, PreviewScene, PreviewTrail,
-    authoring::{NEW_SOURCE_TEMPLATE, Result, Session, ViewSettings},
-    catalog::{Entry, Work},
     runtime::viewer_pose,
     ui::{
         Layout,
@@ -171,7 +173,7 @@ impl Studio {
         self.pending_save.is_some()
     }
 
-    pub(crate) fn preview_content(&self) -> &Arc<crate::content::SaberContent> {
+    pub(crate) fn preview_content(&self) -> &Arc<crate::render_data::SaberContent> {
         &self.preview.content
     }
 
@@ -181,13 +183,13 @@ impl Studio {
 
     pub(crate) fn preview_paints(
         &self,
-        content: &crate::content::SaberContent,
+        content: &crate::render_data::SaberContent,
         hand: FrameHand,
         time: f64,
         speed: f32,
-    ) -> std::result::Result<Vec<crate::content::ContentPaint>, AppError> {
+    ) -> std::result::Result<Vec<scriptsaber_authoring::content::ContentPaint>, AppError> {
         self.session
-            .preview_paints(content, hand, time, speed)
+            .preview_paints(content.frame.as_ref(), &content.trails, hand, time, speed)
             .map_err(|_| AppError::InvalidSource)
     }
 
@@ -809,7 +811,7 @@ impl Studio {
         if let Some(index) = self
             .session
             .steps()
-            .steps
+            .operations()
             .iter()
             .rposition(|step| step.line == line + 1)
         {
@@ -1228,9 +1230,11 @@ impl App {
             return Err(format!("Could not apply saved work ({error:?}): {}", self.status).into());
         }
         if let Some(index) = self.catalog.index(&id) {
-            self.catalog.entries[index].describe(&work);
+            self.catalog.entries[index].describe(&work, crate::catalog_label);
         } else {
-            self.catalog.entries.push(Entry::external(&id, &work));
+            self.catalog
+                .entries
+                .push(Entry::external(&id, &work, crate::catalog_label));
         }
         self.catalog.sources.insert(id.clone(), work);
         self.pending_sources.retain(|_, pending| pending != &id);

@@ -2,7 +2,7 @@ use scriptsaber_analysis::{Analysis, AnalysisDiagnostic, Scope, analyze};
 use scriptsaber_model::{Dimension, ValueType};
 use serde_json::{Value, json};
 
-use crate::authoring::geometry::span;
+use crate::geometry::span;
 
 use super::Session;
 
@@ -58,7 +58,7 @@ pub(super) fn diagnostic_values(analysis: &Analysis<'_>) -> Vec<Value> {
         .collect()
 }
 
-pub(crate) fn diagnostic_value(diagnostic: &AnalysisDiagnostic) -> Value {
+pub fn diagnostic_value(diagnostic: &AnalysisDiagnostic) -> Value {
     json!({
         "start": diagnostic.range.start,
         "end": diagnostic.range.end,

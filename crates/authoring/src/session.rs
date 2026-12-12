@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use scriptsaber_lang::{
-    GeometryChange, GeometryScene, GeometryStep, PartialGeometry, SceneHandle, SceneMaterial,
+    Diagnostic, GeometryChange, GeometryScene, GeometryStep, PartialGeometry, SceneHandle,
+    SceneMaterial,
 };
 use scriptsaber_model::TextureValue;
-use scriptsaber_ui::editor::rows::document_lines;
 use serde_json::{Value as Json, json};
 
-use crate::authoring::{
+use crate::{
     Result, ViewSettings,
     editing::{self, Replacement},
     geometry::{self, Steps},
@@ -20,15 +20,14 @@ mod preview;
 mod scene;
 mod snapshot;
 
-pub(crate) use authoring::diagnostic_value;
-pub(crate) use examples::NEW_SOURCE_TEMPLATE;
-pub use examples::{Example, builtin_examples};
+pub use authoring::diagnostic_value;
+pub use examples::{Example, NEW_SOURCE_TEMPLATE, builtin_examples};
 use preview::{Changes, Preview};
+pub use scene::blade_length;
 pub use scene::{
     RenderHand, RenderMesh, RenderScene, RenderTrail, SceneHalt, SceneOperation, SceneSource,
     TrailVertex,
 };
-pub(crate) use scene::{TrailAppearance, blade_length, build_trail};
 
 pub struct Session {
     name: String,
@@ -149,11 +148,11 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn preview_time_s(&self) -> f64 {
+    pub fn preview_time_s(&self) -> f64 {
         self.preview_time_s
     }
 
-    pub(crate) fn advance_preview(&mut self, dt: f64, swing: super::Swing) -> bool {
+    pub fn advance_preview(&mut self, dt: f64, swing: super::Swing) -> bool {
         self.preview_time_s += dt;
         let swing_changed = self.view.swing != swing;
         self.view.swing = swing;
@@ -192,7 +191,7 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn byte_at(&self, line: i64, column: i64) -> Result<usize> {
+    pub fn byte_at(&self, line: i64, column: i64) -> Result<usize> {
         let (line, column) = checked_cursor(&self.current, line, column)?;
         Ok(cursor_offset(&self.current, line, column))
     }
@@ -201,7 +200,7 @@ impl Session {
         self.replace_with(text, false, |_| Ok(()))
     }
 
-    pub(crate) fn replace_with(
+    pub fn replace_with(
         &mut self,
         text: impl Into<Arc<str>>,
         show_last: bool,
@@ -235,7 +234,7 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn saved_source(&self) -> Arc<str> {
+    pub fn saved_source(&self) -> Arc<str> {
         self.saved.clone()
     }
 
@@ -249,11 +248,7 @@ impl Session {
         Ok(self.active_preview().displayed_stop(self.revision))
     }
 
-    pub(crate) fn replace_range(
-        &mut self,
-        range: std::ops::Range<usize>,
-        text: String,
-    ) -> Result<()> {
+    pub fn replace_range(&mut self, range: std::ops::Range<usize>, text: String) -> Result<()> {
         if self.current.get(range.clone()).is_none() {
             return Err("invalid UTF-8 editing range".into());
         }
@@ -261,31 +256,31 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    pub(crate) fn cursor_byte(&self) -> usize {
+    pub fn cursor_byte(&self) -> usize {
         cursor_offset(&self.current, self.line, self.column)
     }
 
-    pub(crate) fn move_cursor_byte(&mut self, offset: usize) {
+    pub fn move_cursor_byte(&mut self, offset: usize) {
         (self.line, self.column) = cursor_position(&self.current, offset);
     }
 
-    pub(crate) fn editor_source(&self) -> &str {
+    pub fn editor_source(&self) -> &str {
         self.editing_text().0
     }
 
-    pub(crate) fn editor_revision(&self) -> u64 {
+    pub fn editor_revision(&self) -> u64 {
         self.editing_text().1
     }
 
-    pub(crate) fn editor_cursor(&self) -> usize {
+    pub fn editor_cursor(&self) -> usize {
         self.editing_cursor_offset()
     }
 
-    pub(crate) fn selected_step(&self) -> (usize, usize, bool) {
+    pub fn selected_step(&self) -> (usize, usize, bool) {
         let preview = self.active_preview();
         (
             preview.displayed.stop(),
@@ -294,7 +289,7 @@ impl Session {
         )
     }
 
-    pub(crate) fn selected_operation(&self) -> Option<&scriptsaber_lang::GeometryStep> {
+    pub fn selected_operation(&self) -> Option<&scriptsaber_lang::GeometryStep> {
         let preview = self.active_preview();
         preview
             .displayed
@@ -303,7 +298,7 @@ impl Session {
             .get(preview.displayed.stop().checked_sub(1)?)
     }
 
-    pub(crate) fn step_texture(&self) -> Option<(&str, TextureValue)> {
+    pub fn step_texture(&self) -> Option<(&str, TextureValue)> {
         let step = self.selected_operation()?;
         match step.change {
             GeometryChange::Texture(value) => Some((&step.target, value)),
@@ -311,7 +306,7 @@ impl Session {
         }
     }
 
-    pub(crate) fn step_material(&self) -> Option<&SceneMaterial> {
+    pub fn step_material(&self) -> Option<&SceneMaterial> {
         self.selected_operation()?.material.as_ref()
     }
 
@@ -340,7 +335,7 @@ impl Session {
         })
     }
 
-    pub(crate) fn step_with(
+    pub fn step_with(
         &mut self,
         requested: Option<usize>,
         publish: impl FnOnce(&PartialGeometry) -> Result<()>,
@@ -350,11 +345,11 @@ impl Session {
         })
     }
 
-    pub(crate) fn current_steps(&self) -> &[GeometryStep] {
+    pub fn current_steps(&self) -> &[GeometryStep] {
         &self.active_preview().current.geometry.steps
     }
 
-    pub(crate) fn step_current_with(
+    pub fn step_current_with(
         &mut self,
         stop: usize,
         publish: impl FnOnce(&PartialGeometry) -> Result<()>,
@@ -756,7 +751,7 @@ impl Session {
         })
     }
 
-    pub(crate) fn preview_geometry(&self) -> &Arc<scriptsaber_lang::PartialGeometry> {
+    pub fn preview_geometry(&self) -> &Arc<scriptsaber_lang::PartialGeometry> {
         &self.active_preview().displayed.geometry
     }
 
@@ -849,6 +844,19 @@ fn is_control(handle: &SceneHandle, step: usize, role: &str) -> bool {
     handle.step == step && handle.role == role
 }
 
+fn document_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut remaining = Some(text);
+    std::iter::from_fn(move || {
+        let text = remaining.take()?;
+        let end = text.find(['\r', '\n']).unwrap_or(text.len());
+        let (line, ending) = text.split_at(end);
+        if !ending.is_empty() {
+            remaining = Some(ending.strip_prefix("\r\n").unwrap_or(&ending[1..]));
+        }
+        Some(line)
+    })
+}
+
 fn checked_cursor(text: &str, line: i64, column: i64) -> Result<(usize, usize)> {
     let current_line = usize::try_from(line)
         .ok()
@@ -896,22 +904,13 @@ fn cursor_offset(text: &str, line: usize, column: usize) -> usize {
             .sum::<usize>()
 }
 
-fn cursor_position(text: &str, mut offset: usize) -> (usize, usize) {
+fn cursor_position(text: &str, offset: usize) -> (usize, usize) {
+    let mut offset = offset.min(text.len());
     while !text.is_char_boundary(offset) {
         offset -= 1;
     }
-    let mut line = 1;
-    let mut column = 1;
-    for (index, prefix) in document_lines(&text[..offset]).enumerate() {
-        line = index + 1;
-        let content = if line == 1 {
-            prefix.strip_prefix('\u{feff}').unwrap_or(prefix)
-        } else {
-            prefix
-        };
-        column = content.chars().count() + 1;
-    }
-    (line, column)
+    let position = Diagnostic::at(&text[..offset], String::new());
+    (position.line, position.column)
 }
 
 fn validate_source(text: &str) -> Result<()> {
@@ -926,433 +925,5 @@ fn validate_source(text: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn oversized_sources_preserve_session_and_history() {
-        let prefix = "\u{feff}// 刀\r\nblade {} grip {} trail {}\n//";
-        let valid = format!(
-            "{prefix}{}",
-            " ".repeat(scriptsaber_model::MAX_SOURCE_BYTES - prefix.len())
-        );
-        let oversized = format!("{valid} ");
-        let mut session = super::Session::new("test.scriptsaber", valid.as_str()).unwrap();
-        let before = session.snapshot().unwrap();
-        assert!(super::Session::new("test.scriptsaber", oversized.as_str()).is_err());
-        assert!(
-            session
-                .open_source("other.scriptsaber", oversized.as_str())
-                .is_err()
-        );
-        assert!(session.replace(oversized.as_str()).is_err());
-        assert!(
-            session
-                .replace_range(valid.len()..valid.len(), " ".into())
-                .is_err()
-        );
-        assert_eq!(session.snapshot().unwrap(), before);
-        let header = before.split_once("[sources]\n").unwrap().0;
-        let state = format!(
-            "{header}[sources]\nsource_1 = {}\n",
-            serde_json::to_string(&oversized).unwrap()
-        );
-        assert!(super::Session::restore(&state).is_err());
-        assert_eq!(session.snapshot().unwrap(), before);
-        assert!(session.undo(1).is_err());
-        session.replace("changed").unwrap();
-        session.undo(2).unwrap();
-        assert_eq!(session.current(), valid);
-    }
-
-    use super::*;
-
-    const ETCHED: &str = include_str!("../../../lang/tests/fixtures/etched-saber.scriptsaber");
-
-    #[test]
-    fn stale_commands_and_failed_changes_preserve_the_active_drag() {
-        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
-
-        session.step(Some(18), |_| Ok(())).unwrap();
-        assert!(session.begin_drag(0, 1, 18, 18, "control1").is_err());
-        assert!(session.begin_drag(1, 1, 19, 18, "control1").is_err());
-        assert!(session.begin_drag(1, 2, 18, 18, "control1").is_err());
-        let begin = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-        assert_eq!(begin["editId"], 1);
-        let preview = session.preview_drag(1, 2, [Some(-12.0), None]).unwrap();
-        let controls = session.controls().unwrap();
-        assert!(session.begin_drag(1, 1, 18, 18, "control2").is_err());
-        assert!(session.preview_drag(1, 1, [Some(-14.0), None]).is_err());
-        assert!(session.preview_drag(1, 3, [Some(f64::NAN), None]).is_err());
-        assert!(session.commit_edit(1, 1).is_err());
-        assert!(session.cancel_edit(2).is_err());
-        assert!(session.undo(1).is_err());
-        assert!(session.redo(1).is_err());
-        assert!(session.snapshot().is_err());
-        assert_eq!(session.controls().unwrap(), controls);
-        assert_eq!(
-            session.status()["displayedStop"]["revision"],
-            preview["revision"]
-        );
-
-        session.step(Some(17), |_| Ok(())).unwrap();
-        assert_eq!(
-            session.status()["displayedStop"],
-            json!({"revision": 1, "stop": 17})
-        );
-        assert!(session.commit_edit(1, 2).is_err());
-
-        session.step(Some(18), |_| Ok(())).unwrap();
-        let begin = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-        assert_eq!(begin["editId"], 2);
-        session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
-        session.replace("replacement body").unwrap();
-        assert!(session.commit_edit(2, 1).is_err());
-        assert_eq!(session.current(), "replacement body");
-        assert_eq!(session.undo(4).unwrap(), json!({"revision": 5, "stop": 18}));
-        assert_eq!(session.current(), ETCHED);
-    }
-
-    #[test]
-    fn drag_history_tracks_the_live_cursor_and_noop_keeps_redo() {
-        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
-        let line = 28;
-        let cubic = ETCHED.lines().nth(line - 1).unwrap();
-        let column = cubic.find("control2").unwrap() + 1;
-        session.move_cursor(line as i64, column as i64).unwrap();
-        session.step(Some(18), |_| Ok(())).unwrap();
-        session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-        session.preview_drag(1, 1, [Some(-12.5), None]).unwrap();
-        session.commit_edit(1, 1).unwrap();
-        assert_eq!((session.line, session.column), (line, column + 2));
-        session.step(Some(19), |_| Ok(())).unwrap();
-        assert_eq!(session.undo(3).unwrap(), json!({"revision": 4, "stop": 19}));
-        assert_eq!((session.line, session.column), (line, column));
-        assert_eq!(session.current(), ETCHED);
-
-        session.begin_drag(4, 4, 19, 18, "control1").unwrap();
-        session.preview_drag(2, 1, [Some(-15.0), None]).unwrap();
-        assert_eq!(
-            session.commit_edit(2, 1).unwrap(),
-            json!({"revision": 4, "stop": 19})
-        );
-        assert_eq!(session.redo(4).unwrap(), json!({"revision": 6, "stop": 19}));
-        assert!(session.current().contains("control1 = (-12.5mm, 8mm)"));
-        assert_eq!((session.line, session.column), (line, column + 2));
-    }
-
-    #[test]
-    fn failed_steps_preserve_the_position_and_an_incomplete_whole_edit_keeps_the_old_view() {
-        let text = include_str!("../../../lang/tests/fixtures/compact-prism.scriptsaber");
-        let mut session = Session::new("working.scriptsaber", text).unwrap();
-        let mut out = Vec::new();
-        let final_stop = session.steps().steps.len();
-        session.step(Some(final_stop), record(&mut out)).unwrap();
-        session.move_cursor(4, 2).unwrap();
-        let selected = session.snapshot().unwrap();
-        let original_output = out.clone();
-        assert!(session.step(None, record(&mut out)).is_err());
-        assert!(session.step(Some(99), record(&mut out)).is_err());
-        assert!(
-            session
-                .step(Some(0), |_| Err("output failed".into()))
-                .is_err()
-        );
-        assert_eq!(session.snapshot().unwrap(), selected);
-        assert_eq!(out, original_output);
-
-        session.replace(text).unwrap();
-        assert_eq!(session.preview.displayed.stop(), final_stop);
-        assert_eq!((session.line, session.column), (1, 1));
-
-        session.replace("blade {\n    delete missing\n}\n").unwrap();
-        assert_eq!(session.preview.displayed.stop(), final_stop);
-        assert!(session.preview.is_stale());
-        assert!(session.step(None, record(&mut out)).is_err());
-        assert_eq!(out, original_output);
-        session.step(Some(0), record(&mut out)).unwrap();
-        assert_eq!(session.status()["displayedStop"]["revision"], 1);
-        assert_eq!(session.status()["displayedStop"]["stop"], 0);
-        assert_eq!(
-            session.status()["displayedStop"]["requestedStop"],
-            final_stop
-        );
-    }
-
-    #[test]
-    fn drag_cancellation_and_interruption_keep_independent_step_navigation() {
-        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
-
-        session.step(Some(18), |_| Ok(())).unwrap();
-        session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-        session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
-        session.step(Some(19), |_| Ok(())).unwrap();
-        assert_eq!(
-            session.cancel_edit(1).unwrap(),
-            json!({"revision": 1, "stop": 19})
-        );
-
-        session.step(Some(18), |_| Ok(())).unwrap();
-        session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-        session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
-        session.step(Some(19), |_| Ok(())).unwrap();
-        let offset = ETCHED.find("40mm").unwrap();
-        let edit = session
-            .apply_ranges(
-                1,
-                vec![Replacement {
-                    range: offset..offset + 4,
-                    text: "0mm".into(),
-                }],
-            )
-            .unwrap();
-        assert_eq!(edit["currentRevision"], 4);
-        assert_eq!(edit["revision"], 1);
-        assert_eq!(edit["stop"], 19);
-        assert!(session.commit_edit(2, 1).is_err());
-        assert_eq!(
-            session.controls().unwrap()["controls"][1]["positionMm"],
-            json!([-15.0, 8.0])
-        );
-        assert_eq!(session.undo(4).unwrap(), json!({"revision": 5, "stop": 19}));
-    }
-
-    #[test]
-    fn rejected_ranges_and_xy_motion_leave_the_latest_draft_commit_eligible() {
-        let text = format!(
-            "let shared = 8mm\n{}",
-            ETCHED.replace("(-15mm, 8mm)", "(-15mm, shared)")
-        );
-        let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
-        session.step(Some(18), |_| Ok(())).unwrap();
-        session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-        session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
-        let controls = session.controls().unwrap();
-
-        assert!(
-            session
-                .replace_range(text.len()..text.len() + 1, "!".into())
-                .is_err()
-        );
-        assert!(session.apply_ranges(2, Vec::new()).is_err());
-        let error = session
-            .preview_drag(1, 2, [Some(-11.0), Some(8.0)])
-            .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("coordinate Y has no directly editable literal")
-        );
-        assert_eq!(session.controls().unwrap(), controls);
-        assert_eq!(session.current(), text);
-        assert!(session.undo(1).is_err());
-        assert_eq!(
-            session.commit_edit(1, 1).unwrap(),
-            json!({"revision": 3, "stop": 18})
-        );
-        assert_eq!(session.current(), text.replacen("-15mm", "-12mm", 1));
-        session.undo(3).unwrap();
-        assert_eq!(session.current(), text);
-    }
-
-    #[test]
-    fn a_candidate_that_breaks_the_section_cannot_be_committed() {
-        let text = "blade { let shape = path2(0mm, 0mm).lineTo(5mm, 0mm).lineTo(0mm, 5mm).close() let body = shape.extrude(50mm) }\ngrip {}\ntrail {}";
-        let mut session = Session::new("working.scriptsaber", text).unwrap();
-        session.step(Some(3), |_| Ok(())).unwrap();
-        let controls = session.controls().unwrap();
-        session.begin_drag(1, 1, 3, 3, "end").unwrap();
-        session.preview_drag(1, 1, [None, Some(4.0)]).unwrap();
-        let invalid = session.preview_drag(1, 2, [None, Some(0.0)]).unwrap();
-        assert_eq!(invalid["committable"], false);
-        assert!(session.commit_edit(1, 1).is_err());
-        assert!(
-            session
-                .commit_edit(1, 2)
-                .unwrap_err()
-                .to_string()
-                .contains("nonzero area")
-        );
-
-        assert_eq!(session.current(), text);
-        assert_eq!(
-            session.cancel_edit(1).unwrap(),
-            json!({"revision": 1, "stop": 3})
-        );
-        assert_eq!(session.controls().unwrap(), controls);
-        assert!(session.undo(1).is_err());
-    }
-
-    #[test]
-    fn a_repaired_control_can_commit_with_an_independent_diagnostic_beyond_it() {
-        let path = "let edge = path2(0mm, 0mm).lineTo(1mm, 0mm).lineTo(2mm, 0mm).close()";
-        for (rest, operation) in [
-            ("delete missing", "delete"),
-            ("let bad = box(1s, 1mm, 1mm)", "box"),
-            (
-                "let other = path2(0mm, 0mm).lineTo(1mm, 0mm).lineTo(2mm, 0mm).close()",
-                "close",
-            ),
-            (
-                "let body = edge.extrude(50mm).material(missing)",
-                "material",
-            ),
-            (
-                "let body = edge.extrude(50mm).move(z = 100000000000m)",
-                "move",
-            ),
-        ] {
-            let text = format!("blade {{ {path} {rest} }}\ngrip {{}}\ntrail {{}}");
-            let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
-            session.step(Some(3), |_| Ok(())).unwrap();
-            session.begin_drag(1, 1, 3, 3, "end").unwrap();
-            let preview = session.preview_drag(1, 1, [None, Some(2.0)]).unwrap();
-            assert_ne!(preview["committable"], false, "{rest}: {preview}");
-            assert_eq!(preview["evaluationStopped"]["operation"]["name"], operation);
-            let committed = session.commit_edit(1, 1).unwrap();
-            assert_eq!(committed["revision"], 3);
-            assert_eq!(committed["stop"], 3);
-            assert_eq!(
-                session.current(),
-                text.replacen("lineTo(2mm, 0mm)", "lineTo(2mm, 2mm)", 1)
-            );
-        }
-    }
-
-    #[test]
-    fn a_repair_cannot_commit_geometry_that_breaks_a_dependent_mesh() {
-        let path = "let edge = path2(0mm, 0mm).lineTo(1mm, 0mm).lineTo(2mm, 0mm).close()";
-        for (mesh, operation) in [
-            ("edge.extrude(50mm, endScale = 0.25)", "extrude"),
-            ("edge.extrude(50mm).move(y = 1mm)", "move"),
-        ] {
-            let text = format!("blade {{ {path} let body = {mesh} }}\ngrip {{}}\ntrail {{}}");
-            let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
-            session.step(Some(3), |_| Ok(())).unwrap();
-            session.begin_drag(1, 1, 3, 3, "end").unwrap();
-            let preview = session.preview_drag(1, 1, [None, Some(1e-42)]).unwrap();
-            assert_eq!(preview["evaluationStopped"]["operation"]["name"], operation);
-            assert_eq!(preview["committable"], false, "{mesh}: {preview}");
-            assert!(session.commit_edit(1, 1).is_err());
-            assert_eq!(session.current(), text);
-            session.preview_drag(1, 2, [None, Some(2.0)]).unwrap();
-            assert_eq!(
-                session.commit_edit(1, 2).unwrap(),
-                json!({"revision": 4, "stop": 3})
-            );
-        }
-    }
-
-    #[test]
-    fn a_collapsed_call_anchor_survives_until_its_name_is_typed_again() {
-        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
-        session.step(Some(16), |_| Ok(())).unwrap();
-        let name = "move(z = 350mm)";
-        let start = ETCHED.find(name).unwrap();
-        let result = session
-            .apply_ranges(
-                1,
-                vec![Replacement {
-                    range: start..start + name.len(),
-                    text: String::new(),
-                }],
-            )
-            .unwrap();
-        assert_eq!(result["stop"], 15);
-        assert_eq!(result["requestedStop"], 16);
-        assert!(result["stopResetReason"].is_null());
-
-        let result = session
-            .apply_ranges(
-                2,
-                vec![Replacement {
-                    range: start..start,
-                    text: "move(z = 351mm)".into(),
-                }],
-            )
-            .unwrap();
-        assert_eq!(result, json!({"revision": 3, "stop": 16}));
-    }
-
-    #[test]
-    fn renaming_a_binding_and_an_argument_keeps_the_call_selected() {
-        let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
-        session.step(Some(18), |_| Ok(())).unwrap();
-
-        let declaration = ETCHED.find("let section").unwrap() + "let ".len();
-        let use_site = ETCHED.find("section.extrude").unwrap();
-        let control = ETCHED.find("-15mm").unwrap();
-        let changes = vec![
-            Replacement {
-                range: declaration..declaration + "section".len(),
-                text: "profile".into(),
-            },
-            Replacement {
-                range: control..control + "-15".len(),
-                text: "-13.5".into(),
-            },
-            Replacement {
-                range: use_site..use_site + "section".len(),
-                text: "profile".into(),
-            },
-        ];
-        let result = session.apply_ranges(1, changes).unwrap();
-        assert_eq!(result, json!({"revision": 2, "stop": 18}));
-        let step = &session.preview.displayed.geometry.steps[17];
-        assert_eq!(
-            (&*step.target, &*step.operation),
-            ("blade.profile", "cubicTo")
-        );
-    }
-
-    #[test]
-    fn a_step_past_the_successful_prefix_reports_why_evaluation_stopped() {
-        let call = "section.extrude(700mm, endScale = 0.15).material(etchedSteel)";
-        let text = ETCHED.replacen(call, "section.", 1);
-        let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
-        let steps = session.steps();
-        assert_eq!(steps.entries().count(), 20);
-        let halt = steps.metadata()["evaluationStopped"].clone();
-        assert_eq!(
-            halt["range"]["start"],
-            text.find("section.").unwrap() + "section.".len()
-        );
-        assert_eq!(
-            (halt["line"].as_u64(), halt["column"].as_u64()),
-            (Some(32), Some(24))
-        );
-
-        let mut output = Vec::new();
-        session.step(Some(20), record(&mut output)).unwrap();
-        let status = session.status();
-        assert_eq!(status["evaluationStopped"], halt);
-        assert_eq!(output[0]["evaluationStopped"], halt);
-
-        let old_output = output.clone();
-        for stop in [None, Some(21)] {
-            let error = session
-                .step(stop, record(&mut output))
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains("after geometry stop 20 on line 32, column 24"));
-            assert!(error.contains(halt["message"].as_str().unwrap()));
-        }
-        assert_eq!(session.status(), status);
-        assert_eq!(output, old_output);
-    }
-
-    #[test]
-    fn a_cursor_inside_a_replacement_is_clamped_to_a_unicode_boundary() {
-        let text = format!("// abcd\r\n{ETCHED}");
-        let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
-        session.move_cursor(1, 5).unwrap();
-        session.replace_range(3..7, "刀c".into()).unwrap();
-        assert_eq!(session.status()["cursor"], json!({"line": 1, "column": 4}));
-        assert!(session.current().starts_with("// 刀c\r\n"));
-    }
-
-    fn record(out: &mut Vec<Json>) -> impl FnOnce(Json) -> Result<()> + '_ {
-        |view| {
-            out.push(view);
-            Ok(())
-        }
-    }
-}
+#[path = "../tests/internal/session.rs"]
+mod tests;

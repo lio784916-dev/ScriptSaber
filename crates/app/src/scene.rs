@@ -1,3 +1,4 @@
+use scriptsaber_authoring::{RenderTrail, Rotation, SWING_HALF_ANGLE_DEG, SaberView};
 use scriptsaber_geometry::{
     build_mesh, mirror_x,
     trail::{TrailProjection, TrailSettings},
@@ -11,7 +12,6 @@ use scriptsaber_ui::{
 
 use crate::{
     Input,
-    authoring::{RenderTrail, Rotation, SWING_HALF_ANGLE_DEG, SaberView},
     render_data::{MaterialInfo, rgb},
 };
 

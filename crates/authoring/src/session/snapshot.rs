@@ -2,7 +2,7 @@ use std::{collections::HashSet, fmt::Write, ops::Range, sync::Arc};
 
 use toml::{Table, Value};
 
-use crate::authoring::{Result, SaberView, Swing, ViewSettings};
+use crate::{Result, SaberView, Swing, ViewSettings};
 
 use super::{
     Session,

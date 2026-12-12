@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::authoring::diagnostic_value;
+use scriptsaber_authoring::diagnostic_value;
 
 use super::{App, Result, Studio};
 

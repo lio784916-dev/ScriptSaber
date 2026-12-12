@@ -1,19 +1,15 @@
 mod interface;
 
+use scriptsaber_authoring::{Result, Swing};
 use scriptsaber_model::{FrameEvent, FrameHand};
 use scriptsaber_ui::painter::Rect;
 use serde::Deserialize;
 
-use crate::{
-    authoring::{Result, Swing},
-    preview::HandSelection,
-    settings::Language,
-    ui::views::DisplayMode,
-};
+use crate::{preview::HandSelection, settings::Language, ui::views::DisplayMode};
 
 pub(crate) use interface::State;
 
-const REFERENCE: &str = include_str!("authoring/session/dsl-reference.txt");
+const REFERENCE: &str = include_str!("ai/dsl-reference.txt");
 const COMMANDS: &str = "\
 get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,hand,swing,previewTime,combo,source,meshes,totalVertices,maxVertices,vertexBudgetWarning,steps. Request steps explicitly to get the operation list. meshes lists the name and vertex count of each live right-hand mesh. Merged meshes also list leaf {name, vertices} entries in sources.
 diagnostics — Read only the file, dirty state, and diagnostics.
@@ -426,7 +422,7 @@ fn parse_seconds(text: &str) -> Result<f64> {
 fn parse_bpm(text: &str) -> Result<f64> {
     text.parse::<f64>()
         .ok()
-        .filter(|bpm| crate::authoring::valid_tempo(*bpm))
+        .filter(|bpm| scriptsaber_authoring::valid_tempo(*bpm))
         .ok_or_else(|| "swing BPM must be finite and at least 15".into())
 }
 

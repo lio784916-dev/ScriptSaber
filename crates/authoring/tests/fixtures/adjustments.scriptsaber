@@ -1,0 +1,13 @@
+// adjust { comments must survive }
+adjust { thickness = 1.2 param.width = 30mm }
+meta {"title":"Pulse } adjust {","author":"Test","largeNumber":1e999}
+param width = 20mm range(10mm, 50mm) step(10mm)
+param life = 150ms range(50ms, 300ms) step(50ms)
+blade { let body = box(width, 30mm, 600mm).move(z = 300mm) }
+grip {}
+trail {
+    let original = stock
+    let ribbon = plane(bottom = 0mm, top = 600mm, duration = life, opacity = 0.8).onFrame {
+        self.color(#00FF00)
+    }
+}

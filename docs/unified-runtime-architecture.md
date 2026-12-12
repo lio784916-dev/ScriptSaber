@@ -19,14 +19,15 @@ ScriptSaber は、**作品の選択・調整・ソース編集を 1 つの Rust 
 
 ## モジュール・クレート構成
 
-3 ホストは `scriptsaber` の C ABI を経由して `scriptsaber-app` を呼ぶ。構文解析・静的評価・フレームコンパイルは `scriptsaber-lang`、文書解析と補完は `scriptsaber-analysis`、形状生成は `scriptsaber-geometry`、フレーム実行は `scriptsaber-frame` が担う。Rust の各層は必要な共有データ契約を `scriptsaber-model` から直接参照する。
+3 ホストは `scriptsaber` の C ABI を経由して `scriptsaber-app` を呼ぶ。作品カタログと画面なしの編集・評価は `scriptsaber-authoring` が担う。構文解析・静的評価・フレームコンパイルは `scriptsaber-lang`、文書解析と補完は `scriptsaber-analysis`、形状生成は `scriptsaber-geometry`、フレーム実行は `scriptsaber-frame` が担う。Rust の各層は必要な共有データ契約を `scriptsaber-model` から直接参照する。
 
 ```mermaid
 flowchart TD
     subgraph Body["ScriptSaber 本体（唯一の公開窓口）"]
         Facade["crates/ffi/ (scriptsaber / cdylib)<br/>唯一の公開窓口（単一 ABI / 契約）<br/>Windows: scriptsaber.dll / Web: scriptsaber.wasm"]
-        App["crates/app/ (scriptsaber-app / rlib)<br/>作品の選択・調整・ソース編集・セイバー実行<br/>宣言 UI・3D シーン"]
+        App["crates/app/ (scriptsaber-app / rlib)<br/>ホスト入出力・宣言 UI・3D シーンの合成"]
         Ui["crates/ui/ (scriptsaber-ui / rlib)<br/>2D レイアウト・ヒット判定・メッシュ・SDF・テキスト編集"]
+        Authoring["crates/authoring/ (scriptsaber-authoring / rlib)<br/>作品カタログ・調整版・編集と評価のセッション"]
         Lang["crates/lang/ (scriptsaber-lang / rlib)<br/>構文解析・静的評価・フレームプログラムのコンパイル"]
         Analysis["crates/analysis/ (scriptsaber-analysis / rlib)<br/>文書解析・回復・補完"]
         Geometry["crates/geometry/ (scriptsaber-geometry / rlib)<br/>メッシュ・トレイル断面生成"]
@@ -35,6 +36,12 @@ flowchart TD
         Facade --> App
         Facade --> Ui
         App --> Ui
+        App --> Authoring
+        Authoring --> Analysis
+        Authoring --> Lang
+        Authoring --> Frame
+        Authoring --> Geometry
+        Authoring --> Model
         App --> Lang
         App --> Analysis
         Analysis --> Lang
@@ -69,7 +76,8 @@ flowchart TD
 | 言語処理 | `crates/lang/` (`scriptsaber-lang`) | 構文解析・静的検証と評価・フレームプログラムのコンパイル。生成したバイトコードの検証にはフレーム実行クレートのデコーダーを使う。 |
 | 編集解析 | `crates/analysis/` (`scriptsaber-analysis`) | 文書解析・回復・補完。厳密な検証は `scriptsaber-lang` に委ね、式の評価では `scriptsaber-frame` と演算を共有する。 |
 | 2D UI キット | `crates/ui/` (`scriptsaber-ui`) | レイアウト、ヒット判定、スクロール、2D メッシュ、SDF アトラス、テキスト編集部品。`ttf-parser` にのみ依存する。レイアウト・ヒット判定・SDF 生成は GPU なしの `cargo test` で検証する。 |
-| アプリ本体 | `crates/app/` (`scriptsaber-app`) | 作品の選択・調整、ソース編集、セイバー実行（イベント個別 ON/OFF・フレーム評価・トレイル断面生成）を担当する。ソースの編集状態と評価は `crates/app/src/authoring/`、宣言 UI は `crates/app/src/ui/` に置く。`wasm32` 対応・OS/Unity 非依存。 |
+| 作品制作 | `crates/authoring/` (`scriptsaber-authoring`) | カタログ、調整版、本文と編集履歴、TOML の保存・復元、ステップ・試射・スイング・描画用形状の評価を担当する。`wasm32` 対応。 |
+| アプリ本体 | `crates/app/` (`scriptsaber-app`) | ホストとの入出力、ゲームプレイ、宣言 UI、カメラとシーンの合成を担当する。`wasm32` 対応・OS/Unity 非依存。 |
 | 唯一の公開窓口 | `crates/ffi/` (`scriptsaber`) | `cdylib`。アプリの処理を呼び、`scriptsaber-ui` の入力・描画型、`scriptsaber-model` の共有入力型・上限、`scriptsaber-geometry` のトレイル入出力型を参照する。Windows 向け `scriptsaber.dll` と Web 向け `scriptsaber.wasm` を出力する。 |
 | VR ホスト | `mod/ScriptSaber/` | `Libs/Native/scriptsaber.dll` をロードし、BSML の `MenuButtons` で左の Mod 一覧に専用画面の入口を、`GameplaySetup` で Solo の Mods 内にタブを登録する。UI は共通の本体から受け取る。レーザー入力転送、`Ui.shader` による 2D UI 描画、本物の 3D セイバー＆トレイル描画のみを行う。 |
 | Desktop ホスト | `hosts/desktop/` | `scriptsaber.dll` をロードする Direct3D 11 の exe（`ScriptSaber.exe`）。Beat Saber フォルダの `UserData/ScriptSaber/` だけでなく、ユーザーが指定した任意ディレクトリの `.scriptsaber` も一覧・読み込み・保存できる。GUI 起動に加え、**コマンドで同じ exe を操作するライブ操作モード（名前付きパイプ）とヘッドレスバッチモード（オフスクリーン GPU 描画＋PNG/JSON 出力）**を備える。 |

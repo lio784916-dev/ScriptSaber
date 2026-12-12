@@ -1,3 +1,7 @@
+use scriptsaber_authoring::{
+    SaberView, Session, Swing, blade_length,
+    content::{FrameBindings, HANDS, SaberTrail},
+};
 use std::sync::{Arc, OnceLock, Weak};
 
 use scriptsaber_geometry::build_sphere;
@@ -8,12 +12,11 @@ use super::DisplayMode;
 use crate::{
     MeshVertex, PreviewMesh,
     ai::Focus,
-    authoring::{SaberView, Session, Swing, blade_length},
-    content::{FrameBindings, HANDS, SaberContent, SaberTrail},
     preview::{
         Display, HandSelection, PlacedPreview, Placement, PreviewSurface,
         focus_points as mesh_focus_points,
     },
+    render_data::SaberContent,
     scene::AxialDrag,
 };
 
@@ -147,7 +150,13 @@ impl Preview {
         self.frame_error = self
             .placed
             .rebuild(&self.content, placement, |hand, speed| {
-                session.preview_paints(&self.content, hand, session.preview_time_s(), speed)
+                session.preview_paints(
+                    self.content.frame.as_ref(),
+                    &self.content.trails,
+                    hand,
+                    session.preview_time_s(),
+                    speed,
+                )
             })
             .map(|error| error.to_string());
     }

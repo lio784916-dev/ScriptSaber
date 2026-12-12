@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 
 [dependencies]
+scriptsaber-authoring = { path = "../authoring" }
 scriptsaber-analysis = { path = "../analysis" }
 scriptsaber-lang = { path = "../lang" }
 scriptsaber-frame = { path = "../frame" }
@@ -12,6 +13,4 @@ scriptsaber-geometry = { path = "../geometry" }
 scriptsaber-model = { path = "../model" }
 scriptsaber-ui = { path = "../ui" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
-sha2 = "0.10"
-toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+serde_json = "1"

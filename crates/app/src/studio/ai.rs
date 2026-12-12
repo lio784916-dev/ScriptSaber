@@ -1,3 +1,4 @@
+use scriptsaber_authoring::{Swing, diagnostic_value, millimeters};
 use std::collections::BTreeSet;
 
 use scriptsaber_analysis::{Analysis, analyze, completion::CompletionKind};
@@ -9,7 +10,6 @@ use serde_json::{Value, json};
 
 use crate::{
     ai::{self, Capture, Command, Focus, Origin, Stop},
-    authoring::{Swing, diagnostic_value, millimeters},
     preview::HandSelection,
     scene::{Bounds, PreviewCamera},
 };
@@ -239,7 +239,7 @@ impl Studio {
                 publish(json!({"candidates": candidates, "signature": signature}))?;
             }
             Command::Step(stop) => {
-                let stop = resolve_stop(stop, self.session.steps().steps, |_| true)?;
+                let stop = resolve_stop(stop, self.session.steps().operations(), |_| true)?;
                 self.session.step_with(Some(stop), |geometry| {
                     let mut reply = step_reply(geometry);
                     reply["operation"] = json!(
@@ -336,7 +336,7 @@ impl Studio {
                         "steps" => Value::Array(
                             self.session
                                 .steps()
-                                .steps
+                                .operations()
                                 .iter()
                                 .enumerate()
                                 .map(|(index, step)| operation(index + 1, step))

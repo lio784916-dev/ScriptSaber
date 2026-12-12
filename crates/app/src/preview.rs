@@ -1,3 +1,7 @@
+use scriptsaber_authoring::{
+    SaberView, Swing,
+    content::{ContentPaint, HANDS, trail_paint},
+};
 use std::sync::{Arc, Weak};
 
 use scriptsaber_model::{FrameHand, FramePaint};
@@ -6,8 +10,7 @@ use scriptsaber_ui::{painter::Rect, theme::THEME};
 use crate::{
     PreviewMesh, PreviewScene, PreviewTrail,
     ai::Focus,
-    authoring::{SaberView, Swing},
-    content::{ContentPaint, HANDS, SaberContent, trail_paint},
+    render_data::SaberContent,
     render_data::rgb,
     scene::{AxialDrag, Bounds, OrbitFit, PreviewCamera, PreviewFit, PreviewGridLine, grid_lines},
 };
@@ -321,12 +324,12 @@ impl SweepBounds {
                 for trail in content
                     .trails
                     .iter()
-                    .filter(|trail| trail.info.visible != 0)
+                    .filter(|trail| trail.definition.visible)
                 {
                     with_trails.include_trail(
                         pose,
                         trail.preview_settings(blade_length),
-                        trail.info.width_m,
+                        trail.definition.width,
                     );
                 }
             }

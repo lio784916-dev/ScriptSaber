@@ -1,3 +1,4 @@
+use scriptsaber_authoring::Swing;
 use scriptsaber_model::{Dimension, FRAME_EVENT_COMBO, SaberAdjustments};
 
 use scriptsaber_ui::{
@@ -11,7 +12,6 @@ use super::{
 };
 use crate::{
     App, HostKind, Pane,
-    authoring::Swing,
     render_data::rgb,
     settings::Language,
     studio::Studio,
@@ -146,7 +146,7 @@ impl ViewModel {
             },
             preview_hand: app.preview_hand,
             preview_handheld: app.preview_handheld,
-            tempo: Swing::tempo_label(app.swing.bpm().unwrap_or(app.settings.swing_bpm)),
+            tempo: tempo_label(app.swing.bpm().unwrap_or(app.settings.swing_bpm)),
             file_menu: app.file_menu_open
                 && pane == Pane::Main
                 && page == app.page.for_host(app.host),
@@ -401,4 +401,17 @@ impl App {
         layout.paint_overlay(&mut painter);
         self.meshes[pane as usize] = painter.mesh;
     }
+}
+
+fn tempo_label(bpm: f64) -> String {
+    let value = if bpm >= 10_000.0 {
+        format!("{bpm:.2e}")
+    } else {
+        let decimal = format!("{bpm:.2}");
+        decimal
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    };
+    format!("{value} BPM")
 }

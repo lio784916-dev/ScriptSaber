@@ -1,6 +1,10 @@
+use scriptsaber_authoring::content::{ContentPaint, FrameBindings, SaberTrail};
 use scriptsaber_model::{
-    BladeColor, ColorTexture, FramePaint, GradientStop, MeshMaterial, TrailColor,
+    BladeColor, ColorTexture, FrameHand, FramePaint, GradientStop, MeshMaterial, TrailColor,
+    TrailKind,
 };
+
+use crate::{AppError, PreviewMesh};
 
 pub(crate) fn rgb(color: [u8; 3]) -> u32 {
     u32::from_le_bytes([color[0], color[1], color[2], 255])
@@ -183,4 +187,74 @@ pub struct EvaluatedPaint {
 pub struct TrailColorSample {
     pub color: u32,
     pub bloom_alpha: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentKind {
+    Active,
+    Preview,
+}
+
+pub(crate) fn evaluated(paints: Vec<ContentPaint>) -> Vec<EvaluatedPaint> {
+    paints
+        .into_iter()
+        .map(|(target, index, paint)| EvaluatedPaint {
+            target,
+            index,
+            paint: PaintInfo::from_paint(paint),
+        })
+        .collect()
+}
+
+#[derive(Default, PartialEq)]
+pub(crate) struct SaberContent {
+    pub meshes: [Vec<PreviewMesh>; 2],
+    pub trails: Vec<SaberTrail>,
+    pub frame: Option<FrameBindings>,
+}
+
+impl SaberContent {
+    pub fn info(&self, hand: FrameHand, enabled: bool, mask: u32) -> SaberInfo {
+        SaberInfo {
+            mesh_count: self.meshes(hand).len() as u32,
+            trail_count: self.trails.len() as u32,
+            enabled: u32::from(enabled),
+            stock_trail: u32::from(self.trails.iter().any(|trail| {
+                trail.definition.kind == TrailKind::Stock && trail.definition.visible
+            })),
+            event_mask: mask,
+            reserved: 0,
+        }
+    }
+
+    pub fn meshes(&self, hand: FrameHand) -> &[PreviewMesh] {
+        &self.meshes[hand as usize]
+    }
+
+    pub fn trail(&self, index: u32) -> Result<&SaberTrail, AppError> {
+        self.trails.get(index as usize).ok_or(AppError::NotFound)
+    }
+}
+
+impl From<&SaberTrail> for TrailInfo {
+    fn from(trail: &SaberTrail) -> Self {
+        let definition = &trail.definition;
+        TrailInfo {
+            kind: definition.kind() as u32,
+            visible: u32::from(definition.visible()),
+            blend: definition.blend() as u32,
+            bottom_m: definition.bottom_m(),
+            top_m: definition.top_m(),
+            z_m: definition.z_m(),
+            width_m: definition.width_m(),
+            duration_s: definition.duration_s(),
+            opacity: definition.opacity(),
+            emission: definition.emission(),
+            length_scale: trail.length_scale,
+            duration_scale: trail.duration_scale,
+            opacity_scale: trail.opacity_scale,
+            has_color_override: u32::from(definition.has_color_override()),
+            paint: PaintInfo::from_trail(definition.color()),
+        }
+    }
 }

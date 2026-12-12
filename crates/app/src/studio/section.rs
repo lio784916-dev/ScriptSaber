@@ -5,7 +5,7 @@ use scriptsaber_ui::{
     theme::THEME,
 };
 
-use crate::authoring::Session;
+use scriptsaber_authoring::Session;
 
 #[derive(Clone, Copy)]
 pub(super) struct Plane {
@@ -138,7 +138,7 @@ impl Drag {
         &mut self,
         session: &mut Session,
         point: [f32; 2],
-    ) -> crate::authoring::Result<()> {
+    ) -> scriptsaber_authoring::Result<()> {
         if self.sequence == 0 && self.press == point {
             return Ok(());
         }

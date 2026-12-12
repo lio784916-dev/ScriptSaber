@@ -1,0 +1,11 @@
+
+blade {
+    event hundred = when events.combo == 100
+    let body = box(20mm, 20mm, 700mm).onFrame {
+        self.color(if hundred.count == 2 { #112233 } else {
+            if hundred.count == 1 { #445566 } else { #000000 }
+        })
+    }
+}
+grip {}
+trail {}

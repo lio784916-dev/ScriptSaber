@@ -1,7 +1,8 @@
 use super::{
     DisplayMode, Node, Page, SlotId, UiAction, ViewModel, adjustments, ai, events, sabers, source,
 };
-use crate::{HostKind, authoring::TempoChange, preview::HandSelection};
+use crate::{HostKind, preview::HandSelection};
+use scriptsaber_authoring::TempoChange;
 
 use scriptsaber_ui::{
     engine::*,
@@ -111,7 +112,7 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
         THEME.text.small
     };
     let swing = row([
-        button(TempoChange::Slower.caption(vm.language))
+        button(vm.language.text("Slower", "遅く"))
             .grow(0.85)
             .control_text_size(swing_text)
             .action(UiAction::Tempo(TempoChange::Slower)),
@@ -120,7 +121,7 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
             .control_text_size(swing_text)
             .style(ButtonStyle::Primary)
             .action(UiAction::SwingPlayback),
-        button(TempoChange::Faster.caption(vm.language))
+        button(vm.language.text("Faster", "速く"))
             .grow(0.85)
             .control_text_size(swing_text)
             .action(UiAction::Tempo(TempoChange::Faster)),

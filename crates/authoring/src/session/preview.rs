@@ -6,7 +6,7 @@ use scriptsaber_lang::{
 };
 use serde_json::{Value as Json, json};
 
-use crate::authoring::{Result, editing::Replacement, geometry};
+use crate::{Result, editing::Replacement, geometry};
 
 use super::cursor_position;
 

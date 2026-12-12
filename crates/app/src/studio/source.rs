@@ -15,7 +15,7 @@ use scriptsaber_ui::{
     painter::Rect,
 };
 
-use crate::authoring::Session;
+use scriptsaber_authoring::Session;
 
 pub(super) const GUTTER: f32 = 67.0;
 
@@ -114,7 +114,11 @@ impl SourceEditor {
         anchor.min(caret)..anchor.max(caret)
     }
 
-    pub fn insert(&mut self, session: &mut Session, text: String) -> crate::authoring::Result<()> {
+    pub fn insert(
+        &mut self,
+        session: &mut Session,
+        text: String,
+    ) -> scriptsaber_authoring::Result<()> {
         self.replace(session, self.range(session), text)
     }
 
@@ -123,7 +127,7 @@ impl SourceEditor {
         session: &mut Session,
         range: Range<usize>,
         text: String,
-    ) -> crate::authoring::Result<()> {
+    ) -> scriptsaber_authoring::Result<()> {
         let end = range.start + text.len();
         session.replace_range(range, text)?;
         self.select(session, end, false);
@@ -131,7 +135,7 @@ impl SourceEditor {
         Ok(())
     }
 
-    pub fn delete(&mut self, session: &mut Session, key: Key) -> crate::authoring::Result<()> {
+    pub fn delete(&mut self, session: &mut Session, key: Key) -> scriptsaber_authoring::Result<()> {
         let mut range = self.range(session);
         if range.is_empty() {
             match key {
@@ -292,7 +296,11 @@ impl SourceEditor {
         self.keyboard_completion = self.completion.is_some();
     }
 
-    pub fn accept(&mut self, session: &mut Session, index: usize) -> crate::authoring::Result<()> {
+    pub fn accept(
+        &mut self,
+        session: &mut Session,
+        index: usize,
+    ) -> scriptsaber_authoring::Result<()> {
         if let Some(candidate) = self
             .completion
             .as_ref()

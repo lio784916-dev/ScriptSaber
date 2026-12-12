@@ -8,7 +8,7 @@ use scriptsaber_ui::{
     theme::THEME,
 };
 
-use crate::authoring::{TempoChange, builtin_examples};
+use scriptsaber_authoring::{TempoChange, builtin_examples};
 
 const PRISM: &[u8] = include_bytes!("../../lang/tests/fixtures/compact-prism.scriptsaber");
 
@@ -1383,8 +1383,8 @@ fn source_reads_only_apply_to_the_current_selection() {
 
 #[test]
 fn swing_remembers_tempo_after_stop_and_state_reload() {
-    use crate::authoring::TempoChange::{Faster, Slower};
     use UiAction::{SwingPlayback, Tempo};
+    use scriptsaber_authoring::TempoChange::{Faster, Slower};
 
     let mut app = App::new().unwrap();
     click_control(&mut app, SwingPlayback);
@@ -1441,7 +1441,7 @@ fn swing_remembers_tempo_after_stop_and_state_reload() {
 
 #[test]
 fn viewer_swing_uses_both_hands_and_keeps_gameplay_history_separate() {
-    use crate::authoring::TempoChange::{Faster, Slower};
+    use scriptsaber_authoring::TempoChange::{Faster, Slower};
     let body = br#"
 blade {
     let body = box(35mm, 24mm, 600mm).move(z = 300mm).onFrame {
@@ -1632,20 +1632,7 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
 
 #[test]
 fn derived_source_round_trips_by_normalized_parent_content() {
-    let source = r#"// adjust { comments must survive }
-adjust { thickness = 1.2 param.width = 30mm }
-meta {"title":"Pulse } adjust {","author":"Test","largeNumber":1e999}
-param width = 20mm range(10mm, 50mm) step(10mm)
-param life = 150ms range(50ms, 300ms) step(50ms)
-blade { let body = box(width, 30mm, 600mm).move(z = 300mm) }
-grip {}
-trail {
-    let original = stock
-    let ribbon = plane(bottom = 0mm, top = 600mm, duration = life, opacity = 0.8).onFrame {
-        self.color(#00FF00)
-    }
-}
-"#;
+    let source = include_str!("../../authoring/tests/fixtures/adjustments.scriptsaber");
     let copied = format!("\u{feff}{}\r\n", source.replace('\n', "\r\n"));
     let catalog = br#"[{"id":"a","name":"A"},{"id":"alias","name":"Alias"}]"#;
     let mut app = App::new().unwrap();
@@ -1669,14 +1656,6 @@ trail {
     let payload = complete_action(&mut app, ActionKind::SaveAdjusted);
     assert_eq!(payload["parentContentId"], *cid);
     assert_eq!(payload["source"], text);
-    assert!(text.contains("// adjust { comments must survive }"));
-    assert!(text.contains(r#""title":"Pulse } adjust {""#));
-    assert!(text.contains(r#""largeNumber":1e999"#));
-    assert!(text.ends_with(concat!(
-        "adjust {\n",
-        "    thickness = 1.2\n    length = 1.5\n    trailLength = 2\n    trailOpacity = 1.5\n",
-        "    trailColor = #01ABFF\n    showTrail = false\n    param.width = 0.04m\n    param.life = 0.2s\n}\n",
-    )));
     assert_eq!(viewer(&app)["adjusted"], true);
     assert_ne!(viewer(&app)["contentId"], *cid);
     assert_eq!(
@@ -1903,39 +1882,6 @@ fn last_default_adjustment_deletes_the_derived_source() {
     assert_eq!(deleted["source"], "");
     assert!(app.adjusted.is_empty());
     assert_eq!(viewer(&app)["contentId"], parent.content_id);
-}
-
-#[test]
-fn catalog_lists_file_names_without_the_scriptsaber_extension() {
-    let mut app = App::new().unwrap();
-    app.sync_catalog(
-        r#"[{"id":"a","name":"halo.scriptsaber"},{"id":"b","name":"LOUD.ScriptSaber"},{"id":"c","name":"plain"},{"id":"d","name":".scriptsaber"},{"id":"e","name":"halo.scriptsaber"}]"#
-            .as_bytes(),
-    )
-    .unwrap();
-    let names = |id: &str| {
-        let entry = app
-            .catalog
-            .entries
-            .iter()
-            .find(|entry| entry.id == id)
-            .unwrap();
-        (entry.display_name().to_owned(), entry.title().to_owned())
-    };
-    assert_eq!(names("a"), ("halo".into(), "halo".into()));
-    assert_eq!(names("b"), ("LOUD".into(), "LOUD".into()));
-    assert_eq!(names("c"), ("plain".into(), "plain".into()));
-    assert_eq!(names("d"), (".scriptsaber".into(), ".scriptsaber".into()));
-    assert_eq!(names("e").0, names("a").0);
-    let titled = app
-        .catalog
-        .entries
-        .iter_mut()
-        .find(|entry| entry.id == "a")
-        .unwrap();
-    titled.title = "Halo".into();
-    assert_eq!(titled.title(), "Halo");
-    assert_eq!(titled.display_name(), "halo");
 }
 
 pub(crate) fn assert_preview_fits(app: &App) {

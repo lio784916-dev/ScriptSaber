@@ -138,11 +138,25 @@ name = "scriptsaber-app"
 version = "0.1.0"
 dependencies = [
  "scriptsaber-analysis",
+ "scriptsaber-authoring",
  "scriptsaber-frame",
  "scriptsaber-geometry",
  "scriptsaber-lang",
  "scriptsaber-model",
  "scriptsaber-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "scriptsaber-authoring"
+version = "0.1.0"
+dependencies = [
+ "scriptsaber-analysis",
+ "scriptsaber-frame",
+ "scriptsaber-geometry",
+ "scriptsaber-lang",
+ "scriptsaber-model",
  "serde",
  "serde_json",
  "sha2",

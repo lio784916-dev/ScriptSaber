@@ -1,10 +1,6 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use scriptsaber_frame::FrameHistory;
-use scriptsaber_geometry::trail::{
-    MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailFrame, TrailHistorySample, TrailProjection,
-    TrailSection, TrailSettings, TrailState, sample_trail_color, update_trail_geometry,
-};
 use scriptsaber_lang::{
     GeometryHalt, GeometryScene, GeometryStep, SceneFrameProgram, SceneHandle, SceneMesh,
     SceneSection,
@@ -15,14 +11,13 @@ use scriptsaber_model::{
 };
 use serde_json::{Value, json};
 
-use crate::authoring::{
-    PLAYER_COLORS_SRGB, Rotation, SaberView, Swing, SwingCycle, ViewSettings, editing,
+use crate::{
+    PLAYER_COLORS_SRGB, SaberView, Swing, SwingCycle, ViewSettings,
+    content::{ContentPaint, FrameBindings, SaberTrail, frame_trail_color},
+    editing,
 };
 
 use super::{Session, cursor_position, events::EventTimeline, preview::StopRequest};
-
-const SWING_SAMPLE_INTERVAL_S: f64 = 1.0 / 120.0;
-const SWING_MAX_SAMPLES: usize = 240;
 
 /// A renderable read of the active Studio preview in saber-local meters.
 pub struct RenderScene<'a> {
@@ -248,7 +243,7 @@ impl Session {
 }
 
 impl Session {
-    pub(crate) fn preview_meshes(&self, hand: FrameHand) -> &[SceneMesh] {
+    pub fn preview_meshes(&self, hand: FrameHand) -> &[SceneMesh] {
         let displayed = &self.active_preview().displayed;
         match hand {
             FrameHand::Left => &displayed.left_meshes,
@@ -256,14 +251,15 @@ impl Session {
         }
     }
 
-    pub(crate) fn preview_paints(
+    pub fn preview_paints(
         &self,
-        content: &crate::content::SaberContent,
+        frame: Option<&FrameBindings>,
+        trails: &[SaberTrail],
         hand: FrameHand,
         time: f64,
         speed: f32,
-    ) -> Result<Vec<crate::content::ContentPaint>, FrameEvaluationError> {
-        let Some(frame) = &content.frame else {
+    ) -> Result<Vec<ContentPaint>, FrameEvaluationError> {
+        let Some(frame) = frame else {
             return Ok(Vec::new());
         };
         let history = self.events.frame_history(&frame.program, time)?;
@@ -271,12 +267,14 @@ impl Session {
             evaluate_updates(&frame.program, &history, hand, time, speed)?
                 .into_iter()
                 .filter_map(|update| match update.target {
-                    FrameTarget::Mesh(index) => {
-                        Some((0, frame.meshes[index]? as u32, update.paint))
-                    }
+                    FrameTarget::Mesh(index) => Some((
+                        0,
+                        frame.meshes.get(index).copied().flatten()? as u32,
+                        update.paint,
+                    )),
                     FrameTarget::Trail(index) => {
-                        let index = frame.trails[index]?;
-                        (content.trails[index].info.has_color_override == 0).then_some((
+                        let index = frame.trails.get(index).copied().flatten()?;
+                        (!trails.get(index)?.definition.has_color_override).then_some((
                             1,
                             index as u32,
                             update.paint,
@@ -319,15 +317,10 @@ fn frame_updates(
                 }
             }
             FrameTarget::Trail(index) => {
-                let paint = match update.paint {
-                    FramePaint::Solid([red, green, blue]) => {
-                        TrailColor::Solid(BladeColor::FixedSrgb([red, green, blue]))
-                    }
-                    FramePaint::Gradient(gradient) => {
-                        TrailColor::Gradient(gradient.stops().to_vec())
-                    }
-                };
-                trails.insert(frame.trail_target_creation_stops[index], paint);
+                trails.insert(
+                    frame.trail_target_creation_stops[index],
+                    frame_trail_color(&update.paint),
+                );
             }
         }
     }
@@ -439,7 +432,7 @@ fn evaluate_hands(
     hands
 }
 
-pub(crate) fn blade_length(geometry: &GeometryScene) -> f64 {
+pub fn blade_length(geometry: &GeometryScene) -> f64 {
     let length = geometry
         .meshes
         .iter()
@@ -484,7 +477,7 @@ fn assign_trail_order(hands: &mut [HandEvaluation; 2]) {
 }
 
 impl RenderTrail {
-    pub(crate) fn depth(&self) -> f64 {
+    pub fn depth(&self) -> f64 {
         trail_center(&self.vertices)[0]
     }
 }
@@ -503,7 +496,7 @@ fn build_trails(
         .zip(&geometry.trail_creation_stops)
         .filter(|(definition, _)| definition.visible())
         .filter_map(|(definition, creation_stop)| {
-            crate::content::SaberTrail::new(definition, geometry.adjustments()).ribbon(
+            SaberTrail::new(definition, geometry.adjustments()).ribbon(
                 cycle,
                 saber,
                 blade_length,
@@ -514,95 +507,6 @@ fn build_trails(
             )
         })
         .collect()
-}
-
-pub(crate) struct TrailAppearance<'a> {
-    pub name: &'a str,
-    pub kind: TrailKind,
-    pub settings: TrailSettings,
-    pub width: f32,
-    pub blend: TrailBlend,
-    pub emission: f32,
-    pub paint: &'a TrailColor,
-    pub player_color: [u8; 3],
-}
-
-pub(crate) fn build_trail(
-    cycle: SwingCycle,
-    saber: SaberView,
-    appearance: TrailAppearance<'_>,
-) -> Option<RenderTrail> {
-    let duration = f64::from(appearance.settings.duration);
-    let intervals =
-        ((duration / SWING_SAMPLE_INTERVAL_S).ceil() as usize).clamp(1, SWING_MAX_SAMPLES - 1);
-    let span = duration.min(intervals as f64 * SWING_SAMPLE_INTERVAL_S);
-    let mut state = TrailState::default();
-    let mut history = vec![TrailHistorySample::default(); MAX_TRAIL_SAMPLES];
-    let mut sections = vec![TrailSection::default(); MAX_TRAIL_SECTIONS];
-    let mut count = 0;
-    for step in 0..=intervals {
-        let relative = span * step as f64 / intervals as f64;
-        let theta_deg = cycle.angle_deg(relative - span);
-        let axis = Rotation::new([
-            saber.rotation_deg[0] + theta_deg,
-            saber.rotation_deg[1],
-            saber.rotation_deg[2],
-        ])
-        .apply([0.0, 0.0, 1.0]);
-        count = update_trail_geometry(
-            &mut state,
-            &mut history,
-            TrailFrame {
-                time: relative as f32,
-                bottom: [0.0; 3],
-                tip: axis.map(|v| v as f32),
-            },
-            appearance.settings,
-            TrailProjection::default(),
-            &mut sections,
-        )
-        .ok()?;
-    }
-    let mut vertices = Vec::with_capacity(count * 2);
-    let mut indices = Vec::new();
-    for section in &sections[..count] {
-        let sample = sample_trail_color(
-            appearance.paint,
-            section.age,
-            appearance.player_color,
-            appearance.emission,
-        );
-        let base = vertices.len() as u32;
-        if section.joins_previous != 0 && base >= 2 {
-            indices.extend_from_slice(&[base - 2, base - 1, base, base, base - 1, base + 1]);
-        }
-        for (point, sign) in [(section.first, -1.0), (section.second, 1.0)] {
-            vertices.push(TrailVertex {
-                position_m: std::array::from_fn(|i| f64::from(point[i]) + saber.position_m[i]),
-                direction: section.direction,
-                half_width_m: if appearance.kind == TrailKind::Line {
-                    sign * appearance.width * 0.5
-                } else {
-                    0.0
-                },
-                color_srgb: sample.color_srgb,
-                bloom_alpha: sample.bloom_alpha,
-                intensity: section.intensity,
-            });
-        }
-    }
-    if indices.is_empty() {
-        return None;
-    }
-    Some(RenderTrail {
-        name: appearance.name.to_owned(),
-        kind: appearance.kind,
-        blend: appearance.blend,
-        order: 0,
-        emission: appearance.emission,
-        vertices,
-        indices,
-    })
 }
 
 impl RenderScene<'_> {

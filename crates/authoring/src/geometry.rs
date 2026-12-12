@@ -27,7 +27,11 @@ pub struct Steps<'a> {
     pub(crate) metadata: Value,
 }
 
-impl Steps<'_> {
+impl<'a> Steps<'a> {
+    pub fn operations(&self) -> &'a [GeometryStep] {
+        self.steps
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = Value> + '_ {
         self.steps
             .iter()
@@ -147,7 +151,7 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
     })
 }
 
-pub(crate) fn millimeters<const N: usize>(bounds_m: [[f32; N]; 2]) -> ([[f64; N]; 2], [f64; N]) {
+pub fn millimeters<const N: usize>(bounds_m: [[f32; N]; 2]) -> ([[f64; N]; 2], [f64; N]) {
     let size = std::array::from_fn(|axis| {
         let extent = f64::from(bounds_m[1][axis]) - f64::from(bounds_m[0][axis]);
         significant_digits(extent * 1000.0, 6)
@@ -176,17 +180,5 @@ fn significant_digits(value: f64, decimal_places: usize) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn millimeter_bounds_distinguish_adjacent_coordinates() {
-        let min = 1.0_f32;
-        let max = min.next_up();
-        let ([[min_mm], [max_mm]], [width_mm]) = millimeters([[min], [max]]);
-        assert_eq!((min_mm / 1000.0) as f32, min);
-        assert_eq!((max_mm / 1000.0) as f32, max);
-        assert!(min_mm < max_mm);
-        assert!(width_mm > 0.0);
-    }
-}
+#[path = "../tests/internal/geometry.rs"]
+mod tests;

@@ -8,7 +8,8 @@ mod source;
 mod vr;
 mod workspace;
 
-use crate::{HostKind, authoring::TempoChange, settings::Language};
+use crate::{HostKind, settings::Language};
+use scriptsaber_authoring::TempoChange;
 
 type Node = scriptsaber_ui::engine::Node<SlotId, UiAction>;
 

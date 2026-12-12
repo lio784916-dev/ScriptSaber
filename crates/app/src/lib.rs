@@ -1,9 +1,5 @@
 mod actions;
-mod adjusted;
 mod ai;
-pub mod authoring;
-mod catalog;
-mod content;
 mod preview;
 mod render_data;
 mod runtime;
@@ -19,12 +15,13 @@ use std::{
 };
 
 use actions::Actions;
-use authoring::Swing;
-use catalog::{Catalog, Work};
-use content::{ContentPaint, HANDS, SaberContent, TrailPlayback, evaluated};
 use preview::{Display, HandSelection, PlacedPreview, Placement, PreviewSurface};
+use render_data::{SaberContent, evaluated, rgb};
 use runtime::{Assembly, VIEWER_PLAYER_COLORS, viewer_pose};
 use scene::{AxialDrag, ProjectedGrid};
+use scriptsaber_authoring::catalog::{Catalog, Work, valid_catalog_id};
+use scriptsaber_authoring::content::{ContentPaint, HANDS, TrailPlayback, TrailPlaybackError};
+use scriptsaber_authoring::{Swing, adjusted};
 use settings::{Language, Settings};
 use ui::{
     Layout,
@@ -33,7 +30,7 @@ use ui::{
 use widgets::{Adjustment, Widget};
 
 pub use actions::{Action, ActionKind, IoResult};
-pub use content::ContentKind;
+pub use render_data::ContentKind;
 pub use render_data::{
     ColorStop, EvaluatedPaint, MaterialInfo, PaintInfo, SaberInfo, TrailColorSample, TrailInfo,
 };
@@ -177,7 +174,7 @@ pub struct App {
 
 impl App {
     pub fn new() -> Result<Self, AppError> {
-        let catalog = Catalog::new()?;
+        let catalog = Catalog::new(catalog_label).map_err(|_| AppError::Internal)?;
         let settings = Settings::default();
         let parent = catalog
             .index(&settings.selected)
@@ -318,7 +315,9 @@ impl App {
     }
 
     pub fn sync_catalog(&mut self, bytes: &[u8]) -> Result<(), AppError> {
-        self.catalog.sync(bytes)?;
+        self.catalog
+            .sync(read_json(bytes)?, catalog_label)
+            .map_err(|_| AppError::InvalidArgument)?;
         self.pending_sources
             .retain(|_, id| self.catalog.index(id).is_some());
         let parent = self.known_work(&self.settings.selected);
@@ -349,7 +348,7 @@ impl App {
             }
         }
         self.pending_sources.retain(|_, pending| pending != id);
-        self.catalog.entries[index].describe(&work);
+        self.catalog.entries[index].describe(&work, catalog_label);
         self.catalog.sources.insert(id.to_owned(), work);
         self.ui_dirty = true;
         Ok(())
@@ -911,7 +910,7 @@ impl App {
                 self.preview_content_generation.wrapping_add(1).max(1);
         }
         if self.preview_is_studio != studio || content.trails != self.preview_content.trails {
-            self.preview_playback.replace(&content, None);
+            self.preview_playback.replace(&content.trails, None);
         }
         self.preview_is_studio = studio;
         self.preview_content = content;
@@ -945,14 +944,14 @@ impl App {
     }
 
     pub fn saber_trail(&self, kind: ContentKind, index: u32) -> Option<TrailInfo> {
-        self.content(kind).trail(index).ok().map(|trail| trail.info)
+        self.content(kind).trail(index).ok().map(TrailInfo::from)
     }
 
     pub fn saber_trail_name(&self, kind: ContentKind, index: u32) -> Option<&str> {
         self.content(kind)
             .trail(index)
             .ok()
-            .map(|trail| trail.name.as_str())
+            .map(|trail| trail.definition.name.as_str())
     }
 
     pub fn trail_pose_count(&self, kind: ContentKind, hand: FrameHand, index: u32) -> Option<u32> {
@@ -1035,7 +1034,12 @@ impl App {
             ContentKind::Active => (&self.assembly.content, &mut self.assembly.trails),
             ContentKind::Preview => (&self.preview_content, &mut self.preview_playback),
         };
-        playback.trail_geometry(content, slot, frame, projection, capacity, commit)
+        playback
+            .trail_geometry(&content.trails, slot, frame, projection, capacity, commit)
+            .map_err(|error| match error {
+                TrailPlaybackError::InvalidArgument => AppError::InvalidArgument,
+                TrailPlaybackError::NotFound => AppError::NotFound,
+            })
     }
 
     pub fn trail_colors(
@@ -1054,7 +1058,13 @@ impl App {
             .map(|(hand, time, speed)| self.paints(kind, hand, time, speed))
             .transpose()?
             .unwrap_or_default();
-        Ok(trail.colors(index, &paints, player, ages))
+        Ok(trail
+            .colors(index, &paints, player, ages)
+            .map(|sample| TrailColorSample {
+                color: rgb(sample.color_srgb),
+                bloom_alpha: sample.bloom_alpha,
+            })
+            .collect())
     }
 
     pub fn next_action(&self) -> Option<&Action> {
@@ -1576,8 +1586,8 @@ fn valid_point(point: &[f32; 2]) -> bool {
     point.iter().all(|v| (-16.0..=17.0).contains(v))
 }
 
-fn valid_catalog_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control)
+fn catalog_label(label: &str) -> String {
+    single_line(label, LABEL_LIMIT)
 }
 
 #[cfg(test)]

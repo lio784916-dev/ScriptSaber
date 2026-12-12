@@ -1,16 +1,17 @@
 use std::{collections::HashMap, fmt::Write, ops::Range};
 
 use scriptsaber_analysis::analyze;
+use scriptsaber_lang::editor::{TokenKind, tokens};
 use scriptsaber_model::{Dimension, SaberAdjustments, SaberDefinition};
 use serde_json::value::RawValue;
 
 use crate::catalog::Work;
 
-pub(crate) fn valid_parent_id(id: &str) -> bool {
+pub fn valid_parent_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub(crate) fn parent_id(definition: &SaberDefinition) -> Option<String> {
+pub fn parent_id(definition: &SaberDefinition) -> Option<String> {
     let meta = metadata_fields(definition.metadata_json()?).ok()?;
     serde_json::from_str(meta.get("adjustedFrom")?.get()).ok()
 }
@@ -20,7 +21,7 @@ fn metadata_fields(json: &str) -> Result<HashMap<String, &RawValue>, serde_json:
 }
 
 /// Returns no derived source when deleting it preserves the requested defaults.
-pub(crate) fn source(
+pub fn source(
     base: &Work,
     parent: &Work,
     values: SaberAdjustments,
@@ -72,7 +73,7 @@ pub(crate) fn source(
             .next()
             .map(|range| (range, json))
     });
-    let adjustment = adjustment_range(original, metadata.as_ref().map(|(range, _)| range.clone()));
+    let adjustment = adjustment_range(original);
     let quoted_parent = serde_json::to_string(&parent.content_id)?;
     let (metadata_range, replacement) = if let Some((range, json)) = metadata {
         let fields = metadata_fields(json)?;
@@ -109,55 +110,24 @@ pub(crate) fn source(
     Ok(Some(source))
 }
 
-/// The input is already valid DSL. Skip JSON, comments and nested blocks when
-/// locating the optional top-level adjustment block.
-fn adjustment_range(source: &str, metadata: Option<Range<usize>>) -> Option<Range<usize>> {
-    let mut offset = 0;
+fn adjustment_range(source: &str) -> Option<Range<usize>> {
     let mut depth = 0;
     let mut start = None;
-    while let Some(byte) = source.as_bytes().get(offset) {
-        let rest = &source.as_bytes()[offset..];
-        if let Some(range) = metadata.as_ref().filter(|range| range.start == offset) {
-            offset = range.end;
-        } else if rest.starts_with(b"//") {
-            offset += rest
-                .iter()
-                .position(|b| matches!(b, b'\n' | b'\r'))
-                .unwrap_or(rest.len());
-        } else if byte.is_ascii_alphabetic() || *byte == b'_' {
-            let end = offset
-                + rest
-                    .iter()
-                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-                    .count();
-            if depth == 0 {
-                start = (&source[offset..end] == "adjust").then_some(offset);
+    for token in tokens(source) {
+        match token.kind {
+            TokenKind::Word if depth == 0 => {
+                start = (token.text == "adjust").then_some(token.range.start);
             }
-            offset = end;
-        } else {
-            match byte {
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0
-                        && let Some(start) = start
-                    {
-                        return Some(start..offset + 1);
-                    }
+            TokenKind::Symbol('{') => depth += 1,
+            TokenKind::Symbol('}') => {
+                depth -= 1;
+                if depth == 0
+                    && let Some(start) = start
+                {
+                    return Some(start..token.range.end);
                 }
-                b'"' => {
-                    offset += 1;
-                    while source.as_bytes()[offset] != b'"' {
-                        offset += if source.as_bytes()[offset] == b'\\' {
-                            2
-                        } else {
-                            1
-                        };
-                    }
-                }
-                _ => {}
             }
-            offset += 1;
+            _ => {}
         }
     }
     None

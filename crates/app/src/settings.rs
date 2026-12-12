@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::authoring::{MIN_TEMPO, builtin_examples, valid_tempo};
+use scriptsaber_authoring::{MIN_TEMPO, builtin_examples, valid_tempo};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]

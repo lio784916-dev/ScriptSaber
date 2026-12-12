@@ -1,7 +1,5 @@
-use scriptsaber_model::{
-    Dimension, ValueType,
-    catalog::{ParameterForm, ParameterHint},
-};
+use scriptsaber_model::catalog::{ParameterForm, ParameterHint};
+use scriptsaber_model::{Dimension, ValueType};
 
 use scriptsaber_ui::{
     editor::{Editor, FONT_SIZE, LABEL_LIMIT, TEXT_ROW, single_line},

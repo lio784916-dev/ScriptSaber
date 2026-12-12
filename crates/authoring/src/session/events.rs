@@ -4,7 +4,7 @@ use scriptsaber_model::{
 };
 use serde_json::{Value, json};
 
-use crate::authoring::Result;
+use crate::Result;
 
 use super::Session;
 
@@ -126,7 +126,7 @@ impl Session {
         self.shoot_with(notification, || Ok(()))
     }
 
-    pub(crate) fn shoot_with(
+    pub fn shoot_with(
         &mut self,
         notification: FrameNotification,
         publish: impl FnOnce() -> Result<()>,
@@ -143,7 +143,7 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn combo(&self) -> u32 {
+    pub fn combo(&self) -> u32 {
         self.events.samples[..self.events.through(self.preview_time_s)]
             .iter()
             .rev()

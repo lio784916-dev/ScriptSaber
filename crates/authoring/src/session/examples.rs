@@ -1,4 +1,4 @@
-use crate::authoring::Result;
+use crate::Result;
 
 use super::Session;
 
@@ -8,7 +8,7 @@ pub struct Example {
 }
 
 impl Example {
-    pub(crate) fn id(&self) -> String {
+    pub fn id(&self) -> String {
         format!("builtin/{}", self.name)
     }
 
@@ -17,14 +17,14 @@ impl Example {
     }
 }
 
-pub(crate) const NEW_SOURCE_TEMPLATE: &str =
+pub const NEW_SOURCE_TEMPLATE: &str =
     "blade {\n    let body = box(20mm, 20mm, 1m).move(z = 500mm)\n}\ngrip {}\ntrail {}\n";
 
 macro_rules! example {
     ($name:literal) => {
         Example {
             name: $name,
-            source: include_str!(concat!("../../../../../examples/", $name, ".scriptsaber")),
+            source: include_str!(concat!("../../../../examples/", $name, ".scriptsaber")),
         }
     };
 }

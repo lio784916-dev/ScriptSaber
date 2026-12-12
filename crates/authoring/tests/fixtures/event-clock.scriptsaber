@@ -1,0 +1,14 @@
+
+blade {
+    let body = box(20mm, 20mm, 700mm).onFrame {
+        let tint = match events.latest() {
+            noteCut => events.noteCut.count / 4,
+            wrongHand => (events.wrongDirection.elapsed / 1s).clamp(0.25, 0.5),
+            fullCombo => events.combo / 4,
+            _ => 0,
+        }
+        self.color(mix(#000000, #FFFFFF, tint))
+    }
+}
+grip {}
+trail {}

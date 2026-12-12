@@ -5,15 +5,14 @@ use std::{
 
 use scriptsaber_lang::{Diagnostic, open};
 use scriptsaber_model::SaberDefinition;
-use scriptsaber_ui::editor::{LABEL_LIMIT, single_line};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{AppError, authoring::builtin_examples, read_json, valid_catalog_id};
+use crate::builtin_examples;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Entry {
+pub struct Entry {
     pub id: String,
     pub name: String,
     #[serde(skip_deserializing)]
@@ -29,7 +28,7 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    pub fn external(id: &str, work: &Work) -> Self {
+    pub fn external(id: &str, work: &Work, label: fn(&str) -> String) -> Self {
         let mut entry = Self {
             id: id.to_owned(),
             name: id.to_owned(),
@@ -39,7 +38,7 @@ impl Entry {
             builtin: false,
             invalid: None,
         };
-        entry.describe(work);
+        entry.describe(work, label);
         entry
     }
 
@@ -62,18 +61,17 @@ impl Entry {
             .map_or(name, |stem| &name[..stem])
     }
 
-    pub fn describe(&mut self, work: &Work) {
+    pub fn describe(&mut self, work: &Work, label: fn(&str) -> String) {
         let meta: serde_json::Value = work
             .definition
             .metadata_json()
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
         let field = |key: &str| {
-            single_line(
+            label(
                 meta.get(key)
                     .and_then(|value| value.as_str())
                     .unwrap_or_default(),
-                LABEL_LIMIT,
             )
         };
         self.title = field("title");
@@ -83,7 +81,7 @@ impl Entry {
     }
 }
 
-pub(crate) struct Work {
+pub struct Work {
     pub source: Box<[u8]>,
     pub definition: SaberDefinition,
     pub content_id: String,
@@ -109,28 +107,24 @@ impl Work {
     }
 }
 
-pub(crate) struct Catalog {
+pub struct Catalog {
     pub entries: Vec<Entry>,
-    pub builtins: Vec<Arc<Work>>,
+    builtins: Vec<Arc<Work>>,
     pub sources: HashMap<String, Arc<Work>>,
 }
 
+#[derive(Debug)]
+pub struct InvalidCatalog;
+
 impl Catalog {
-    pub fn new() -> Result<Self, AppError> {
+    pub fn new(label: fn(&str) -> String) -> Result<Self, Diagnostic> {
         let mut entries = Vec::new();
         let mut builtins = Vec::new();
         for example in builtin_examples() {
-            let work = Work::read(example.source.as_bytes()).map_err(|_| AppError::Internal)?;
-            let mut entry = Entry {
-                id: example.id(),
-                name: example.filename(),
-                title: String::new(),
-                author: String::new(),
-                content_id: String::new(),
-                builtin: true,
-                invalid: None,
-            };
-            entry.describe(&work);
+            let work = Work::read(example.source.as_bytes())?;
+            let mut entry = Entry::external(&example.id(), &work, label);
+            entry.name = example.filename();
+            entry.builtin = true;
             entries.push(entry);
             builtins.push(work);
         }
@@ -141,26 +135,29 @@ impl Catalog {
         })
     }
 
-    pub fn sync(&mut self, bytes: &[u8]) -> Result<(), AppError> {
-        let mut external: Vec<Entry> = read_json(bytes)?;
+    pub fn sync(
+        &mut self,
+        mut external: Vec<Entry>,
+        label: fn(&str) -> String,
+    ) -> Result<(), InvalidCatalog> {
         let mut ids = HashSet::new();
         if external.len() > 4096 {
-            return Err(AppError::InvalidArgument);
+            return Err(InvalidCatalog);
         }
         for entry in &mut external {
-            entry.name = single_line(&entry.name, LABEL_LIMIT);
+            entry.name = label(&entry.name);
             if entry.name.is_empty()
                 || !valid_catalog_id(&entry.id)
                 || entry.id.starts_with("builtin/")
                 || !ids.insert(&entry.id)
             {
-                return Err(AppError::InvalidArgument);
+                return Err(InvalidCatalog);
             }
         }
         self.sources.retain(|id, _| ids.contains(id));
         for entry in &mut external {
             if let Some(work) = self.sources.get(&entry.id) {
-                entry.describe(work);
+                entry.describe(work, label);
             }
         }
         self.entries.truncate(self.builtins.len());
@@ -178,4 +175,8 @@ impl Catalog {
             .cloned()
             .or_else(|| self.builtins.get(index).cloned())
     }
+}
+
+pub fn valid_catalog_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control)
 }

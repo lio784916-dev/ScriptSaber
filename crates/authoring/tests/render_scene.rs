@@ -1,4 +1,4 @@
-use scriptsaber_app::authoring::{RenderHand, RenderMesh, Session, Swing};
+use scriptsaber_authoring::{RenderHand, RenderMesh, Session, Swing};
 use scriptsaber_model::{FrameEvaluationError, FrameEvent, FrameHand, FrameNotification};
 use serde_json::json;
 
@@ -162,16 +162,7 @@ fn asymmetric_rotated_mesh_keeps_mirrored_geometry_across_frames() {
 
 #[test]
 fn frame_updates_follow_surviving_qualified_mesh_lifetimes() {
-    let text = "blade {
-        let rib = box(2mm, 2mm, 30mm).color(#777777)
-        delete rib
-        let rib = cylinder(2mm, 30mm).onFrame {
-            self.color(#001122)
-            self.color(#334455)
-        }
-    }
-    grip { let rib = box(3mm, 3mm, 20mm).onFrame { self.color(#667788) } }
-    trail {}";
+    let text = include_str!("fixtures/reused-mesh.scriptsaber");
     let mut session = Session::new("lifetime.scriptsaber", text).unwrap();
     assert!(session.render_scene().hands[0].meshes.is_empty());
     step(&mut session, 2);

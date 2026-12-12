@@ -1,21 +1,7 @@
-use scriptsaber_app::authoring::Session;
+use scriptsaber_authoring::Session;
 use serde_json::{Value, json};
 
-const SOURCE: &str = r#"
-blade {
-    let body = box(20mm, 20mm, 700mm).onFrame {
-        let tint = match events.latest() {
-            noteCut => events.noteCut.count / 4,
-            wrongHand => (events.wrongDirection.elapsed / 1s).clamp(0.25, 0.5),
-            fullCombo => events.combo / 4,
-            _ => 0,
-        }
-        self.color(mix(#000000, #FFFFFF, tint))
-    }
-}
-grip {}
-trail {}
-"#;
+const SOURCE: &str = include_str!("fixtures/event-clock.scriptsaber");
 
 fn color(frame: &Value, hand: &str, kind: &str) -> Value {
     frame["hands"][hand][kind][0][if kind == "meshes" {
@@ -99,18 +85,7 @@ fn events_are_atomic_session_inputs_and_seek_independently_of_swing() {
 
 #[test]
 fn part_events_replay_each_notification_at_the_same_time_and_survive_session_restore() {
-    let source = r#"
-blade {
-    event hundred = when events.combo == 100
-    let body = box(20mm, 20mm, 700mm).onFrame {
-        self.color(if hundred.count == 2 { #112233 } else {
-            if hundred.count == 1 { #445566 } else { #000000 }
-        })
-    }
-}
-grip {}
-trail {}
-"#;
+    let source = include_str!("fixtures/part-events.scriptsaber");
     let mut session = Session::new("pulse.scriptsaber", source).unwrap();
     session.step(Some(1), |_| Ok(())).unwrap();
     session

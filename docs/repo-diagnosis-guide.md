@@ -16,7 +16,7 @@
    - ワークスペース内のクレートと各ホスト（`mod/`、`hosts/`）で二重実装されている計算・定数・上限・変換ロジック。
    - 同じ役割の型・ヘルパー・テストシナリオ・フィクスチャ・文書セクション。
 2. **矛盾・ドリフト（Contradictions & Drift）**
-   - コード（構文・既定値・C ABI・CLI 引数・上限）と文書（`README.md`・`docs/*.md`・`crates/app/src/authoring/session/dsl-reference.txt`）の食い違い。
+   - コード（構文・既定値・C ABI・CLI 引数・上限）と文書（`README.md`・`docs/*.md`・`crates/app/src/ai/dsl-reference.txt`）の食い違い。
    - 文書同士の記述矛盾。
 3. **過剰なドキュメント（コードから分かる記述）と不足する意図**
    - コードを読めば分かる実装詳細を書き写している文書（削減候補）。

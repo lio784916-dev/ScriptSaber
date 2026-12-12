@@ -1,4 +1,4 @@
-use scriptsaber_app::authoring::{RenderTrail, Session, Swing, TempoChange};
+use scriptsaber_authoring::{RenderScene, RenderTrail, Session, Swing, TempoChange};
 use scriptsaber_model::{FrameEvent, FrameHand, FrameNotification, TrailBlend};
 use serde_json::{Value, json};
 
@@ -30,10 +30,22 @@ fn change_tempo(session: &mut Session, change: TempoChange) -> Swing {
 
 fn swing_session(source: &str) -> Session {
     let mut session = Session::new("swing.scriptsaber", source).unwrap();
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.0).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.0);
     session
+}
+
+fn set_swing(session: &mut Session, phase: f64) {
+    let mut settings = *session.view_settings();
+    settings.swing = Swing::playing(120.0, phase).unwrap();
+    session.set_view_settings(settings).unwrap();
+}
+
+fn ribbon<'a>(scene: &'a RenderScene<'_>) -> &'a RenderTrail {
+    scene.hands[0]
+        .trails
+        .iter()
+        .find(|trail| trail.name == "ribbon")
+        .unwrap()
 }
 
 #[test]
@@ -41,64 +53,31 @@ fn swing_motion_reciprocates_with_the_tip_speed() {
     let mut session = swing_session(TRAILS);
     finish(&mut session);
 
-    let start = session.sample_preview(0.0);
-    assert!(close(
-        start["hands"]["left"]["pose"]["rotationDeg"][0]
-            .as_f64()
-            .unwrap(),
-        60.0
-    ));
-    assert!(close(
-        start["hands"]["right"]["pose"]["speedMps"]
-            .as_f64()
-            .unwrap(),
-        0.0
-    ));
-
-    let middle = session.sample_preview(0.125);
-    assert!(close(
-        middle["hands"]["left"]["pose"]["rotationDeg"][0]
-            .as_f64()
-            .unwrap(),
-        0.0
-    ));
     let maximum = (4.0 * std::f64::consts::PI / 3.0) * std::f64::consts::PI;
-    assert!(close(
-        middle["hands"]["left"]["pose"]["speedMps"]
-            .as_f64()
-            .unwrap(),
-        maximum
-    ));
+    for (time, angle, speed, speed_hand) in [
+        (0.0, 60.0, 0.0, "right"),
+        (0.125, 0.0, maximum, "left"),
+        (0.25, -60.0, 0.0, "left"),
+        (0.375, 0.0, maximum, "left"),
+    ] {
+        let frame = session.sample_preview(time);
+        let pose = &frame["hands"]["left"]["pose"];
+        assert!(close(pose["rotationDeg"][0].as_f64().unwrap(), angle));
+        let speed_mps = &frame["hands"][speed_hand]["pose"]["speedMps"];
+        if time == 0.25 {
+            assert_eq!(speed_mps, speed);
+        } else {
+            assert!(close(speed_mps.as_f64().unwrap(), speed));
+        }
+    }
+    assert_eq!(
+        session.sample_preview(0.5)["hands"],
+        session.sample_preview(0.0)["hands"]
+    );
 
-    let bottom = session.sample_preview(0.25);
-    assert!(close(
-        bottom["hands"]["left"]["pose"]["rotationDeg"][0]
-            .as_f64()
-            .unwrap(),
-        -60.0
-    ));
-    assert_eq!(bottom["hands"]["left"]["pose"]["speedMps"], 0.0);
-
-    let rising = session.sample_preview(0.375);
-    assert!(close(
-        rising["hands"]["left"]["pose"]["rotationDeg"][0]
-            .as_f64()
-            .unwrap(),
-        0.0
-    ));
-    assert!(close(
-        rising["hands"]["left"]["pose"]["speedMps"]
-            .as_f64()
-            .unwrap(),
-        maximum
-    ));
-    assert_eq!(session.sample_preview(0.5)["hands"], start["hands"]);
-
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.5).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.5);
     let scene = session.render_scene();
-    assert_eq!(scene.swing, settings.swing);
+    assert_eq!(scene.swing, session.view_settings().swing);
     assert!(close(scene.hands[0].pose.rotation_deg[0], -60.0));
     assert!(close(scene.hands[1].pose.rotation_deg[0], -60.0));
     assert_eq!(scene.hands[0].configured_pose.rotation_deg, [0.0, 0.0, 0.0]);
@@ -118,15 +97,9 @@ trail {
 }";
     let mut session = swing_session(source);
     finish(&mut session);
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.4).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.4);
     let scene = session.render_scene();
-    let ribbon = scene.hands[0]
-        .trails
-        .iter()
-        .find(|trail| trail.name == "ribbon")
-        .unwrap();
+    let ribbon = ribbon(&scene);
     assert_eq!(
         ribbon.vertices.last().map(|v| &v.color_srgb),
         Some(&[255, 50, 65])
@@ -147,51 +120,36 @@ trail { let ribbon = plane(bottom = 100mm, top = 500mm, color = #112233, emissio
 } }";
     let mut session = swing_session(source);
     finish(&mut session);
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.0).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.0);
     let start = session.render_scene();
-    let start_ribbon = start.hands[0]
-        .trails
-        .iter()
-        .find(|trail| trail.name == "ribbon")
-        .unwrap();
+    let start_ribbon = ribbon(&start);
     assert!(
         start_ribbon
             .vertices
             .iter()
-            .map(|v| &v.color_srgb)
-            .all(|color| *color == [0x11, 0x22, 0x33])
+            .all(|vertex| vertex.color_srgb == [0x11, 0x22, 0x33])
     );
     assert!(
         start_ribbon
             .vertices
             .iter()
-            .map(|v| &v.bloom_alpha)
-            .all(|alpha| *alpha == 0.0)
+            .all(|vertex| vertex.bloom_alpha == 0.0)
     );
 
-    settings.swing = Swing::playing(120.0, 0.25).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.25);
     let moving = session.render_scene();
-    let moving_ribbon = moving.hands[0]
-        .trails
-        .iter()
-        .find(|trail| trail.name == "ribbon")
-        .unwrap();
+    let moving_ribbon = ribbon(&moving);
     assert!(
         moving_ribbon
             .vertices
             .iter()
-            .map(|v| &v.color_srgb)
-            .any(|color| *color != [0x11, 0x22, 0x33])
+            .any(|vertex| vertex.color_srgb != [0x11, 0x22, 0x33])
     );
     assert!(
         moving_ribbon
             .vertices
             .iter()
-            .map(|v| &v.bloom_alpha)
-            .all(|alpha| *alpha == 0.0)
+            .all(|vertex| vertex.bloom_alpha == 0.0)
     );
 }
 
@@ -205,15 +163,9 @@ trail { let ribbon = plane(bottom = 100mm, top = 500mm, emission = 2).onFrame {
 } }";
     let mut session = swing_session(source);
     finish(&mut session);
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.25).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.25);
     let scene = session.render_scene();
-    let ribbon = scene.hands[0]
-        .trails
-        .iter()
-        .find(|trail| trail.name == "ribbon")
-        .unwrap();
+    let ribbon = ribbon(&scene);
     assert_ne!(
         ribbon.vertices.first().map(|v| &v.color_srgb),
         ribbon.vertices.last().map(|v| &v.color_srgb)
@@ -232,18 +184,10 @@ trail { let ribbon = plane(bottom = 100mm, top = 500mm, emission = 2).onFrame {
 
 #[test]
 fn swing_trails_report_blend_and_distant_first_order() {
-    const MIXED: &str = "blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }
-grip {}
-trail {
-    let additive = plane(bottom = 100mm, top = 500mm, duration = 100ms)
-    let alpha = plane(bottom = 100mm, top = 500mm, duration = 100ms, opacity = 0.5, blend = alpha, color = context.playerColor)
-    let edge = line(z = 250mm, width = 20mm, duration = 100ms, blend = alpha)
-}";
+    const MIXED: &str = include_str!("fixtures/mixed-trails.scriptsaber");
     let mut session = swing_session(MIXED);
     finish(&mut session);
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.4).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.4);
 
     let scene = session.render_scene();
     let trails: Vec<&RenderTrail> = scene
@@ -266,23 +210,19 @@ trail {
             >= 2
     );
 
-    let center = |trail: &RenderTrail| -> [f64; 3] {
-        let mut minimum = [f64::INFINITY; 3];
-        let mut maximum = [f64::NEG_INFINITY; 3];
-        let mut include = |point: &[f64; 3]| {
-            for (axis, value) in point.iter().enumerate() {
-                minimum[axis] = minimum[axis].min(*value);
-                maximum[axis] = maximum[axis].max(*value);
-            }
-        };
-        for vertex in &trail.vertices {
-            include(&vertex.position_m);
-        }
-        std::array::from_fn(|axis| (minimum[axis] + maximum[axis]) * 0.5)
+    let depth = |trail: &RenderTrail| {
+        let (min, max) = trail
+            .vertices
+            .iter()
+            .map(|vertex| vertex.position_m[0])
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), x| {
+                (min.min(x), max.max(x))
+            });
+        (min + max) * 0.5
     };
     let mut orders: Vec<_> = trails
         .iter()
-        .map(|trail| (trail.order, center(trail)[0]))
+        .map(|trail| (trail.order, depth(trail)))
         .collect();
     orders.sort_by_key(|(order, _)| *order);
     assert_eq!(
@@ -306,9 +246,7 @@ trail {
 fn swing_trails_publish_shared_geometry() {
     let mut session = swing_session(TRAILS);
     finish(&mut session);
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.4).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.4);
     let scene = session.render_scene();
     let trails = &scene.hands[0].trails;
     assert_eq!(trails.len(), 3);
@@ -349,14 +287,13 @@ grip {}
 trail { let short = line(z = 500mm, width = 20mm, duration = 1ms) }";
     let mut session = swing_session(source);
     finish(&mut session);
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.5).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.5);
     let original: Vec<_> = session.render_scene().hands[0].trails[0]
         .vertices
         .iter()
         .map(|v| v.position_m)
         .collect();
+    let mut settings = *session.view_settings();
     settings.left.position_m[0] += 1_000_000.0;
     session.set_view_settings(settings).unwrap();
     let sample = session.sample_preview(3599.25);
@@ -416,14 +353,11 @@ grip {}
 trail {}";
     let mut session = swing_session(source);
     finish(&mut session);
-    let mut settings = *session.view_settings();
-    settings.swing = Swing::playing(120.0, 0.0).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.0);
     let rest = session.render_scene();
     assert_eq!(rest.hands[0].meshes[0].frame_color_srgb, Some([0, 0, 0]));
 
-    settings.swing = Swing::playing(120.0, 0.25).unwrap();
-    session.set_view_settings(settings).unwrap();
+    set_swing(&mut session, 0.25);
     let moving = session.render_scene();
     let color = moving.hands[0].meshes[0].frame_color_srgb.unwrap();
     assert_eq!(color, [255, 0, 0]);
@@ -443,6 +377,7 @@ trail {}";
     assert_eq!(trial.hands[0].meshes[0].frame_color_srgb, Some([0, 255, 0]));
     assert_eq!(trial.hands[1].meshes[0].frame_color_srgb, Some([255, 0, 0]));
 
+    let mut settings = *session.view_settings();
     settings.swing.set_tempo(15.0).unwrap();
     session.set_view_settings(settings).unwrap();
     change_tempo(&mut session, TempoChange::Slower);

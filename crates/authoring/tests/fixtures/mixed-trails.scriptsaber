@@ -1,0 +1,7 @@
+blade { let body = box(10mm, 10mm, 1000mm).move(z = 500mm) }
+grip {}
+trail {
+    let additive = plane(bottom = 100mm, top = 500mm, duration = 100ms)
+    let alpha = plane(bottom = 100mm, top = 500mm, duration = 100ms, opacity = 0.5, blend = alpha, color = context.playerColor)
+    let edge = line(z = 250mm, width = 20mm, duration = 100ms, blend = alpha)
+}
