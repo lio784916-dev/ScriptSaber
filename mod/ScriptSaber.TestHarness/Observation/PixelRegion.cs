@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Observation
 {
     /// <summary>
     /// The projected triangles of one part, used to sample its surface pixels.
@@ -46,7 +46,7 @@ namespace ScriptSaber.TestHarness
             return triangles.Count > 0 ? new PixelRegion(triangles.ToArray()) : null;
         }
 
-        internal BladePixelMeasurement? Measure(Color32[] pixels, int width, int height)
+        internal (int Samples, int Whites, double Red, double Green, double Blue)? Measure(Color32[] pixels, int width, int height)
         {
             int firstRow = Mathf.Max(0, Mathf.FloorToInt(silhouettes.Min(shape => shape.Min(point => point.y)) * height));
             int endRow = Mathf.Min(height, Mathf.CeilToInt(silhouettes.Max(shape => shape.Max(point => point.y)) * height));
@@ -96,7 +96,7 @@ namespace ScriptSaber.TestHarness
                 return null;
 
             double divisor = samples * 255d;
-            return new BladePixelMeasurement(samples, whites, red / divisor, green / divisor, blue / divisor);
+            return (samples, whites, red / divisor, green / divisor, blue / divisor);
         }
 
         private static (float Left, float Right) IntersectRow(Vector2[] silhouette, float y)
@@ -118,21 +118,5 @@ namespace ScriptSaber.TestHarness
         }
 
         private static float Cross(Vector2 a, Vector2 b) => a.x * b.y - a.y * b.x;
-    }
-
-    internal sealed class BladePixelMeasurement
-    {
-        internal BladePixelMeasurement(int sampleCount, int whitePixelCount, double red, double green, double blue)
-        {
-            SampleCount = sampleCount;
-            WhitePixelCount = whitePixelCount;
-            MeanRgb = new[] { red, green, blue };
-            MeanLuma = 0.2126d * red + 0.7152d * green + 0.0722d * blue;
-        }
-
-        public int SampleCount { get; }
-        public int WhitePixelCount { get; }
-        public double[] MeanRgb { get; }
-        public double MeanLuma { get; }
     }
 }

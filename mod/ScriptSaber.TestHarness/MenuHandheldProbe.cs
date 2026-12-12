@@ -7,6 +7,7 @@ using BeatSaberMarkupLanguage.Components;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Viewer;
 using UnityEngine;
 using VRUIControls;
@@ -99,7 +100,7 @@ namespace ScriptSaber.TestHarness
                 var model = ExhibitRenderers(main);
                 reflections.Capture("menu-model", model);
                 if (model.Length > 0)
-                    foreach (object? step in CaptureModel(main, MenuCamera(), "surface-reflection-menu-model.png", write))
+                    foreach (object? step in CaptureModel(main, MenuNavigation.MenuCamera(), "surface-reflection-menu-model.png", write))
                         yield return step;
             }
             handheldLaserError = null;
@@ -122,20 +123,20 @@ namespace ScriptSaber.TestHarness
             MethodInfoBack(flow, main);
             while (flow.isActivated || flow.isInTransition || panes.Any(panel => panel.CanReceivePointer))
             {
-                CheckDeadline(deadline, "return from handheld preview");
+                MenuNavigation.CheckDeadline(deadline, "return from handheld preview");
                 yield return null;
             }
             foreach (object? step in ClickNative(MainEntry(mainMenu))) yield return step;
             while (!main.CanReceivePointer || flow.isInTransition)
             {
-                CheckDeadline(deadline, "the reopened handheld preview");
+                MenuNavigation.CheckDeadline(deadline, "the reopened handheld preview");
                 yield return null;
             }
             result.ReopenedHandheld = motion.HasParts && motion.ModelsHidden;
             MethodInfoBack(flow, main);
             while (flow.isActivated || flow.isInTransition || panes.Any(panel => panel.CanReceivePointer))
             {
-                CheckDeadline(deadline, "controller restoration after leaving handheld preview");
+                MenuNavigation.CheckDeadline(deadline, "controller restoration after leaving handheld preview");
                 yield return null;
             }
             result.ControllersRestoredOnClose = motion.ModelsShown && !motion.HasParts;
@@ -149,7 +150,7 @@ namespace ScriptSaber.TestHarness
                 yield return step;
             VerifySelection(solo, input, adjusted: false);
             result.SoloUsesPointer = motion.ModelsShown && !motion.HasParts;
-            foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu)) yield return step;
+            foreach (object? step in MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative)) yield return step;
 
             measured.ParentSha256 = Hash(File.ReadAllBytes(Path.Combine(UserDirectory, Source)));
             measured.AppliedSource = input;
@@ -160,14 +161,14 @@ namespace ScriptSaber.TestHarness
             motion.Sweep(0f);
             do
             {
-                CheckDeadline(deadline, "the handheld stock trails");
+                MenuNavigation.CheckDeadline(deadline, "the handheld stock trails");
                 yield return null;
             } while (!motion.HasStockTrails);
 
             float start = Time.unscaledTime;
             while (true)
             {
-                CheckDeadline(deadline, "the handheld sweep");
+                MenuNavigation.CheckDeadline(deadline, "the handheld sweep");
                 float progress = Mathf.Clamp01((Time.unscaledTime - start) / 0.5f);
                 motion.Sweep(progress * 0.75f);
                 if (progress >= 1f) yield break;
@@ -199,6 +200,7 @@ namespace ScriptSaber.TestHarness
 
         private void MeasureHandheldLaser(VRPointer pointer)
         {
+            var controller = menuInput.Controller;
             if (controller == null) return;
             var laser = AccessTools.Field(typeof(VRPointer), "_laserPointer").GetValue(pointer) as VRLaserPointer;
             if (laser == null || !laser.isActiveAndEnabled) return;
@@ -213,7 +215,7 @@ namespace ScriptSaber.TestHarness
         private static IEnumerable CaptureHands(string image, Action<string, byte[]> write,
             MeshRenderer[]? targets = null, BladePixelMeasurement?[]? measurements = null)
         {
-            Camera camera = MenuCamera();
+            Camera camera = MenuNavigation.MenuCamera();
             Pose original = new Pose(camera.transform.position, camera.transform.rotation);
             var eye = new Vector3(0f, 1.55f, -1.55f);
             var hidden = new List<Renderer>();
@@ -241,17 +243,14 @@ namespace ScriptSaber.TestHarness
                 yield return new WaitForEndOfFrame();
                 if (cameraFrame != Time.frameCount)
                     throw new InvalidDataException($"The FPFC camera did not render {image}.");
-                Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture()
-                    ?? throw new InvalidDataException($"Unity did not return {image}.");
-                try
-                {
-                    Color32[] pixels = shot.GetPixels32();
-                    write(image, MotionCapture.EncodeDisplayPng(shot, pixels));
-                    if (regions != null && measurements != null)
-                        for (int hand = 0; hand < regions.Length; hand++)
-                            measurements[hand] = regions[hand]?.Measure(pixels, shot.width, shot.height);
-                }
-                finally { Object.Destroy(shot); }
+                using var shot = Screenshot.Capture();
+                if (!shot.HasImage)
+                    throw new InvalidDataException($"Unity did not return {image}.");
+                Color32[] pixels = shot.GetPixels32();
+                write(image, shot.EncodePng(pixels));
+                if (regions != null && measurements != null)
+                    for (int hand = 0; hand < regions.Length; hand++)
+                        measurements[hand] = BladePixelMeasurement.From(regions[hand]?.Measure(pixels, shot.Width, shot.Height));
             }
             finally
             {
@@ -273,10 +272,8 @@ namespace ScriptSaber.TestHarness
 
         private sealed class HandheldMotion : IDisposable
         {
-            private static HandheldMotion? active;
-            private readonly Harmony harmony = new Harmony("ScriptSaber.TestHarness.HandheldMotion");
             private readonly VRController[] controllers;
-            private readonly Pose[] originals;
+            private readonly MenuControllerPoses poses;
             private readonly Renderer[][] models;
             private readonly Dictionary<GameObject, bool> modelObjects = new Dictionary<GameObject, bool>();
             private float? phase;
@@ -284,7 +281,7 @@ namespace ScriptSaber.TestHarness
             internal HandheldMotion(VRController[] controllers)
             {
                 this.controllers = controllers;
-                originals = controllers.Select(controller => new Pose(controller.transform.localPosition, controller.transform.localRotation)).ToArray();
+                poses = new MenuControllerPoses(controllers, ApplyTracking, ApplyAfterFpfc);
                 models = controllers.Select(controller => controller.viewAnchorTransform.GetComponentsInChildren<Renderer>(true)
                     .Where(renderer => renderer.enabled && renderer.GetComponentInParent<VRLaserPointer>(true) == null)
                     .ToArray()).ToArray();
@@ -294,12 +291,9 @@ namespace ScriptSaber.TestHarness
                 foreach (var model in modelObjects.Keys) model.SetActive(true);
                 try
                 {
-                    active = this;
-                    harmony.Patch(AccessTools.DeclaredMethod(typeof(VRController), "Update"),
-                        postfix: new HarmonyMethod(typeof(HandheldMotion), nameof(ApplyTracking)));
+                    poses.PatchTracking();
                     // FPFC also writes both controller poses and can run after VRController.Update.
-                    harmony.Patch(AccessTools.DeclaredMethod(typeof(FirstPersonFlyingController), "Update"),
-                        postfix: new HarmonyMethod(typeof(HandheldMotion), nameof(ApplyAfterFpfc)));
+                    poses.PatchAfterFpfc();
                 }
                 catch
                 {
@@ -331,45 +325,29 @@ namespace ScriptSaber.TestHarness
                 for (int index = 0; index < controllers.Length; index++) Apply(index, amount);
             }
 
-            private static void ApplyTracking(VRController __instance)
+            private void ApplyTracking(int index)
             {
-                if (active?.phase is float time)
-                {
-                    int index = Array.IndexOf(active.controllers, __instance);
-                    if (index >= 0) active.Apply(index, time);
-                }
+                if (phase is float amount) Apply(index, amount);
             }
 
-            private static void ApplyAfterFpfc()
+            private void ApplyAfterFpfc()
             {
-                if (active?.phase is float amount) active.Sweep(amount);
+                if (phase is float amount) Sweep(amount);
             }
 
             private static Pose SweepPose(int index, float amount) => MotionCapture.SaberPose(index == 0 ? -1f : 1f, amount);
 
-            private void Apply(int index, float amount)
-            {
-                var controller = controllers[index];
-                Transform anchor = controller.viewAnchorTransform;
-                Pose target = SweepPose(index, amount);
-                Quaternion offset = target.rotation * Quaternion.Inverse(anchor.rotation);
-                controller.transform.SetPositionAndRotation(
-                    target.position + offset * (controller.transform.position - anchor.position),
-                    offset * controller.transform.rotation);
-            }
+            private void Apply(int index, float amount) => poses.Apply(index, SweepPose(index, amount));
 
             internal void RestorePose()
             {
                 phase = null;
-                for (int index = 0; index < controllers.Length; index++)
-                    if (controllers[index] != null)
-                        controllers[index].transform.SetLocalPositionAndRotation(originals[index].position, originals[index].rotation);
+                poses.Restore();
             }
 
             public void Dispose()
             {
-                harmony.UnpatchSelf();
-                active = null;
+                poses.Unpatch();
                 RestorePose();
                 foreach (var model in modelObjects)
                     if (model.Key != null) model.Key.SetActive(model.Value);

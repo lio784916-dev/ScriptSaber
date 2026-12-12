@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -18,7 +19,7 @@ namespace ScriptSaber.TestHarness
         internal void Capture(RenderTexture input)
         {
             Dispose();
-            RenderTexture? previousTarget = RenderTexture.active;
+            var readbackTarget = RenderTextureReadback.SaveActive();
             bool previousSrgbWrite = GL.sRGBWrite;
             var linear = RenderTexture.GetTemporary(input.width, input.height, 0,
                 RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
@@ -28,13 +29,13 @@ namespace ScriptSaber.TestHarness
                 Graphics.Blit(input, linear);
                 RenderTexture.active = linear;
                 source = new Texture2D(input.width, input.height, TextureFormat.RGBAFloat, false, true);
-                source.ReadPixels(new Rect(0, 0, input.width, input.height), 0, 0, false);
+                RenderTextureReadback.ReadActivePixels(source, input.width, input.height, recalculateMipMaps: false);
                 Frame = Time.frameCount;
             }
             finally
             {
                 GL.sRGBWrite = previousSrgbWrite;
-                RenderTexture.active = previousTarget;
+                readbackTarget.RestoreActive();
                 RenderTexture.ReleaseTemporary(linear);
             }
         }
@@ -58,7 +59,7 @@ namespace ScriptSaber.TestHarness
             var target = RenderTexture.GetTemporary(16, 16, 0,
                 RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
             var pixels = new Texture2D(16, 16, TextureFormat.RGBA32, false, true);
-            RenderTexture? previous = RenderTexture.active;
+            var readbackTarget = RenderTextureReadback.SaveActive();
             try
             {
                 using var commands = new CommandBuffer();
@@ -67,13 +68,12 @@ namespace ScriptSaber.TestHarness
                 commands.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
                 commands.DrawMesh(mesh, Matrix4x4.identity, material, 0, 0);
                 Graphics.ExecuteCommandBuffer(commands);
-                RenderTexture.active = target;
-                pixels.ReadPixels(new Rect(0, 0, 16, 16), 0, 0, false);
+                RenderTextureReadback.ReadPixels(target, pixels, recalculateMipMaps: false);
                 return new[] { pixels.GetPixel(4, 7).maxColorComponent, pixels.GetPixel(12, 7).maxColorComponent };
             }
             finally
             {
-                RenderTexture.active = previous;
+                readbackTarget.RestoreActive();
                 RenderTexture.ReleaseTemporary(target);
                 Object.Destroy(pixels);
                 Object.Destroy(mesh);
@@ -86,7 +86,7 @@ namespace ScriptSaber.TestHarness
             if (source == null || Frame != frame.Frame)
                 return Array.Empty<object>();
 
-            var triangles = new List<StripeProbe.Triangle>();
+            var triangles = new List<Triangle>();
             int[] leftStarts = frame.Left.AppendTriangles(triangles);
             int[] rightStarts = frame.Right.AppendTriangles(triangles);
             return MeasureHand("left", frame.Left.Parts, leftStarts).Concat(
@@ -115,14 +115,14 @@ namespace ScriptSaber.TestHarness
                         yield return new
                         {
                             hand, part = part.Kind + "." + part.Name, x, y,
-                            normal = PartObservation.Components(normal),
+                            normal = UnityValues.Components(normal),
                             baseColor = part.ExpectedMaterialRgba.Take(3).ToArray(),
                             optics = material.Optics.Take(3).ToArray(),
                             unlit = material.Unlit > 0f,
                             emission = material.Emission,
                             bloom = material.Bloom,
-                            linear = PartObservation.Rgba(linear),
-                            srgb = PartObservation.Rgba(srgb).Take(3).ToArray(),
+                            linear = UnityValues.Rgba(linear),
+                            srgb = UnityValues.Rgba(srgb).Take(3).ToArray(),
                             halo = ReadHalo(frame, triangles, display, x, y),
                         };
                     }
@@ -131,7 +131,7 @@ namespace ScriptSaber.TestHarness
         }
 
         private static (int X, int Y, Vector3 Normal)? FindPoint(CameraSnapshot camera,
-            IReadOnlyList<StripeProbe.Triangle> triangles, int begin, int end, PartObservation part, int width, int height)
+            IReadOnlyList<Triangle> triangles, int begin, int end, PartObservation part, int width, int height)
         {
             Rect viewport = camera.Rect;
             (int, int, Vector3)? best = null;
@@ -158,18 +158,18 @@ namespace ScriptSaber.TestHarness
             return best;
         }
 
-        private static bool Interior(CameraSnapshot camera, IReadOnlyList<StripeProbe.Triangle> triangles,
+        private static bool Interior(CameraSnapshot camera, IReadOnlyList<Triangle> triangles,
             int target, int x, int y, int width, int height)
         {
             for (int dy = -2; dy <= 2; dy += 4)
             for (int dx = -2; dx <= 2; dx += 4)
             {
                 Vector3 ray = camera.PixelDirection(x + dx, y + dy, width, height);
-                if (!StripeProbe.Intersect(camera.Position, ray, triangles[target], out float distance, out _, out _))
+                if (!TriangleGeometry.Intersect(camera.Position, ray, triangles[target], out float distance, out _, out _))
                     return false;
                 for (int i = 0; i < triangles.Count; i++)
                 {
-                    if (i != target && StripeProbe.Intersect(camera.Position, ray, triangles[i],
+                    if (i != target && TriangleGeometry.Intersect(camera.Position, ray, triangles[i],
                         out float other, out _, out _) && other < distance - 0.0005f)
                         return false;
                 }
@@ -177,7 +177,7 @@ namespace ScriptSaber.TestHarness
             return true;
         }
 
-        private object[] ReadHalo(MotionFrame frame, IReadOnlyList<StripeProbe.Triangle> triangles,
+        private object[] ReadHalo(MotionFrame frame, IReadOnlyList<Triangle> triangles,
             Color32[] display, int x, int y)
         {
             var points = new List<object>();
@@ -191,7 +191,7 @@ namespace ScriptSaber.TestHarness
                         break;
                     Vector3 ray = frame.Camera.PixelDirection(column, y, frame.Width, frame.Height);
                     bool hits = triangles.Any(triangle =>
-                        StripeProbe.Intersect(frame.Camera.Position, ray, triangle, out _, out _, out _));
+                        TriangleGeometry.Intersect(frame.Camera.Position, ray, triangle, out _, out _, out _));
                     if (hits)
                     {
                         outsideRun = 0;
@@ -202,8 +202,8 @@ namespace ScriptSaber.TestHarness
 
                     Color linear = MeanLinear(source!, column, y, frame.Width, frame.Height);
                     Color srgb = MeanDisplay(display, column, y, frame.Width);
-                    points.Add(new { x = column, y, linear = PartObservation.Rgba(linear),
-                        srgb = PartObservation.Rgba(srgb).Take(3).ToArray() });
+                    points.Add(new { x = column, y, linear = UnityValues.Rgba(linear),
+                        srgb = UnityValues.Rgba(srgb).Take(3).ToArray() });
                     if (outsideRun >= 12)
                         break;
                 }

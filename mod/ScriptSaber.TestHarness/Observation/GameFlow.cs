@@ -140,6 +140,25 @@ namespace ScriptSaber.TestHarness.Observation
                 + $"cameras=[{cameraDetails}].");
         }
 
+        internal static void PauseSong(GameSongController song) => song.PauseSong();
+
+        internal static IEnumerable HoldPause(float duration, Func<string, object?> tick)
+        {
+            float resumeAt = Time.realtimeSinceStartup + duration;
+            while (Time.realtimeSinceStartup < resumeAt)
+                yield return tick("paused clock");
+        }
+
+        internal static IEnumerable ResumeSong(GameSongController song, AudioTimeSyncController audio,
+            float pausedAt, float elapsed, Func<string, object?> tick)
+        {
+            song.ResumeSong();
+            while (audio.songTime - pausedAt < elapsed)
+                yield return tick("song clock after resume");
+        }
+
+        internal static void SeekSong(GameSongController song, float time) => song.SeekTo(time);
+
         internal void RestartLevel()
         {
             setup = null;

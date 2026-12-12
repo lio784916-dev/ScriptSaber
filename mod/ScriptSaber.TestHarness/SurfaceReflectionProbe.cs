@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -124,7 +125,7 @@ namespace ScriptSaber.TestHarness
             var material = new Material(original);
             var target = RenderTexture.GetTemporary(Size, Size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             var readback = new Texture2D(Size, Size, TextureFormat.RGBAFloat, false, true);
-            var previous = RenderTexture.active;
+            var readbackTarget = RenderTextureReadback.SaveActive();
             using var commands = new CommandBuffer();
             try
             {
@@ -172,7 +173,7 @@ namespace ScriptSaber.TestHarness
             {
                 camera.RemoveCommandBuffer(CameraEvent.AfterForwardOpaque, commands);
                 camera.targetTexture = null;
-                RenderTexture.active = previous;
+                readbackTarget.RestoreActive();
                 RenderTexture.ReleaseTemporary(target);
                 Object.Destroy(readback);
                 Object.Destroy(material);
@@ -184,8 +185,7 @@ namespace ScriptSaber.TestHarness
                 commands.Clear();
                 commands.DrawMesh(mesh, pose, material, 0, 0);
                 camera.Render();
-                RenderTexture.active = target;
-                readback.ReadPixels(new Rect(0, 0, Size, Size), 0, 0, false);
+                RenderTextureReadback.ReadPixels(target, readback, recalculateMipMaps: false);
                 return readback.GetPixels();
             }
         }
@@ -193,7 +193,7 @@ namespace ScriptSaber.TestHarness
         private string WriteImage(string name, Color[] linear)
         {
             var display = linear.Select(pixel => (Color32)pixel.gamma).ToArray();
-            write(name, MotionCapture.EncodeDisplayPng(display, Size, Size));
+            write(name, DisplayCapture.EncodeDisplayPng(display, Size, Size));
             images.Add(name);
             return name;
         }

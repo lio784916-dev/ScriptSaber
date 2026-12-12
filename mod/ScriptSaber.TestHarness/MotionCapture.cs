@@ -187,6 +187,7 @@ namespace ScriptSaber.TestHarness
         private readonly Pose originalCamera;
         private readonly ControlledSaber left;
         private readonly ControlledSaber right;
+        private readonly GameplayPoseInput poseInput;
         private readonly Action<string, byte[]> writeImage;
         private readonly SaberExpectation? expectedSaber;
         private readonly bool requireTrailOverlap;
@@ -219,12 +220,13 @@ namespace ScriptSaber.TestHarness
             if (measureSurface)
                 surfaceProbe = new SurfacePixelProbe();
             requireTrailOverlap = expected != null && TrailOverlap.Applies(expected);
-            originalCamera = LocalPose(camera.transform);
+            originalCamera = TransformPose.Local(camera.transform);
             var containers = Object.FindObjectsOfType<SaberModelContainer>();
             left = new ControlledSaber(sabers.leftSaber, containers);
             right = new ControlledSaber(sabers.rightSaber, containers);
             if (left.InputTransform == right.InputTransform)
                 throw new InvalidOperationException("The left and right gameplay sabers share the same pose input.");
+            poseInput = new GameplayPoseInput(harmony, sabers, left, right, AdvanceSwing);
         }
 
         internal IReadOnlyList<MotionFrame> Frames => frames;
@@ -237,16 +239,11 @@ namespace ScriptSaber.TestHarness
                 throw new InvalidOperationException("Another motion capture is already active.");
 
             using var hemisphere = surfaceProbe != null ? new SurfaceReflectionProbe.Hemisphere(sabers) : null;
-            var screenshots = new List<Texture2D>(ImageNames.Count);
+            var screenshots = new List<Screenshot>(ImageNames.Count);
             try
             {
                 activeCapture = this;
-                harmony.Patch(UpdateMethod<SaberManager>(),
-                    prefix: new HarmonyMethod(typeof(MotionCapture), nameof(ApplyControllerPoses)),
-                    postfix: new HarmonyMethod(typeof(MotionCapture), nameof(RecordSaberUpdate)));
-                if (left.Controller != null || right.Controller != null)
-                    harmony.Patch(UpdateMethod<VRController>(),
-                        prefix: new HarmonyMethod(typeof(MotionCapture), nameof(AllowControllerTracking)));
+                poseInput.PatchMotion(new HarmonyMethod(typeof(MotionCapture), nameof(RecordSaberUpdate)));
                 if (surfaceProbe != null)
                 {
                     var renderImage = AccessTools.DeclaredMethod(typeof(MainEffectController), "ImageEffectControllerCallback",
@@ -291,8 +288,9 @@ namespace ScriptSaber.TestHarness
                             }
 
                             var stopwatch = Stopwatch.StartNew();
-                            var screenshot = ScreenCapture.CaptureScreenshotAsTexture()
-                                ?? throw new InvalidOperationException("Unity did not return the composed gameplay frame.");
+                            var screenshot = Screenshot.Capture();
+                            if (!screenshot.HasImage)
+                                throw new InvalidOperationException("Unity did not return the composed gameplay frame.");
                             screenshots.Add(screenshot);
                             var cameraSnapshot = new CameraSnapshot(camera);
                             var leftObservation = Observe(left, frame);
@@ -300,7 +298,7 @@ namespace ScriptSaber.TestHarness
                             stopwatch.Stop();
                             frames.Add(new MotionFrame(ImageNames[frames.Count], Views[viewIndex], sampleIndex + 1,
                                 phase, frame, unscaledFrameMilliseconds, elapsedMilliseconds,
-                                stopwatch.Elapsed.TotalMilliseconds, screenshot.width, screenshot.height,
+                                stopwatch.Elapsed.TotalMilliseconds, screenshot.Width, screenshot.Height,
                                 cameraSnapshot, leftObservation, rightObservation));
                             hitchSinceCapture = false;
                             longestHitchMilliseconds = 0d;
@@ -327,7 +325,7 @@ namespace ScriptSaber.TestHarness
                 {
                     surfaceProbe?.Dispose();
                     foreach (var screenshot in screenshots)
-                        Object.Destroy(screenshot);
+                        screenshot.Dispose();
                 }
             }
 
@@ -679,7 +677,7 @@ namespace ScriptSaber.TestHarness
                 if (!observed.MeshAndTimesValid)
                     return Fail("meshAndTimesValid", true, new { observed.MeshAndTimesValid, observed.SampleCount,
                         observed.RawSampleCount, observed.IndexCount, observed.Now });
-                if (!PartObservation.Finite(observed.HeadAlignmentErrorMm)
+                if (!UnityValues.Finite(observed.HeadAlignmentErrorMm)
                     || observed.HeadAlignmentErrorMm < 0f || observed.HeadAlignmentErrorMm > 1f)
                     return Fail("headAlignmentErrorMm", new { minimum = 0f, maximum = 1f }, observed.HeadAlignmentErrorMm);
                 if (observed.MinimumWidthMm < widthMm - widthToleranceMm)
@@ -907,25 +905,19 @@ namespace ScriptSaber.TestHarness
                 return;
 
             activeCapture = null;
+            poseInput.StopMotion();
             effect.afterImageEffectEvent -= RecordPostprocess;
             Camera.onPreCull -= SetCaptureCamera;
             try
             {
-                harmony.UnpatchSelf();
+                poseInput.Unpatch();
             }
             finally
             {
-                Restore(camera != null ? camera.transform : null, originalCamera);
+                TransformPose.RestoreLocal(camera != null ? camera.transform : null, originalCamera);
                 left.Restore();
                 right.Restore();
             }
-        }
-
-        private static void ApplyControllerPoses(SaberManager __instance)
-        {
-            var capture = activeCapture;
-            if (capture?.sabers == __instance)
-                capture.SetControllerPoses();
         }
 
         private static void RecordSaberUpdate(SaberManager __instance)
@@ -935,10 +927,7 @@ namespace ScriptSaber.TestHarness
                 capture.measuredFrame = Time.frameCount;
         }
 
-        private static bool AllowControllerTracking(VRController __instance) =>
-            activeCapture?.left.Controller != __instance && activeCapture?.right.Controller != __instance;
-
-        private void SetControllerPoses()
+        private void AdvanceSwing()
         {
             if (viewIndex >= Views.Length || posedFrame == Time.frameCount)
                 return;
@@ -989,16 +978,18 @@ namespace ScriptSaber.TestHarness
 
         private SaberObservation Observe(ControlledSaber controlled, int frame) =>
             SaberObservation.Inspect(controlled.Saber, controlled.StockModel, camera, expectedSaber,
-                measuredFrame == frame && controlled.SaberMatchesTarget(), controlled.Controller != null);
+                measuredFrame == frame && Vector3.Distance(controlled.Saber.transform.position, controlled.Target.position) < 0.001f
+                    && Quaternion.Angle(controlled.Saber.transform.rotation, controlled.Target.rotation) < 0.1f,
+                controlled.Controller != null);
 
-        private void DiscardViewFrames(List<Texture2D> screenshots)
+        private void DiscardViewFrames(List<Screenshot> screenshots)
         {
             string view = Views[viewIndex];
             for (int index = frames.Count - 1; index >= 0; index--)
             {
                 if (frames[index].View != view)
                     continue;
-                Object.Destroy(screenshots[index]);
+                screenshots[index].Dispose();
                 screenshots.RemoveAt(index);
                 frames.RemoveAt(index);
             }
@@ -1019,14 +1010,6 @@ namespace ScriptSaber.TestHarness
             var direction = new Vector3(side * (0.18f + 0.78f * sweep),
                 0.92f - 0.22f * Mathf.Abs(sweep), 0.32f + 0.28f * sweep);
             return new Pose(position, Quaternion.LookRotation(direction));
-        }
-
-        private static Pose LocalPose(Transform transform) => new Pose(transform.localPosition, transform.localRotation);
-
-        private static void Restore(Transform? transform, Pose original)
-        {
-            if (transform != null)
-                transform.SetLocalPositionAndRotation(original.position, original.rotation);
         }
 
         private static bool OrderedTiming(MotionFrame[] angle) =>
@@ -1057,11 +1040,7 @@ namespace ScriptSaber.TestHarness
         private static float Distance(float[]? a, float[]? b) =>
             a == null || b == null ? float.PositiveInfinity : Vector3.Distance(ToVector(a), ToVector(b));
 
-        private static System.Reflection.MethodInfo UpdateMethod<T>() where T : MonoBehaviour =>
-            AccessTools.DeclaredMethod(typeof(T), "Update", Type.EmptyTypes)
-            ?? throw new MissingMethodException(typeof(T).Name, "Update");
-
-        private void MeasureAndWriteFrame(MotionFrame frame, Texture2D screenshot)
+        private void MeasureAndWriteFrame(MotionFrame frame, Screenshot screenshot)
         {
             frame.AttachStripes();
             Color32[] pixels = screenshot.GetPixels32();
@@ -1072,81 +1051,10 @@ namespace ScriptSaber.TestHarness
             }
             if (requireTrailOverlap && expectedSaber != null)
                 frame.TrailOverlapPixels = TrailOverlap.Measure(frame, expectedSaber, pixels);
-            frame.Left.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
-            frame.Right.MeasureDisplayPixels(pixels, screenshot.width, screenshot.height);
+            frame.Left.MeasureDisplayPixels(pixels, screenshot.Width, screenshot.Height);
+            frame.Right.MeasureDisplayPixels(pixels, screenshot.Width, screenshot.Height);
 
-            writeImage(frame.Image, EncodeDisplayPng(screenshot, pixels));
-        }
-
-        internal static byte[] EncodeDisplayPng(Texture2D screenshot, Color32[] pixels) =>
-            EncodeDisplayPng(pixels, screenshot.width, screenshot.height);
-
-        internal static byte[] EncodeDisplayPng(Color32[] pixels, int width, int height)
-        {
-            // The desktop presents the backbuffer RGB; its unused alpha would make the PNG transparent.
-            var rgb = new byte[checked(pixels.Length * 3)];
-            for (int index = 0; index < pixels.Length; index++)
-            {
-                rgb[index * 3] = pixels[index].r;
-                rgb[index * 3 + 1] = pixels[index].g;
-                rgb[index * 3 + 2] = pixels[index].b;
-            }
-
-            var opaque = new Texture2D(width, height, TextureFormat.RGB24, false);
-            try
-            {
-                opaque.LoadRawTextureData(rgb);
-                opaque.Apply(false, false);
-                byte[] png = opaque.EncodeToPNG();
-                if (png == null || png.Length == 0)
-                    throw new InvalidOperationException("Unity did not encode the gameplay frame.");
-                return png;
-            }
-            finally
-            {
-                Object.Destroy(opaque);
-            }
-        }
-
-        internal sealed class ControlledSaber
-        {
-            private readonly Pose original;
-            private readonly SaberModelContainer? modelContainer;
-            private Pose target;
-
-            internal ControlledSaber(Saber saber, SaberModelContainer[] containers)
-            {
-                Saber = saber;
-                Controller = saber.GetComponentInParent<VRController>(true);
-                InputTransform = Controller != null ? Controller.transform : saber.transform;
-                original = LocalPose(InputTransform);
-                var sourceSaber = AccessTools.DeclaredField(typeof(SaberModelContainer), "_saber")
-                    ?? throw new MissingFieldException(nameof(SaberModelContainer), "_saber");
-                modelContainer = containers.SingleOrDefault(container => sourceSaber.GetValue(container) as Saber == saber);
-            }
-
-            internal Saber Saber { get; }
-            internal VRController? Controller { get; }
-            internal Transform InputTransform { get; }
-            internal SaberModelController? StockModel => modelContainer != null
-                ? modelContainer.GetComponentInChildren<SaberModelController>(true)
-                : null;
-
-            internal void Apply(Pose targetPose)
-            {
-                target = targetPose;
-                Transform bladeRoot = Saber.transform;
-                // Solve through the game's controller hierarchy, preserving its existing grip offset.
-                var rotation = target.rotation * Quaternion.Inverse(bladeRoot.rotation);
-                InputTransform.SetPositionAndRotation(target.position + rotation * (InputTransform.position - bladeRoot.position),
-                    rotation * InputTransform.rotation);
-            }
-
-            internal bool SaberMatchesTarget() =>
-                Vector3.Distance(Saber.transform.position, target.position) < 0.001f
-                && Quaternion.Angle(Saber.transform.rotation, target.rotation) < 0.1f;
-
-            internal void Restore() => MotionCapture.Restore(InputTransform, original);
+            writeImage(frame.Image, screenshot.EncodePng(pixels));
         }
     }
 
@@ -1196,7 +1104,7 @@ namespace ScriptSaber.TestHarness
 
         internal void AttachStripes()
         {
-            var occluders = new List<StripeProbe.Triangle>();
+            var occluders = new List<Triangle>();
             int[] leftTriangles = Left.AppendTriangles(occluders);
             int[] rightTriangles = Right.AppendTriangles(occluders);
             Left.AttachStripes(Camera, Width, Height, occluders, leftTriangles);

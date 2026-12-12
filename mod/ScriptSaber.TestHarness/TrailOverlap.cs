@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Interop;
+using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -54,9 +55,9 @@ namespace ScriptSaber.TestHarness
         {
             TrailDefinition definition = expected.Trails[0];
             SaberObservation[] hands = { frame.Left, frame.Right };
-            var parts = new List<StripeProbe.Triangle>();
+            var parts = new List<Triangle>();
             var white = new List<bool>();
-            var trails = new List<(StripeProbe.Triangle Shape, float A, float B, float C, string Hand)>();
+            var trails = new List<(Triangle Shape, float A, float B, float C, string Hand)>();
             foreach (SaberObservation hand in hands)
             {
                 foreach (PartObservation part in hand.Parts.Where(part => part.RendererShown))
@@ -79,7 +80,7 @@ namespace ScriptSaber.TestHarness
                     int a = indices[index];
                     int b = indices[index + 1];
                     int c = indices[index + 2];
-                    trails.Add((StripeProbe.Shape(vertices[a], vertices[b], vertices[c], Vector3.zero),
+                    trails.Add((new Triangle(vertices[a], vertices[b], vertices[c], Vector3.zero),
                         Coverage(a), Coverage(b), Coverage(c), hand == frame.Left ? "left" : "right"));
                 }
 
@@ -107,7 +108,7 @@ namespace ScriptSaber.TestHarness
                 bool whitePart = false;
                 for (int index = 0; index < parts.Count; index++)
                 {
-                    if (!StripeProbe.Intersect(origin, ray, parts[index], out float depth, out _, out _)
+                    if (!TriangleGeometry.Intersect(origin, ray, parts[index], out float depth, out _, out _)
                         || depth >= partDepth)
                         continue;
                     partDepth = depth;
@@ -121,7 +122,7 @@ namespace ScriptSaber.TestHarness
                 int layers = 0;
                 foreach (var (triangle, a, b, c, hand) in trails)
                 {
-                    if (!StripeProbe.Intersect(origin, ray, triangle, out float depth, out float u, out float v)
+                    if (!TriangleGeometry.Intersect(origin, ray, triangle, out float depth, out float u, out float v)
                         || depth >= partDepth)
                         continue;
                     layers++;

@@ -5,6 +5,7 @@ using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
 
@@ -17,7 +18,7 @@ namespace ScriptSaber.TestHarness
     {
         internal static (bool StandardBody, int? StandardTrailRendererId) ObserveStandard(Saber saber, Camera camera)
         {
-            var controlled = new MotionCapture.ControlledSaber(saber, UnityEngine.Object.FindObjectsOfType<SaberModelContainer>());
+            var controlled = new ControlledSaber(saber, UnityEngine.Object.FindObjectsOfType<SaberModelContainer>());
             var model = controlled.StockModel;
             var original = model == null ? null : GetStockTrail(model);
             var observation = Inspect(saber, model, camera, null, false, false);
@@ -167,7 +168,7 @@ namespace ScriptSaber.TestHarness
             if (model != null && ColorManagerField?.GetValue(model) is ColorManager colors)
             {
                 playerColor = colors.ColorForSaberType(saber.saberType);
-                observation.PlayerColorRgba = PartObservation.Rgba(playerColor);
+                observation.PlayerColorRgba = UnityValues.Rgba(playerColor);
             }
             if (model != null)
             {
@@ -202,7 +203,7 @@ namespace ScriptSaber.TestHarness
             return observation;
         }
 
-        internal int[] AppendTriangles(List<StripeProbe.Triangle> triangles)
+        internal int[] AppendTriangles(List<Triangle> triangles)
         {
             var first = new int[Parts.Length];
             for (int index = 0; index < Parts.Length; index++)
@@ -210,7 +211,7 @@ namespace ScriptSaber.TestHarness
             return first;
         }
 
-        internal void AttachStripes(CameraSnapshot camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
+        internal void AttachStripes(CameraSnapshot camera, int width, int height, IReadOnlyList<Triangle> occluders,
             int[] firstTriangles)
         {
             for (int index = 0; index < Parts.Length; index++)
@@ -258,23 +259,23 @@ namespace ScriptSaber.TestHarness
             Vector3 viewportBase = camera.WorldToViewportPoint(bladeBase);
             Vector3 viewportTip = camera.WorldToViewportPoint(bladeTip);
             var movement = saber.movementDataForVisualEffects.lastAddedData;
-            if (PartObservation.Finite(bladeBase) && PartObservation.Finite(bladeTip) && PartObservation.Finite(viewportBase)
-                && PartObservation.Finite(viewportTip))
+            if (UnityValues.Finite(bladeBase) && UnityValues.Finite(bladeTip) && UnityValues.Finite(viewportBase)
+                && UnityValues.Finite(viewportTip))
             {
-                GameBladeBaseWorld = PartObservation.Components(bladeBase);
-                GameBladeTipWorld = PartObservation.Components(bladeTip);
-                GameBladeBaseViewport = PartObservation.Components(viewportBase);
-                GameBladeTipViewport = PartObservation.Components(viewportTip);
+                GameBladeBaseWorld = UnityValues.Components(bladeBase);
+                GameBladeTipWorld = UnityValues.Components(bladeTip);
+                GameBladeBaseViewport = UnityValues.Components(viewportBase);
+                GameBladeTipViewport = UnityValues.Components(viewportTip);
                 GameBladeInViewport = PartObservation.Inside(viewportBase, camera)
                     && PartObservation.Inside(viewportTip, camera)
                     && (bladeTip - bladeBase).sqrMagnitude > 0.01f;
-                GameBladeTracksMovement = gameUpdatedAtTargetPose && PartObservation.Finite(movement.time)
+                GameBladeTracksMovement = gameUpdatedAtTargetPose && UnityValues.Finite(movement.time)
                     && Near(bladeBase, movement.bottomPos) && Near(bladeTip, movement.topPos);
             }
-            if (PartObservation.Finite(movement.time))
+            if (UnityValues.Finite(movement.time))
                 GameBladeMovementTimeSeconds = movement.time;
             float speed = saber.bladeSpeed;
-            if (PartObservation.Finite(speed))
+            if (UnityValues.Finite(speed))
                 GameBladeSpeedMetresPerSecond = speed;
         }
 

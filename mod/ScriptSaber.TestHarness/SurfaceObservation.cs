@@ -1,4 +1,5 @@
 using System;
+using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -45,7 +46,7 @@ namespace ScriptSaber.TestHarness
             && Near(actual.Bloom, expected.Bloom);
 
         private static bool Near(float actual, float expected) =>
-            PartObservation.Finite(actual)
+            UnityValues.Finite(actual)
             && Math.Abs(actual - expected) <= Math.Max(Math.Abs(expected) * 0.00001f, 0.0000001f);
 
         private static bool Near(float[]? actual, float[] expected)

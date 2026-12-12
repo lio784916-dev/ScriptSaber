@@ -10,7 +10,6 @@ using BeatSaberMarkupLanguage.Components;
 using BeatSaberMarkupLanguage.GameplaySetup;
 using HarmonyLib;
 using TMPro;
-using HMUI;
 using IPA.Utilities;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.Interop;
@@ -65,9 +64,7 @@ namespace ScriptSaber.TestHarness
                     && leftOff.StandardBody && rightOff.StandardBody
                     && leftOff.StandardTrailRendererId.HasValue && rightOff.StandardTrailRendererId.HasValue
                     && leftOff.StandardTrailRendererId != rightOff.StandardTrailRendererId;
-                Texture2D image = ScreenCapture.CaptureScreenshotAsTexture();
-                try { context.WriteImage("gameplay-mod-off.png", MotionCapture.EncodeDisplayPng(image, image.GetPixels32())); }
-                finally { UnityEngine.Object.Destroy(image); }
+                DisplayCapture.WriteScreenshot("gameplay-mod-off.png", context.WriteImage);
                 report((disabled, offPassed));
             }
         }
@@ -109,20 +106,10 @@ namespace ScriptSaber.TestHarness
             "surface-reflection-menu-model.png"
         };
         private const string Peer = "Harness";
-        private static SaberMenuProbe? active;
-
-        private readonly Harmony harmony = new Harmony("ScriptSaber.TestHarness.ViewerInput");
+        private readonly MenuInput menuInput = new MenuInput();
         private readonly Func<VRController, Vector2> readStick;
-        private GameObject? target;
-        private VRController? controller;
-        private Vector3 position;
-        private Quaternion rotation;
-        private Vector3 aim;
-        private Vector3 hitPosition;
-        private bool down;
-        private float scroll;
-        private Vector2 stickAxis;
         private int hits;
+        private Vector3 hitPosition;
         private string lastRay = "no pointer frame";
         private bool laserPreserved = true;
 
@@ -196,22 +183,14 @@ namespace ScriptSaber.TestHarness
 
         internal SaberMenuProbe()
         {
-            if (active != null) throw new InvalidOperationException("A menu probe is already active.");
+            if (MenuInput.IsActive) throw new InvalidOperationException("A menu probe is already active.");
             readStick = ViewerMenu.ReadStick;
             try
             {
-                active = this;
+                menuInput.Activate(MeasureRay);
                 ViewerMenu.ReadStick = ReadStick;
                 GameplaySetup.Instance.AddTab(Peer, "ScriptSaber.TestHarness.ProbeTab.bsml", this, MenuType.Solo);
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(VRInputModule), nameof(VRInputModule.Process)),
-                    prefix: new HarmonyMethod(typeof(SaberMenuProbe), nameof(AimController)),
-                    postfix: new HarmonyMethod(typeof(SaberMenuProbe), nameof(RestoreController)));
-                harmony.Patch(AccessTools.PropertyGetter(typeof(VRController), nameof(VRController.triggerValue)),
-                    postfix: new HarmonyMethod(typeof(SaberMenuProbe), nameof(Trigger)));
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(VRInputModule), "GetMousePointerEventData"),
-                    postfix: new HarmonyMethod(typeof(SaberMenuProbe), nameof(ScrollInput)));
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(VRPointer), nameof(VRPointer.Process)),
-                    postfix: new HarmonyMethod(typeof(SaberMenuProbe), nameof(MeasureRay)));
+                menuInput.Patch();
             }
             catch
             {
@@ -230,7 +209,7 @@ namespace ScriptSaber.TestHarness
             string parentHash = Hash(input);
             string parentId = ContentId(input);
             string derivative = DerivativePath(parentId);
-            var mainMenu = MainMenu();
+            var mainMenu = MenuNavigation.MainMenu();
             yield return new WaitForSecondsRealtime(0.8f);
             Button entry = MainEntry(mainMenu);
             foreach (object? step in CaptureEntry(entry, "menu-left.png", write)) yield return step;
@@ -240,7 +219,7 @@ namespace ScriptSaber.TestHarness
             ViewerFlow flow;
             do
             {
-                CheckDeadline(deadline, "the three viewer panes");
+                MenuNavigation.CheckDeadline(deadline, "the three viewer panes");
                 yield return null;
                 flow = Object.FindObjectOfType<ViewerFlow>();
                 panes = Object.FindObjectsOfType<ViewerPanel>().Where(panel => !panel.IsSoloTab).ToArray();
@@ -301,7 +280,7 @@ namespace ScriptSaber.TestHarness
             MethodInfoBack(flow, main);
             while (flow.isActivated || flow.isInTransition || panes.Any(panel => panel.CanReceivePointer))
             {
-                CheckDeadline(deadline, "return from the dedicated viewer");
+                MenuNavigation.CheckDeadline(deadline, "return from the dedicated viewer");
                 yield return null;
             }
             if (Exhibit(main).gameObject.activeInHierarchy || Grid(main).gameObject.activeInHierarchy)
@@ -320,11 +299,11 @@ namespace ScriptSaber.TestHarness
                 VerifySelection(compact, applied, adjusted: true);
                 VerifySettings(compact, true);
                 if (visit != 0) break;
-                foreach (object? step in ClickNative(Cell(peer))) yield return step;
+                foreach (object? step in ClickNative(MenuNavigation.Cell(peer))) yield return step;
                 if (!peer.isActiveAndEnabled || compact.CanReceivePointer || Exhibit(compact).gameObject.activeInHierarchy
                     || Grid(compact).gameObject.activeInHierarchy)
                     throw new InvalidDataException("Switching Mods tabs did not release the Solo viewer.");
-                foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu)) yield return step;
+                foreach (object? step in MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative)) yield return step;
                 MainEntry(mainMenu);
             }
 
@@ -371,7 +350,7 @@ namespace ScriptSaber.TestHarness
                 foreach (object? step in SetEnabled(compact, false)) yield return step;
                 measured.SoloOffVerified = true;
             }
-            foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu,
+            foreach (object? step in MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative,
                 () => measured.PreviewReleased = !compact.CanReceivePointer && !Exhibit(compact).gameObject.activeInHierarchy
                     && !Grid(compact).gameObject.activeInHierarchy))
                 yield return step;
@@ -382,7 +361,7 @@ namespace ScriptSaber.TestHarness
         internal IEnumerable EnableFromSolo(CaseContext context, Measurements measured)
         {
             float deadline = context.Deadline;
-            MainMenuViewController mainMenu = MainMenu();
+            MainMenuViewController mainMenu = MenuNavigation.MainMenu();
             ViewerPanel compact = null!;
             Tab mods = null!;
             GameplaySetupViewController setup = null!;
@@ -393,30 +372,12 @@ namespace ScriptSaber.TestHarness
             VerifySettings(compact, false);
             foreach (object? step in SetEnabled(compact, true)) yield return step;
             VerifySelection(compact, measured.AppliedSource, adjusted: true);
-            foreach (object? step in ExitSolo(deadline, soloFlow, setup, mods, mainMenu))
+            foreach (object? step in MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative))
                 yield return step;
             measured.SoloOnVerified = true;
             measured.LaserPreserved &= laserPreserved;
             measured.Hits += hits;
         }
-
-        private IEnumerable ExitSolo(float deadline, SoloFreePlayFlowCoordinator soloFlow,
-            GameplaySetupViewController setup, Tab mods, MainMenuViewController mainMenu,
-            Action? afterModsClosed = null)
-        {
-            foreach (object? step in CloseSolo(mods)) yield return step;
-            afterModsClosed?.Invoke();
-            AccessTools.DeclaredMethod(typeof(SinglePlayerLevelSelectionFlowCoordinator), "BackButtonWasPressed")
-                .Invoke(soloFlow, new object[] { setup });
-            while (soloFlow.isActivated || soloFlow.isInTransition || !mainMenu.isActiveAndEnabled)
-            {
-                CheckDeadline(deadline, "return from Solo selection");
-                yield return null;
-            }
-        }
-
-        private static MainMenuViewController MainMenu() => Object.FindObjectOfType<MainMenuViewController>()
-            ?? throw new InvalidDataException("The native main menu is unavailable.");
 
         private IEnumerable OpenSolo(float deadline,
             Action<ViewerPanel, Tab, Tab, Tab, GameplaySetupViewController, SoloFreePlayFlowCoordinator> opened,
@@ -426,17 +387,10 @@ namespace ScriptSaber.TestHarness
                 .Cast<object>().Single(menu => (string)AccessTools.Property(menu.GetType(), "Name").GetValue(menu) == "ScriptSaber");
             if ((MenuType)AccessTools.Property(registration.GetType(), "MenuType").GetValue(registration) != MenuType.Solo)
                 throw new InvalidDataException("ScriptSaber is not registered exclusively for Solo.");
-            var solo = (Button)AccessTools.Field(typeof(MainMenuViewController), "_soloButton").GetValue(MainMenu());
-            solo.onClick.Invoke();
-            GameplaySetupViewController setup;
-            SoloFreePlayFlowCoordinator flow;
-            do
-            {
-                CheckDeadline(deadline, "the Solo selection transition");
-                yield return null;
-                setup = Object.FindObjectOfType<GameplaySetupViewController>();
-                flow = Object.FindObjectOfType<SoloFreePlayFlowCoordinator>();
-            } while (setup == null || !setup.isActivated || !setup.canvasGroup.interactable || flow == null || flow.isInTransition);
+            GameplaySetupViewController setup = null!;
+            SoloFreePlayFlowCoordinator flow = null!;
+            foreach (object? step in MenuNavigation.EnterSolo(deadline, (controller, coordinator) => (setup, flow) = (controller, coordinator)))
+                yield return step;
 
             Tab[] tabs = setup.GetComponentsInChildren<Tab>(true);
             Tab entry = tabs.Single(tab => tab.TabName == "ScriptSaber");
@@ -447,15 +401,15 @@ namespace ScriptSaber.TestHarness
                 || entry.Selector == mods.Selector || !entry.IsVisible)
                 throw new InvalidDataException("The Solo entry must be a visible child of Mods alongside other mods.");
             if (!mods.isActiveAndEnabled)
-                foreach (object? step in ClickNative(Cell(mods))) yield return step;
+                foreach (object? step in ClickNative(MenuNavigation.Cell(mods))) yield return step;
             if (write != null)
                 foreach (object? step in CaptureEntry(entry.Selector, "menu-mods.png", write)) yield return step;
             if (!entry.isActiveAndEnabled)
-                foreach (object? step in ClickNative(Cell(entry))) yield return step;
+                foreach (object? step in ClickNative(MenuNavigation.Cell(entry))) yield return step;
             ViewerPanel compact;
             do
             {
-                CheckDeadline(deadline, "the Solo quick tab");
+                MenuNavigation.CheckDeadline(deadline, "the Solo quick tab");
                 yield return null;
                 compact = entry.GetComponentInChildren<ViewerPanel>();
             } while (compact == null || !compact.CanReceivePointer);
@@ -463,8 +417,6 @@ namespace ScriptSaber.TestHarness
                 throw new InvalidDataException("The selected tab did not host the Solo viewer.");
             opened(compact, mods, peer, entry, setup, flow);
         }
-
-        private IEnumerable CloseSolo(Tab mods) => ClickNative(mods.Selector.TextSegmentedControl.cells[0]);
 
         private IEnumerable SetEnabled(ViewerPanel panel, bool enabled)
         {
@@ -591,19 +543,18 @@ namespace ScriptSaber.TestHarness
                     throw new InvalidDataException("The material image escaped the pane surface.");
 
                 var texture = (RenderTexture)preview.GetComponent<MeshRenderer>().sharedMaterial.mainTexture;
-                RenderTexture previous = RenderTexture.active;
+                var readbackTarget = RenderTextureReadback.SaveActive();
                 var readback = new Texture2D(texture.width, texture.height, TextureFormat.RGBA32, false);
                 try
                 {
-                    RenderTexture.active = texture;
-                    readback.ReadPixels(new Rect(0f, 0f, texture.width, texture.height), 0, 0);
+                    RenderTextureReadback.ReadPixels(texture, readback, recalculateMipMaps: true);
                     Color32[] pixels = readback.GetPixels32();
                     if (!pixels.Any(pixel => pixel.a == 255) || !pixels.Any(pixel => pixel.a == 0))
                         throw new InvalidDataException("The material image has no rendered sample over a transparent background.");
                 }
                 finally
                 {
-                    RenderTexture.active = previous;
+                    readbackTarget.RestoreActive();
                     Object.Destroy(readback);
                 }
                 return surface.vertexCount;
@@ -700,10 +651,10 @@ namespace ScriptSaber.TestHarness
             foreach (ViewerPanel panel in sidePanes.Concat(new[] { main, main }))
             {
                 bool deadZone = panel == main && result.DeadZoneTravel == null;
-                target = panel.gameObject;
-                aim = World(panel, 0.5f, 0.5f);
+                menuInput.Target = panel.gameObject;
+                menuInput.Aim = World(panel, 0.5f, 0.5f);
                 int previousHits = hits;
-                stickAxis = deadZone ? Vector2.one * 0.1f : panel == main ? Vector2.right : Vector2.one;
+                menuInput.StickAxis = deadZone ? Vector2.one * 0.1f : panel == main ? Vector2.right : Vector2.one;
                 try
                 {
                     float until = Time.realtimeSinceStartup + 0.2f;
@@ -720,8 +671,8 @@ namespace ScriptSaber.TestHarness
                 }
                 finally
                 {
-                    stickAxis = Vector2.zero;
-                    target = null;
+                    menuInput.StickAxis = Vector2.zero;
+                    menuInput.Target = null;
                 }
             }
             yield return null;
@@ -734,9 +685,9 @@ namespace ScriptSaber.TestHarness
             foreach (float axis in new[] { 1f, -1f })
             {
                 float limit = axis > 0 ? baseline.ModelZoomMax : baseline.ModelZoomMin;
-                target = main.gameObject;
-                aim = World(main, 0.5f, 0.5f);
-                stickAxis = Vector2.up * axis;
+                menuInput.Target = main.gameObject;
+                menuInput.Aim = World(main, 0.5f, 0.5f);
+                menuInput.StickAxis = Vector2.up * axis;
                 try
                 {
                     float ratio, until = Time.realtimeSinceStartup + 4f;
@@ -762,8 +713,8 @@ namespace ScriptSaber.TestHarness
                 }
                 finally
                 {
-                    stickAxis = Vector2.zero;
-                    target = null;
+                    menuInput.StickAxis = Vector2.zero;
+                    menuInput.Target = null;
                 }
             }
             foreach (object? step in Click(main, SwingControlX(main, 5), Height(main) - 36f)) yield return step;
@@ -798,38 +749,19 @@ namespace ScriptSaber.TestHarness
             return entries[0];
         }
 
-        private static SegmentedControlCell Cell(Tab tab)
-        {
-            var tabs = (IEnumerable)AccessTools.Field(typeof(TabSelector), "tabs").GetValue(tab.Selector);
-            int index = Array.IndexOf(tabs.Cast<Tab>().Where(t => t.IsVisible).ToArray(), tab);
-            return tab.Selector.TextSegmentedControl.cells[index];
-        }
-
-        private static Vector3 CanvasPoint(Component control, float offset = 0f)
-        {
-            var rect = (RectTransform)control.transform;
-            Canvas canvas = rect.GetComponentInParent<Canvas>();
-            Transform root = canvas.rootCanvas.transform;
-            var point = root.InverseTransformPoint(rect.TransformPoint(rect.rect.center + Vector2.right * (offset * rect.rect.width)));
-            var settings = new CurvedCanvasSettingsHelper().GetCurvedCanvasSettings(canvas);
-            return root.TransformPoint(settings == null ? point : settings.TransformPointFromCanvasTo3D(point));
-        }
-
         private static IEnumerable CaptureEntry(Component control, string image, Action<string, byte[]> write)
         {
-            Camera camera = MenuCamera();
+            Camera camera = MenuNavigation.MenuCamera();
             Quaternion rotation = camera.transform.rotation;
             void Face(Camera current)
             {
-                if (current == camera) camera.transform.rotation = Quaternion.LookRotation(CanvasPoint(control) - camera.transform.position);
+                if (current == camera) camera.transform.rotation = Quaternion.LookRotation(MenuNavigation.CanvasPoint(control) - camera.transform.position);
             }
             Camera.onPreCull += Face;
             try
             {
                 yield return new WaitForEndOfFrame();
-                Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture();
-                try { write(image, MotionCapture.EncodeDisplayPng(shot, shot.GetPixels32())); }
-                finally { Object.Destroy(shot); }
+                DisplayCapture.WriteScreenshot(image, write);
             }
             finally
             {
@@ -838,28 +770,7 @@ namespace ScriptSaber.TestHarness
             }
         }
 
-        private IEnumerable ClickNative(Component control)
-        {
-            target = control.gameObject;
-            int before = hits;
-            foreach (float offset in new[] { 0f, -0.25f, 0.25f })
-            {
-                aim = CanvasPoint(control, offset);
-                yield return null;
-                yield return null;
-                if (hits != before) break;
-            }
-            if (hits == before)
-                throw new InvalidDataException($"The native laser missed {control.name} at {aim}, {((RectTransform)control.transform).rect}, {lastRay}.");
-            down = true;
-            yield return null;
-            down = false;
-            yield return null;
-            target = null;
-            yield return null;
-            yield return null;
-        }
-
+        private IEnumerable ClickNative(Component control) => menuInput.ClickNative(control, () => hits, () => lastRay);
 
         private static readonly System.Reflection.FieldInfo ExhibitField = AccessTools.Field(typeof(ViewerPanel), "exhibit");
         private static Transform Exhibit(ViewerPanel panel) => ((GameObject)ExhibitField.GetValue(panel)).transform;
@@ -952,23 +863,13 @@ namespace ScriptSaber.TestHarness
 
         private IEnumerable Click(ViewerPanel panel, float x, float y, float? dragFrom = null)
         {
-            target = panel.gameObject;
+            menuInput.Target = panel.gameObject;
             float w = Width(panel), h = Height(panel);
-            aim = World(panel, (dragFrom ?? x) / w, y / h);
+            menuInput.Aim = World(panel, (dragFrom ?? x) / w, y / h);
             int before = hits;
-            yield return null;
-            down = true;
-            yield return null;
-            if (dragFrom.HasValue)
-            {
-                aim = World(panel, x / w, y / h);
-                yield return null;
-                yield return null;
-            }
-            down = false;
-            yield return null;
-            yield return null;
-            target = null;
+            Func<Vector3>? drag = dragFrom.HasValue ? () => World(panel, x / w, y / h) : (Func<Vector3>?)null;
+            foreach (object? step in menuInput.Click(drag))
+                yield return step;
             if (hits == before)
                 throw new InvalidDataException($"The game laser did not hit {panel.name} at ({x}, {y}).");
         }
@@ -981,37 +882,29 @@ namespace ScriptSaber.TestHarness
 
         private IEnumerable Scroll(ViewerPanel panel, float x, float y, float pixels)
         {
-            target = panel.gameObject;
-            aim = World(panel, x, y);
-            yield return null;
-            yield return null;
-            var before = panel.Runtime.UiMesh(panel.TargetPane).Vertices;
-            int hitsBefore = hits;
-            scroll = -pixels / 40f;
-            yield return null;
-            scroll = 0f;
-            yield return null;
-            target = null;
+            UiVertex[] before = Array.Empty<UiVertex>();
+            int hitsBefore = 0;
+            foreach (object? step in menuInput.Scroll(panel.gameObject, () => World(panel, x, y), -pixels / 40f, () =>
+            {
+                before = panel.Runtime.UiMesh(panel.TargetPane).Vertices;
+                hitsBefore = hits;
+            })) yield return step;
             var after = panel.Runtime.UiMesh(panel.TargetPane).Vertices;
             if (before.SequenceEqual(after))
                 throw new InvalidDataException($"The viewer did not scroll through the stock pointer. Hits={hits - hitsBefore}; ray {lastRay}.");
         }
 
-        private static Camera MenuCamera() => Camera.main ?? Object.FindObjectsOfType<Camera>().First(candidate =>
-            candidate.isActiveAndEnabled && candidate.targetTexture == null && !candidate.stereoEnabled);
-
-
         private IEnumerable Measure(ViewerPanel panel, ViewerPanel main, string image, Action<string, byte[]> write,
             Action<ScreenMeasurement> record)
         {
             float pointerError = 0f;
-            target = panel.gameObject;
+            menuInput.Target = panel.gameObject;
             try
             {
                 foreach (float x in new[] { 0.02f, 0.5f, 0.98f })
                 {
                     var expected = new Vector2(x, 0.5f);
-                    aim = World(panel, x, expected.y);
+                    menuInput.Aim = World(panel, x, expected.y);
                     int before = hits;
                     yield return null;
                     yield return null;
@@ -1020,9 +913,9 @@ namespace ScriptSaber.TestHarness
                     pointerError = Mathf.Max(pointerError, (panel.Point(hitPosition) - expected).magnitude);
                 }
             }
-            finally { target = null; }
+            finally { menuInput.Target = null; }
 
-            Camera camera = MenuCamera();
+            Camera camera = MenuNavigation.MenuCamera();
             Quaternion original = camera.transform.rotation;
             Vector3 center = World(panel, 0.5f, 0.5f);
             bool rendered = false;
@@ -1066,10 +959,10 @@ namespace ScriptSaber.TestHarness
                 Radius = radius,
                 CurveError = meshError,
                 MaxPointerError = pointerError,
-                PanelCenter = PartObservation.Components(panelCenter),
-                PanelForward = PartObservation.Components(panel.Bounds.forward),
-                CameraPosition = PartObservation.Components(camera.transform.position),
-                CameraForward = PartObservation.Components(camera.transform.forward),
+                PanelCenter = UnityValues.Components(panelCenter),
+                PanelForward = UnityValues.Components(panel.Bounds.forward),
+                CameraPosition = UnityValues.Components(camera.transform.position),
+                CameraForward = UnityValues.Components(camera.transform.forward),
                 AimAngle = Vector3.Angle(camera.transform.forward, panelCenter - camera.transform.position),
                 CameraSamples = camera.allowMSAA ? QualitySettings.antiAliasing : 0,
                 FrameMs = Time.unscaledDeltaTime * 1000f,
@@ -1080,28 +973,24 @@ namespace ScriptSaber.TestHarness
             };
             if (panel == main) MeasureModel(panel, parts, camera, result);
 
-            Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture();
-            try
-            {
-                Vector3[] corners = { World(panel, 0f, 0f), World(panel, 1f, 0f), World(panel, 0f, 1f), World(panel, 1f, 1f) };
-                Vector3[] bounds = corners.Select(camera.WorldToScreenPoint).ToArray();
-                if (bounds.Any(corner => corner.z <= 0f || corner.x < 0f || corner.y < 0f
-                    || corner.x >= shot.width || corner.y >= shot.height))
-                    throw new InvalidDataException($"The FPFC camera does not contain the entire {panel.name}.");
-                Color32[] pixels = shot.GetPixels32();
-                int minX = Mathf.Max(0, (int)bounds.Min(point => point.x));
-                int minY = Mathf.Max(0, (int)bounds.Min(point => point.y));
-                int maxX = Mathf.Min(shot.width, Mathf.CeilToInt(bounds.Max(point => point.x)));
-                int maxY = Mathf.Min(shot.height, Mathf.CeilToInt(bounds.Max(point => point.y)));
-                for (int y = minY; y < maxY; y++)
-                    for (int x = minX; x < maxX; x++)
-                    {
-                        Color32 pixel = pixels[y * shot.width + x];
-                        if (pixel.r > 130 && pixel.g > 130 && pixel.b > 130) result.BrightPixels++;
-                    }
-                write(image, MotionCapture.EncodeDisplayPng(shot, pixels));
-            }
-            finally { Object.Destroy(shot); }
+            using var shot = Screenshot.Capture();
+            Vector3[] corners = { World(panel, 0f, 0f), World(panel, 1f, 0f), World(panel, 0f, 1f), World(panel, 1f, 1f) };
+            Vector3[] bounds = corners.Select(camera.WorldToScreenPoint).ToArray();
+            if (bounds.Any(corner => corner.z <= 0f || corner.x < 0f || corner.y < 0f
+                || corner.x >= shot.Width || corner.y >= shot.Height))
+                throw new InvalidDataException($"The FPFC camera does not contain the entire {panel.name}.");
+            Color32[] pixels = shot.GetPixels32();
+            int minX = Mathf.Max(0, (int)bounds.Min(point => point.x));
+            int minY = Mathf.Max(0, (int)bounds.Min(point => point.y));
+            int maxX = Mathf.Min(shot.Width, Mathf.CeilToInt(bounds.Max(point => point.x)));
+            int maxY = Mathf.Min(shot.Height, Mathf.CeilToInt(bounds.Max(point => point.y)));
+            for (int y = minY; y < maxY; y++)
+                for (int x = minX; x < maxX; x++)
+                {
+                    Color32 pixel = pixels[y * shot.Width + x];
+                    if (pixel.r > 130 && pixel.g > 130 && pixel.b > 130) result.BrightPixels++;
+                }
+            write(image, shot.EncodePng(pixels));
 
             return result;
         }
@@ -1217,9 +1106,7 @@ namespace ScriptSaber.TestHarness
             try
             {
                 yield return new WaitForEndOfFrame();
-                Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture();
-                try { write(image, MotionCapture.EncodeDisplayPng(shot, shot.GetPixels32())); }
-                finally { Object.Destroy(shot); }
+                DisplayCapture.WriteScreenshot(image, write);
             }
             finally
             {
@@ -1229,59 +1116,25 @@ namespace ScriptSaber.TestHarness
             }
         }
 
-        private static void AimController(VRInputModule __instance)
-        {
-            if (active?.target == null) return;
-            VRController selected = __instance.vrPointer.lastSelectedVrController;
-            if (selected == null || selected.viewAnchorTransform == null) return;
-            active.controller = selected;
-            Transform anchor = selected.viewAnchorTransform;
-            active.position = anchor.position;
-            active.rotation = anchor.rotation;
-            anchor.rotation = Quaternion.LookRotation(active.aim - anchor.position);
-        }
+        private Vector2 ReadStick(VRController selected) => menuInput.ReadStick(selected, readStick);
 
-        private static void RestoreController()
+        private void MeasureRay(VRPointer pointer, PointerEventData data)
         {
-            if (active?.controller == null) return;
-            active.controller.viewAnchorTransform.SetPositionAndRotation(active.position, active.rotation);
-            active.controller = null;
-        }
-
-        private static void Trigger(VRController __instance, ref float __result)
-        {
-            if (active?.controller == __instance) __result = active.down ? 1f : 0f;
-        }
-
-        private Vector2 ReadStick(VRController selected) =>
-            selected == controller ? stickAxis : readStick(selected);
-
-        private static void ScrollInput(object __result)
-        {
-            if (active?.controller == null || active.scroll == 0f) return;
-            object button = AccessTools.Method(__result.GetType(), "GetButtonState").Invoke(__result,
-                new object[] { PointerEventData.InputButton.Left });
-            object state = AccessTools.Property(button.GetType(), "eventData").GetValue(button);
-            var data = (PointerEventData)AccessTools.Field(state.GetType(), "buttonData").GetValue(state);
-            data.scrollDelta = new Vector2(0f, active.scroll);
-        }
-
-        private static void MeasureRay(VRPointer __instance, PointerEventData __0)
-        {
-            if (active?.target == null) return;
-            var hit = __0.pointerCurrentRaycast;
-            active.lastRay = $"name={hit.gameObject?.name ?? "none"} parent={hit.gameObject?.transform.parent?.name} text={hit.gameObject?.GetComponent<TMP_Text>()?.text}, position={hit.worldPosition}, scroll={__0.scrollDelta}, target={active.target.name}";
-            if (hit.gameObject == null || !hit.gameObject.transform.IsChildOf(active.target.transform)) return;
-            active.hits++;
-            active.hitPosition = hit.worldPosition;
-            Transform? laser = active.controller?.viewAnchorTransform.Find("Laser");
+            var target = menuInput.Target;
+            if (target == null) return;
+            var hit = data.pointerCurrentRaycast;
+            lastRay = $"name={hit.gameObject?.name ?? "none"} parent={hit.gameObject?.transform.parent?.name} text={hit.gameObject?.GetComponent<TMP_Text>()?.text}, position={hit.worldPosition}, scroll={data.scrollDelta}, target={target.name}";
+            if (hit.gameObject == null || !hit.gameObject.transform.IsChildOf(target.transform)) return;
+            hits++;
+            hitPosition = hit.worldPosition;
+            Transform? laser = menuInput.Controller?.viewAnchorTransform.Find("Laser");
             if (laser == null)
             {
-                object pointer = AccessTools.Field(typeof(VRPointer), "_laserPointer").GetValue(__instance);
-                if (pointer is Component component) laser = component.transform;
+                object laserPointer = AccessTools.Field(typeof(VRPointer), "_laserPointer").GetValue(pointer);
+                if (laserPointer is Component component) laser = component.transform;
             }
-            active.laserPreserved &= laser != null && laser.gameObject.activeInHierarchy;
-            active.MeasureHandheldLaser(__instance);
+            laserPreserved &= laser != null && laser.gameObject.activeInHierarchy;
+            MeasureHandheldLaser(pointer);
         }
 
         private static IEnumerable VerifyPreviewColorOverride(ViewerPanel main, Measurements measured)
@@ -1334,18 +1187,13 @@ namespace ScriptSaber.TestHarness
             yield return null;
         }
 
-        private static void CheckDeadline(float deadline, string step)
-        {
-            if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException($"Could not observe {step}.");
-        }
-
         public void Dispose()
         {
-            RestoreController();
+            menuInput.RestoreController();
             ViewerMenu.ReadStick = readStick;
-            harmony.UnpatchSelf();
+            menuInput.Unpatch();
             GameplaySetup.Instance.RemoveTab(Peer);
-            active = null;
+            menuInput.Deactivate();
         }
     }
 }

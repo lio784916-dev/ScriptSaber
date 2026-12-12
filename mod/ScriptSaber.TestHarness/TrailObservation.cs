@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness
@@ -66,14 +67,14 @@ namespace ScriptSaber.TestHarness
             float minWidth = float.PositiveInfinity;
             float maxWidth = 0f;
             float length = 0f;
-            bool finite = PartObservation.Finite(Now) && vertices.Length == SampleCount * 2
+            bool finite = UnityValues.Finite(Now) && vertices.Length == SampleCount * 2
                 && tangents.Length == vertices.Length
                 && IndexCount % 6 == 0 && IndexCount <= Math.Max(0, SampleCount - 1) * 6;
             for (int index = 0; index < SampleTimes.Length; index++)
-                finite &= PartObservation.Finite(SampleTimes[index]) && SampleTimes[index] <= Now
+                finite &= UnityValues.Finite(SampleTimes[index]) && SampleTimes[index] <= Now
                     && (index == 0 || SampleTimes[index] >= SampleTimes[index - 1]);
             for (int index = 0; index < vertices.Length; index++)
-                finite &= PartObservation.Finite(vertices[index]);
+                finite &= UnityValues.Finite(vertices[index]);
             for (int index = 0; index < sectionCount && finite; index++)
             {
                 Vector4 first = tangents[index * 2];
@@ -93,7 +94,7 @@ namespace ScriptSaber.TestHarness
                     finite &= first == Vector4.zero && second == Vector4.zero;
                     width = Vector3.Distance(vertices[index * 2], vertices[index * 2 + 1]) * 1000f;
                 }
-                finite &= PartObservation.Finite(width);
+                finite &= UnityValues.Finite(width);
                 totalWidth += width;
                 minWidth = Math.Min(minWidth, width);
                 maxWidth = Math.Max(maxWidth, width);

@@ -4,7 +4,7 @@ using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Observation
 {
     internal static class CubeFaceReadback
     {
@@ -59,7 +59,7 @@ namespace ScriptSaber.TestHarness
             Texture2D? faceTexture = null;
             RenderTexture? output = null;
             Texture2D? readback = null;
-            var previous = RenderTexture.active;
+            var readbackTarget = RenderTextureReadback.SaveActive();
             bool previousSrgb = GL.sRGBWrite;
             string? gpuError = null;
             void RecordError(string message, string stack, LogType type)
@@ -92,8 +92,7 @@ namespace ScriptSaber.TestHarness
                     if (gpuError != null)
                         throw new InvalidOperationException($"{face} copy: {gpuError}");
                     Graphics.Blit(faceTexture, output);
-                    RenderTexture.active = output;
-                    readback.ReadPixels(new Rect(0, 0, sampleSize, sampleSize), 0, 0, false);
+                    RenderTextureReadback.ReadPixels(output, readback, recalculateMipMaps: false);
                     if (gpuError != null)
                         throw new InvalidOperationException($"{face} readback: {gpuError}");
                     var pixels = readback.GetPixels();
@@ -110,7 +109,7 @@ namespace ScriptSaber.TestHarness
             {
                 Application.logMessageReceived -= RecordError;
                 GL.sRGBWrite = previousSrgb;
-                RenderTexture.active = previous;
+                readbackTarget.RestoreActive();
                 if (output != null) RenderTexture.ReleaseTemporary(output);
                 if (faceTexture != null) Object.Destroy(faceTexture);
                 if (readback != null) Object.Destroy(readback);
@@ -123,7 +122,7 @@ namespace ScriptSaber.TestHarness
             for (int index = 0; index < pixels.Length; index++)
             {
                 Color color = pixels[index];
-                if (!PartObservation.Finite(color.r) || !PartObservation.Finite(color.g) || !PartObservation.Finite(color.b))
+                if (!UnityValues.Finite(color.r) || !UnityValues.Finite(color.g) || !UnityValues.Finite(color.b))
                     throw new InvalidOperationException($"{face} readback contains non-finite RGB values.");
                 red += color.r;
                 green += color.g;
@@ -158,7 +157,7 @@ namespace ScriptSaber.TestHarness
                 }
             }
 
-            return MotionCapture.EncodeDisplayPng(pixels, width, ImageFaceSize);
+            return DisplayCapture.EncodeDisplayPng(pixels, width, ImageFaceSize);
         }
     }
 }

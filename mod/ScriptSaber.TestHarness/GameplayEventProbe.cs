@@ -132,15 +132,15 @@ namespace ScriptSaber.TestHarness
         private readonly Harmony harmony = new Harmony("ScriptSaber.TestHarness.GameplayEvents");
         private readonly Scene scene;
         private readonly StandardLevelScenesTransitionSetupDataSO setup;
-        private readonly SaberManager sabers;
         private readonly Camera camera;
         private readonly MainEffectController effect;
         private readonly AudioTimeSyncController audio;
         private readonly GameSongController song;
         private readonly BeatmapObjectManager beatmap;
         private readonly ComboController combo;
-        private readonly MotionCapture.ControlledSaber left;
-        private readonly MotionCapture.ControlledSaber right;
+        private readonly ControlledSaber left;
+        private readonly ControlledSaber right;
+        private readonly GameplayPoseInput poseInput;
         private readonly Action<string, byte[]> write;
         private readonly float deadline;
         private readonly List<NoteController> activeNotes = new List<NoteController>();
@@ -161,7 +161,6 @@ namespace ScriptSaber.TestHarness
         {
             this.scene = scene;
             this.setup = setup;
-            this.sabers = sabers;
             this.camera = camera;
             this.effect = effect;
             this.deadline = deadline;
@@ -175,19 +174,16 @@ namespace ScriptSaber.TestHarness
                 ?? throw new InvalidOperationException("The game's combo controller has no beatmap object manager.");
             gameCombo = comboState.Field("_combo").GetValue<int>();
             var models = Object.FindObjectsOfType<SaberModelContainer>();
-            left = new MotionCapture.ControlledSaber(sabers.leftSaber, models);
-            right = new MotionCapture.ControlledSaber(sabers.rightSaber, models);
+            left = new ControlledSaber(sabers.leftSaber, models);
+            right = new ControlledSaber(sabers.rightSaber, models);
             if (active != null || left.InputTransform == right.InputTransform)
                 throw new InvalidOperationException("The event capture does not have exclusive left and right pose input.");
+            poseInput = new GameplayPoseInput(harmony, sabers, left, right, ApplyDisplayPoses);
 
             try
             {
                 active = this;
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(SaberManager), "Update"),
-                    prefix: new HarmonyMethod(typeof(GameplayEventProbe), nameof(ApplyPoses)));
-                if (left.Controller != null || right.Controller != null)
-                    harmony.Patch(AccessTools.DeclaredMethod(typeof(VRController), "Update"),
-                        prefix: new HarmonyMethod(typeof(GameplayEventProbe), nameof(AllowControllerTracking)));
+                poseInput.PatchEvents();
                 Camera.onPreCull += FrameCamera;
                 effect.afterImageEffectEvent += OnRendered;
                 beatmap.noteWasSpawnedEvent += OnSpawn;
@@ -243,22 +239,20 @@ namespace ScriptSaber.TestHarness
                 yield break;
             }
 
-            song.PauseSong();
+            GameFlow.PauseSong(song);
             foreach (object step in Capture("paused"))
                 yield return step;
             Frame paused = frames[frames.Count - 1];
-            float resumeAt = Time.realtimeSinceStartup + 0.5f;
-            while (Time.realtimeSinceStartup < resumeAt)
-                yield return Tick("paused clock");
+            foreach (object? step in GameFlow.HoldPause(0.5f, Tick))
+                yield return step;
             foreach (object step in Capture("paused-held"))
                 yield return step;
             Frame held = frames[frames.Count - 1];
             bool stopped = audio.state == AudioTimeSyncController.State.Paused
                 && Math.Abs(held.SongTime - paused.SongTime) < 0.001f && held.HistoryMatches;
 
-            song.ResumeSong();
-            while (audio.songTime - paused.SongTime < 0.25f)
-                yield return Tick("song clock after resume");
+            foreach (object? step in GameFlow.ResumeSong(song, audio, paused.SongTime, 0.25f, Tick))
+                yield return step;
             foreach (object step in Capture("resumed"))
                 yield return step;
             PauseAndResumeMatched = stopped && audio.state == AudioTimeSyncController.State.Playing
@@ -266,7 +260,7 @@ namespace ScriptSaber.TestHarness
 
             // Seek forward to a quiet section so the next scheduled note remains in the same run.
             const float seekTime = 24f;
-            song.SeekTo(seekTime);
+            GameFlow.SeekSong(song, seekTime);
             foreach (var hand in expectedHands)
                 hand.Clear();
             expectedCombo = 0;
@@ -299,34 +293,28 @@ namespace ScriptSaber.TestHarness
             float time = audio.songTime;
             var leftFrame = ProbeHand(left.Saber, time);
             var rightFrame = ProbeHand(right.Saber, time);
-            var screenshot = ScreenCapture.CaptureScreenshotAsTexture()
-                ?? throw new InvalidOperationException("Unity did not return the composed Solo gameplay frame.");
-            try
+            using var screenshot = Screenshot.Capture();
+            if (!screenshot.HasImage)
+                throw new InvalidOperationException("Unity did not return the composed Solo gameplay frame.");
+            Color32[] pixels = screenshot.GetPixels32();
+            leftFrame.MeasurePixels(pixels, screenshot.Width, screenshot.Height);
+            rightFrame.MeasurePixels(pixels, screenshot.Width, screenshot.Height);
+            var frame = new Frame
             {
-                Color32[] pixels = screenshot.GetPixels32();
-                leftFrame.MeasurePixels(pixels, screenshot.width, screenshot.height);
-                rightFrame.MeasurePixels(pixels, screenshot.width, screenshot.height);
-                var frame = new Frame
-                {
-                    Name = name,
-                    Image = "events-" + name + ".png",
-                    Number = Time.frameCount,
-                    Width = screenshot.width,
-                    Height = screenshot.height,
-                    SceneHandle = scene.handle,
-                    SongTime = time,
-                    GameCombo = gameCombo,
-                    ExpectedCombo = expectedCombo,
-                    Left = leftFrame,
-                    Right = rightFrame,
-                };
-                write(frame.Image, MotionCapture.EncodeDisplayPng(screenshot, pixels));
-                frames.Add(frame);
-            }
-            finally
-            {
-                Object.Destroy(screenshot);
-            }
+                Name = name,
+                Image = "events-" + name + ".png",
+                Number = Time.frameCount,
+                Width = screenshot.Width,
+                Height = screenshot.Height,
+                SceneHandle = scene.handle,
+                SongTime = time,
+                GameCombo = gameCombo,
+                ExpectedCombo = expectedCombo,
+                Left = leftFrame,
+                Right = rightFrame,
+            };
+            write(frame.Image, screenshot.EncodePng(pixels));
+            frames.Add(frame);
         }
 
         internal IEnumerable CheckFirstCut() => ObserveCut(CutPlan[0]);
@@ -518,19 +506,14 @@ namespace ScriptSaber.TestHarness
             });
         }
 
-        private static void ApplyPoses(SaberManager __instance)
+        private void ApplyDisplayPoses()
         {
-            if (active == null || active.sabers != __instance)
-                return;
-            active.left.Apply(DisplayPose(-1f));
-            active.right.Apply(DisplayPose(1f));
+            left.Apply(DisplayPose(-1f));
+            right.Apply(DisplayPose(1f));
         }
 
         private static Pose DisplayPose(float side) => new Pose(new Vector3(side * 0.51f, 1.12f, 0.16f),
             Quaternion.LookRotation(new Vector3(side * 0.2f, 0.85f, 0.34f)));
-
-        private static bool AllowControllerTracking(VRController __instance) =>
-            active?.left.Controller != __instance && active?.right.Controller != __instance;
 
         private void FrameCamera(Camera candidate)
         {
@@ -548,7 +531,8 @@ namespace ScriptSaber.TestHarness
             if (active != this)
                 return;
             active = null;
-            harmony.UnpatchSelf();
+            poseInput.StopEvents();
+            poseInput.Unpatch();
             Camera.onPreCull -= FrameCamera;
             effect.afterImageEffectEvent -= OnRendered;
             beatmap.noteWasSpawnedEvent -= OnSpawn;

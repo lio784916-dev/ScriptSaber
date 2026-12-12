@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Interop;
+using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
 
@@ -64,8 +65,8 @@ namespace ScriptSaber.TestHarness
             int[] indices = mesh.triangles;
             bool finite = vertices.Length > 0 && vertices.Length == mesh.vertexCount
                 && normals.Length == vertices.Length && uvs.Length == vertices.Length
-                && vertices.All(Finite) && normals.All(Finite)
-                && uvs.All(value => Finite(value.x) && Finite(value.y))
+                && vertices.All(UnityValues.Finite) && normals.All(UnityValues.Finite)
+                && uvs.All(value => UnityValues.Finite(value.x) && UnityValues.Finite(value.y))
                 && indices.All(index => index >= 0 && index < vertices.Length);
             GeometryMatches = expected != null && finite
                 && MatchesMesh(expected.Mesh, vertices, normals, uvs, indices);
@@ -87,7 +88,7 @@ namespace ScriptSaber.TestHarness
             foreach (Vector3 vertex in worldVertices)
             {
                 Vector3 point = camera.WorldToViewportPoint(vertex);
-                if (!Finite(point))
+                if (!UnityValues.Finite(point))
                     return;
 
                 min = Vector3.Min(min, point);
@@ -140,7 +141,7 @@ namespace ScriptSaber.TestHarness
                 && Vector3.Dot(normal, worldNormals[meshIndices[i + 2]]) >= 0.999999f;
         }
 
-        internal int AppendTriangles(List<StripeProbe.Triangle> triangles)
+        internal int AppendTriangles(List<Triangle> triangles)
         {
             int first = triangles.Count;
             for (int index = 0; index + 2 < meshIndices.Length; index += 3)
@@ -148,13 +149,13 @@ namespace ScriptSaber.TestHarness
                 int a = meshIndices[index];
                 int b = meshIndices[index + 1];
                 int c = meshIndices[index + 2];
-                triangles.Add(StripeProbe.Shape(worldVertices[a], worldVertices[b], worldVertices[c],
+                triangles.Add(new Triangle(worldVertices[a], worldVertices[b], worldVertices[c],
                     worldNormals[a] + worldNormals[b] + worldNormals[c]));
             }
             return first;
         }
 
-        internal void AttachStripes(CameraSnapshot camera, int width, int height, IReadOnlyList<StripeProbe.Triangle> occluders,
+        internal void AttachStripes(CameraSnapshot camera, int width, int height, IReadOnlyList<Triangle> occluders,
             int firstTriangle)
         {
             if (expected != null && NeedsStripes)
@@ -164,7 +165,7 @@ namespace ScriptSaber.TestHarness
 
         internal void MeasureDisplayPixels(Color32[] pixels, int width, int height)
         {
-            Pixels = pixelRegion?.Measure(pixels, width, height);
+            Pixels = BladePixelMeasurement.From(pixelRegion?.Measure(pixels, width, height));
             Stripes = stripeProbe?.Measure(pixels, width, height);
         }
 
@@ -175,24 +176,24 @@ namespace ScriptSaber.TestHarness
             Vector3 origin = transform.TransformPoint(Vector3.zero);
             Vector3 forward = transform.TransformDirection(Vector3.forward);
             Vector3 scale = transform.lossyScale;
-            if (Finite(gameRoot) && Finite(origin))
+            if (UnityValues.Finite(gameRoot) && UnityValues.Finite(origin))
             {
                 float errorMm = Vector3.Distance(gameRoot, origin) * 1000f;
-                if (Finite(errorMm))
+                if (UnityValues.Finite(errorMm))
                     OriginErrorMm = errorMm;
             }
 
             Vector3 axis = gameTip - gameRoot;
-            if (Finite(axis) && axis.sqrMagnitude > 0f && Finite(forward) && forward.sqrMagnitude > 0f)
+            if (UnityValues.Finite(axis) && axis.sqrMagnitude > 0f && UnityValues.Finite(forward) && forward.sqrMagnitude > 0f)
             {
                 float angle = Vector3.Angle(forward, axis);
-                if (Finite(angle))
+                if (UnityValues.Finite(angle))
                     DirectionErrorDegrees = angle;
             }
 
-            if (Finite(scale))
+            if (UnityValues.Finite(scale))
             {
-                VisualScale = Components(scale);
+                VisualScale = UnityValues.Components(scale);
                 ScaleError = Math.Max(Math.Abs(scale.x - 1f), Math.Max(Math.Abs(scale.y - 1f), Math.Abs(scale.z - 1f)));
             }
         }
@@ -240,13 +241,5 @@ namespace ScriptSaber.TestHarness
         internal static bool Inside(Vector3 point, Camera camera) =>
             point.x > 0f && point.x < 1f && point.y > 0f && point.y < 1f
             && point.z > camera.nearClipPlane && point.z < camera.farClipPlane;
-
-        internal static bool Finite(Vector3 value) => Finite(value.x) && Finite(value.y) && Finite(value.z);
-        internal static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
-        internal static float[] Components(Vector3 value) => new[] { value.x, value.y, value.z };
-
-        internal static float[]? Rgba(Color? color) => color is Color value
-            && Finite(value.r) && Finite(value.g) && Finite(value.b) && Finite(value.a)
-            ? new[] { value.r, value.g, value.b, value.a } : null;
     }
 }

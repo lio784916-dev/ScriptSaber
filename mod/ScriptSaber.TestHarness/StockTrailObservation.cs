@@ -2,6 +2,7 @@ using System;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
 
@@ -33,16 +34,16 @@ namespace ScriptSaber.TestHarness
         {
             OriginalEnabled = original.enabled;
             DefaultDuration = Read<float>(original, "_trailDuration");
-            OriginalColor = PartObservation.Rgba(Read<Color>(original, "_color"));
+            OriginalColor = UnityValues.Rgba(Read<Color>(original, "_color"));
             if (Read<Component>(adjusted, "_trailRenderer") is Component renderer && renderer != null)
             {
                 float inverse = Read<float>(renderer, "_inverseTrailDuration");
-                if (PartObservation.Finite(inverse) && inverse > 0f)
+                if (UnityValues.Finite(inverse) && inverse > 0f)
                     RenderedDuration = 1f / inverse;
                 Mesh? mesh = Read<Mesh>(renderer, "_mesh");
                 Color[]? colors = mesh != null ? mesh.colors : null;
                 if (colors != null && colors.Length > 0)
-                    RenderedColor = PartObservation.Rgba(colors[0]);
+                    RenderedColor = UnityValues.Rgba(colors[0]);
             }
         }
 

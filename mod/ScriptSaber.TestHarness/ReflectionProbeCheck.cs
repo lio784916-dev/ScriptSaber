@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -41,9 +42,9 @@ namespace ScriptSaber.TestHarness
                 defaultTexture = Describe(fallback),
                 reflectionIntensity = RenderSettings.reflectionIntensity,
                 ambientMode = RenderSettings.ambientMode.ToString(),
-                ambientSkyColor = PartObservation.Rgba(RenderSettings.ambientSkyColor),
-                ambientEquatorColor = PartObservation.Rgba(RenderSettings.ambientEquatorColor),
-                ambientGroundColor = PartObservation.Rgba(RenderSettings.ambientGroundColor),
+                ambientSkyColor = UnityValues.Rgba(RenderSettings.ambientSkyColor),
+                ambientEquatorColor = UnityValues.Rgba(RenderSettings.ambientEquatorColor),
+                ambientGroundColor = UnityValues.Rgba(RenderSettings.ambientGroundColor),
                 ambientIntensity = RenderSettings.ambientIntensity,
             };
 
@@ -71,7 +72,7 @@ namespace ScriptSaber.TestHarness
                         textureHdrDecode = Components(probe.textureHDRDecodeValues),
                         bakedTexture = Describe(baked),
                         customBakedTexture = Describe(customBaked),
-                        bounds = new { center = PartObservation.Components(bounds.center), size = PartObservation.Components(bounds.size) },
+                        bounds = new { center = UnityValues.Components(bounds.center), size = UnityValues.Components(bounds.size) },
                         probe.importance,
                         probe.intensity,
                     };
