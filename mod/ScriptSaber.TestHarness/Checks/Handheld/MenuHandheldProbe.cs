@@ -3,19 +3,21 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using BeatSaberMarkupLanguage.Components;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Sabers;
+using ScriptSaber.TestHarness.Checks.Surface;
+using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Viewer;
 using UnityEngine;
 using VRUIControls;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Handheld
 {
-    internal sealed partial class SaberMenuProbe
+    internal sealed class MenuHandheldProbe
     {
         internal static readonly string[] HandheldImages =
             { "menu-handheld.png", "menu-handheld-blades.png", "menu-handheld-trails.png", "menu-pointer.png" };
@@ -43,25 +45,23 @@ namespace ScriptSaber.TestHarness
             public int?[] FirstGameplayPoses { get; } = new int?[2];
         }
 
-        private IEnumerable VerifyHandheld(MainMenuViewController mainMenu, ViewerFlow flow, ViewerPanel[] panes,
-            ViewerPanel main, ViewerPanel right, byte[] input, float deadline, Measurements measured, Action<string, byte[]> write,
-            SurfaceReflectionProbe? reflections)
+        internal IEnumerable Run(ViewerFlow flow, ViewerPanel[] panes, ViewerPanel main, float switchY,
+            float deadline, HandheldMeasurements result, Action<string, byte[]> write, SurfaceReflectionProbe? reflections,
+            Func<float, float, IEnumerable> clickMain, Func<IEnumerable> triggerTrial, Func<IEnumerable> selectSource,
+            Func<IEnumerable> captureExhibit, Action close, Func<IEnumerable> reopen, Func<IEnumerable> openSolo,
+            Func<IEnumerable> exitSolo, Action complete)
         {
-            var result = measured.Handheld = new HandheldMeasurements();
-            VerifySelection(main, input, adjusted: false);
             var player = Object.FindObjectOfType<MenuPlayerController>()
                 ?? throw new InvalidDataException("The menu player is missing.");
             var controllers = new[] { player.leftController, player.rightController };
             using var motion = new HandheldMotion(controllers);
-            float switchY = Height(main) - 12f - 6f - 36f - 4f - 18f;
             const float handheldX = 80f, pointerX = 196f;
             var visuals = HandVisuals(main);
             result.ControllerModelsHidden = motion.ModelsHidden;
             result.TrialColors = visuals.All(visual => HasColor(visual, IdleBlade));
 
             handheldLaserError = null;
-            foreach (object? step in SelectPage(right, "events")) yield return step;
-            foreach (object? step in Click(right, Width(right) - 76f, BodyTop(right) + 19f)) yield return step;
+            foreach (object? step in triggerTrial()) yield return step;
             result.HandheldLaserOriginErrorM = handheldLaserError;
             result.TrialColors &= HasColor(visuals[0], IdleBlade) && HasColor(visuals[1], TrialBlade);
 
@@ -94,46 +94,39 @@ namespace ScriptSaber.TestHarness
             reflections?.Capture("menu-handheld", visuals.SelectMany(visual => visual.Parts.Select(part => part.Renderer)));
 
             var trails = visuals.SelectMany(visual => visual.Trails).Select(trail => trail.Renderer).ToArray();
-            foreach (object? step in Click(main, pointerX, switchY)) yield return step;
-            if (reflections != null)
-            {
-                var model = ExhibitRenderers(main);
-                reflections.Capture("menu-model", model);
-                if (model.Length > 0)
-                    foreach (object? step in CaptureModel(main, MenuNavigation.MenuCamera(), "surface-reflection-menu-model.png", write))
-                        yield return step;
-            }
+            foreach (object? step in clickMain(pointerX, switchY)) yield return step;
+            foreach (object? step in captureExhibit()) yield return step;
             handheldLaserError = null;
-            foreach (object? step in SelectPage(right, "source")) yield return step;
+            foreach (object? step in selectSource()) yield return step;
             result.PointerLaserOriginErrorM = handheldLaserError;
             result.PointerRestored = motion.ModelsShown && !motion.HasParts && trails.All(trail => trail == null || !trail.gameObject.activeInHierarchy);
             motion.Sweep(0.6f);
             foreach (object step in CaptureHands("menu-pointer.png", write)) yield return step;
             motion.RestorePose();
 
-            foreach (object? step in Click(main, handheldX, switchY)) yield return step;
+            foreach (object? step in clickMain(handheldX, switchY)) yield return step;
             const float stepY = 12f + 6f + 4f + 18f + 4f + 14f;
-            foreach (object? step in Click(main, 820.5f, stepY)) yield return step;
+            foreach (object? step in clickMain(820.5f, stepY)) yield return step;
             var atEnd = HandVisuals(main);
-            foreach (object? step in Click(main, 139.5f, stepY)) yield return step;
+            foreach (object? step in clickMain(139.5f, stepY)) yield return step;
             result.StudioStepChangedParts = atEnd.All(visual => visual.Parts.Count == 2)
                 && HandVisuals(main).All(visual => visual.Parts.Count == 0) && !motion.HasParts;
 
-            foreach (object? step in Click(main, pointerX, switchY)) yield return step;
-            MethodInfoBack(flow, main);
+            foreach (object? step in clickMain(pointerX, switchY)) yield return step;
+            close();
             while (flow.isActivated || flow.isInTransition || panes.Any(panel => panel.CanReceivePointer))
             {
                 MenuNavigation.CheckDeadline(deadline, "return from handheld preview");
                 yield return null;
             }
-            foreach (object? step in ClickNative(MainEntry(mainMenu))) yield return step;
+            foreach (object? step in reopen()) yield return step;
             while (!main.CanReceivePointer || flow.isInTransition)
             {
                 MenuNavigation.CheckDeadline(deadline, "the reopened handheld preview");
                 yield return null;
             }
             result.ReopenedHandheld = motion.HasParts && motion.ModelsHidden;
-            MethodInfoBack(flow, main);
+            close();
             while (flow.isActivated || flow.isInTransition || panes.Any(panel => panel.CanReceivePointer))
             {
                 MenuNavigation.CheckDeadline(deadline, "controller restoration after leaving handheld preview");
@@ -141,19 +134,10 @@ namespace ScriptSaber.TestHarness
             }
             result.ControllersRestoredOnClose = motion.ModelsShown && !motion.HasParts;
 
-            ViewerPanel solo = null!;
-            Tab mods = null!;
-            GameplaySetupViewController setup = null!;
-            SoloFreePlayFlowCoordinator soloFlow = null!;
-            foreach (object? step in OpenSolo(deadline, (panel, tab, peer, entry, selection, selectionFlow) =>
-                (solo, mods, setup, soloFlow) = (panel, tab, selection, selectionFlow)))
-                yield return step;
-            VerifySelection(solo, input, adjusted: false);
+            foreach (object? step in openSolo()) yield return step;
             result.SoloUsesPointer = motion.ModelsShown && !motion.HasParts;
-            foreach (object? step in MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative)) yield return step;
-
-            measured.ParentSha256 = Hash(File.ReadAllBytes(Path.Combine(UserDirectory, Source)));
-            measured.AppliedSource = input;
+            foreach (object? step in exitSolo()) yield return step;
+            complete();
         }
 
         private static IEnumerable SweepHands(HandheldMotion motion, float deadline)
@@ -198,9 +182,8 @@ namespace ScriptSaber.TestHarness
             return (actual - new Vector3(linear.r, linear.g, linear.b)).sqrMagnitude < 1e-5f;
         }
 
-        private void MeasureHandheldLaser(VRPointer pointer)
+        internal void MeasureLaser(VRPointer pointer, VRController? controller)
         {
-            var controller = menuInput.Controller;
             if (controller == null) return;
             var laser = AccessTools.Field(typeof(VRPointer), "_laserPointer").GetValue(pointer) as VRLaserPointer;
             if (laser == null || !laser.isActiveAndEnabled) return;
@@ -335,7 +318,7 @@ namespace ScriptSaber.TestHarness
                 if (phase is float amount) Sweep(amount);
             }
 
-            private static Pose SweepPose(int index, float amount) => MotionCapture.SaberPose(index == 0 ? -1f : 1f, amount);
+            private static Pose SweepPose(int index, float amount) => SaberSweepPose.At(index == 0 ? -1f : 1f, amount);
 
             private void Apply(int index, float amount) => poses.Apply(index, SweepPose(index, amount));
 
@@ -352,41 +335,6 @@ namespace ScriptSaber.TestHarness
                 foreach (var model in modelObjects)
                     if (model.Key != null) model.Key.SetActive(model.Value);
             }
-        }
-    }
-
-    internal sealed class FirstGameplayTrailPose : IDisposable
-    {
-        private static int?[]? counts;
-        private readonly Harmony harmony = new Harmony("ScriptSaber.TestHarness.FirstGameplayTrailPose");
-
-        internal FirstGameplayTrailPose(int?[] output)
-        {
-            counts = output;
-            try
-            {
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(Saber), nameof(Saber.ManualUpdate)),
-                    postfix: new HarmonyMethod(typeof(FirstGameplayTrailPose), nameof(Measure)) { priority = Priority.Last });
-            }
-            catch
-            {
-                Dispose();
-                throw;
-            }
-        }
-
-        private static void Measure(Saber __instance)
-        {
-            if (counts == null || !(SaberFeature.GetGameplayBlade(__instance) is SaberVisual visual)
-                || counts[visual.HandIndex].HasValue || visual.AppliedFrame == null || visual.Trails.Count != 1)
-                return;
-            counts[visual.HandIndex] = visual.Runtime.PoseCount(visual.HandIndex, visual.Trails[0].Index);
-        }
-
-        public void Dispose()
-        {
-            counts = null;
-            harmony.UnpatchSelf();
         }
     }
 }

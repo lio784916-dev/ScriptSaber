@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
@@ -6,14 +7,45 @@ using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Trails
 {
     internal sealed class StockTrailObservation
     {
+        private static readonly System.Reflection.FieldInfo? SaberTrailField =
+            AccessTools.DeclaredField(typeof(SaberModelController), "_saberTrail");
+
+        internal static Behaviour? GetStockTrail(SaberModelController model)
+        {
+            return SaberTrailField?.GetValue(model) as Behaviour
+                ?? model.GetComponentsInChildren<MonoBehaviour>(true).FirstOrDefault(
+                    behaviour => behaviour != null && behaviour.GetType().Name == "SaberTrail");
+        }
+
+        internal static SaberTrail? GetAdjustedStockTrail(Behaviour? original) =>
+            original?.GetComponentsInChildren<SaberTrail>().FirstOrDefault(trail =>
+                trail != original && trail.gameObject.name == "ScriptSaber adjusted stock trail"
+                    && trail.isActiveAndEnabled);
+
+        internal static int? GetStockTrailRendererId(Behaviour? trail)
+        {
+            if (trail == null || !trail.isActiveAndEnabled)
+                return null;
+
+            var trailRenderer = AccessTools.Field(trail.GetType(), "_trailRenderer")?.GetValue(trail) as Component;
+            if (trailRenderer == null)
+                return null;
+
+            var meshRenderer = AccessTools.Field(trailRenderer.GetType(), "_meshRenderer")?.GetValue(trailRenderer)
+                as MeshRenderer;
+            return meshRenderer != null && meshRenderer.enabled && meshRenderer.gameObject.activeInHierarchy
+                && !meshRenderer.forceRenderingOff && meshRenderer.sharedMaterial != null
+                ? meshRenderer.GetInstanceID() : (int?)null;
+        }
+
         internal static bool RestoresStockTrail(Saber saber)
         {
             var visual = SaberFeature.GetGameplayBlade(saber);
-            Behaviour? original = visual != null ? SaberObservation.GetStockTrail(visual.Model) : null;
+            Behaviour? original = visual != null ? GetStockTrail(visual.Model) : null;
             if (visual == null || original == null) return false;
             float originalDuration = Read<float>(original, "_trailDuration");
             Color originalColor = Read<Color>(original, "_color");
@@ -22,7 +54,7 @@ namespace ScriptSaber.TestHarness
             visual.Hide();
             try
             {
-                return original.isActiveAndEnabled && SaberObservation.GetAdjustedStockTrail(original) == null
+                return original.isActiveAndEnabled && GetAdjustedStockTrail(original) == null
                     && Read<float>(original, "_trailDuration") == originalDuration
                     && Read<Color>(original, "_color") == originalColor
                     && saber.saberBladeBottomPosForLogic == logicRoot && saber.saberBladeTopPosForLogic == logicTip;

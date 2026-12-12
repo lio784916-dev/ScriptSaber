@@ -8,7 +8,7 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Surface
 {
     internal sealed class ReflectionProbeCheck
     {

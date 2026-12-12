@@ -6,7 +6,7 @@ using ScriptSaber.Sabers;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Trails
 {
     internal sealed class TrailObservation
     {

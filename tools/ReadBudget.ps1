@@ -8,9 +8,6 @@ $testBudget = 30000
 $exceptions = @{
     'crates/lang' = @{ Limit = 300000; Reason = 'Parser を共有する一体の再帰下降解析で、分割すると公開面が広がるため' }
 }
-$bodyRatchets = @{
-    'mod/ScriptSaber.TestHarness' = @{ Limit = 332198; Reason = 'TestHarness 直下の検査を分割するまで' }
-}
 foreach ($unit in $exceptions.Keys) {
     $exception = $exceptions[$unit]
     if ($exception.Limit -le $budget -or $exception.Limit -gt 300000 -or
@@ -45,11 +42,9 @@ function Measure-Unit($unit, $body, $tests) {
     $testBytes = [long]($tests | Measure-Object -Property Bytes -Sum).Sum
     $maxTest = $tests | Sort-Object -Property @{ Expression = 'Bytes'; Descending = $true }, Path | Select-Object -First 1
 
-    $bodyOverride = $bodyRatchets[$unit]
-    if (-not $bodyOverride) { $bodyOverride = $exceptions[$unit] }
+    $bodyOverride = $exceptions[$unit]
     $bodyLimit = if ($bodyOverride) { $bodyOverride.Limit } else { $budget }
     $bodyStatus = if ($bodyBytes -gt $bodyLimit) { 'over' }
-        elseif ($bodyBytes -gt $budget -and $bodyRatchets[$unit]) { 'ratchet' }
         elseif ($bodyBytes -gt $budget) { 'exception' }
         elseif ($bodyBytes -ge $warningThreshold) { 'warn' }
         else { 'ok' }
@@ -86,25 +81,132 @@ $modExclude = @('bin', 'obj')
 $modBody = Get-SourceFiles (Join-Path $root $modUnit) $modExtensions $modExclude
 $modFeatures = 'Sabers', 'Viewer'
 
-function Find-ModDependencyViolations($files) {
+$modShared = 'Host', 'Interop', 'Unity'
+$modDependencies = @{
+    '.' = $modShared + $modFeatures
+    'Host' = $modShared
+    'Interop' = $modShared
+    'Unity' = $modShared
+    'Sabers' = $modShared
+    'Viewer' = $modShared + 'Sabers'
+}
+
+$harnessUnit = 'mod/ScriptSaber.TestHarness'
+$harnessBody = Get-SourceFiles (Join-Path $root $harnessUnit) $modExtensions $modExclude
+$harnessShared = 'Execution/Contracts', 'Observation'
+$harnessDependencies = [ordered]@{
+    '.' = @('Execution')
+    'Execution' = $harnessShared + @('Checks/Sabers', 'Checks/Trails', 'Checks/Surface', 'Checks/Menu',
+        'Checks/Handheld', 'Checks/Events', 'Checks/Motion')
+    'Execution/Contracts' = @()
+    'Observation' = @('Execution/Contracts')
+    'Checks/Sabers' = $harnessShared
+    'Checks/Trails' = $harnessShared + 'Checks/Sabers'
+    'Checks/Surface' = $harnessShared + 'Checks/Sabers'
+    'Checks/Menu' = $harnessShared + @('Checks/Handheld', 'Checks/Sabers', 'Checks/Surface', 'Checks/Events', 'Checks/Trails')
+    'Checks/Handheld' = $harnessShared + @('Checks/Sabers', 'Checks/Trails', 'Checks/Surface')
+    'Checks/Events' = $harnessShared + @('Checks/Sabers', 'Checks/Trails')
+    'Checks/Motion' = $harnessShared + @('Checks/Sabers', 'Checks/Trails', 'Checks/Surface')
+}
+
+function Get-SourceFolder($path, $project) {
+    $relative = $path.Substring($project.Length + 1)
+    $slash = $relative.LastIndexOf('/')
+    if ($slash -lt 0) { return '.' }
+    $relative.Substring(0, $slash)
+}
+
+function Find-UnregisteredFolders($path, $folders, $parent = '') {
+    foreach ($item in Get-ChildItem -LiteralPath $path -Directory -Force) {
+        if ($item.Name -in $modExclude) { continue }
+        $folder = "$parent$($item.Name)"
+        if ($folder -cnotin $folders) {
+            "$harnessUnit/${folder}: unregistered folder"
+            continue
+        }
+        Find-UnregisteredFolders $item.FullName $folders "$folder/"
+    }
+}
+
+function Find-DependencyViolations($files, $project, $namespace, $dependencies, [switch]$ExactFolders) {
     # C# 8 のコメントとリテラルを空白で伏せ、診断用に行位置を保つ。
-    $nonCode = @'
-//[^\r\n]*|/\*[\s\S]*?\*/|(?:\$@|@\$|@)"(?:""|[^"])*"|\$?"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'
+    $literal = @'
+//[^\r\n]*|/\*[\s\S]*?\*/|@"(?:""|[^"])*"|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'
 '@
-    $reference = '(?<![\w.])(?:ScriptSaber\s*\.\s*(?<feature>Sabers|Viewer)\b|(?<feature>Sabers|Viewer)(?=\s*\.))'
-    foreach ($file in $files) {
-        if ($file.Path -cnotmatch '^mod/ScriptSaber/(Host|Interop|Unity|Sabers)/.+\.cs$') { continue }
-        $folder = $Matches[1]
+    $hole = '\{(?>(?:' + $literal.Trim() + '|[^{}""''/]+|/(?![/*])|\{(?<braces>)|\}(?<-braces>))*)(?(braces)(?!))\}'
+    $regular = '\$"(?:\\.|[^"\\{}\r\n]|\{\{|\}\}|' + $hole + ')*"'
+    $verbatim = '(?:\$@|@\$)"(?:""|[^"{}]|\{\{|\}\}|' + $hole + ')*"'
+    $nonCode = "$regular|$verbatim|$($literal.Trim())"
+    $prefix = [regex]::Escape($namespace).Replace('\.', '\s*\.\s*')
+    $names = @{}
+    $shortNames = @{}
+    foreach ($target in $dependencies.Keys) {
+        if ($target -eq '.') { continue }
+        $name = $target.Replace('/', '.')
+        $names[$name] = $target
+        if ($target.Contains('/')) { $shortNames[($name -split '\.')[-1]] = $target }
+    }
+    $qualifier = ($names.Keys | Sort-Object Length -Descending | ForEach-Object {
+        [regex]::Escape($_).Replace('\.', '\s*\.\s*')
+    }) -join '|'
+    $reference = "(?<![\w.])(?<!\.\s*)(?:$prefix\s*\.\s*(?<unit>$qualifier)\b|(?<unit>$qualifier)(?=\s*\.))" +
+        "|\busing\s+(?:static\s+|@?\w+\s*=\s*)?(?<unit>$qualifier)(?=\s*;)"
+    if ($shortNames.Count -gt 0) {
+        $shortQualifier = $shortNames.Keys -join '|'
+        $reference += "|\busing\s+(?:@?\w+\s*=\s*)?(?<shortUnit>$shortQualifier)(?=\s*;)"
+    }
+
+    # 短い修飾名は同名のプロパティと区別するため、参照先の型名と照合する。
+    $sourceFiles = @(foreach ($file in $files) {
+        if ($file.Path -cnotlike '*.cs') { continue }
+        $folder = Get-SourceFolder $file.Path $project
+        if (-not $ExactFolders) { $folder = ($folder -split '/')[0] }
+        if ($folder -cnotin $dependencies.Keys) { continue }
+
         $source = [IO.File]::ReadAllText((Join-Path $root $file.Path))
-        $code = [regex]::Replace($source, $nonCode.Trim(), { param($match) $match.Value -replace '[^\r\n]', ' ' })
+        [pscustomobject]@{
+            Path = $file.Path
+            Folder = $folder
+            Code = [regex]::Replace($source, $nonCode, { param($match) $match.Value -replace '[^\r\n]', ' ' })
+        }
+    })
+    foreach ($short in $shortNames.Keys) {
+        $types = @(foreach ($file in $sourceFiles) {
+            if ($file.Folder -cne $shortNames[$short]) { continue }
+            foreach ($type in [regex]::Matches($file.Code, '\b(?:class|struct|enum|interface)\s+(\w+)')) {
+                $type.Groups[1].Value
+            }
+        })
+        if ($types.Count -gt 0) {
+            $typePattern = ($types | Sort-Object -Unique) -join '|'
+            $reference += "|(?<![\w.])(?<!\.\s*)(?<shortUnit>$short)\s*\.\s*(?:$typePattern)\b"
+        }
+    }
+
+    foreach ($file in $sourceFiles) {
+        $folder = $file.Folder
+        $code = $file.Code
+        if ($ExactFolders) {
+            $expectedNamespace = if ($folder -eq '.') { $namespace } else { "$namespace.$($folder.Replace('/', '.'))" }
+            $declared = [regex]::Matches($code, '\bnamespace\s+([\w.\s]+?)\s*[{;]')
+            if ($declared.Count -ne 1 -or ($declared[0].Groups[1].Value -replace '\s', '') -cne $expectedNamespace) {
+                "$($file.Path): expected namespace $expectedNamespace"
+            }
+        }
         foreach ($use in [regex]::Matches($code, $reference)) {
-            $feature = $use.Groups['feature'].Value
-            if ($folder -ceq $feature) { continue }
+            if ($use.Groups['unit'].Success) {
+                $target = $names[($use.Groups['unit'].Value -replace '\s', '')]
+            } else {
+                $target = $shortNames[$use.Groups['shortUnit'].Value]
+            }
+            if ($folder -ceq $target -or $target -cin $dependencies[$folder]) { continue }
             $line = [regex]::Matches($code.Substring(0, $use.Index), '\n').Count + 1
-            "$($file.Path):${line}: $folder must not reference ScriptSaber.$feature"
+            "$($file.Path):${line}: $folder must not reference $namespace.$($target.Replace('/', '.'))"
         }
     }
 }
+
+$harnessSources = $harnessBody | Group-Object { Get-SourceFolder $_.Path $harnessUnit } -AsHashTable -AsString
 
 $rows = @(
     foreach ($crate in Get-ChildItem -LiteralPath (Join-Path $root 'crates') -Directory | Sort-Object Name) {
@@ -125,13 +227,9 @@ $rows = @(
         $unit = "$modUnit/$feature"
         Measure-Unit $unit ($modBody | Where-Object Path -Like "$unit/*")
     }
-    $harnessUnit = 'mod/ScriptSaber.TestHarness'
-    $harnessBody = Get-SourceFiles (Join-Path $root $harnessUnit) $modExtensions $modExclude
-    Measure-Unit $harnessUnit ($harnessBody | Where-Object Path -NotMatch "^$harnessUnit/(Execution|Observation)/")
-    Measure-Unit "$harnessUnit/Execution" ($harnessBody | Where-Object Path -Match "^$harnessUnit/Execution/(?!Contracts/)")
-    foreach ($folder in 'Execution/Contracts', 'Observation') {
-        $unit = "$harnessUnit/$folder"
-        Measure-Unit $unit ($harnessBody | Where-Object Path -Like "$unit/*")
+    foreach ($folder in $harnessDependencies.Keys) {
+        $unit = if ($folder -eq '.') { $harnessUnit } else { "$harnessUnit/$folder" }
+        Measure-Unit $unit $harnessSources[$folder]
     }
 
     $unit = 'mod/InteropSmoke'
@@ -158,7 +256,23 @@ foreach ($row in $rows) {
         Write-Warning "$($test.Path): over ($($test.Bytes) / $($test.Limit) bytes)"
     }
 }
-$dependencyViolations = @(Find-ModDependencyViolations $modBody)
+$dependencyViolations = @(
+    Find-DependencyViolations $modBody $modUnit 'ScriptSaber' $modDependencies
+    Find-DependencyViolations $harnessBody $harnessUnit 'ScriptSaber.TestHarness' $harnessDependencies -ExactFolders
+    Find-UnregisteredFolders (Join-Path $root $harnessUnit) (@($harnessDependencies.Keys) + 'Checks')
+    foreach ($folder in $harnessSources.Keys) {
+        if ($folder -cnotin $harnessDependencies.Keys) {
+            foreach ($file in $harnessSources[$folder]) {
+                "$($file.Path): source file outside a registered TestHarness unit"
+            }
+        }
+    }
+    foreach ($file in $harnessSources['.']) {
+        if ($file.Name -cne 'HarnessPlugin.cs') {
+            "$($file.Path): only HarnessPlugin.cs belongs at the TestHarness root"
+        }
+    }
+)
 foreach ($violation in $dependencyViolations) { Write-Warning $violation }
 if ($Strict -and ($rows.Status -contains 'over' -or $dependencyViolations.Count -gt 0)) { exit 1 }
 exit 0

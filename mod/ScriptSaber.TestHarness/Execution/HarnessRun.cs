@@ -8,6 +8,13 @@ using System.Linq;
 using System.Security.Cryptography;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Events;
+using ScriptSaber.TestHarness.Checks.Handheld;
+using ScriptSaber.TestHarness.Checks.Menu;
+using ScriptSaber.TestHarness.Checks.Motion;
+using ScriptSaber.TestHarness.Checks.Sabers;
+using ScriptSaber.TestHarness.Checks.Surface;
+using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Execution.Contracts;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
@@ -147,7 +154,7 @@ namespace ScriptSaber.TestHarness.Execution
             WriteLog(failure == null ? "Run complete." : $"Run failed in {failurePhase}: {failure}");
             string[] artifacts = new[] { "result.json", "error.json", "harness.log" }
                 .Concat(MotionCapture.ImageNames).Concat(GameplayEventProbe.ImageNames).Concat(SaberMenuProbe.ImageNames)
-                .Concat(SaberMenuProbe.HandheldImages)
+                .Concat(MenuHandheldProbe.HandheldImages)
                 .Concat(reflectionCheck?.Images ?? Enumerable.Empty<string>())
                 .Concat(surfaceReflectionCheck?.Images ?? Enumerable.Empty<string>())
                 .Where(name => File.Exists(Path.Combine(directory, name)))
@@ -253,7 +260,7 @@ namespace ScriptSaber.TestHarness.Execution
                     yield return step;
             }
 
-            using var firstGameplayTrail = menuMeasurements?.Handheld is SaberMenuProbe.HandheldMeasurements handheld
+            using var firstGameplayTrail = menuMeasurements?.Handheld is MenuHandheldProbe.HandheldMeasurements handheld
                 ? new FirstGameplayTrailPose(handheld.FirstGameplayPoses) : null;
             flow.StartSolo(transitions, level, key, modifiers, playerOverride?.Scheme);
             SoloGameplay solo = null!;
@@ -261,11 +268,16 @@ namespace ScriptSaber.TestHarness.Execution
                 yield return step;
 
             Action? observeReflections = reflectionCheck == null ? (Action?)null : () => MeasureReflections(solo.Sabers);
+            Func<SaberObservation, SaberObservation, Dictionary<string, bool>, bool?>? compareMenuGameplay = null;
+            if (menuMeasurements != null)
+                compareMenuGameplay = (left, right, assertions) =>
+                    SaberMenuProbe.CompareGameplay(solo, left, right, expectedSaber, disabled, assertions);
             var steps = eventCheck != null
                 ? GameplayEventProbe.RunCase(eventCheck, expectedInputSha256, expectedSaber != null, flow, key, solo,
                     context, observeReflections)
                 : MotionCapture.RunCase(solo, context, expectedInputSha256, expectedSaber, requirePixels,
-                    measureSurface, playerOverride, menuProbeMode, menuMeasurements, disabled, surfaceReflectionCheck, observeReflections);
+                    measureSurface, playerOverride, menuProbeMode, menuMeasurements, disabled?.Observation,
+                    compareMenuGameplay, surfaceReflectionCheck, observeReflections);
             try
             {
                 while (steps.MoveNext())

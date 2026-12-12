@@ -2,10 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Interop;
+using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Trails
 {
     internal sealed class TrailOverlap
     {
@@ -51,16 +52,17 @@ namespace ScriptSaber.TestHarness
                 && expected.RequiredPixels.Any(required => required.Kind == part.Kind && required.Name == part.Name));
         }
 
-        internal static TrailOverlap[] Measure(MotionFrame frame, SaberExpectation expected, Color32[] pixels)
+        internal static TrailOverlap[] Measure(CameraSnapshot camera, int width, int height, SaberTrailObservation left,
+            SaberTrailObservation right, SaberExpectation expected, Color32[] pixels)
         {
             TrailDefinition definition = expected.Trails[0];
-            SaberObservation[] hands = { frame.Left, frame.Right };
+            SaberTrailObservation[] hands = { left, right };
             var parts = new List<Triangle>();
             var white = new List<bool>();
             var trails = new List<(Triangle Shape, float A, float B, float C, string Hand)>();
-            foreach (SaberObservation hand in hands)
+            foreach (SaberTrailObservation hand in hands)
             {
-                foreach (PartObservation part in hand.Parts.Where(part => part.RendererShown))
+                foreach (PartObservation part in hand.Saber.Parts.Where(part => part.RendererShown))
                 {
                     int first = part.AppendTriangles(parts);
                     bool isTarget = part.IsWhitePixelTarget && expected.RequiredPixels.Any(required =>
@@ -69,7 +71,7 @@ namespace ScriptSaber.TestHarness
                         white.Add(isTarget);
                 }
 
-                MaterialExpectation? color = expected.TrailMaterialsAt(hand.GameBladeSpeedMetresPerSecond, hand.Hand)[0];
+                MaterialExpectation? color = expected.TrailMaterialsAt(hand.Saber.GameBladeSpeedMetresPerSecond, hand.Saber.Hand)[0];
                 TrailObservation? trail = hand.Trails?.SingleOrDefault();
                 if (color?.ColorSource != "#000000" || trail?.RendererShown != true)
                     return Array.Empty<TrailOverlap>();
@@ -81,29 +83,28 @@ namespace ScriptSaber.TestHarness
                     int b = indices[index + 1];
                     int c = indices[index + 2];
                     trails.Add((new Triangle(vertices[a], vertices[b], vertices[c], Vector3.zero),
-                        Coverage(a), Coverage(b), Coverage(c), hand == frame.Left ? "left" : "right"));
+                        Coverage(a), Coverage(b), Coverage(c), hand == left ? "left" : "right"));
                 }
 
                 float Coverage(int vertex) => definition.Opacity *
                     Mathf.Clamp01(1f - (trail.Now - trail.SampleTimes[vertex / 2]) / definition.Duration);
             }
 
-            CameraSnapshot camera = frame.Camera;
             Vector3 origin = camera.Position;
             var visited = new HashSet<int>();
             var samples = new List<TrailOverlap>();
             foreach (var (shape, _, _, _, _) in trails)
             {
                 Vector3 screen = camera.WorldToViewportPoint((shape.A + shape.B + shape.C) / 3f);
-                int x = Mathf.FloorToInt((camera.Rect.x + camera.Rect.width * screen.x) * frame.Width);
-                int y = Mathf.FloorToInt((camera.Rect.y + camera.Rect.height * screen.y) * frame.Height);
-                if (screen.z <= 0f || x < 0 || x >= frame.Width || y < 0 || y >= frame.Height)
+                int x = Mathf.FloorToInt((camera.Rect.x + camera.Rect.width * screen.x) * width);
+                int y = Mathf.FloorToInt((camera.Rect.y + camera.Rect.height * screen.y) * height);
+                if (screen.z <= 0f || x < 0 || x >= width || y < 0 || y >= height)
                     continue;
-                int offset = y * frame.Width + x;
+                int offset = y * width + x;
                 if (!visited.Add(offset))
                     continue;
 
-                Vector3 ray = camera.PixelDirection(x, y, frame.Width, frame.Height);
+                Vector3 ray = camera.PixelDirection(x, y, width, height);
                 float partDepth = float.PositiveInfinity;
                 bool whitePart = false;
                 for (int index = 0; index < parts.Count; index++)

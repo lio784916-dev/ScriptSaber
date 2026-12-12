@@ -51,9 +51,11 @@ POSIX シェルでは `SCRIPTSABER_ABI_BLESS=1 cargo test --offline --locked -p 
 
 GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。
 
-`./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` ディレクトリのほか、クレート直下の `tests/` と `benches/` の Rust ファイルを含めて 1 ファイル 30,000 バイト以内とする。[分割待ちの本体](development-roadmap.md#残る分割課題) は計測値を暫定上限とし、標準上限を超えて暫定上限以内なら `ratchet` と表示する。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
+`./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` ディレクトリのほか、クレート直下の `tests/` と `benches/` の Rust ファイルを含めて 1 ファイル 30,000 バイト以内とする。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
 
 生成物の `*.g.cs` と `*.generated.*` は本体とテストの両方から除く。PC Mod は `Sabers/` と `Viewer/` をそれぞれ独立した単位とし、残りを `mod/ScriptSaber` として数える。`Host/`・`Interop/`・`Unity/` から両機能への参照と、`Sabers/` から `Viewer/` への参照は警告し、`-Strict` では終了コード 1 を返す。
+
+TestHarness はルートと `Execution/`、`Execution/Contracts/`、`Observation/`、`Checks/` 配下の各検査フォルダーを個別に数える。PC Mod と共通の検査で、許可した単位間の C# 名前空間参照を照合する。TestHarness の未登録フォルダーと配置に合わない名前空間も警告し、`-Strict` では依存違反とともに終了コード 1 の対象とする。[TestHarness の構成](test-harness.md#testharness-の構成)
 
 ## デスクトップ（`hosts/desktop`）
 

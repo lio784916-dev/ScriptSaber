@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Surface
 {
     /// <summary>Measures flat, untextured triangles actually drawn by the gameplay camera.</summary>
     internal sealed class SurfacePixelProbe : IDisposable
@@ -81,23 +82,25 @@ namespace ScriptSaber.TestHarness
             }
         }
 
-        internal object[] Measure(MotionFrame frame, Color32[] display, IReadOnlyList<RequiredPartPixels> requested)
+        internal object[] Measure(int frame, CameraSnapshot camera, int width, int height,
+            PartSurfaceObservation[] left, PartSurfaceObservation[] right, Color32[] display,
+            IReadOnlyList<RequiredPartPixels> requested)
         {
-            if (source == null || Frame != frame.Frame)
+            if (source == null || Frame != frame)
                 return Array.Empty<object>();
 
             var triangles = new List<Triangle>();
-            int[] leftStarts = frame.Left.AppendTriangles(triangles);
-            int[] rightStarts = frame.Right.AppendTriangles(triangles);
-            return MeasureHand("left", frame.Left.Parts, leftStarts).Concat(
-                MeasureHand("right", frame.Right.Parts, rightStarts)).ToArray();
+            int[] leftStarts = PartSurfaceObservation.AppendTriangles(left, triangles);
+            int[] rightStarts = PartSurfaceObservation.AppendTriangles(right, triangles);
+            return MeasureHand("left", left, leftStarts).Concat(
+                MeasureHand("right", right, rightStarts)).ToArray();
 
-            IEnumerable<object> MeasureHand(string hand, PartObservation[] parts, int[] starts)
+            IEnumerable<object> MeasureHand(string hand, PartSurfaceObservation[] parts, int[] starts)
             {
                 for (int i = 0; i < parts.Length; i++)
                 {
-                    PartObservation part = parts[i];
-                    SurfaceObservation? material = part.Surface?.Observed;
+                    PartObservation part = parts[i].Part;
+                    SurfaceObservation? material = parts[i].Surface?.Observed;
                     if (!requested.Any(target => target.ToString() == part.Kind + "." + part.Name)
                         || material == null
                         || material.StripeParams[0] != 0 || material.ColorNoiseParams[0] != 0
@@ -107,11 +110,11 @@ namespace ScriptSaber.TestHarness
 
                     int end = i + 1 < parts.Length ? starts[i + 1]
                         : hand == "left" && rightStarts.Length > 0 ? rightStarts[0] : triangles.Count;
-                    if (FindPoint(frame.Camera, triangles, starts[i], end, part, frame.Width, frame.Height)
+                    if (FindPoint(camera, triangles, starts[i], end, part, width, height)
                         is (int x, int y, Vector3 normal))
                     {
-                        Color linear = MeanLinear(source!, x, y, frame.Width, frame.Height);
-                        Color srgb = MeanDisplay(display, x, y, frame.Width);
+                        Color linear = MeanLinear(source!, x, y, width, height);
+                        Color srgb = MeanDisplay(display, x, y, width);
                         yield return new
                         {
                             hand, part = part.Kind + "." + part.Name, x, y,
@@ -123,7 +126,7 @@ namespace ScriptSaber.TestHarness
                             bloom = material.Bloom,
                             linear = UnityValues.Rgba(linear),
                             srgb = UnityValues.Rgba(srgb).Take(3).ToArray(),
-                            halo = ReadHalo(frame, triangles, display, x, y),
+                            halo = ReadHalo(camera, width, height, triangles, display, x, y),
                         };
                     }
                 }
@@ -177,7 +180,7 @@ namespace ScriptSaber.TestHarness
             return true;
         }
 
-        private object[] ReadHalo(MotionFrame frame, IReadOnlyList<Triangle> triangles,
+        private object[] ReadHalo(CameraSnapshot camera, int width, int height, IReadOnlyList<Triangle> triangles,
             Color32[] display, int x, int y)
         {
             var points = new List<object>();
@@ -187,11 +190,11 @@ namespace ScriptSaber.TestHarness
                 for (int distance = 1; distance <= 160; distance++)
                 {
                     int column = x + distance * direction;
-                    if (column < 2 || column >= frame.Width - 2)
+                    if (column < 2 || column >= width - 2)
                         break;
-                    Vector3 ray = frame.Camera.PixelDirection(column, y, frame.Width, frame.Height);
+                    Vector3 ray = camera.PixelDirection(column, y, width, height);
                     bool hits = triangles.Any(triangle =>
-                        TriangleGeometry.Intersect(frame.Camera.Position, ray, triangle, out _, out _, out _));
+                        TriangleGeometry.Intersect(camera.Position, ray, triangle, out _, out _, out _));
                     if (hits)
                     {
                         outsideRun = 0;
@@ -200,8 +203,8 @@ namespace ScriptSaber.TestHarness
                     if (++outsideRun < 8)
                         continue;
 
-                    Color linear = MeanLinear(source!, column, y, frame.Width, frame.Height);
-                    Color srgb = MeanDisplay(display, column, y, frame.Width);
+                    Color linear = MeanLinear(source!, column, y, width, height);
+                    Color srgb = MeanDisplay(display, column, y, width);
                     points.Add(new { x = column, y, linear = UnityValues.Rgba(linear),
                         srgb = UnityValues.Rgba(srgb).Take(3).ToArray() });
                     if (outsideRun >= 12)

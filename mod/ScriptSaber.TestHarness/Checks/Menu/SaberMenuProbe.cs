@@ -14,6 +14,11 @@ using IPA.Utilities;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Events;
+using ScriptSaber.TestHarness.Checks.Handheld;
+using ScriptSaber.TestHarness.Checks.Sabers;
+using ScriptSaber.TestHarness.Checks.Surface;
+using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Execution.Contracts;
 using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
@@ -25,9 +30,9 @@ using UnityEngine.UI;
 using VRUIControls;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Menu
 {
-    internal sealed partial class SaberMenuProbe : IDisposable
+    internal sealed class SaberMenuProbe : IDisposable
     {
         internal static IEnumerable CheckDisabledGameplay(SoloGameplay off, BeatmapDifficulty difficulty, CaseContext context,
             Action<(object Observation, bool Passed)> report)
@@ -40,9 +45,9 @@ namespace ScriptSaber.TestHarness
                 yield return null;
                 yield return new WaitForEndOfFrame();
                 var note = cutProbe.Notes.Single();
-                var leftOff = SaberObservation.ObserveStandard(off.Sabers.leftSaber, off.Camera);
-                var rightOff = SaberObservation.ObserveStandard(off.Sabers.rightSaber, off.Camera);
-                int replacements = MotionCapture.CountReplacementRenderers();
+                var leftOff = SaberTrailObservation.ObserveStandard(off.Sabers.leftSaber, off.Camera);
+                var rightOff = SaberTrailObservation.ObserveStandard(off.Sabers.rightSaber, off.Camera);
+                int replacements = SaberObservation.CountReplacementRenderers();
                 bool eventsSubscribed = GameplayEventsFor(off.Scene);
                 var runtime = (RuntimeSession?)AccessTools.Field(typeof(SaberFeature), "gameplay").GetValue(ActiveSaberFeature())
                     ?? throw new InvalidDataException("ScriptSaber did not initialize its gameplay runtime.");
@@ -69,7 +74,8 @@ namespace ScriptSaber.TestHarness
             }
         }
 
-        internal static bool? CompareGameplay(SoloGameplay solo, MotionFrame reference, SaberExpectation? expectedSaber,
+        internal static bool? CompareGameplay(SoloGameplay solo, SaberObservation left, SaberObservation right,
+            SaberExpectation? expectedSaber,
             (object Observation, bool Passed)? disabled, Dictionary<string, bool> assertions)
         {
             SaberManager sabers = solo.Sabers;
@@ -81,10 +87,10 @@ namespace ScriptSaber.TestHarness
                 return null;
 
             assertions["modOffPreservesStandard"] = disabled.Value.Passed;
-            bool enabledEvents = GameplayEventsFor(solo.Scene) && reference.Left.AppliedEventFrame != null
-                && reference.Right.AppliedEventFrame != null;
-            assertions["modOnRestoresCustom"] = enabledEvents && reference.Left.ReplacementRendererCount > 0
-                && reference.Right.ReplacementRendererCount > 0;
+            bool enabledEvents = GameplayEventsFor(solo.Scene) && left.AppliedEventFrame != null
+                && right.AppliedEventFrame != null;
+            assertions["modOnRestoresCustom"] = enabledEvents && left.ReplacementRendererCount > 0
+                && right.ReplacementRendererCount > 0;
             return enabledEvents;
         }
 
@@ -107,6 +113,7 @@ namespace ScriptSaber.TestHarness
         };
         private const string Peer = "Harness";
         private readonly MenuInput menuInput = new MenuInput();
+        private readonly MenuHandheldProbe handheld = new MenuHandheldProbe();
         private readonly Func<VRController, Vector2> readStick;
         private int hits;
         private Vector3 hitPosition;
@@ -142,7 +149,7 @@ namespace ScriptSaber.TestHarness
             public ScreenMeasurement? SourceRight { get; set; }
             public StickMeasurement? Stick { get; set; }
             public StickMeasurement? SoloStick { get; set; }
-            public HandheldMeasurements? Handheld { get; set; }
+            public MenuHandheldProbe.HandheldMeasurements? Handheld { get; set; }
         }
 
         internal sealed class ScreenMeasurement
@@ -377,6 +384,60 @@ namespace ScriptSaber.TestHarness
             measured.SoloOnVerified = true;
             measured.LaserPreserved &= laserPreserved;
             measured.Hits += hits;
+        }
+
+        private IEnumerable VerifyHandheld(MainMenuViewController mainMenu, ViewerFlow flow, ViewerPanel[] panes,
+            ViewerPanel main, ViewerPanel right, byte[] input, float deadline, Measurements measured, Action<string, byte[]> write,
+            SurfaceReflectionProbe? reflections)
+        {
+            var result = measured.Handheld = new MenuHandheldProbe.HandheldMeasurements();
+            VerifySelection(main, input, adjusted: false);
+            float switchY = Height(main) - 12f - 6f - 36f - 4f - 18f;
+            Tab mods = null!;
+            GameplaySetupViewController setup = null!;
+            SoloFreePlayFlowCoordinator soloFlow = null!;
+            foreach (object? step in handheld.Run(flow, panes, main, switchY, deadline, result, write, reflections,
+                clickMain: (x, y) => Click(main, x, y),
+                triggerTrial: TriggerTrial,
+                selectSource: () => SelectPage(right, "source"),
+                captureExhibit: CaptureExhibit,
+                close: () => MethodInfoBack(flow, main),
+                reopen: () => ClickNative(MainEntry(mainMenu)),
+                openSolo: OpenHandheldSolo,
+                exitSolo: () => MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative),
+                complete: () =>
+                {
+                    measured.ParentSha256 = Hash(File.ReadAllBytes(Path.Combine(UserDirectory, Source)));
+                    measured.AppliedSource = input;
+                }))
+                yield return step;
+
+            IEnumerable TriggerTrial()
+            {
+                foreach (object? step in SelectPage(right, "events")) yield return step;
+                foreach (object? step in Click(right, Width(right) - 76f, BodyTop(right) + 19f)) yield return step;
+            }
+
+            IEnumerable CaptureExhibit()
+            {
+                if (reflections == null)
+                    yield break;
+
+                var model = ExhibitRenderers(main);
+                reflections.Capture("menu-model", model);
+                if (model.Length > 0)
+                    foreach (object? step in CaptureModel(main, MenuNavigation.MenuCamera(), "surface-reflection-menu-model.png", write))
+                        yield return step;
+            }
+
+            IEnumerable OpenHandheldSolo()
+            {
+                ViewerPanel solo = null!;
+                foreach (object? step in OpenSolo(deadline, (panel, tab, peer, entry, selection, selectionFlow) =>
+                    (solo, mods, setup, soloFlow) = (panel, tab, selection, selectionFlow)))
+                    yield return step;
+                VerifySelection(solo, input, adjusted: false);
+            }
         }
 
         private IEnumerable OpenSolo(float deadline,
@@ -1134,7 +1195,7 @@ namespace ScriptSaber.TestHarness
                 if (laserPointer is Component component) laser = component.transform;
             }
             laserPreserved &= laser != null && laser.gameObject.activeInHierarchy;
-            MeasureHandheldLaser(pointer);
+            handheld.MeasureLaser(pointer, menuInput.Controller);
         }
 
         private static IEnumerable VerifyPreviewColorOverride(ViewerPanel main, Measurements measured)

@@ -7,7 +7,7 @@ using Newtonsoft.Json.Linq;
 using ScriptSaber.Interop;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Sabers
 {
     /// <summary>
     /// The expected saber that the product mod should build, derived from the trial input with the
@@ -181,8 +181,6 @@ namespace ScriptSaber.TestHarness
             return required.ToArray();
         }
 
-        internal object? ExpectedPartsJson => Parts.Select(part => part.ToJson()).ToArray();
-
         /// <summary>The core's part list in the order the product mod builds the meshes.</summary>
         internal sealed class PartExpectation
         {
@@ -195,7 +193,6 @@ namespace ScriptSaber.TestHarness
                 UsesFrameColor = usesFrameColor;
                 BoundsMinMm = Bounds(Mesh, minimum: true);
                 BoundsMaxMm = Bounds(Mesh, minimum: false);
-                ExpectedSurface = new SurfaceExpectation(Material);
             }
 
             internal string Name { get; }
@@ -205,9 +202,8 @@ namespace ScriptSaber.TestHarness
             internal bool UsesFrameColor { get; }
             internal float[] BoundsMinMm { get; }
             internal float[] BoundsMaxMm { get; }
-            internal SurfaceExpectation ExpectedSurface { get; }
 
-            internal object ToJson() => new
+            internal object ToJson(object surface) => new
             {
                 name = Name,
                 kind = Kind == MeshKind.Blade ? "blade" : "grip",
@@ -220,7 +216,7 @@ namespace ScriptSaber.TestHarness
                     ? null : new[] { (int)(byte)Material.Color, (int)(byte)(Material.Color >> 8), (int)(byte)(Material.Color >> 16) },
                 emission = Material.Emission,
                 usesFrameColor = UsesFrameColor,
-                surface = ExpectedSurface,
+                surface,
             };
 
             private static float[] Bounds(MeshBuffer mesh, bool minimum)

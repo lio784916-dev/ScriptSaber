@@ -15,6 +15,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 `Run.ps1` は Rust DLL と `ScriptSaber.sln` をビルドし、検証用コピーに Mod DLL、Rust DLL、固定曲、`UserData\ScriptSaber\active.scriptsaber` を配置する。ゲームを FPFC で起動し、ケース完了後に自分が起動したプロセスの終了を確認する。起動準備は `-ReadyTimeoutSeconds`（既定 180 秒）、ケース実行は `-CaseTimeoutSeconds`（既定 60 秒）で待機期限を指定できる。
 
+## TestHarness の構成
+
+`mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。それ以外の C# コードはフォルダーごとに名前空間と精読単位を持つ。
+
+| フォルダー | 責務 |
+| --- | --- |
+| `Execution/` | セッション管理、検査の選択、結果の公開、BSIPA エラーの捕捉。 |
+| `Execution/Contracts/` | 検査に渡す締切、通知、画像出力、ケース結果の契約。 |
+| `Observation/` | 描画・画素の読み出し、ゲームとメニューの操作、姿勢入力。 |
+| `Checks/Sabers/` | 入力から求めた期待値と、セイバー本体の形状・材質・色の観測。 |
+| `Checks/Trails/` | 標準・追加トレイルの観測と判定。 |
+| `Checks/Surface/` | 表面材質・縞・反射・画素の観測と判定。 |
+| `Checks/Menu/` | ビューア操作、設定・保存・画面、製品 Mod の有効／無効の判定。 |
+| `Checks/Handheld/` | 手持ちプレビューの姿勢・色・トレイル・ポインターの判定。 |
+| `Checks/Events/` | 曲中イベントの通知、履歴、適用結果の判定。 |
+| `Checks/Motion/` | 軌跡の撮影と判定、フレームごとの測定結果の合成。 |
+
+`Execution` が検査を組み立て、検査は `Observation`、`Execution/Contracts`、許可された他の検査を参照する。`Observation` が参照できる内部単位は `Execution/Contracts` のみで、`Execution/Contracts` は独立している。検査間の依存は循環させず、許可する参照先を精読予算のスクリプトで管理する。[精読予算の検証](commands.md#rust-ci-と精読予算)
+
 ## 通常ソロの曲中イベント
 
 `-EventCheck` を指定した試行は、専用のスクリプトと `ScriptSaber Harness` のイベント用難易度を使う。普段の試行は空譜面の `Normal` を使う。イベント試行は独立起動用で、`-InputPath`、`-MenuCheck`、`-RequirePixels` と併用できない。

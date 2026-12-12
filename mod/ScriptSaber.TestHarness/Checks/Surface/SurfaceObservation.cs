@@ -1,8 +1,9 @@
 using System;
+using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Surface
 {
     /// <summary>
     /// The surface properties of one part's material, compared with the expectation derived from the

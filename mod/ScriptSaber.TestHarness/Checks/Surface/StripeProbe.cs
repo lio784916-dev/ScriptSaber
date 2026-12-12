@@ -5,7 +5,7 @@ using ScriptSaber.Interop;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Surface
 {
     /// <summary>
     /// Measures the two stripe colors on the visible surface of one part, using the mesh's UVs and

@@ -6,7 +6,7 @@ using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Sabers
 {
     /// <summary>
     /// One rendered saber part, compared with the core's part at the same mesh index.
@@ -23,10 +23,10 @@ namespace ScriptSaber.TestHarness
         private Vector3[] worldNormals = Array.Empty<Vector3>();
         private Vector2[] meshUvs = Array.Empty<Vector2>();
         private int[] meshIndices = Array.Empty<int>();
-        private StripeProbe? stripeProbe;
 
         internal PartObservation(SaberPartVisual part, SaberExpectation.PartExpectation? expected,
-            MaterialExpectation? expectedMaterial, Color? playerColor, Saber saber, Camera camera)
+            MaterialExpectation? expectedMaterial, Color? playerColor, Saber saber, Camera camera,
+            Action<PartObservation, Material?>? observeSurface)
         {
             this.expected = expected;
             Name = part.Name;
@@ -49,9 +49,9 @@ namespace ScriptSaber.TestHarness
                     Vector4 rgb = material.GetVector("_BaseColorLinear");
                     MaterialRgba = new[] { rgb.x, rgb.y, rgb.z, rgb.w };
                 }
-                if (expected != null)
-                    Surface = new SurfaceComparison(MaterialShader, material, expected.ExpectedSurface);
             }
+
+            observeSurface?.Invoke(this, material);
 
             MeshFilter? filter = renderer.GetComponent<MeshFilter>();
             Mesh? mesh = filter != null ? filter.sharedMesh : null;
@@ -102,32 +102,30 @@ namespace ScriptSaber.TestHarness
                 pixelRegion = PixelRegion.ProjectTriangles(camera, worldVertices, indices);
         }
 
-        public string Name { get; }
-        public string Kind { get; }
-        public int RendererInstanceId { get; }
-        public int? MeshInstanceId { get; }
-        public int? MaterialInstanceId { get; }
-        public bool RendererShown { get; }
-        public bool InViewport { get; }
-        public bool GeometryMatches { get; }
-        public float? OriginErrorMm { get; private set; }
-        public float? DirectionErrorDegrees { get; private set; }
-        public float? ScaleError { get; private set; }
-        public float[]? VisualScale { get; private set; }
-        public string? MaterialShader { get; }
-        public float[]? MaterialRgba { get; }
-        public string? ExpectedColor { get; }
-        public float? ExpectedEmission { get; }
-        public float[]? ExpectedMaterialRgba { get; }
-        public BladePixelMeasurement? Pixels { get; private set; }
-        public SurfaceComparison? Surface { get; }
-        public StripeMeasurement? Stripes { get; private set; }
+        internal string Name { get; }
+        internal string Kind { get; }
+        internal int RendererInstanceId { get; }
+        internal int? MeshInstanceId { get; }
+        internal int? MaterialInstanceId { get; }
+        internal bool RendererShown { get; }
+        internal bool InViewport { get; }
+        internal bool GeometryMatches { get; }
+        internal float? OriginErrorMm { get; private set; }
+        internal float? DirectionErrorDegrees { get; private set; }
+        internal float? ScaleError { get; private set; }
+        internal float[]? VisualScale { get; private set; }
+        internal string? MaterialShader { get; }
+        internal float[]? MaterialRgba { get; }
+        internal string? ExpectedColor { get; }
+        internal float? ExpectedEmission { get; }
+        internal float[]? ExpectedMaterialRgba { get; }
+        internal BladePixelMeasurement? Pixels { get; private set; }
+        internal MeshMaterial? ExpectedMaterial => expected?.Material;
+
+        internal (Vector3[] Vertices, Vector3[] Normals, Vector2[] Uvs, int[] Indices) WorldMesh =>
+            (worldVertices, worldNormals, meshUvs, meshIndices);
 
         internal bool MaterialMatches => MaterialExpectation.Matches(MaterialRgba, ExpectedMaterialRgba);
-
-        internal bool SurfaceMatches => Surface?.Matches == true;
-
-        internal bool NeedsStripes => expected?.Material.TextureKind == ColorTextureKind.Stripes;
 
         internal bool IsWhitePixelTarget => RendererShown && expected != null && expected.Material.Unlit != 0
             && expected.Material.TextureKind == ColorTextureKind.None
@@ -155,19 +153,32 @@ namespace ScriptSaber.TestHarness
             return first;
         }
 
-        internal void AttachStripes(CameraSnapshot camera, int width, int height, IReadOnlyList<Triangle> occluders,
-            int firstTriangle)
-        {
-            if (expected != null && NeedsStripes)
-                stripeProbe = StripeProbe.Create(camera, width, height, expected.Material, worldVertices, worldNormals,
-                    meshUvs, meshIndices, firstTriangle, occluders);
-        }
-
-        internal void MeasureDisplayPixels(Color32[] pixels, int width, int height)
-        {
+        internal void MeasureDisplayPixels(Color32[] pixels, int width, int height) =>
             Pixels = BladePixelMeasurement.From(pixelRegion?.Measure(pixels, width, height));
-            Stripes = stripeProbe?.Measure(pixels, width, height);
-        }
+
+        internal object ToJson(object? surface = null, object? stripes = null) => new
+        {
+            Name,
+            Kind,
+            RendererInstanceId,
+            MeshInstanceId,
+            MaterialInstanceId,
+            RendererShown,
+            InViewport,
+            GeometryMatches,
+            OriginErrorMm,
+            DirectionErrorDegrees,
+            ScaleError,
+            VisualScale,
+            MaterialShader,
+            MaterialRgba,
+            ExpectedColor,
+            ExpectedEmission,
+            ExpectedMaterialRgba,
+            Pixels,
+            Surface = surface,
+            Stripes = stripes,
+        };
 
         private void InspectPlacement(Saber saber, Transform transform)
         {

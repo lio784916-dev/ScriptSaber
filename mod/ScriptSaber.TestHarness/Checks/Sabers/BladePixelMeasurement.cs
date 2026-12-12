@@ -1,4 +1,4 @@
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Sabers
 {
     internal sealed class BladePixelMeasurement
     {

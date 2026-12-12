@@ -3,7 +3,7 @@ using ScriptSaber.Interop;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Sabers
 {
     /// <summary>
     /// The stored material color of one part at one moment, derived from the core material and the

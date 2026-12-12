@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using ScriptSaber.Interop;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Sabers
 {
     internal readonly struct TrailDefinition
     {

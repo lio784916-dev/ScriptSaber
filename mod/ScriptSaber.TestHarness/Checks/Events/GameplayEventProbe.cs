@@ -5,13 +5,15 @@ using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Sabers;
+using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Execution.Contracts;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber.TestHarness
+namespace ScriptSaber.TestHarness.Checks.Events
 {
     internal sealed class GameplayEventProbe : IDisposable
     {
@@ -407,7 +409,8 @@ namespace ScriptSaber.TestHarness
 
         private HandFrame ProbeHand(Saber saber, float time)
         {
-            SaberObservation observation = SaberObservation.Inspect(saber, null, camera, null, false, true);
+            var trails = SaberTrailObservation.Inspect(saber, null, camera, null, false, true);
+            SaberObservation observation = trails.Saber;
             var history = expectedHands[saber.saberType == SaberType.SaberA ? 0 : 1];
             FrameEvent latest = fullComboAt.HasValue ? FrameEvent.FullCombo : history.Latest;
             FrameContext reference = history.At(time, fullComboAt, (uint)expectedCombo);
@@ -424,7 +427,7 @@ namespace ScriptSaber.TestHarness
                 ExpectedMaterial = expectedColor,
                 HistoryMatches = historyMatches,
                 MaterialMatches = materialMatches,
-                Saber = observation,
+                Observation = trails,
             };
         }
 
@@ -570,14 +573,16 @@ namespace ScriptSaber.TestHarness
             public bool HistoryMatches { get; set; }
             public bool MaterialMatches { get; set; }
             public bool PixelsMatch { get; private set; }
-            public SaberObservation? Saber { get; set; }
+            public object? Saber => Observation?.ToJson();
+
+            internal SaberTrailObservation? Observation { get; set; }
 
             internal void MeasurePixels(Color32[] pixels, int width, int height)
             {
-                if (Saber == null)
+                if (Observation == null)
                     return;
-                Saber.MeasureDisplayPixels(pixels, width, height);
-                BladePixelMeasurement? measurement = Saber.Parts.SingleOrDefault()?.Pixels;
+                Observation.Saber.MeasureDisplayPixels(pixels, width, height);
+                BladePixelMeasurement? measurement = Observation.Saber.Parts.SingleOrDefault()?.Pixels;
                 if (measurement == null || measurement.SampleCount < 64)
                     return;
                 double[] rgb = measurement.MeanRgb;
