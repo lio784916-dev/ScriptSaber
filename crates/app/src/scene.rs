@@ -1,7 +1,8 @@
 use scriptsaber_core::{
-    BladeColor, FrameHand, MeshDefinition, MeshMaterial, TrailKind, build_mesh, mirror_x,
+    build_mesh, mirror_x,
     trail::{TrailProjection, TrailSettings},
 };
+use scriptsaber_model::{BladeColor, FrameHand, MeshDefinition, MeshMaterial, TrailKind};
 
 use crate::{
     Input,
@@ -63,7 +64,7 @@ pub(crate) fn build(definition: &MeshDefinition, hand: FrameHand) -> PreviewMesh
 impl PreviewMesh {
     pub(crate) fn from_local(
         name: &str,
-        kind: scriptsaber_core::MeshKind,
+        kind: scriptsaber_model::MeshKind,
         material: MeshMaterial,
         hand: FrameHand,
         vertices: Vec<MeshVertex>,

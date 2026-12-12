@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
-use crate::{
-    BladeColor, DEFAULT_TRAIL_DURATION, FramePart, GradientStop, MAX_EMISSION, MAX_GRADIENT_STOPS,
-    MAX_TRAILS, MeshDefinition, TrailBlend, TrailColor, TrailDefinition, TrailKind,
-    analysis::Dimension,
+use scriptsaber_model::{
+    BladeColor, Dimension, FramePart, GradientStop, MAX_EMISSION, MAX_GRADIENT_STOPS, MAX_TRAILS,
+    MeshDefinition, TrailBlend, TrailColor, TrailDefinition, TrailKind,
 };
 
 use super::{
@@ -11,6 +10,8 @@ use super::{
     number::{Number, ResolveNumber},
     static_scene::GlobalValue,
 };
+
+const DEFAULT_TRAIL_DURATION: f32 = 0.15;
 
 /// The named trail parameters before defaults and validation are applied.
 #[derive(Default)]

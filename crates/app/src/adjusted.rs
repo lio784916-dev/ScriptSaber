@@ -1,6 +1,7 @@
 use std::{collections::HashMap, fmt::Write, ops::Range};
 
-use scriptsaber_core::{Dimension, SaberAdjustments, SaberDefinition, analysis::analyze};
+use scriptsaber_core::analysis::analyze;
+use scriptsaber_model::{Dimension, SaberAdjustments, SaberDefinition};
 use serde_json::value::RawValue;
 
 use crate::catalog::Work;

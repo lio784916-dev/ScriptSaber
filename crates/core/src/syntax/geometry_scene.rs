@@ -1,11 +1,13 @@
 use std::{collections::HashMap, ops::Range};
 
 use crate::{
-    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, MeshSource, SaberAdjustments,
-    TrailDefinition,
     analysis::{missing_before_statement, token_span},
     build_mesh,
     extrusion::SectionPoint,
+};
+use scriptsaber_model::{
+    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, MeshSource, SaberAdjustments,
+    TrailDefinition,
 };
 
 use super::{

@@ -1,4 +1,6 @@
-use scriptsaber_core::{Dimension, build, open, open_with_parameters};
+use scriptsaber_core::FrameProgramExt;
+use scriptsaber_core::{build, open, open_with_parameters};
+use scriptsaber_model::Dimension;
 
 const BODY: &str = "blade { let section = path2(0mm, 0mm).lineTo(width, 0mm).lineTo(0mm, 20mm).close() let body = section.extrude(700mm) }\ngrip {}\ntrail {}\n";
 
@@ -66,7 +68,8 @@ fn rejects_invalid_parameter_definitions_and_overrides() {
 
 #[test]
 fn author_analysis_recognizes_parameters() {
-    use scriptsaber_core::analysis::{ValueType, analyze};
+    use scriptsaber_core::analysis::analyze;
+    use scriptsaber_model::ValueType;
     let text = source("param width = 32mm range(20mm, 60mm) step(1mm) label(\"刃の幅\")");
     let analysis = analyze(&text);
     assert!(
@@ -85,7 +88,7 @@ fn author_analysis_recognizes_parameters() {
 
 #[test]
 fn frame_color_uses_parameter_override() {
-    use scriptsaber_core::{FramePaint, FrameTarget, FrameUpdate};
+    use scriptsaber_model::{FramePaint, FrameTarget, FrameUpdate};
     let text = b"param amount = 0 range(0, 1) step(0.1)\nblade { let body = box(1mm, 2mm, 3mm).onFrame { self.color(mix(#000000, #FFFFFF, amount)) } } grip {} trail {}";
     let mut updates = [FrameUpdate {
         target: FrameTarget::Mesh(0),
@@ -102,7 +105,8 @@ fn frame_color_uses_parameter_override() {
 
 #[test]
 fn parameter_lab_each_type_changes_the_expected_output() {
-    use scriptsaber_core::{FramePaint, FrameTarget, FrameUpdate, analysis::analyze};
+    use scriptsaber_core::analysis::analyze;
+    use scriptsaber_model::{FramePaint, FrameTarget, FrameUpdate};
     let source = include_str!("fixtures/parameter-lab.scriptsaber");
     let base = open(source.as_bytes()).unwrap();
     assert_eq!(
@@ -139,7 +143,7 @@ fn parameter_lab_each_type_changes_the_expected_output() {
         base.trails()[0].duration_s(),
         changed(3, 0.4).trails()[0].duration_s()
     );
-    let color = |definition: &scriptsaber_core::SaberDefinition| {
+    let color = |definition: &scriptsaber_model::SaberDefinition| {
         let mut update = [FrameUpdate {
             target: FrameTarget::Mesh(0),
             paint: FramePaint::Solid([0; 3]),

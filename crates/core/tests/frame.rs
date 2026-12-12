@@ -1,6 +1,8 @@
+use scriptsaber_core::FrameProgramExt;
 use std::fmt::Write;
 
-use scriptsaber_core::{FrameEvaluationError, FramePaint, FrameTarget, FrameUpdate, open};
+use scriptsaber_core::open;
+use scriptsaber_model::{FrameEvaluationError, FramePaint, FrameTarget, FrameUpdate};
 
 const RIB_MOTION: &str = "let etchedSteel = material().color(#A4ADB9).emission(1.15)\nlet ribRest = #275D88\nlet ribFast = #80E8F2\n\nblade {\n    let body = box(40mm, 12mm, 700mm).move(z = 350mm).material(etchedSteel)\n    let rib = cylinder(1.5mm, 680mm)\n        .move(y = 7mm, z = 350mm)\n        .material(etchedSteel)\n        .color(ribRest)\n        .emission(1.5)\n        .onFrame {\n            let t = (saber.speed / (8m / 1s)).clamp(0, 1)\n            self.color(mix(ribRest, ribFast, t))\n        }\n}\n\ngrip {}\n\ntrail {}\n";
 const COMPACT: &[u8] = include_bytes!("fixtures/compact-prism-core.scriptsaber");

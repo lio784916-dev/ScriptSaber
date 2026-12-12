@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::ParameterDefinition;
+use scriptsaber_model::ParameterDefinition;
 
 use super::{
     Diagnostic, GlobalValue, Parser,

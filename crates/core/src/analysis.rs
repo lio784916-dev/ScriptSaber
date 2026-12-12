@@ -2,6 +2,8 @@
 
 use std::{collections::HashSet, ops::Range};
 
+use scriptsaber_model::{MAX_SOURCE_BYTES, ValueType};
+
 use crate::{Diagnostic, open};
 
 pub mod completion;
@@ -12,113 +14,6 @@ mod token;
 use expression::Infer;
 use token::{Token, TokenKind};
 pub(crate) use token::{missing_before_statement, token_span, top_level_words};
-
-/// The physical dimension of a numeric value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dimension {
-    Scalar,
-    Length,
-    Angle,
-    Time,
-    Speed,
-}
-
-impl Dimension {
-    pub(crate) fn usable_in_frame(self) -> bool {
-        self != Self::Angle
-    }
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Scalar => "unitless number",
-            Self::Length => "length",
-            Self::Angle => "angle",
-            Self::Time => "time",
-            Self::Speed => "speed",
-        }
-    }
-
-    pub(crate) fn multiply(self, rhs: Self) -> Option<Self> {
-        match (self, rhs) {
-            (Self::Scalar, other) | (other, Self::Scalar) => Some(other),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn divide(self, rhs: Self) -> Option<Self> {
-        match (self, rhs) {
-            (other, Self::Scalar) => Some(other),
-            (left, right) if left == right => Some(Self::Scalar),
-            (Self::Length, Self::Time) => Some(Self::Speed),
-            _ => None,
-        }
-    }
-}
-
-/// A type known at an editing position. `Unknown` defers type-dependent advice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ValueType {
-    Unknown,
-    Path2,
-    ClosedPath2,
-    Mesh,
-    Material,
-    Noise,
-    Color,
-    Bool,
-    ColorTexture,
-    NormalTexture,
-    Number(Dimension),
-    TextureNamespace,
-    Point2,
-    ColorPair,
-    Axis,
-    BendAxis,
-    MirrorAxis,
-    Pivot,
-    Saber,
-    Events,
-    Event,
-    EventHistory,
-    Context,
-    FrameMesh,
-    FrameTrail,
-    Trail,
-}
-
-impl ValueType {
-    /// A short English description used in diagnostics and argument hints.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Unknown => "unknown value",
-            Self::Path2 => "open path2",
-            Self::ClosedPath2 => "closed path2",
-            Self::Mesh => "mesh",
-            Self::Material => "material",
-            Self::Noise => "noise",
-            Self::Color => "color",
-            Self::Bool => "boolean",
-            Self::ColorTexture => "color texture",
-            Self::NormalTexture => "normal texture",
-            Self::Number(dimension) => dimension.label(),
-            Self::TextureNamespace => "texture namespace",
-            Self::Point2 => "point with two length coordinates",
-            Self::ColorPair => "pair of colors",
-            Self::Axis => "UV axis",
-            Self::BendAxis => "bend axis",
-            Self::MirrorAxis => "mirror axis",
-            Self::Pivot => "rotation pivot",
-            Self::Saber => "saber input",
-            Self::Events => "events",
-            Self::Event => "event kind",
-            Self::EventHistory => "event history",
-            Self::Context => "color context",
-            Self::FrameMesh => "frame mesh",
-            Self::FrameTrail => "frame trail",
-            Self::Trail => "trail",
-        }
-    }
-}
 
 /// A region with its own source-order bindings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,7 +99,7 @@ pub struct Analysis<'a> {
 /// Analyzes the current source, recovering at subsequent declarations and blocks.
 /// The production parser remains authoritative for complete documents.
 pub fn analyze(source: &str) -> Analysis<'_> {
-    let oversized = source.len() > crate::MAX_SOURCE_BYTES;
+    let oversized = source.len() > MAX_SOURCE_BYTES;
     let mut analysis = Analysis {
         source,
         tokens: if oversized {
@@ -222,7 +117,7 @@ pub fn analyze(source: &str) -> Analysis<'_> {
         analysis.diagnostics.push(make_diagnostic(
             source,
             0..0,
-            format!("source exceeds the {}-byte limit", crate::MAX_SOURCE_BYTES),
+            format!("source exceeds the {}-byte limit", MAX_SOURCE_BYTES),
         ));
         return analysis;
     }

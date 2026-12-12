@@ -3,8 +3,10 @@ use std::{
     ops::Range,
 };
 
+use scriptsaber_model::{ParameterDefinition, ValueType, catalog::mesh_constructor};
+
 use crate::{
-    Diagnostic, ParameterDefinition,
+    Diagnostic,
     metadata::object_prefix,
     syntax::{
         ADJUSTMENT_FIELDS, ParameterAdjustment, adjusted_parameter_values, frame_reserved,
@@ -13,7 +15,7 @@ use crate::{
 };
 
 use super::{
-    AnalysisDiagnostic, Block, Declaration, Reference, Scope, ValueType,
+    AnalysisDiagnostic, Block, Declaration, Reference, Scope,
     expression::{Infer, Problem, Value},
     make_diagnostic, scope_context,
     token::{Token, TokenKind},
@@ -796,7 +798,7 @@ impl Parser<'_, '_> {
                 && self.let_header(index, limit)
                 && ((self.tokens.get(index + 3).is_some_and(|head| {
                     matches!(head.text, "path2" | "plane" | "line")
-                        || super::completion::mesh_constructor(head.text).is_some()
+                        || mesh_constructor(head.text).is_some()
                 }) && self.symbol(index + 4, '('))
                     || (self.symbol(index + 4, '.')
                         && (self.word(index + 5, "extrude") || self.word(index + 5, "lathe"))
@@ -850,7 +852,7 @@ impl Parser<'_, '_> {
             // A dedented declaration may follow an omitted brace. Mesh and
             // path constructors are only valid in a named block.
             let local_call = first.is_some_and(|token| {
-                token.text == "path2" || super::completion::mesh_constructor(token.text).is_some()
+                token.text == "path2" || mesh_constructor(token.text).is_some()
             }) && self.symbol(index + 4, '(');
             let path_mesh = self.symbol(index + 4, '.')
                 && (self.word(index + 5, "extrude") || self.word(index + 5, "lathe"));
@@ -895,10 +897,7 @@ fn check_bound_value(
             ValueType::Number(_) => true,
             ValueType::Path2 | ValueType::ClosedPath2 => constructor("path2"),
             ValueType::Mesh => {
-                (head(1) == Some("(")
-                    && head(0)
-                        .and_then(super::completion::mesh_constructor)
-                        .is_some())
+                (head(1) == Some("(") && head(0).and_then(mesh_constructor).is_some())
                     || (head(1) == Some(".")
                         && matches!(head(2), Some("extrude" | "lathe"))
                         && head(3) == Some("("))

@@ -2,21 +2,24 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crate::{
-    BladeColor, Dimension, FramePart, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
-    TextureValue,
-    analysis::completion::{
-        AXIAL_SEGMENTS, MAX_BEND_DEGREES, MAX_TWIST_DEGREES, Operation, PATTERN_COUNT,
-        ParameterForm, ParameterHint, ROUND_SEGMENTS, mesh_constructor,
-    },
     extrusion::{Extrusion, ExtrusionError, Section, SectionPoint},
     lathe::Lathe,
-    mesh::{DEFAULT_ROUND_ROWS, DEFAULT_ROUND_SEGMENTS, Geometry, sin_cos_degrees},
-    surface::REMOVED_MATCAP,
+    mesh::{EvaluatedMeshGeometry, Geometry, MeshDefinitionGeometry, sin_cos_degrees},
+};
+use scriptsaber_model::{
+    BladeColor, Dimension, FramePart, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
+    TextureValue,
+    catalog::{
+        AXIAL_SEGMENTS, DEFAULT_ROUND_ROWS, DEFAULT_ROUND_SEGMENTS, MAX_BEND_DEGREES,
+        MAX_TWIST_DEGREES, Operation, PATTERN_COUNT, ParameterForm, ParameterHint, REMOVED_MATCAP,
+        ROUND_SEGMENTS, mesh_constructor,
+    },
 };
 
 use super::{
     Diagnostic, GeometryChange, Parser, SceneHandle,
     number::{NumberBinding, ResolveNumber},
+    subdivision_error,
     surface::{MaterialBinding, SurfaceBinding, UNLIT_CONFLICT},
 };
 
@@ -327,7 +330,7 @@ impl<'a> Parser<'a> {
             locals.remove(source);
             let index = meshes
                 .iter()
-                .position(|mesh| mesh.kind == kind && mesh.name() == source)
+                .position(|mesh| mesh.kind() == kind && mesh.name() == source)
                 .expect("active mesh binding refers to a live mesh");
             let mut input = meshes.remove(index);
             budget.release(&input);
@@ -373,8 +376,8 @@ impl<'a> Parser<'a> {
             let start = self.offset;
             let number = self.number_expression(resolve)?.number;
             let meters = number.value as f32;
-            if number.dimension != crate::Dimension::Length
-                || !crate::valid_dimension(meters, centered)
+            if number.dimension != scriptsaber_model::Dimension::Length
+                || !scriptsaber_model::valid_dimension(meters, centered)
             {
                 return Err(self.error(
                     start,
@@ -644,7 +647,7 @@ impl<'a> Parser<'a> {
         let start = self.offset;
         let number = self.number_expression(resolve)?.number;
         if number.dimension != Dimension::Scalar || !parameter.accepts_subdivision(number.value) {
-            return Err(self.error(start, parameter.subdivision_error()));
+            return Err(self.error(start, subdivision_error(&parameter)));
         }
         Ok(number.value as usize)
     }
@@ -713,7 +716,7 @@ impl<'a> Parser<'a> {
         meshes: &[MeshDefinition],
     ) -> Result<(usize, bool), Diagnostic> {
         let resolve = |name: &str| scene_number(globals, locals, name);
-        let target = (mesh.kind, name);
+        let target = (mesh.kind(), name);
         let mut outline_affects_depth = self.geometry_trace.as_ref().is_some_and(|trace| {
             !trace.merged_mesh_paths.is_empty()
                 || trace.mesh_path.is_some_and(|(_, path)| {
@@ -726,7 +729,7 @@ impl<'a> Parser<'a> {
             let (method, start) = self.operation_method(Some(target))?;
             if method == "onFrame" {
                 self.frame_handler(
-                    FramePart::from(mesh.kind),
+                    FramePart::from(mesh.kind()),
                     name,
                     globals,
                     Some(locals),
@@ -927,7 +930,7 @@ impl<'a> Parser<'a> {
                 self.record_material_texture(name, start..end);
             }
             if let Some(change) = &change {
-                self.record_geometry(start, method, (mesh.kind, name), change.clone());
+                self.record_geometry(start, method, (mesh.kind(), name), change.clone());
                 if matches!(method, "material" | "color" | "emission" | "unlit") {
                     self.record_mesh_material(material_name, mesh.material);
                 }

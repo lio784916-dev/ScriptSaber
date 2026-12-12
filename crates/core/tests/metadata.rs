@@ -1,7 +1,6 @@
-use scriptsaber_core::{
-    FrameUpdate, MAX_SOURCE_BYTES, analysis::analyze, build, evaluate_geometry, geometry_steps,
-    open,
-};
+use scriptsaber_core::FrameProgramExt;
+use scriptsaber_core::{analysis::analyze, build, evaluate_geometry, geometry_steps, open};
+use scriptsaber_model::{FrameUpdate, MAX_SOURCE_BYTES};
 
 const BODY: &str = concat!(
     "let meta = 7mm\n",

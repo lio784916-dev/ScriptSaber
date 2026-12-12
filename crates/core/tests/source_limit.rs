@@ -1,7 +1,8 @@
 use scriptsaber_core::{
-    MAX_SOURCE_BYTES, analysis::analyze, evaluate_geometry, geometry_scene, geometry_steps, open,
+    analysis::analyze, evaluate_geometry, geometry_scene, geometry_steps, open,
     open_with_parameters,
 };
+use scriptsaber_model::MAX_SOURCE_BYTES;
 
 #[test]
 fn source_limit_counts_bom_and_utf8_bytes_at_every_core_entry() {

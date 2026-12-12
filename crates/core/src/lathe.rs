@@ -1,8 +1,8 @@
 use crate::{
-    Mesh,
     extrusion::SectionPoint,
     mesh::{add_round_cap, cylinder_ring, sin_cos_degrees},
 };
+use scriptsaber_model::Mesh;
 
 pub(crate) struct Lathe {
     points: Vec<SectionPoint>,

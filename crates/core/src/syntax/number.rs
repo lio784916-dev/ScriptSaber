@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::analysis::Dimension;
+use scriptsaber_model::Dimension;
 
 use super::{CoordinateProvenance, CoordinateReference, Diagnostic, EditableCoordinate, Parser};
 

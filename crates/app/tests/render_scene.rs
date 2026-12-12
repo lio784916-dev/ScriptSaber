@@ -1,5 +1,5 @@
 use scriptsaber_app::authoring::{RenderHand, RenderMesh, Session, Swing};
-use scriptsaber_core::{FrameEvaluationError, FrameEvent, FrameHand, FrameNotification};
+use scriptsaber_model::{FrameEvaluationError, FrameEvent, FrameHand, FrameNotification};
 use serde_json::json;
 
 const ETCHED: &str = include_str!("../../core/tests/fixtures/etched-saber.scriptsaber");
@@ -34,7 +34,7 @@ fn etched_scene_exposes_mirrored_geometry_and_independent_frame_colors() {
     let body = mesh(&scene.hands[0], "blade.body");
     assert_eq!(
         body.mesh.material,
-        scriptsaber_core::MeshMaterial::default()
+        scriptsaber_model::MeshMaterial::default()
     );
     assert_eq!(body.provenance.len(), 1);
     assert_eq!(scene.highlight.unwrap().step.operation, "extrude");

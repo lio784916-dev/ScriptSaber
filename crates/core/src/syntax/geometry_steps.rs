@@ -1,6 +1,8 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use crate::{MeshDefinition, MeshKind, MeshMaterial, TextureValue, TrailKind};
+use crate::mesh::EvaluatedMeshGeometry;
+
+use scriptsaber_model::{MeshDefinition, MeshKind, MeshMaterial, TextureValue, TrailKind};
 
 use super::{Diagnostic, Parser, SourceLocation, parser};
 
@@ -482,7 +484,7 @@ impl<'a> Parser<'a> {
             self.source,
             call_span,
             operation,
-            (mesh.kind, name),
+            (mesh.kind(), name),
             change.clone(),
         );
         Some(change)

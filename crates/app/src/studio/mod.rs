@@ -9,12 +9,13 @@ mod texture;
 
 use std::sync::Arc;
 
-use scriptsaber_core::{GeometryChange, GeometryStep, MAX_SOURCE_BYTES};
+use scriptsaber_core::{GeometryChange, GeometryStep};
+use scriptsaber_model::{FrameHand, MAX_SOURCE_BYTES};
 use serde_json::{Value, json};
 
 use crate::{
-    ActionKind, App, AppError, Direction, FrameHand, Input, IoResult, Key, Pane, PreviewMesh,
-    PreviewScene, PreviewTrail,
+    ActionKind, App, AppError, Direction, Input, IoResult, Key, Pane, PreviewMesh, PreviewScene,
+    PreviewTrail,
     authoring::{NEW_SOURCE_TEMPLATE, Result, Session, ViewSettings},
     catalog::{Entry, Work},
     editor::{Editor, LABEL_LIMIT, TEXT_ROW, single_line},

@@ -1,5 +1,7 @@
 //! Caller-owned geometry for plane and line trails, in meters and seconds.
 
+use scriptsaber_model::{BladeColor, GradientStop, TrailColor, TrailDefinition, TrailSample};
+
 mod curve;
 
 use curve::{Curve, Pose, Vec3};
@@ -42,8 +44,8 @@ pub struct TrailSettings {
     pub opacity: f32,
 }
 
-impl From<&crate::TrailDefinition> for TrailSettings {
-    fn from(trail: &crate::TrailDefinition) -> Self {
+impl From<&TrailDefinition> for TrailSettings {
+    fn from(trail: &TrailDefinition) -> Self {
         Self {
             kind: trail.kind() as u32,
             bottom: trail.bottom_m(),
@@ -349,6 +351,73 @@ fn distance_to_segment_squared(point: Vec3, first: Vec3, last: Vec3) -> f32 {
     };
     let error = offset - segment * along;
     error.dot(error)
+}
+
+/// Samples the color at a normalized age. The age is clamped to 0..=1.
+/// Equal positions use the later stop.
+pub fn sample_trail_color(
+    color: &TrailColor,
+    age: f32,
+    player_color_srgb: [u8; 3],
+    emission: f32,
+) -> TrailSample {
+    match color {
+        TrailColor::Solid(color) => resolved_color(*color, player_color_srgb, emission),
+        TrailColor::Gradient(stops) => sample_gradient(stops, age, player_color_srgb, emission),
+    }
+}
+
+fn resolved_color(color: BladeColor, player_color_srgb: [u8; 3], emission: f32) -> TrailSample {
+    let (color_srgb, bloom_alpha) = match color {
+        BladeColor::PlayerColor => (player_color_srgb, emission.clamp(0.0, 1.0)),
+        BladeColor::FixedSrgb(color) => (color, 0.0),
+    };
+    TrailSample {
+        color_srgb,
+        bloom_alpha,
+    }
+}
+
+fn sample_gradient(
+    stops: &[GradientStop],
+    age: f32,
+    player_color_srgb: [u8; 3],
+    emission: f32,
+) -> TrailSample {
+    let age = age.clamp(0.0, 1.0);
+    let first = stops.first().expect("validated gradients have stops");
+    let last = stops.last().expect("validated gradients have stops");
+    if age <= first.position {
+        return resolved_color(first.color, player_color_srgb, emission);
+    }
+    if age >= last.position {
+        return resolved_color(last.color, player_color_srgb, emission);
+    }
+    let index = stops
+        .iter()
+        .rposition(|stop| stop.position <= age)
+        .unwrap_or(0);
+    let from = stops[index];
+    let to = stops[index + 1];
+    let amount = f64::from((age - from.position) / (to.position - from.position));
+    let from_resolved = resolved_color(from.color, player_color_srgb, emission);
+    let to_resolved = resolved_color(to.color, player_color_srgb, emission);
+    TrailSample {
+        color_srgb: mix_srgb(from_resolved.color_srgb, to_resolved.color_srgb, amount),
+        bloom_alpha: mix_alpha(from_resolved.bloom_alpha, to_resolved.bloom_alpha, amount),
+    }
+}
+
+fn mix_srgb(from: [u8; 3], to: [u8; 3], amount: f64) -> [u8; 3] {
+    std::array::from_fn(|index| {
+        let from = f64::from(from[index]);
+        let to = f64::from(to[index]);
+        (from + (to - from) * amount).round() as u8
+    })
+}
+
+fn mix_alpha(from: f32, to: f32, amount: f64) -> f32 {
+    (f64::from(from) + (f64::from(to) - f64::from(from)) * amount) as f32
 }
 
 #[cfg(test)]

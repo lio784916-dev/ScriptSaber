@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use scriptsaber_core::{
     GeometryChange, GeometryScene, GeometryStep, PartialGeometry, SceneHandle, SceneMaterial,
-    TextureValue,
 };
+use scriptsaber_model::TextureValue;
 use serde_json::{Value as Json, json};
 
 use crate::authoring::{
@@ -928,10 +928,10 @@ fn cursor_position(text: &str, mut offset: usize) -> (usize, usize) {
 }
 
 fn validate_source(text: &str) -> Result<()> {
-    if text.len() > scriptsaber_core::MAX_SOURCE_BYTES {
+    if text.len() > scriptsaber_model::MAX_SOURCE_BYTES {
         return Err(format!(
             "source exceeds the {}-byte limit",
-            scriptsaber_core::MAX_SOURCE_BYTES
+            scriptsaber_model::MAX_SOURCE_BYTES
         )
         .into());
     }
@@ -945,7 +945,7 @@ mod tests {
         let prefix = "\u{feff}// 刀\r\nblade {} grip {} trail {}\n//";
         let valid = format!(
             "{prefix}{}",
-            " ".repeat(scriptsaber_core::MAX_SOURCE_BYTES - prefix.len())
+            " ".repeat(scriptsaber_model::MAX_SOURCE_BYTES - prefix.len())
         );
         let oversized = format!("{valid} ");
         let mut session = super::Session::new("test.scriptsaber", valid.as_str()).unwrap();

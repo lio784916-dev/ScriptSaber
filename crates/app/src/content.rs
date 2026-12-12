@@ -1,17 +1,17 @@
 use std::sync::Arc;
 
-use scriptsaber_core::{
-    BladeColor, FramePaint, FrameProgram, SaberAdjustments, TrailBlend, TrailColor,
+use scriptsaber_core::trail::{
+    MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample, TrailSettings,
+    TrailState, sample_trail_color, update_trail_geometry,
+};
+use scriptsaber_model::{
+    BladeColor, FrameHand, FramePaint, FrameProgram, SaberAdjustments, TrailBlend, TrailColor,
     TrailDefinition, TrailKind,
-    trail::{
-        MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample,
-        TrailSettings, TrailState, update_trail_geometry,
-    },
 };
 
 use crate::{
-    AppError, EvaluatedPaint, FrameHand, PaintInfo, PreviewMesh, SaberInfo, TrailColorSample,
-    TrailFrame, TrailInfo, TrailProjection, TrailSection,
+    AppError, EvaluatedPaint, PaintInfo, PreviewMesh, SaberInfo, TrailColorSample, TrailFrame,
+    TrailInfo, TrailProjection, TrailSection,
     authoring::{RenderTrail, SaberView, SwingCycle, TrailAppearance, build_trail},
     render_data::rgb,
 };
@@ -172,7 +172,7 @@ impl SaberTrail {
         let color = paint.as_ref().unwrap_or(&self.color);
         ages.iter()
             .map(|&age| {
-                let color = color.sample(age, player, self.info.emission);
+                let color = sample_trail_color(color, age, player, self.info.emission);
                 TrailColorSample {
                     color: rgb(color.color_srgb),
                     bloom_alpha: color.bloom_alpha,

@@ -2,13 +2,15 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use scriptsaber_core::trail::{
     MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailFrame, TrailHistorySample, TrailProjection,
-    TrailSection, TrailSettings, TrailState, update_trail_geometry,
+    TrailSection, TrailSettings, TrailState, sample_trail_color, update_trail_geometry,
 };
 use scriptsaber_core::{
-    BladeColor, ColorTexture, FrameEvaluationError, FrameHand, FrameHistory, FramePaint,
-    FrameTarget, FrameUpdate, GeometryHalt, GeometryScene, GeometryStep, MeshMaterial,
-    SceneFrameProgram, SceneHandle, SceneMesh, SceneSection, TextureAxis, TrailBlend, TrailColor,
-    TrailKind,
+    FrameHistory, GeometryHalt, GeometryScene, GeometryStep, SceneFrameProgram, SceneHandle,
+    SceneMesh, SceneSection,
+};
+use scriptsaber_model::{
+    BladeColor, ColorTexture, FrameEvaluationError, FrameHand, FramePaint, FrameTarget,
+    FrameUpdate, MeshMaterial, TextureAxis, TrailBlend, TrailColor, TrailKind,
 };
 use serde_json::{Value, json};
 
@@ -286,7 +288,7 @@ impl Session {
 }
 
 fn evaluate_updates(
-    program: &scriptsaber_core::FrameProgram,
+    program: &scriptsaber_model::FrameProgram,
     history: &FrameHistory<'_>,
     hand: FrameHand,
     time: f64,
@@ -563,10 +565,12 @@ pub(crate) fn build_trail(
     let mut vertices = Vec::with_capacity(count * 2);
     let mut indices = Vec::new();
     for section in &sections[..count] {
-        let sample =
-            appearance
-                .paint
-                .sample(section.age, appearance.player_color, appearance.emission);
+        let sample = sample_trail_color(
+            appearance.paint,
+            section.age,
+            appearance.player_color,
+            appearance.emission,
+        );
         let base = vertices.len() as u32;
         if section.joins_previous != 0 && base >= 2 {
             indices.extend_from_slice(&[base - 2, base - 1, base, base, base - 1, base + 1]);

@@ -1,5 +1,5 @@
 use crate::{App, ui::views::Page};
-use scriptsaber_core::{Dimension, ParameterDefinition, SaberAdjustments};
+use scriptsaber_model::{Dimension, ParameterDefinition, SaberAdjustments};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Adjustment {

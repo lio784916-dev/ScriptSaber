@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use scriptsaber_core::{GeometryChange, MeshKind, build_mesh, geometry_steps, open};
+use scriptsaber_core::{GeometryChange, build_mesh, geometry_steps, open};
+use scriptsaber_model::MeshKind;
 
 #[test]
 fn records_each_etched_operation_in_evaluation_order() {

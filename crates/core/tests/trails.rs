@@ -1,8 +1,9 @@
-use scriptsaber_core::analysis::{Scope, ValueType, analyze};
-use scriptsaber_core::{
-    FramePaint, FrameTarget, GeometryChange, TrailBlend, TrailColor, TrailKind, geometry_scene,
-    geometry_steps, open,
-};
+use scriptsaber_core::FrameProgramExt;
+use scriptsaber_core::analysis::{Scope, analyze};
+use scriptsaber_core::trail::sample_trail_color;
+use scriptsaber_core::{GeometryChange, geometry_scene, geometry_steps, open};
+use scriptsaber_model::ValueType;
+use scriptsaber_model::{FramePaint, FrameTarget, TrailBlend, TrailColor, TrailKind};
 
 const BODY: &str = "blade { let body = box(1mm, 1mm, 1mm) }\ngrip {}\n";
 
@@ -48,7 +49,7 @@ fn plane_and_line_apply_defaults_and_named_arguments_in_any_order() {
     assert_eq!(sheet.emission(), 1.0);
     assert_eq!(
         sheet.color(),
-        &TrailColor::Solid(scriptsaber_core::BladeColor::PlayerColor)
+        &TrailColor::Solid(scriptsaber_model::BladeColor::PlayerColor)
     );
     assert_eq!((edge.name(), edge.kind()), ("edge", TrailKind::Line));
     assert_eq!((edge.z_m(), edge.width_m()), (0.65, 0.008));
@@ -66,7 +67,7 @@ fn plane_and_line_apply_defaults_and_named_arguments_in_any_order() {
     assert_eq!(edge.emission(), 2.5);
     assert_eq!(
         edge.color(),
-        &TrailColor::Solid(scriptsaber_core::BladeColor::FixedSrgb([0x12, 0x56, 0xFF]))
+        &TrailColor::Solid(scriptsaber_model::BladeColor::FixedSrgb([0x12, 0x56, 0xFF]))
     );
 }
 
@@ -327,15 +328,15 @@ fn updates_live_plane_and_line_trails_from_their_handlers() {
     );
     let definition = open(text.as_bytes()).unwrap();
     let program = definition.frame_program().unwrap();
-    let mut updates = [scriptsaber_core::FrameUpdate::default(); 2];
+    let mut updates = [scriptsaber_model::FrameUpdate::default(); 2];
     assert_eq!(program.evaluate(0.5, &mut updates), Ok(2));
     assert_eq!(updates[0].target, FrameTarget::Trail(0));
-    let scriptsaber_core::FramePaint::Solid(first) = updates[0].paint else {
+    let scriptsaber_model::FramePaint::Solid(first) = updates[0].paint else {
         panic!("expected a solid update");
     };
     assert_eq!(first, [0xFF, 0xFF, 0xFF]);
     assert_eq!(updates[1].target, FrameTarget::Trail(1));
-    let scriptsaber_core::FramePaint::Solid(second) = updates[1].paint else {
+    let scriptsaber_model::FramePaint::Solid(second) = updates[1].paint else {
         panic!("expected a solid update");
     };
     assert_eq!(second, [0x08, 0x10, 0x18]);
@@ -348,7 +349,7 @@ fn frame_gradients_accept_player_stops_and_clamp_dynamic_positions() {
     );
     let definition = open(text.as_bytes()).unwrap();
     let program = definition.frame_program().unwrap();
-    let mut updates = [scriptsaber_core::FrameUpdate::default(); 1];
+    let mut updates = [scriptsaber_model::FrameUpdate::default(); 1];
     assert_eq!(program.evaluate(4.0, &mut updates), Ok(1));
     let FramePaint::Gradient(gradient) = updates[0].paint else {
         panic!("expected a gradient");
@@ -356,12 +357,12 @@ fn frame_gradients_accept_player_stops_and_clamp_dynamic_positions() {
     assert_eq!(gradient.stops().len(), 3);
     assert_eq!(
         gradient.stops()[0].color,
-        scriptsaber_core::BladeColor::PlayerColor
+        scriptsaber_model::BladeColor::PlayerColor
     );
     assert_eq!(gradient.stops()[1].position, 0.5);
     assert_eq!(
         gradient.stops()[2].color,
-        scriptsaber_core::BladeColor::FixedSrgb([0xFF, 0, 0])
+        scriptsaber_model::BladeColor::FixedSrgb([0xFF, 0, 0])
     );
 
     assert_eq!(program.evaluate(8.0, &mut updates), Ok(1));
@@ -381,7 +382,7 @@ fn frame_gradients_accept_player_stops_and_clamp_dynamic_positions() {
     );
     let definition = open(mixed.as_bytes()).unwrap();
     let program = definition.frame_program().unwrap();
-    let mut updates = [scriptsaber_core::FrameUpdate::default(); 2];
+    let mut updates = [scriptsaber_model::FrameUpdate::default(); 2];
     assert_eq!(program.evaluate(0.0, &mut updates), Ok(2));
     assert!(matches!(
         updates[0].paint,
@@ -441,18 +442,18 @@ fn static_gradients_accept_stops_and_sample_srgb_colors() {
     assert_eq!(stops[1].position, 0.5);
     let color = definition.trails()[0].color();
     assert_eq!(
-        color.sample(0.0, [10, 20, 30], 2.0),
-        scriptsaber_core::TrailSample {
+        sample_trail_color(color, 0.0, [10, 20, 30], 2.0),
+        scriptsaber_model::TrailSample {
             color_srgb: [0xFF, 0, 0],
             bloom_alpha: 0.0,
         }
     );
     assert_eq!(
-        color.sample(0.25, [10, 20, 30], 2.0).color_srgb,
+        sample_trail_color(color, 0.25, [10, 20, 30], 2.0).color_srgb,
         [0x80, 0x80, 0]
     );
     assert_eq!(
-        color.sample(1.0, [10, 20, 30], 2.0).color_srgb,
+        sample_trail_color(color, 1.0, [10, 20, 30], 2.0).color_srgb,
         [0, 0, 0xFF]
     );
 }
@@ -465,18 +466,18 @@ fn gradients_allow_equal_positions_and_player_color_bloom() {
     let definition = open(text.as_bytes()).unwrap();
     let color = definition.trails()[0].color();
     assert_eq!(
-        color.sample(0.0, [10, 20, 30], 1.5),
-        scriptsaber_core::TrailSample {
+        sample_trail_color(color, 0.0, [10, 20, 30], 1.5),
+        scriptsaber_model::TrailSample {
             color_srgb: [10, 20, 30],
             bloom_alpha: 1.0,
         }
     );
     assert_eq!(
-        color.sample(0.5, [10, 20, 30], 1.5).color_srgb,
+        sample_trail_color(color, 0.5, [10, 20, 30], 1.5).color_srgb,
         [0, 0xFF, 0]
     );
     assert_eq!(
-        color.sample(0.75, [10, 20, 30], 1.5).color_srgb,
+        sample_trail_color(color, 0.75, [10, 20, 30], 1.5).color_srgb,
         [0, 0x80, 0x80]
     );
 }
@@ -518,13 +519,13 @@ trail {
     assert_eq!((sheet.bottom_m(), sheet.top_m()), (0.0, 0.55));
     assert_eq!(
         sheet.color(),
-        &TrailColor::Solid(scriptsaber_core::BladeColor::PlayerColor)
+        &TrailColor::Solid(scriptsaber_model::BladeColor::PlayerColor)
     );
     assert_eq!(sheet.emission(), 1.5);
     assert_eq!((edge.z_m(), edge.width_m()), (0.6, 0.008));
     assert_eq!(
         edge.color(),
-        &TrailColor::Solid(scriptsaber_core::BladeColor::PlayerColor)
+        &TrailColor::Solid(scriptsaber_model::BladeColor::PlayerColor)
     );
 
     let analysis = analyze(text);

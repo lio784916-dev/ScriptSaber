@@ -115,7 +115,7 @@ v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,5
 
 ## 色、発光、Bloom
 
-固定色と `.onFrame` の更新色は sRGB の RGB 各 8 bit。`context.playerColor` は PC の各手のゲーム設定色で、Studio では左 `(255,50,65)` と右 `(45,127,255)`。既定の材質は照明ありで、`context.playerColor`、`emission = 1`、`metallic = 0`、`roughness = 0.5`、`fresnel = 0.04`、Bloom 0。`emission` は 0〜8 の定数で、更新色にも同じ倍率を使う。[材質の既定値](../crates/core/src/surface.rs) · [発光の値域](../crates/core/src/syntax.rs) · [Studio の色](../crates/app/src/authoring/session/scene.rs)
+固定色と `.onFrame` の更新色は sRGB の RGB 各 8 bit。`context.playerColor` は PC の各手のゲーム設定色で、Studio では左 `(255,50,65)` と右 `(45,127,255)`。既定の材質は照明ありで、`context.playerColor`、`emission = 1`、`metallic = 0`、`roughness = 0.5`、`fresnel = 0.04`、Bloom 0。`emission` は 0〜8 の定数で、更新色にも同じ倍率を使う。[材質の既定値](../crates/model/src/surface.rs) · [発光の値域](../crates/core/src/syntax.rs) · [Studio の色](../crates/app/src/authoring/session/scene.rs)
 
 `.onFrame` の `mix` は補間係数を 0〜1 に収め、sRGB バイトを成分ごとに補間する。最も近い整数へ丸め、整数の中間なら大きい方を使う。PC と Studio は、手ごとの速度と履歴に曲共通のイベントを組み合わせて左右別に評価し、更新がなければ基本色を使う。PC は同じ Unity フレームの左右で同じ曲内時刻と履歴を参照し、一時停止中は時刻を進めず、曲の開始やシークで履歴を初期化する。Studio はスイングの再生状態にかかわらず、試射時計の現在時刻までの入力列から履歴を再現する。フレーム評価の失敗時は、PC は両手のメッシュとトレイルをゲーム標準へ戻し、Studio は失敗した手のメッシュとトレイルを基本色で表示し続ける。これは v1 の描画差として認める。`.onFrame` のメッシュ更新は材質の有効色だけを置き換える。トレイルの単色更新は固定 sRGB で Bloom アルファ 0、グラデーション更新は停止色にプレイヤー色の印を持てる。[色の補間](../crates/core/src/frame.rs) · [Studio のフレーム評価](../crates/app/src/authoring/session/scene.rs) · [PC のフレーム更新](../mod/ScriptSaber/Plugin.cs)
 
@@ -123,7 +123,7 @@ v1 のソース上限は、先頭 BOM を含む UTF-8 の生バイト数で 65,5
 
 コアは帯の両端（`line` は中心線）を中央と 4 分点で評価し、弦からの投影誤差が 0.75 px を超える区間を二分する。投影できない場合はワールド空間で 1 mm を目安にする。1 区間の分割は最大 8 個、姿勢履歴は最大 240 件。表示期限まで補間し、断面ごとに接続情報・年齢・強度を返す。年齢で色を評価する。PC は `Camera.main` の投影情報を渡し、容量不足時は同じフレームを再試行する。Studio は時系列の合成姿勢を相対時刻・原点基準で評価し、`f64` の平行移動を反映したメッシュをプレビュー ABI で渡す。[共通の断面生成](../crates/core/src/trail.rs) · [Windows ABI](unified-runtime-abi.md#トレイル断面と色) · [PC のトレイル描画](../mod/ScriptSaber/SaberTrailVisual.cs)
 
-静的および更新のトレイル グラデーションは、各描画サンプルの年齢 `age`（新しい側 0、古い側 1）で sRGB バイトの停止色を補間する。`newness = 1 - age`、`intensity = newness * opacity` とし、サンプル色は Linear に変換してから頂点色として補間する。Bloom アルファは停止色ごとの色取得元と `emission` から決め、色と同じく補間して `intensity` を掛ける。停止色の位置が等しい場合は後ろの色を優先し、範囲外の `age` は端の色へクランプする。更新の動的な位置は評価時に 0〜1 に収め、前の位置より小さければ前の位置にそろえる。サンプル間は頂点補間のため、厳密なピクセル単位の sRGB 補間ではない。[トレイル色のサンプル](../crates/core/src/lib.rs) · [Studio のトレイル](../crates/app/src/authoring/session/scene.rs) · [PC のトレイル描画](../mod/ScriptSaber/SaberTrailVisual.cs)
+静的および更新のトレイル グラデーションは、各描画サンプルの年齢 `age`（新しい側 0、古い側 1）で sRGB バイトの停止色を補間する。`newness = 1 - age`、`intensity = newness * opacity` とし、サンプル色は Linear に変換してから頂点色として補間する。Bloom アルファは停止色ごとの色取得元と `emission` から決め、色と同じく補間して `intensity` を掛ける。停止色の位置が等しい場合は後ろの色を優先し、範囲外の `age` は端の色へクランプする。更新の動的な位置は評価時に 0〜1 に収め、前の位置より小さければ前の位置にそろえる。サンプル間は頂点補間のため、厳密なピクセル単位の sRGB 補間ではない。[トレイル色のサンプル](../crates/core/src/trail.rs) · [Studio のトレイル](../crates/app/src/authoring/session/scene.rs) · [PC のトレイル描画](../mod/ScriptSaber/SaberTrailVisual.cs)
 
 各ホストのメッシュ材質の線形化は RGB 各成分に次の式を適用する。`s` は sRGB バイトを 255 で割った値。`v` は Linear RGB の成分で、sRGB へ戻す前に `max(v, 0)` にする。キャンバス合成の出力 RGB は 0〜1 に収める。[WebGL2 の色変換と合成](../hosts/web/src/shaders.js)
 
@@ -142,7 +142,7 @@ Bloom 寄与があるとき、各辺を半分に切り上げた解像度で、�
 
 ## メッシュ材質
 
-各ホストは有効な sRGB 色を線形化し、UV 縞と 3D 色ノイズのうち指定された色倍率を成分ごとに掛けて `B` を求める。`.unlit()` を指定した材質は `B * emission` で描く。光学値や法線マップとの併記は診断エラーになる。`bloom` の既定値は 0 で、色の取得元や照明の有無にかかわらず同じ値を適用する。[材質の型と既定値](../crates/core/src/surface.rs) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
+各ホストは有効な sRGB 色を線形化し、UV 縞と 3D 色ノイズのうち指定された色倍率を成分ごとに掛けて `B` を求める。`.unlit()` を指定した材質は `B * emission` で描く。光学値や法線マップとの併記は診断エラーになる。`bloom` の既定値は 0 で、色の取得元や照明の有無にかかわらず同じ値を適用する。[材質の型と既定値](../crates/model/src/surface.rs) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
 
 ### UV 縞の積分
 
@@ -159,7 +159,7 @@ f < 1024 かつ abs(p) < 4194304 のとき
 
 ### シード付き 3D 格子ノイズ
 
-`position / scale` が格子座標。`position` は移動と左手の鏡映を反映したセイバーのローカル位置、`scale` は正の格子間隔 (m)。PC と Web は鏡映後の位置を使うため、左右のノイズはそれぞれの座標から決まる。絶対値が全成分で `4194304` 未満なら `floor` がセル、`fract` がセル内位置 `f`。範囲外は値 0.5、勾配 0。`seed` は `u32`。[ノイズの設定](../crates/core/src/surface.rs) · [PC のシード設定](../mod/ScriptSaber/SaberShaders.cs) · [Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
+`position / scale` が格子座標。`position` は移動と左手の鏡映を反映したセイバーのローカル位置、`scale` は正の格子間隔 (m)。PC と Web は鏡映後の位置を使うため、左右のノイズはそれぞれの座標から決まる。絶対値が全成分で `4194304` 未満なら `floor` がセル、`fract` がセル内位置 `f`。範囲外は値 0.5、勾配 0。`seed` は `u32`。[ノイズの設定](../crates/model/src/surface.rs) · [PC のシード設定](../mod/ScriptSaber/SaberShaders.cs) · [Unity シェーダー](../mod/ScriptSaber/Shaders/Surface.shader) · [WebGL2 シェーダー](../hosts/web/src/shaders.js)
 
 格子点 `(x,y,z)` のハッシュは符号付き座標を 32 bit のビット列として扱い、乗算を `2^32` で折り返す。`>>` は論理右シフト。
 

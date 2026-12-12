@@ -1,4 +1,4 @@
-use scriptsaber_core::{
+use scriptsaber_model::{
     BladeColor, ColorTexture, FramePaint, GradientStop, MeshMaterial, TrailColor,
 };
 

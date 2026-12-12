@@ -1,114 +1,13 @@
-use std::{error::Error, fmt};
+use std::sync::Arc;
 
-use crate::{
-    BladeColor, Dimension, FrameContext, FrameEvent, FrameEventState, FramePart, GradientStop,
-    MAX_GRADIENT_STOPS, MAX_MESHES, MAX_TRAILS, analysis::ValueType,
+use scriptsaber_model::{
+    Binary, BladeColor, FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameContext, FrameEvaluationError,
+    FrameEvent, FrameEventState, FrameGradient, FramePaint, FramePart, FrameProgram, FrameTarget,
+    FrameUpdate, GradientStop, MAX_FRAME_DEPTH, MAX_FRAME_STEPS, MAX_GRADIENT_STOPS, MAX_MESHES,
+    MAX_TRAILS, frame_bytecode::*,
 };
 
-const PROGRAM_HEADER: [u8; 4] = *b"SSF\x05";
-pub(crate) const MAX_FRAME_STEPS: usize = 128;
-pub(crate) const MAX_FRAME_DEPTH: usize = 16;
-const MAX_RGB: u32 = 0x00FF_FFFF;
-const PLAYER_COLOR: u32 = 0x0100_0000;
-
-const SPEED: u8 = 0;
-const DIVIDE: u8 = 1;
-const CLAMP: u8 = 2;
-const COLOR: u8 = 3;
-const GRADIENT: u8 = 4;
-const EVENT_ELAPSED: u8 = 5;
-const EVENT_COUNT: u8 = 6;
-const COMBO: u8 = 7;
-const LATEST: u8 = 8;
-const MIX: u8 = 9;
-const MATCH: u8 = 10;
-const HANDLER: u8 = 11;
-const REMAINDER: u8 = 12;
-const COMPARE: u8 = 13;
-const NOT: u8 = 14;
-const SELECT: u8 = 15;
-const PART_ELAPSED: u8 = 16;
-const PART_COUNT: u8 = 17;
-const NUMBER: u8 = 0;
-const REGISTER: u8 = 1;
-const RGB: u8 = 2;
-const EVENT: u8 = 3;
-const BOOL: u8 = 4;
-const WILDCARD: u8 = u8::MAX;
-
-/// Input mask bits returned with the extracted program.
-pub const FRAME_INPUT_SPEED: u32 = 1;
-pub const FRAME_INPUT_EVENTS: u32 = 2;
-/// Bit in `FrameProgram::event_kinds` for a reference to `events.combo`.
-pub const FRAME_EVENT_COMBO: u32 = 1 << FrameEvent::KINDS.len();
-const MESH: u8 = 0;
-const TRAIL: u8 = 1;
-
-/// The object changed by one frame color update.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrameTarget {
-    /// Zero-based index into [`crate::SaberDefinition::meshes`].
-    Mesh(usize),
-    /// Zero-based index into [`crate::SaberDefinition::trails`].
-    Trail(usize),
-}
-
-/// A fixed-capacity gradient payload in a frame update.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FrameGradient {
-    stops: [GradientStop; MAX_GRADIENT_STOPS],
-    count: usize,
-}
-
-impl FrameGradient {
-    pub(crate) fn new(stops: &[GradientStop]) -> Option<Self> {
-        if !(2..=MAX_GRADIENT_STOPS).contains(&stops.len()) {
-            return None;
-        }
-        let mut values = [GradientStop {
-            position: 0.0,
-            color: BladeColor::FixedSrgb([0, 0, 0]),
-        }; MAX_GRADIENT_STOPS];
-        values[..stops.len()].copy_from_slice(stops);
-        Some(Self {
-            stops: values,
-            count: stops.len(),
-        })
-    }
-
-    pub fn stops(&self) -> &[GradientStop] {
-        &self.stops[..self.count]
-    }
-}
-
-/// The color payload of one frame update.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FramePaint {
-    Solid([u8; 3]),
-    Gradient(FrameGradient),
-}
-
-impl Default for FramePaint {
-    fn default() -> Self {
-        Self::Solid([0; 3])
-    }
-}
-
-/// One ordered color update for a mesh or trail.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FrameUpdate {
-    pub target: FrameTarget,
-    pub paint: FramePaint,
-}
-
-impl Default for FrameUpdate {
-    fn default() -> Self {
-        Self {
-            target: FrameTarget::Mesh(0),
-            paint: FramePaint::Solid([0; 3]),
-        }
-    }
-}
+use crate::frame_events::{FrameHistory, SongEventHistory, frame_history, shared_frame_history};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Target {
@@ -163,132 +62,6 @@ impl FrameValue {
             Self::Event(value) => Some(value),
             _ => None,
         }
-    }
-}
-
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Binary {
-    Divide,
-    Remainder,
-    Less,
-    LessEqual,
-    Greater,
-    GreaterEqual,
-    Equal,
-    NotEqual,
-    And,
-    Or,
-}
-
-impl Binary {
-    const COMPARISONS: [Self; 6] = [
-        Self::Less,
-        Self::LessEqual,
-        Self::Greater,
-        Self::GreaterEqual,
-        Self::Equal,
-        Self::NotEqual,
-    ];
-
-    pub(crate) fn at(text: &str) -> Option<Self> {
-        [
-            Self::Divide,
-            Self::Remainder,
-            Self::LessEqual,
-            Self::GreaterEqual,
-            Self::Less,
-            Self::Greater,
-            Self::Equal,
-            Self::NotEqual,
-            Self::And,
-            Self::Or,
-        ]
-        .into_iter()
-        .find(|op| text.starts_with(op.text()))
-    }
-
-    pub(crate) fn text(self) -> &'static str {
-        match self {
-            Self::Divide => "/",
-            Self::Remainder => "%",
-            Self::Less => "<",
-            Self::LessEqual => "<=",
-            Self::Greater => ">",
-            Self::GreaterEqual => ">=",
-            Self::Equal => "==",
-            Self::NotEqual => "!=",
-            Self::And => "&&",
-            Self::Or => "||",
-        }
-    }
-
-    pub(crate) fn precedence(self) -> u8 {
-        match self {
-            Self::Or => 1,
-            Self::And => 2,
-            Self::Equal | Self::NotEqual => 3,
-            Self::Less | Self::LessEqual | Self::Greater | Self::GreaterEqual => 4,
-            Self::Divide | Self::Remainder => 5,
-        }
-    }
-
-    pub(crate) fn is_comparison(self) -> bool {
-        Self::COMPARISONS.contains(&self)
-    }
-
-    pub(crate) fn result_type(self, left: ValueType, right: ValueType) -> Option<ValueType> {
-        use crate::analysis::ValueType::{Bool, Event, Number};
-        match (self, left, right) {
-            (Self::Divide, Number(left), Number(right)) => left.divide(right).map(Number),
-            (Self::Remainder, Number(Dimension::Scalar), Number(Dimension::Scalar)) => Some(left),
-            (Self::And | Self::Or | Self::Equal | Self::NotEqual, Bool, Bool)
-            | (Self::Equal | Self::NotEqual, Event, Event) => Some(Bool),
-            (operator, Number(left), Number(right))
-                if operator.is_comparison() && left == right =>
-            {
-                Some(Bool)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn arithmetic(self, left: f64, divisor: f64) -> Option<f64> {
-        match self {
-            Self::Divide if left == f64::INFINITY => Some(left),
-            Self::Divide => {
-                let result = left / divisor;
-                (result.is_finite() && (left == 0.0 || result != 0.0)).then_some(result)
-            }
-            Self::Remainder => left.is_finite().then(|| left % divisor),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn compare(self, left: FrameValue, right: FrameValue) -> Option<FrameValue> {
-        let result = match (left, right) {
-            (FrameValue::Number(left), FrameValue::Number(right)) => match self {
-                Self::Less => left < right,
-                Self::LessEqual => left <= right,
-                Self::Greater => left > right,
-                Self::GreaterEqual => left >= right,
-                Self::Equal => left == right,
-                Self::NotEqual => left != right,
-                _ => return None,
-            },
-            (FrameValue::Bool(left), FrameValue::Bool(right))
-                if matches!(self, Self::Equal | Self::NotEqual) =>
-            {
-                (left == right) == (self == Self::Equal)
-            }
-            (FrameValue::Event(left), FrameValue::Event(right))
-                if matches!(self, Self::Equal | Self::NotEqual) =>
-            {
-                (left == right) == (self == Self::Equal)
-            }
-            _ => return None,
-        };
-        Some(FrameValue::Bool(result))
     }
 }
 
@@ -361,34 +134,52 @@ pub(crate) enum Instruction {
     },
 }
 
-/// The reusable event predicates and object color handlers of one definition.
-#[derive(Clone, PartialEq)]
-pub struct FrameProgram {
-    bytes: Vec<u8>,
-    update_count: usize,
-    input_mask: u32,
-    event_kinds: [u32; 3],
-    condition_start: usize,
+pub(crate) fn binary_arithmetic(operator: Binary, left: f64, divisor: f64) -> Option<f64> {
+    match operator {
+        Binary::Divide if left == f64::INFINITY => Some(left),
+        Binary::Divide => {
+            let result = left / divisor;
+            (result.is_finite() && (left == 0.0 || result != 0.0)).then_some(result)
+        }
+        Binary::Remainder => left.is_finite().then(|| left % divisor),
+        _ => None,
+    }
 }
 
-impl FrameProgram {
-    pub fn update_count(&self) -> usize {
-        self.update_count
-    }
+pub(crate) fn binary_compare(
+    operator: Binary,
+    left: FrameValue,
+    right: FrameValue,
+) -> Option<FrameValue> {
+    let result = match (left, right) {
+        (FrameValue::Number(left), FrameValue::Number(right)) => match operator {
+            Binary::Less => left < right,
+            Binary::LessEqual => left <= right,
+            Binary::Greater => left > right,
+            Binary::GreaterEqual => left >= right,
+            Binary::Equal => left == right,
+            Binary::NotEqual => left != right,
+            _ => return None,
+        },
+        (FrameValue::Bool(left), FrameValue::Bool(right))
+            if matches!(operator, Binary::Equal | Binary::NotEqual) =>
+        {
+            (left == right) == (operator == Binary::Equal)
+        }
+        (FrameValue::Event(left), FrameValue::Event(right))
+            if matches!(operator, Binary::Equal | Binary::NotEqual) =>
+        {
+            (left == right) == (operator == Binary::Equal)
+        }
+        _ => return None,
+    };
+    Some(FrameValue::Bool(result))
+}
 
-    pub fn input_mask(&self) -> u32 {
-        self.input_mask
-    }
-
-    /// Event inputs referenced by this part's handlers and event conditions.
-    /// Bit `i` corresponds to `FrameEvent::KINDS[i]`, with `FRAME_EVENT_COMBO`
-    /// reserved for `events.combo`.
-    pub fn event_kinds(&self, part: FramePart) -> u32 {
-        self.event_kinds[part as usize]
-    }
-
+/// フレームプログラムを評価し、曲の再生に対応するイベント履歴を初期化する。
+pub trait FrameProgramExt: Sized {
     /// Evaluates at the given hand speed with no recorded events.
-    pub fn evaluate(
+    fn evaluate(
         &self,
         speed_mps: f32,
         updates: &mut [FrameUpdate],
@@ -399,119 +190,158 @@ impl FrameProgram {
     /// Evaluates one hand with the supplied built-in inputs and empty part histories.
     /// Use a `FrameHistory` to evaluate part events after notifications.
     /// Errors leave `updates` untouched.
-    pub fn evaluate_with_context(
+    fn evaluate_with_context(
+        &self,
+        context: &FrameContext,
+        updates: &mut [FrameUpdate],
+    ) -> Result<usize, FrameEvaluationError>;
+
+    /// Starts a song at time zero. Initially true predicates have zero fires.
+    fn history(&self) -> Result<FrameHistory<'_>, FrameEvaluationError>;
+
+    /// Starts a history for only the selected part of this definition.
+    fn history_for(&self, part: FramePart) -> Result<FrameHistory<'_>, FrameEvaluationError>;
+
+    /// Initializes a newly selected part against the current song with zero part fires.
+    fn shared_history_for(
+        self: Arc<Self>,
+        part: FramePart,
+        song: SongEventHistory,
+        mask: u32,
+    ) -> Result<FrameHistory<'static>, FrameEvaluationError>;
+}
+
+impl FrameProgramExt for FrameProgram {
+    fn evaluate_with_context(
         &self,
         context: &FrameContext,
         updates: &mut [FrameUpdate],
     ) -> Result<usize, FrameEvaluationError> {
-        self.evaluate_with_history(context, &[], None, updates)
+        evaluate_with_history(self, context, &[], None, updates)
     }
 
-    pub(crate) fn evaluate_with_history(
-        &self,
-        context: &FrameContext,
-        part_events: &[FrameEventState],
-        selected: Option<FramePart>,
-        updates: &mut [FrameUpdate],
-    ) -> Result<usize, FrameEvaluationError> {
-        if !valid_speed(context.speed_mps) {
-            return Err(FrameEvaluationError::InvalidSpeed);
-        }
-        if !context.valid_events() {
-            return Err(FrameEvaluationError::InvalidEvents);
-        }
-        let mut scratch = [FrameUpdate::default(); MAX_FRAME_STEPS];
-        let (count, _, _) = run_program(
-            &self.bytes,
-            context,
-            part_events,
-            &mut scratch,
-            true,
-            selected,
-        )
-        .ok_or(FrameEvaluationError::UnrepresentableNumber)?;
-        let output = updates
-            .get_mut(..count)
-            .ok_or(FrameEvaluationError::BufferTooSmall { required: count })?;
-        output.copy_from_slice(&scratch[..count]);
-        Ok(count)
+    fn history(&self) -> Result<FrameHistory<'_>, FrameEvaluationError> {
+        frame_history(self, None)
     }
 
-    pub(crate) fn compile(
-        mesh_count: usize,
-        trail_count: usize,
-        instructions: &[Instruction],
-        conditions: &[EventCondition],
-        event_kinds: [u32; 3],
-    ) -> Option<Self> {
-        let update_count = instructions
-            .iter()
-            .filter(|op| matches!(op, Instruction::Color { .. } | Instruction::Gradient { .. }))
-            .count();
-        if update_count == 0 && conditions.is_empty() {
-            return None;
-        }
-        let mut bytes = PROGRAM_HEADER.to_vec();
-        bytes.extend([
-            mesh_count as u8,
-            trail_count as u8,
-            instructions.len() as u8,
-            update_count as u8,
-            conditions.len() as u8,
-        ]);
-        encode_instructions(&mut bytes, instructions);
-        for condition in conditions {
-            bytes.push(condition.part as u8);
-            encode_branch(&mut bytes, &condition.branch);
-        }
-        Some(Self::checked(bytes, event_kinds).expect("checked frame instructions"))
+    fn history_for(&self, part: FramePart) -> Result<FrameHistory<'_>, FrameEvaluationError> {
+        frame_history(self, Some(part))
     }
 
-    fn checked(bytes: Vec<u8>, event_kinds: [u32; 3]) -> Option<Self> {
-        let mut scratch = [FrameUpdate::default(); MAX_FRAME_STEPS];
-        let (update_count, input_mask, condition_start) = run_program(
-            &bytes,
-            &FrameContext::with_speed(0.0),
-            &[],
-            &mut scratch,
-            false,
-            None,
-        )?;
-        Some(Self {
-            bytes,
-            update_count,
-            input_mask,
-            event_kinds,
-            condition_start,
-        })
+    fn shared_history_for(
+        self: Arc<Self>,
+        part: FramePart,
+        song: SongEventHistory,
+        mask: u32,
+    ) -> Result<FrameHistory<'static>, FrameEvaluationError> {
+        shared_frame_history(self, part, song, mask)
     }
+}
 
-    pub(crate) fn predicates(
-        &self,
-        context: &FrameContext,
-        truths: &mut [bool; MAX_FRAME_STEPS],
-        selected: Option<FramePart>,
-    ) -> Result<(), FrameEvaluationError> {
-        let mut bytes = &self.bytes[self.condition_start..];
-        let mut scratch = [];
-        let mut evaluation = Evaluation::new(context, &[], &mut scratch, [0; 5]);
-        evaluation.in_condition = true;
-        for truth in truths {
-            if bytes.is_empty() {
-                break;
-            }
-            let part = take_byte(&mut bytes)
-                .and_then(FramePart::from_code)
-                .expect("validated condition part");
-            let active = selected.is_none_or(|selected| selected == part);
-            let value = evaluation
-                .branch(&mut bytes, 0, 0, active)
-                .and_then(FrameValue::boolean)
-                .ok_or(FrameEvaluationError::UnrepresentableNumber)?;
-            *truth = active && value;
-        }
-        Ok(())
+pub(crate) fn evaluate_with_history(
+    program: &FrameProgram,
+    context: &FrameContext,
+    part_events: &[FrameEventState],
+    selected: Option<FramePart>,
+    updates: &mut [FrameUpdate],
+) -> Result<usize, FrameEvaluationError> {
+    if !valid_speed(context.speed_mps) {
+        return Err(FrameEvaluationError::InvalidSpeed);
     }
+    if !context.valid_events() {
+        return Err(FrameEvaluationError::InvalidEvents);
+    }
+    let mut scratch = [FrameUpdate::default(); MAX_FRAME_STEPS];
+    let (count, _, _) = run_program(
+        program.bytecode(),
+        context,
+        part_events,
+        &mut scratch,
+        true,
+        selected,
+    )
+    .ok_or(FrameEvaluationError::UnrepresentableNumber)?;
+    let output = updates
+        .get_mut(..count)
+        .ok_or(FrameEvaluationError::BufferTooSmall { required: count })?;
+    output.copy_from_slice(&scratch[..count]);
+    Ok(count)
+}
+
+pub(crate) fn compile_frame_program(
+    mesh_count: usize,
+    trail_count: usize,
+    instructions: &[Instruction],
+    conditions: &[EventCondition],
+    event_kinds: [u32; 3],
+) -> Option<FrameProgram> {
+    let update_count = instructions
+        .iter()
+        .filter(|op| matches!(op, Instruction::Color { .. } | Instruction::Gradient { .. }))
+        .count();
+    if update_count == 0 && conditions.is_empty() {
+        return None;
+    }
+    let mut bytes = PROGRAM_HEADER.to_vec();
+    bytes.extend([
+        mesh_count as u8,
+        trail_count as u8,
+        instructions.len() as u8,
+        update_count as u8,
+        conditions.len() as u8,
+    ]);
+    encode_instructions(&mut bytes, instructions);
+    for condition in conditions {
+        bytes.push(condition.part as u8);
+        encode_branch(&mut bytes, &condition.branch);
+    }
+    Some(checked_program(bytes, event_kinds).expect("checked frame instructions"))
+}
+
+fn checked_program(bytes: Vec<u8>, event_kinds: [u32; 3]) -> Option<FrameProgram> {
+    let mut scratch = [FrameUpdate::default(); MAX_FRAME_STEPS];
+    let (update_count, input_mask, condition_start) = run_program(
+        &bytes,
+        &FrameContext::with_speed(0.0),
+        &[],
+        &mut scratch,
+        false,
+        None,
+    )?;
+    Some(FrameProgram::from_validated_bytecode(
+        bytes,
+        update_count,
+        input_mask,
+        event_kinds,
+        condition_start,
+    ))
+}
+
+pub(crate) fn predicates(
+    program: &FrameProgram,
+    context: &FrameContext,
+    truths: &mut [bool; MAX_FRAME_STEPS],
+    selected: Option<FramePart>,
+) -> Result<(), FrameEvaluationError> {
+    let mut bytes = program.predicate_bytecode();
+    let mut scratch = [];
+    let mut evaluation = Evaluation::new(context, &[], &mut scratch, [0; 5]);
+    evaluation.in_condition = true;
+    for truth in truths {
+        if bytes.is_empty() {
+            break;
+        }
+        let part = take_byte(&mut bytes)
+            .and_then(FramePart::from_code)
+            .expect("validated condition part");
+        let active = selected.is_none_or(|selected| selected == part);
+        let value = evaluation
+            .branch(&mut bytes, 0, 0, active)
+            .and_then(FrameValue::boolean)
+            .ok_or(FrameEvaluationError::UnrepresentableNumber)?;
+        *truth = active && value;
+    }
+    Ok(())
 }
 
 fn encode_instructions(bytes: &mut Vec<u8>, instructions: &[Instruction]) {
@@ -624,39 +454,6 @@ fn encode_operand(bytes: &mut Vec<u8>, operand: Operand) {
         Operand::Constant(FrameValue::Bool(value)) => bytes.extend([BOOL, u8::from(value)]),
     }
 }
-
-impl fmt::Debug for FrameProgram {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FrameProgram")
-            .field("update_count", &self.update_count)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrameEvaluationError {
-    InvalidSpeed,
-    InvalidEvents,
-    UnrepresentableNumber,
-    BufferTooSmall { required: usize },
-}
-
-impl fmt::Display for FrameEvaluationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidSpeed => f.write_str("frame speed must be finite and nonnegative"),
-            Self::InvalidEvents => f.write_str("frame event snapshot is invalid"),
-            Self::UnrepresentableNumber => {
-                f.write_str("frame arithmetic result is unrepresentable")
-            }
-            Self::BufferTooSmall { required } => {
-                write!(f, "frame output requires {required} entries")
-            }
-        }
-    }
-}
-
-impl Error for FrameEvaluationError {}
 
 pub(crate) fn valid_speed(speed: f32) -> bool {
     speed.is_finite() && speed >= 0.0
@@ -837,7 +634,7 @@ impl<'a> Evaluation<'a> {
                         Binary::Remainder
                     };
                     FrameValue::Number(if active {
-                        operator.arithmetic(value, divisor)?
+                        binary_arithmetic(operator, value, divisor)?
                     } else {
                         0.0
                     })
@@ -849,7 +646,7 @@ impl<'a> Evaluation<'a> {
                         .find(|operator| *operator as u8 == code)?;
                     let left = read_operand(bytes, values)?;
                     let right = read_operand(bytes, values)?;
-                    operator.compare(left, right)?
+                    binary_compare(operator, left, right)?
                 }
                 NOT => FrameValue::Bool(!read_operand(bytes, values)?.boolean()?),
                 SELECT => {

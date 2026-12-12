@@ -1,6 +1,6 @@
-use scriptsaber_core::analysis::{
+use scriptsaber_model::{
     Dimension, ValueType,
-    completion::{ParameterForm, ParameterHint},
+    catalog::{ParameterForm, ParameterHint},
 };
 
 use crate::{

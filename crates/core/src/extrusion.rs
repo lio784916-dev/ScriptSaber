@@ -1,6 +1,4 @@
-use crate::{Mesh, valid_dimension};
-
-pub(crate) const MAX_SECTION_POINTS: usize = 512;
+use scriptsaber_model::{MAX_SECTION_POINTS, Mesh, valid_dimension};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SectionPoint {

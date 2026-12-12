@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 
-use scriptsaber_core::{
-    BladeColor, GeometryChange, Mesh, MeshMaterial, build, build_handle, geometry_steps, open,
-};
+use scriptsaber_core::{GeometryChange, build, build_handle, geometry_steps, open};
+use scriptsaber_model::{BladeColor, Mesh, MeshMaterial};
 
 const SAMPLE: &str = include_str!("fixtures/etched-blade.scriptsaber");
 const CONCAVE: &str = "path2(1mm, 1mm).lineTo(4mm, 1mm).lineTo(4mm, 2mm)\

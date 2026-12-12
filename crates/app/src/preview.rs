@@ -1,9 +1,9 @@
 use std::sync::{Arc, Weak};
 
-use scriptsaber_core::FramePaint;
+use scriptsaber_model::{FrameHand, FramePaint};
 
 use crate::{
-    FrameHand, PreviewMesh, PreviewScene, PreviewTrail,
+    PreviewMesh, PreviewScene, PreviewTrail,
     ai::Focus,
     authoring::{SaberView, Swing},
     content::{ContentPaint, HANDS, SaberContent, trail_paint},

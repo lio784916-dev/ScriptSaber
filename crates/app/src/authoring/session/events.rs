@@ -1,6 +1,6 @@
-use scriptsaber_core::{
-    FrameEvaluationError, FrameEvent, FrameHand, FrameHistory, FrameNotification, FrameProgram,
-    SongEventHistory,
+use scriptsaber_core::{FrameHistory, FrameProgramExt, SongEventHistory};
+use scriptsaber_model::{
+    FrameEvaluationError, FrameEvent, FrameHand, FrameNotification, FrameProgram,
 };
 use serde_json::{Value, json};
 

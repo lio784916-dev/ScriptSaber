@@ -1,7 +1,8 @@
 use scriptsaber_core::analysis::{
-    Dimension, ValueType, analyze,
-    completion::{Completion, CompletionKind, ParameterForm},
+    analyze,
+    completion::{Completion, CompletionKind},
 };
+use scriptsaber_model::{Dimension, ValueType, catalog::ParameterForm};
 
 const ETCHED: &str = include_str!("fixtures/etched-saber.scriptsaber");
 

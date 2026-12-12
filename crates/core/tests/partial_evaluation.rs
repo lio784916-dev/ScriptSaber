@@ -525,6 +525,6 @@ fn partial_geometry_keeps_the_last_successful_segmented_transform() {
     let analysis = scriptsaber_core::analysis::analyze(source);
     assert_eq!(analysis.diagnostics().len(), 1);
     assert!(analysis.declarations().iter().any(|binding| {
-        binding.name == "later" && binding.value_type == scriptsaber_core::analysis::ValueType::Mesh
+        binding.name == "later" && binding.value_type == scriptsaber_model::ValueType::Mesh
     }));
 }

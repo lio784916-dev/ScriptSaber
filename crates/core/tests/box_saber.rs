@@ -1,4 +1,5 @@
-use scriptsaber_core::{BladeColor, Mesh, MeshKind, MeshMaterial, build, build_handle, open};
+use scriptsaber_core::{build, build_handle, open};
+use scriptsaber_model::{BladeColor, Mesh, MeshKind, MeshMaterial};
 
 const SAMPLE: &[u8] = include_bytes!("fixtures/compact-prism-core.scriptsaber");
 const FIXED_BLADE: &str = "blade {\n    let body = box(52mm, 32mm, 700mm).move(z = 350mm).color(#40C080).emission(1.5)\n}\n\ngrip {}\n\ntrail {\n    let ribbon = plane(bottom = 0mm, top = 700mm, emission = 1.5)\n}\n";

@@ -1,19 +1,9 @@
-use crate::{
-    MeshDefinition, MeshKind, MeshSource, SaberDefinition, extrusion::Extrusion, lathe::Lathe,
+use scriptsaber_model::{
+    EvaluatedMesh, Mesh, MeshDefinition, MeshKind, MeshSource, SaberDefinition,
+    catalog::{DEFAULT_ROUND_ROWS, DEFAULT_ROUND_SEGMENTS},
 };
 
-pub(crate) const DEFAULT_ROUND_SEGMENTS: usize = 32;
-pub(crate) const DEFAULT_ROUND_ROWS: usize = 16;
-
-/// A triangle mesh in saber-local meters. Its front faces use Unity's clockwise
-/// winding. Normals point outward, and UV coordinates are in the 0–1 range.
-#[derive(Debug, PartialEq)]
-pub struct Mesh {
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub uvs: Vec<[f32; 2]>,
-    pub indices: Vec<u32>,
-}
+use crate::{extrusion::Extrusion, lathe::Lathe};
 
 /// Negates saber-local X coordinates and reverses triangle winding to preserve front faces.
 pub fn mirror_x(positions: &mut [[f32; 3]], normals: &mut [[f32; 3]], indices: &mut [u32]) {
@@ -52,36 +42,39 @@ pub fn build_mesh(definition: &MeshDefinition) -> Mesh {
     definition.mesh.rounded(definition.adjust_scale)
 }
 
-/// Evaluated source geometry, before the final adjustment multipliers.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct EvaluatedMesh {
-    positions: Vec<[f64; 3]>,
-    normals: Vec<[f64; 3]>,
-    uvs: Vec<[f32; 2]>,
-    indices: Vec<u32>,
-}
-
-impl From<Mesh> for EvaluatedMesh {
-    fn from(mesh: Mesh) -> Self {
-        Self {
-            positions: mesh
-                .positions
-                .into_iter()
-                .map(|p| p.map(f64::from))
-                .collect(),
-            normals: mesh.normals.into_iter().map(|n| n.map(f64::from)).collect(),
-            uvs: mesh.uvs,
-            indices: mesh.indices,
-        }
+fn evaluated_mesh(mesh: Mesh) -> EvaluatedMesh {
+    EvaluatedMesh {
+        positions: mesh
+            .positions
+            .into_iter()
+            .map(|p| p.map(f64::from))
+            .collect(),
+        normals: mesh.normals.into_iter().map(|n| n.map(f64::from)).collect(),
+        uvs: mesh.uvs,
+        indices: mesh.indices,
     }
 }
 
-impl EvaluatedMesh {
-    pub(crate) fn vertex_count(&self) -> usize {
-        self.positions.len()
-    }
+pub(crate) trait EvaluatedMeshGeometry {
+    fn append(&mut self, other: &Self);
+    fn repeat(&mut self, count: usize, transform: impl FnMut(&mut Self, usize));
+    fn mirror(&mut self, axis: usize);
+    fn translate(&mut self, offset: [f64; 3]);
+    fn scale(&mut self, factors: [f64; 3]);
+    fn rotate(&mut self, degrees: [f64; 3], about_center: bool);
+    fn bend(&mut self, degrees: f64, axis: usize) -> bool;
+    fn twist(&mut self, degrees: f64);
+    fn z_range(&self) -> [f64; 2];
+    fn flat_vertex_count(&self) -> usize;
+    fn flatten_normals(&mut self);
+    fn output_positions(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_;
+    fn output_normals(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_;
+    fn rounded(&self, adjust: [f32; 3]) -> Mesh;
+    fn valid_transform(&self, adjust: [f32; 3]) -> bool;
+}
 
-    pub(crate) fn append(&mut self, other: &Self) {
+impl EvaluatedMeshGeometry for EvaluatedMesh {
+    fn append(&mut self, other: &Self) {
         let offset = self.positions.len() as u32;
         self.positions.extend_from_slice(&other.positions);
         self.normals.extend_from_slice(&other.normals);
@@ -90,7 +83,7 @@ impl EvaluatedMesh {
             .extend(other.indices.iter().map(|index| offset + index));
     }
 
-    pub(crate) fn repeat(&mut self, count: usize, mut transform: impl FnMut(&mut Self, usize)) {
+    fn repeat(&mut self, count: usize, mut transform: impl FnMut(&mut Self, usize)) {
         let mut result = Self {
             positions: Vec::with_capacity(self.positions.len() * count),
             normals: Vec::with_capacity(self.normals.len() * count),
@@ -107,7 +100,7 @@ impl EvaluatedMesh {
         *self = result;
     }
 
-    pub(crate) fn mirror(&mut self, axis: usize) {
+    fn mirror(&mut self, axis: usize) {
         let mut copy = self.clone();
         reflect(
             &mut copy.positions,
@@ -118,7 +111,7 @@ impl EvaluatedMesh {
         self.append(&copy);
     }
 
-    pub(crate) fn translate(&mut self, offset: [f64; 3]) {
+    fn translate(&mut self, offset: [f64; 3]) {
         for position in &mut self.positions {
             for (value, offset) in position.iter_mut().zip(offset) {
                 *value += offset;
@@ -126,7 +119,7 @@ impl EvaluatedMesh {
         }
     }
 
-    pub(crate) fn scale(&mut self, factors: [f64; 3]) {
+    fn scale(&mut self, factors: [f64; 3]) {
         for position in &mut self.positions {
             *position = scaled_position(*position, factors);
         }
@@ -135,7 +128,7 @@ impl EvaluatedMesh {
         }
     }
 
-    pub(crate) fn rotate(&mut self, degrees: [f64; 3], about_center: bool) {
+    fn rotate(&mut self, degrees: [f64; 3], about_center: bool) {
         if degrees.iter().all(|angle| angle % 360.0 == 0.0) {
             return;
         }
@@ -168,7 +161,7 @@ impl EvaluatedMesh {
         }
     }
 
-    pub(crate) fn bend(&mut self, degrees: f64, axis: usize) -> bool {
+    fn bend(&mut self, degrees: f64, axis: usize) -> bool {
         let [min, max] = self.z_range();
         let length = max - min;
         if degrees == 0.0 || length == 0.0 {
@@ -196,7 +189,7 @@ impl EvaluatedMesh {
         true
     }
 
-    pub(crate) fn twist(&mut self, degrees: f64) {
+    fn twist(&mut self, degrees: f64) {
         let [min, max] = self.z_range();
         let length = max - min;
         if degrees == 0.0 || length == 0.0 {
@@ -223,11 +216,11 @@ impl EvaluatedMesh {
             .fold([first; 2], |[min, max], p| [min.min(p[2]), max.max(p[2])])
     }
 
-    pub(crate) fn flat_vertex_count(&self) -> usize {
+    fn flat_vertex_count(&self) -> usize {
         self.indices.len()
     }
 
-    pub(crate) fn flatten_normals(&mut self) {
+    fn flatten_normals(&mut self) {
         let count = self.flat_vertex_count();
         let mut positions = Vec::with_capacity(count);
         let mut normals = Vec::with_capacity(count);
@@ -250,7 +243,7 @@ impl EvaluatedMesh {
         }
     }
 
-    pub(crate) fn output_positions(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_ {
+    fn output_positions(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_ {
         let factors = adjust.map(f64::from);
         self.positions
             .iter()
@@ -278,7 +271,7 @@ impl EvaluatedMesh {
         }
     }
 
-    pub(crate) fn valid_transform(&self, adjust: [f32; 3]) -> bool {
+    fn valid_transform(&self, adjust: [f32; 3]) -> bool {
         // Check the rounded output without feeding the rounding back into the chain.
         let positions: Vec<_> = self.output_positions(adjust).collect();
         let normals: Vec<_> = self.output_normals(adjust).collect();
@@ -318,8 +311,15 @@ impl EvaluatedMesh {
     }
 }
 
-impl MeshDefinition {
-    pub(crate) fn add_leaf_source(&mut self, name: String) {
+pub(crate) trait MeshDefinitionGeometry {
+    fn add_leaf_source(&mut self, name: String);
+    fn repeat_sources(&mut self, count: usize);
+    fn flatten_normals(&mut self);
+    fn valid_adjusted_transform(&self) -> bool;
+}
+
+impl MeshDefinitionGeometry for MeshDefinition {
+    fn add_leaf_source(&mut self, name: String) {
         self.sources.push(MeshSource {
             name,
             vertices: self.mesh.vertex_count(),
@@ -327,21 +327,21 @@ impl MeshDefinition {
         });
     }
 
-    pub(crate) fn repeat_sources(&mut self, count: usize) {
+    fn repeat_sources(&mut self, count: usize) {
         for source in &mut self.sources {
             source.vertices *= count;
             source.flat_vertices *= count;
         }
     }
 
-    pub(crate) fn flatten_normals(&mut self) {
+    fn flatten_normals(&mut self) {
         self.mesh.flatten_normals();
         for source in &mut self.sources {
             source.vertices = source.flat_vertices;
         }
     }
 
-    pub(crate) fn valid_adjusted_transform(&self) -> bool {
+    fn valid_adjusted_transform(&self) -> bool {
         self.adjust_scale == [1.0; 3] || self.mesh.valid_transform(self.adjust_scale)
     }
 }
@@ -440,7 +440,7 @@ impl Geometry {
     }
 
     fn mesh(&self) -> Mesh {
-        let mut mesh = Mesh::with_capacity(self.vertex_count());
+        let mut mesh = mesh_with_capacity(self.vertex_count());
         match *self {
             Self::Box { size, segments } => build_box(&mut mesh, size, segments),
             Self::Cylinder {
@@ -486,18 +486,16 @@ impl Geometry {
     }
 
     pub(crate) fn evaluate(&self) -> EvaluatedMesh {
-        self.mesh().into()
+        evaluated_mesh(self.mesh())
     }
 }
 
-impl Mesh {
-    fn with_capacity(vertices: usize) -> Self {
-        Self {
-            positions: Vec::with_capacity(vertices),
-            normals: Vec::with_capacity(vertices),
-            uvs: Vec::with_capacity(vertices),
-            indices: Vec::new(),
-        }
+fn mesh_with_capacity(vertices: usize) -> Mesh {
+    Mesh {
+        positions: Vec::with_capacity(vertices),
+        normals: Vec::with_capacity(vertices),
+        uvs: Vec::with_capacity(vertices),
+        indices: Vec::new(),
     }
 }
 

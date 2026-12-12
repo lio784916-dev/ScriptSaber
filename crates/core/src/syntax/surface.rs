@@ -3,12 +3,9 @@ use std::{
     sync::Arc,
 };
 
-use crate::{
-    BladeColor, Dimension, MeshDefinition, TextureValue,
-    surface::{
-        ColorTexture, MAX_STRIPE_REPEAT, MeshMaterial, Noise, NormalMap, REMOVED_MATCAP, Stripes,
-        TextureAxis,
-    },
+use scriptsaber_model::{
+    BladeColor, ColorTexture, Dimension, MAX_STRIPE_REPEAT, MeshDefinition, MeshMaterial, Noise,
+    NormalMap, Stripes, TextureAxis, TextureValue, catalog::REMOVED_MATCAP,
 };
 
 use super::{Diagnostic, GlobalValue, Parser, SceneMaterial, TextureReference};
@@ -27,13 +24,11 @@ pub(super) struct SurfaceBinding<'a, 'm> {
     pub meshes: &'m [MeshDefinition],
 }
 
-impl TextureValue {
-    fn into_texture(self) -> Option<ColorTexture> {
-        match self {
-            Self::Noise(noise) => ColorTexture::noise(noise, [0.0, 1.0]),
-            Self::Color(texture) => Some(texture),
-            Self::Normal(_) => None,
-        }
+fn color_texture(value: TextureValue) -> Option<ColorTexture> {
+    match value {
+        TextureValue::Noise(noise) => ColorTexture::noise(noise, [0.0, 1.0]),
+        TextureValue::Color(texture) => Some(texture),
+        TextureValue::Normal(_) => None,
     }
 }
 
@@ -99,15 +94,13 @@ impl<'a> Parser<'a> {
                 "texture" => {
                     self.skip_trivia();
                     let start = self.offset;
-                    let texture = self
-                        .pattern_expression(globals, binding, false)?
-                        .into_texture()
-                        .ok_or_else(|| {
-                            self.error(
-                                start,
-                                "texture requires a color pattern such as stripes or noise",
-                            )
-                        })?;
+                    let value = self.pattern_expression(globals, binding, false)?;
+                    let texture = color_texture(value).ok_or_else(|| {
+                        self.error(
+                            start,
+                            "texture requires a color pattern such as stripes or noise",
+                        )
+                    })?;
                     material.texture = Some(texture);
                 }
                 "normalMap" => {

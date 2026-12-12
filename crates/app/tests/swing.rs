@@ -1,5 +1,5 @@
 use scriptsaber_app::authoring::{RenderTrail, Session, Swing, TempoChange};
-use scriptsaber_core::{FrameEvent, FrameHand, FrameNotification, TrailBlend};
+use scriptsaber_model::{FrameEvent, FrameHand, FrameNotification, TrailBlend};
 use serde_json::{Value, json};
 
 const EMPTY: &str = "blade {}\ngrip {}\ntrail {}";
@@ -260,7 +260,7 @@ trail {
     assert!(
         trails
             .iter()
-            .filter(|trail| trail.kind != scriptsaber_core::TrailKind::Stock)
+            .filter(|trail| trail.kind != scriptsaber_model::TrailKind::Stock)
             .filter(|trail| trail.blend == TrailBlend::Alpha)
             .count()
             >= 2
@@ -323,7 +323,7 @@ fn swing_trails_publish_shared_geometry() {
         );
         assert!(trail.vertices.first().unwrap().intensity < 1e-5);
         assert!(trail.vertices.last().unwrap().intensity > 0.0);
-        if trail.kind == scriptsaber_core::TrailKind::Line {
+        if trail.kind == scriptsaber_model::TrailKind::Line {
             assert!(trail.vertices[0].half_width_m < 0.0);
             assert!(trail.vertices[1].half_width_m > 0.0);
             assert_eq!(trail.vertices[0].position_m, trail.vertices[1].position_m);

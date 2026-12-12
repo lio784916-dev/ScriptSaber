@@ -1,6 +1,5 @@
-use scriptsaber_core::analysis::{
-    Analysis, AnalysisDiagnostic, Dimension, Scope, ValueType, analyze,
-};
+use scriptsaber_core::analysis::{Analysis, AnalysisDiagnostic, Scope, analyze};
+use scriptsaber_model::{Dimension, ValueType};
 use serde_json::{Value, json};
 
 use crate::authoring::geometry::span;

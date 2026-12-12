@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 
 use scriptsaber_core::{
-    GeometryChange, GeometryStep, MAX_VERTICES, PartialGeometry, SceneMesh,
+    GeometryChange, GeometryStep, PartialGeometry, SceneMesh,
     analysis::{Analysis, analyze, completion::CompletionKind},
     evaluate_geometry,
 };
+use scriptsaber_model::{FrameNotification, MAX_VERTICES};
 use serde_json::{Value, json};
 
 use crate::{
-    FrameNotification,
     ai::{self, Capture, Command, Focus, Origin, Stop},
     authoring::{Swing, diagnostic_value, millimeters},
     preview::HandSelection,

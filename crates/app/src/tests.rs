@@ -1,3 +1,5 @@
+use scriptsaber_model::{FrameHand, FrameNotification};
+
 use super::*;
 use crate::{
     authoring::{TempoChange, builtin_examples},
@@ -1802,7 +1804,7 @@ adjust {
     app.step(0.0).unwrap();
     assert!(tip_bounds(&app).is_some());
 
-    let defaults = scriptsaber_core::SaberAdjustments::default();
+    let defaults = scriptsaber_model::SaberAdjustments::default();
     let mut values = parent.definition.adjustments();
     let mut parameters = parent.definition.parameter_values().to_vec();
     let settings = app.settings.clone();

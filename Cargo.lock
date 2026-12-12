@@ -119,6 +119,7 @@ name = "scriptsaber"
 version = "0.1.0"
 dependencies = [
  "scriptsaber-app",
+ "scriptsaber-model",
 ]
 
 [[package]]
@@ -126,6 +127,7 @@ name = "scriptsaber-app"
 version = "0.1.0"
 dependencies = [
  "scriptsaber-core",
+ "scriptsaber-model",
  "serde",
  "serde_json",
  "sha2",
@@ -135,6 +137,13 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-core"
+version = "0.1.0"
+dependencies = [
+ "scriptsaber-model",
+]
+
+[[package]]
+name = "scriptsaber-model"
 version = "0.1.0"
 
 [[package]]

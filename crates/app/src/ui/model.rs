@@ -1,4 +1,4 @@
-use scriptsaber_core::{Dimension, FRAME_EVENT_COMBO, SaberAdjustments};
+use scriptsaber_model::{Dimension, FRAME_EVENT_COMBO, SaberAdjustments};
 
 use super::{
     Interaction, Painter, Rect, ResolvedLayout, UiMesh,

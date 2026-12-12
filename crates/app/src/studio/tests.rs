@@ -1,6 +1,8 @@
+use scriptsaber_model::{FrameEvent, FrameNotification};
+
 use super::*;
 use crate::{
-    FrameEvent, FrameNotification, HostKind, Viewport,
+    HostKind, Viewport,
     editor::{FONT_SIZE, TEXT_ROW},
     settings::Language,
     tests::{assert_resolved_ui, click_on_pane, pane_control, tip_bounds, vr_app},

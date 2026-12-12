@@ -1,4 +1,5 @@
-use scriptsaber_core::analysis::{Dimension, Scope, ValueType, analyze};
+use scriptsaber_core::analysis::{Scope, analyze};
+use scriptsaber_model::{Dimension, ValueType};
 
 const ETCHED: &str = include_str!("fixtures/etched-saber.scriptsaber");
 

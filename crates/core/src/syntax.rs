@@ -1,10 +1,10 @@
 use std::{collections::HashMap, error::Error, fmt, ops::Range, str};
 
-use crate::{
-    BladeColor, MAX_EMISSION, MeshDefinition, MeshKind, SaberAdjustments, SaberDefinition,
-    analysis::Dimension,
-    analysis::completion::CUBIC_SEGMENTS,
-    extrusion::{MAX_SECTION_POINTS, Section, SectionPoint, append_cubic},
+use crate::extrusion::{Section, SectionPoint, append_cubic};
+use scriptsaber_model::{
+    BladeColor, Dimension, MAX_EMISSION, MAX_SECTION_POINTS, MeshDefinition, MeshKind,
+    SaberAdjustments, SaberDefinition,
+    catalog::{CUBIC_SEGMENTS, ParameterHint},
     valid_dimension,
 };
 mod adjustment;
@@ -133,10 +133,13 @@ pub fn open_with_parameters(
 }
 
 fn parser(bytes: &[u8]) -> Result<Parser<'_>, Diagnostic> {
-    if bytes.len() > crate::MAX_SOURCE_BYTES {
+    if bytes.len() > scriptsaber_model::MAX_SOURCE_BYTES {
         return Err(Diagnostic::at(
             "",
-            format!("source exceeds the {}-byte limit", crate::MAX_SOURCE_BYTES),
+            format!(
+                "source exceeds the {}-byte limit",
+                scriptsaber_model::MAX_SOURCE_BYTES
+            ),
         ));
     }
     let source = str::from_utf8(bytes).map_err(|error| {
@@ -324,15 +327,15 @@ impl<'a> Parser<'a> {
         let frame = std::mem::take(&mut self.frames).compile(&meshes, &trails);
         self.record_scene_frame(&meshes, &trails, frame.as_ref());
         result?;
-        Ok(SaberDefinition {
+        Ok(SaberDefinition::from_validated_parts(
             meshes,
             trails,
             frame,
             parameters,
             parameter_values,
-            adjustments: self.adjustments,
+            self.adjustments,
             metadata_json,
-        })
+        ))
     }
 
     fn section_path(
@@ -767,4 +770,14 @@ pub(crate) fn without_trivia(mut source: &str) -> &str {
         }
         source = &source[source.find(['\r', '\n']).unwrap_or(source.len())..];
     }
+}
+
+pub(crate) fn subdivision_error(parameter: &ParameterHint) -> String {
+    let bounds = parameter.range.expect("subdivision has integer bounds");
+    format!(
+        "{} must be an integer in {}..={}",
+        parameter.name,
+        bounds.min.unwrap(),
+        bounds.max.unwrap()
+    )
 }

@@ -48,9 +48,7 @@ pub use scene::{
     MeshInfo, MeshVertex, PreviewGridLine, PreviewMesh, PreviewScene, PreviewTrail,
     PreviewTrailInfo, PreviewTrailVertex,
 };
-pub use scriptsaber_core::{
-    FrameContext, FrameEvent, FrameHand, FrameNotification, MAX_SOURCE_BYTES,
-};
+use scriptsaber_model::{FrameContext, FrameHand, FrameNotification};
 pub use ui::Viewport;
 pub use ui::{NO_ATLAS_PAGE, UI_PANEL, UI_SDF, UI_SOLID, UiDrawBatch, UiMesh, UiVertex};
 
@@ -610,7 +608,7 @@ impl App {
     pub fn save_source(&mut self, id: &str, bytes: &[u8]) -> Result<u32, AppError> {
         if !valid_catalog_id(id)
             || id.starts_with("builtin/")
-            || bytes.len() > scriptsaber_core::MAX_SOURCE_BYTES
+            || bytes.len() > scriptsaber_model::MAX_SOURCE_BYTES
         {
             return Err(AppError::InvalidArgument);
         }
@@ -628,7 +626,7 @@ impl App {
                 valid_point(position) && axis.is_finite()
             }
             Input::Text(text) | Input::Preedit(text) => {
-                text.len() <= scriptsaber_core::MAX_SOURCE_BYTES
+                text.len() <= scriptsaber_model::MAX_SOURCE_BYTES
             }
             Input::Key(_) | Input::Select(_) | Input::FocusLost => true,
         };

@@ -3,10 +3,8 @@ use std::{
     ops::Range,
 };
 
-use crate::{
-    BladeColor, ParameterDefinition, SaberAdjustments,
-    analysis::{Dimension, ValueType, top_level_words},
-};
+use crate::analysis::top_level_words;
+use scriptsaber_model::{BladeColor, Dimension, ParameterDefinition, SaberAdjustments, ValueType};
 
 use super::{Diagnostic, Parser, number::Number, parameter_at, without_trivia};
 

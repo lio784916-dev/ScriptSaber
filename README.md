@@ -11,6 +11,7 @@ ScriptSaber は、Beat Saber のカスタムセイバーを単一の UTF-8 テ�
 
 | 構成 | 責務 |
 | --- | --- |
+| [`crates/model`](crates/model)（`scriptsaber-model`） | セイバーの定義、言語カタログ、フレームプログラムと入出力の共有データ契約 |
 | [`crates/core`](crates/core)（`scriptsaber-core`） | DSL の構文解析、診断、メッシュ・材質・トレイル・フレームの評価 |
 | [`crates/app`](crates/app)（`scriptsaber-app`） | 作品の選択・調整・編集・実行、Studio UI と描画データの生成 |
 | [`crates/ffi`](crates/ffi)（`scriptsaber`） | ホスト向けの単一の C ABI。Windows DLL と WebAssembly を生成 |
@@ -22,6 +23,7 @@ ScriptSaber は、Beat Saber のカスタムセイバーを単一の UTF-8 テ�
 
 ```text
 crates/
+├── model/                  処理系とアプリの共有データ契約
 ├── core/                   言語処理系
 ├── app/                    共通ランタイムと Studio
 └── ffi/                    C ABI

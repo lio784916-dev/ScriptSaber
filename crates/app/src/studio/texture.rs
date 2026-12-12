@@ -1,4 +1,4 @@
-use scriptsaber_core::{ColorTexture, NormalMap, Stripes, TextureAxis, TextureValue};
+use scriptsaber_model::{ColorTexture, NormalMap, Stripes, TextureAxis, TextureValue};
 
 use crate::{
     editor::{LABEL_LIMIT, single_line},

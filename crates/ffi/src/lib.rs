@@ -13,10 +13,11 @@ use std::{
 
 use buffer::Output;
 use scriptsaber_app::{
-    ATLAS_SIZE, App, AppError, Direction, HostKind, Input, IoResult, Key, MAX_SOURCE_BYTES,
-    MaterialInfo, MeshInfo, MeshVertex, Pane, PreviewGridLine, PreviewScene, PreviewTrailInfo,
-    PreviewTrailVertex, UiDrawBatch, UiVertex, Viewport,
+    ATLAS_SIZE, App, AppError, Direction, HostKind, Input, IoResult, Key, MaterialInfo, MeshInfo,
+    MeshVertex, Pane, PreviewGridLine, PreviewScene, PreviewTrailInfo, PreviewTrailVertex,
+    UiDrawBatch, UiVertex, Viewport,
 };
+use scriptsaber_model::MAX_SOURCE_BYTES;
 
 const MAX_IO_BYTES: u32 = 2 * 1024 * 1024;
 const ALLOC_ALIGN: usize = 16;

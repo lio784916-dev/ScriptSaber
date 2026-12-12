@@ -1,7 +1,5 @@
 use crate::BladeColor;
 
-pub(crate) const MAX_STRIPE_REPEAT: u32 = 256;
-
 /// Resolved static mesh material, shared by both hands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshMaterial {
@@ -38,9 +36,6 @@ impl Default for MeshMaterial {
     }
 }
 
-pub(crate) const REMOVED_MATCAP: &str =
-    "MatCap was removed; use `material()` with `.metallic()`, `.roughness()`, and `.fresnel()`";
-
 /// The mesh UV coordinate along which a stripe pattern varies.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +67,7 @@ pub struct Noise {
 }
 
 impl Noise {
-    pub(crate) fn new(scale: f32, seed: u32) -> Option<Self> {
+    pub fn new(scale: f32, seed: u32) -> Option<Self> {
         (scale.is_finite() && scale >= f32::MIN_POSITIVE).then_some(Self { scale, seed })
     }
 }
@@ -92,7 +87,7 @@ pub enum ColorTexture {
 }
 
 impl ColorTexture {
-    pub(crate) fn noise(noise: Noise, range: [f32; 2]) -> Option<Self> {
+    pub fn noise(noise: Noise, range: [f32; 2]) -> Option<Self> {
         let [min, max] = range;
         (min >= 0.0 && max <= 1.0 && min <= max).then_some(Self::Noise { noise, range })
     }
@@ -116,7 +111,7 @@ pub enum TextureValue {
 }
 
 impl NormalMap {
-    pub(crate) fn new(noise: Noise, height: f32) -> Option<Self> {
+    pub fn new(noise: Noise, height: f32) -> Option<Self> {
         (height.is_finite() && height >= f32::MIN_POSITIVE).then_some(Self { noise, height })
     }
 }

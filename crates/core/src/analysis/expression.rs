@@ -1,14 +1,13 @@
 use std::{collections::HashSet, ops::Range};
 
-use crate::{
-    FrameEvent,
-    frame::{Binary, MAX_FRAME_DEPTH},
-    surface::REMOVED_MATCAP,
+use crate::{frame::binary_arithmetic, syntax::subdivision_error};
+use scriptsaber_model::{
+    Binary, Dimension, FrameEvent, MAX_FRAME_DEPTH, ValueType,
+    catalog::{Operation, ParameterForm, ParameterHint, REMOVED_MATCAP, operation},
 };
 
 use super::{
-    Block, Declaration, Dimension, Reference, Scope, ValueType,
-    completion::{Operation, ParameterForm, ParameterHint, operation},
+    Block, Declaration, Reference, Scope,
     token::{Token, TokenKind},
     visible_in,
 };
@@ -177,7 +176,7 @@ impl<'a, 's> Infer<'a, 's> {
                 let number = left
                     .number
                     .map(|value| {
-                        operator.arithmetic(value, divisor).ok_or_else(|| {
+                        binary_arithmetic(operator, value, divisor).ok_or_else(|| {
                             Problem::new(range, "constant arithmetic result is unrepresentable")
                         })
                     })
@@ -955,7 +954,7 @@ impl<'a, 's> Infer<'a, 's> {
                 .number
                 .is_some_and(|number| !parameter.accepts_subdivision(number))
         {
-            return Err(Problem::new(range, parameter.subdivision_error()));
+            return Err(Problem::new(range, subdivision_error(parameter)));
         }
         if let (Some(bounds), Some(number)) = (parameter.range, value.number) {
             let below = bounds
@@ -991,7 +990,7 @@ impl<'a, 's> Infer<'a, 's> {
             let centered = operation.name == "box"
                 || (parameter.form == ParameterForm::PositionalOrNamed
                     && parameter.name == "length");
-            if centered && !crate::valid_dimension(meters, true) {
+            if centered && !scriptsaber_model::valid_dimension(meters, true) {
                 return Err(Problem::new(range, "size is unrepresentable"));
             }
         }

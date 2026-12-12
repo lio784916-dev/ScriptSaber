@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use scriptsaber_core::{
-    BladeColor, Mesh, MeshKind, MeshMaterial, build, build_handle, build_mesh, evaluate_geometry,
-    open,
-};
+use scriptsaber_core::{build, build_handle, build_mesh, evaluate_geometry, open};
+use scriptsaber_model::{BladeColor, Mesh, MeshKind, MeshMaterial};
 
 const ETCHED: &[u8] = include_bytes!("fixtures/etched-saber.scriptsaber");
 

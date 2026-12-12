@@ -1,7 +1,8 @@
-use scriptsaber_core::{
+use scriptsaber_core::FrameProgramExt;
+use scriptsaber_core::{FrameHistory, SongEventHistory, analysis::analyze, open};
+use scriptsaber_model::{
     FRAME_EVENT_COMBO, FRAME_INPUT_EVENTS, FRAME_INPUT_SPEED, FrameContext, FrameEvaluationError,
-    FrameEvent, FrameEventState, FrameHand, FrameHistory, FrameNotification, FramePaint, FramePart,
-    FrameUpdate, SongEventHistory, analysis::analyze, open,
+    FrameEvent, FrameEventState, FrameHand, FrameNotification, FramePaint, FramePart, FrameUpdate,
 };
 
 fn body_handler(handler: &str) -> String {

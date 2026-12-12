@@ -1,4 +1,5 @@
-use scriptsaber_core::{BladeColor, ColorTexture, MeshMaterial, Noise, NormalMap, open};
+use scriptsaber_core::open;
+use scriptsaber_model::{BladeColor, ColorTexture, MeshMaterial, Noise, NormalMap};
 
 const PREFIX: &str = "let grain = texture.noise(scale = 1.5mm, seed = 7)\n";
 const BLADE: &str = "\nblade { let b = box(1mm, 1mm, 1mm) }";

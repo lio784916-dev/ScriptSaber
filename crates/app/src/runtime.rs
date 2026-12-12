@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 pub use scriptsaber_core::trail::{TrailFrame, TrailProjection, TrailSection};
-use scriptsaber_core::{
-    FrameEvaluationError, FrameEvent, FrameHand, FrameHistory, FrameNotification, FramePart,
-    FrameProgram, FrameTarget, FrameUpdate, SongEventHistory,
+use scriptsaber_core::{FrameHistory, FrameProgramExt, SongEventHistory};
+use scriptsaber_model::{
+    FrameEvaluationError, FrameEvent, FrameHand, FrameNotification, FramePart, FrameProgram,
+    FrameTarget, FrameUpdate,
 };
 
 use crate::{
@@ -152,7 +153,7 @@ impl Assembly {
             self.blade_length = content
                 .meshes(FrameHand::Right)
                 .iter()
-                .filter(|mesh| mesh.info.part == scriptsaber_core::MeshKind::Blade as u32)
+                .filter(|mesh| mesh.info.part == scriptsaber_model::MeshKind::Blade as u32)
                 .flat_map(|mesh| &mesh.vertices)
                 .map(|vertex| f64::from(vertex.position[2]))
                 .fold(0.0, f64::max);
@@ -299,7 +300,7 @@ impl Assembly {
         hand: FrameHand,
         time: f64,
         speed: f32,
-    ) -> Option<scriptsaber_core::FrameContext> {
+    ) -> Option<scriptsaber_model::FrameContext> {
         self.song.context_masked(time, hand, speed, self.mask)
     }
 
@@ -344,7 +345,7 @@ impl Assembly {
     }
 }
 
-fn frame_error(error: scriptsaber_core::FrameEvaluationError) -> (AppError, String) {
+fn frame_error(error: scriptsaber_model::FrameEvaluationError) -> (AppError, String) {
     (AppError::InvalidSource, error.to_string())
 }
 
@@ -356,7 +357,7 @@ mod tests {
         ui::views::{Page, UiAction},
         widgets::Widget,
     };
-    use scriptsaber_core::FramePaint;
+    use scriptsaber_model::FramePaint;
 
     #[test]
     fn event_rows_use_only_the_selected_part_from_each_program() {

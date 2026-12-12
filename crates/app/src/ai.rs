@@ -1,9 +1,9 @@
 mod interface;
 
+use scriptsaber_model::{FrameEvent, FrameHand};
 use serde::Deserialize;
 
 use crate::{
-    FrameEvent, FrameHand,
     authoring::{Result, Swing},
     preview::HandSelection,
     settings::Language,

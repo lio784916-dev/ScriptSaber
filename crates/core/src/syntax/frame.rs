@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use crate::{
-    BladeColor, Dimension, FRAME_EVENT_COMBO, FrameEvent, FramePart, MeshDefinition,
-    TrailDefinition,
-    analysis::ValueType,
-    frame::{
-        Binary, Branch, EventCondition, FrameProgram, FrameValue, GradientStopOperand, Instruction,
-        MAX_FRAME_DEPTH, MAX_FRAME_STEPS, MatchArm, Operand, Target,
-    },
+use scriptsaber_model::{
+    Binary, BladeColor, Dimension, FRAME_EVENT_COMBO, FrameEvent, FramePart, FrameProgram,
+    MAX_FRAME_DEPTH, MAX_FRAME_STEPS, MeshDefinition, TrailDefinition, ValueType,
+};
+
+use crate::frame::{
+    Branch, EventCondition, FrameValue, GradientStopOperand, Instruction, MatchArm, Operand,
+    Target, binary_arithmetic, binary_compare, compile_frame_program,
 };
 
 use super::{Diagnostic, GlobalValue, Parser, static_scene::LocalValue};
@@ -146,7 +146,7 @@ impl<'a> FrameSource<'a> {
             combined.extend(instructions);
             event_kinds[part as usize] |= handler_event_kinds;
         }
-        FrameProgram::compile(
+        compile_frame_program(
             meshes.len(),
             trails.len(),
             &combined,
@@ -506,10 +506,11 @@ impl<'a> FrameCompiler<'_, 'a> {
                                 .error(right_start, "expected a positive constant divisor")
                         })?;
                     if let Some(left) = value.constant() {
-                        let result = operator.arithmetic(left, divisor).ok_or_else(|| {
-                            self.parser
-                                .error(start, "constant arithmetic result is unrepresentable")
-                        })?;
+                        let result =
+                            binary_arithmetic(operator, left, divisor).ok_or_else(|| {
+                                self.parser
+                                    .error(start, "constant arithmetic result is unrepresentable")
+                            })?;
                         Operand::Constant(FrameValue::Number(result))
                     } else {
                         let Operand::Register(value) = value.operand else {
@@ -550,7 +551,7 @@ impl<'a> FrameCompiler<'_, 'a> {
                         (value.operand, right.operand)
                     {
                         Operand::Constant(
-                            operator.compare(left, right).expect("checked comparison"),
+                            binary_compare(operator, left, right).expect("checked comparison"),
                         )
                     } else {
                         self.register(Instruction::Compare {

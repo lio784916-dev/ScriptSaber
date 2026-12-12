@@ -3,7 +3,8 @@ use std::{
     sync::Arc,
 };
 
-use scriptsaber_core::{Diagnostic, SaberDefinition, open};
+use scriptsaber_core::{Diagnostic, open};
+use scriptsaber_model::SaberDefinition;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

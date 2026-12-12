@@ -1,6 +1,7 @@
 use std::sync::{Arc, OnceLock, Weak};
 
-use scriptsaber_core::{Mesh, MeshKind, PartialGeometry, SceneMaterial, build_sphere};
+use scriptsaber_core::{PartialGeometry, SceneMaterial, build_sphere};
+use scriptsaber_model::{Mesh, MeshKind};
 
 use super::DisplayMode;
 use crate::{
@@ -225,7 +226,7 @@ fn material_content(material: &SceneMaterial) -> SaberContent {
         &material.name,
         MeshKind::Blade,
         material.value,
-        crate::FrameHand::Right,
+        scriptsaber_model::FrameHand::Right,
         sphere
             .positions
             .iter()
