@@ -35,7 +35,7 @@ Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を
 
 ## Rust CI と精読予算
 
-GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査する。
+GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。
 
 `./tools/ReadBudget.ps1` は、作業者が変更前にコード全体を読める規模を保つため、単位ごとに本体とテストのバイト数を表示する。標準上限は合計 200,000 バイトで、160,000 バイト以上から `warn`、上限を超えると `over` になる。標準上限を超えても理由付きの例外上限（最大 300,000 バイト）以内なら `exception` と表示する。CI とローカルの既定実行は警告のみで終了コード 0、`./tools/ReadBudget.ps1 -Strict` は `over` があると終了コード 1 を返す。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
 

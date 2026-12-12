@@ -41,3 +41,30 @@ jobs:
 
       - name: Measure reading budgets
         run: pwsh -NoProfile -File tools/ReadBudget.ps1
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: hosts/web/tests/package-lock.json
+
+      - name: Build the static Web app
+        run: node hosts/web/build.mjs
+
+      - name: Verify the static app in Chromium
+        run: |
+          npm ci --prefix hosts/web/tests
+          npm exec --prefix hosts/web/tests -- playwright install --with-deps chromium
+          node hosts/web/tests/run.mjs
