@@ -58,11 +58,14 @@ jobs:
       - name: Build the static Web app
         run: node hosts/web/build.mjs
 
+      - name: Install Web test dependencies
+        run: npm ci --prefix hosts/web/tests
+
+      - name: Install Chromium for Playwright
+        run: npm exec --prefix hosts/web/tests -- playwright install --with-deps chromium
+
       - name: Verify the static app in Chromium
-        run: |
-          npm ci --prefix hosts/web/tests
-          npm exec --prefix hosts/web/tests -- playwright install --with-deps chromium
-          node hosts/web/tests/run.mjs
+        run: node hosts/web/tests/run.mjs
 
       - name: Report Web test failures as annotations
         if: failure()
@@ -78,4 +81,5 @@ jobs:
           const clip = s => String(s).replace(/\r?\n/g, " ").slice(0, 900);
           for (const [name, t] of Object.entries(r.tests || {})) if (!t.passed) console.log(`::error title=${name}::${clip(JSON.stringify(t.observed))}`);
           for (const e of r.errors || []) console.log(`::error title=error::${clip(e.message || e)}`);
+          if (r.error) console.log(`::error title=stage ${r.stage}::${clip(r.error)} status=${clip(r.status)}`);
           '
