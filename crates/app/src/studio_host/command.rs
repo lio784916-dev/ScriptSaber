@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{App, Result, Studio};
-use crate::studio::{
+use scriptsaber_studio::{
     Intent,
     ai::protocol::{self, Host, Origin},
 };

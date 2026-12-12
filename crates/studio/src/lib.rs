@@ -1,8 +1,9 @@
-//! Studio は文書と編集セッション、診断・補完、ステップとプレビューを管理する。
+//! Studio はソース編集、診断・補完、形状ステップと編集中のプレビューを管理する。
 //!
 //! ホストから保存済みソースと下書き、入力、ペインのレイアウト、プレビューの
 //! 操作値を受け取る。入力から保存・破棄・クリップボード・画面遷移の意図を返し、
-//! 読み取り用の表示データとセッションのスナップショットを提供する。
+//! 読み取り用の表示・描画データとセッションのスナップショットを提供する。
+//! 編集状態と下書きの内容はクレート内に保持する。
 //!
 //! AI コマンドの構文と応答は Studio が定義する。編集やプレビュー操作は JSON
 //! 応答の受理後に反映する。カタログ、設定、I/O キューと実際の撮影はホストが扱う。
@@ -18,7 +19,7 @@ use scriptsaber_preview::{
     AxialDrag, HandSelection, PlacedPreview, PreviewMesh, PreviewSurface, PreviewTrail,
     SaberContent, viewer_pose,
 };
-pub(crate) mod ai;
+pub mod ai;
 mod command;
 mod draw;
 mod preview;
@@ -77,7 +78,7 @@ fn is_3d_mode(mode: DisplayMode) -> bool {
     matches!(mode, DisplayMode::Preview | DisplayMode::Material)
 }
 
-pub(crate) enum Input {
+pub enum Input {
     Move([f32; 2]),
     Press([f32; 2]),
     Release([f32; 2]),
@@ -90,12 +91,12 @@ pub(crate) enum Input {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Paste {
+pub enum Paste {
     Source,
     File,
 }
 
-pub(crate) enum Intent {
+pub enum Intent {
     None,
     Revert,
     Save,
@@ -104,7 +105,7 @@ pub(crate) enum Intent {
     ReadClipboard(Paste),
 }
 
-pub(crate) struct Draft {
+pub struct Draft {
     source: Arc<str>,
     file: String,
 }
@@ -115,7 +116,7 @@ struct Pointer {
     pressed: Option<StudioAction>,
 }
 
-pub(crate) struct Studio {
+pub struct Studio {
     session: Session,
     origin: String,
     saved: Draft,
@@ -138,7 +139,7 @@ pub(crate) struct Studio {
 }
 
 impl Studio {
-    pub(crate) fn new(
+    pub fn new(
         origin: String,
         file: String,
         input: Arc<str>,
@@ -185,37 +186,37 @@ impl Studio {
         })
     }
 
-    pub(crate) fn dirty(&self) -> bool {
+    pub fn dirty(&self) -> bool {
         self.session.current() != self.saved.source.as_ref() || self.file.text != self.saved.file
     }
 
-    pub(crate) fn origin(&self) -> &str {
+    pub fn origin(&self) -> &str {
         &self.origin
     }
 
-    pub(crate) fn filename(&self) -> &str {
+    pub fn filename(&self) -> &str {
         &self.file.text
     }
 
-    pub(crate) fn draft(&self) -> Option<Draft> {
+    pub fn draft(&self) -> Option<Draft> {
         self.dirty().then(|| Draft {
             source: self.session.current_source(),
             file: self.file.text.clone(),
         })
     }
 
-    pub(crate) fn reverted(&self, source: Option<Arc<str>>, status: &str) -> Result<Self> {
+    pub fn reverted(&self, source: Option<Arc<str>>, status: &str) -> Result<Self> {
         let source = source.unwrap_or_else(|| self.saved.source.clone());
         let mut clean = Self::new(self.origin.clone(), self.saved.file.clone(), source, None)?;
         clean.status = status.to_owned();
         Ok(clean)
     }
 
-    pub(crate) fn snapshot(&self) -> Result<String> {
+    pub fn snapshot(&self) -> Result<String> {
         self.session.snapshot()
     }
 
-    pub(crate) fn restore(snapshot: &str, previous: Option<&Self>) -> Result<(Self, Swing)> {
+    pub fn restore(snapshot: &str, previous: Option<&Self>) -> Result<(Self, Swing)> {
         let mut session = Session::restore(snapshot)?;
         let mut view = *session.view_settings();
         view.left.visible = true;
@@ -233,31 +234,31 @@ impl Studio {
         Ok((studio, view.swing))
     }
 
-    pub(crate) fn is_saving(&self) -> bool {
+    pub fn is_saving(&self) -> bool {
         self.pending_save.is_some()
     }
 
-    pub(crate) fn save_work(&self) -> Result<Arc<Work>> {
+    pub fn save_work(&self) -> Result<Arc<Work>> {
         Ok(Work::read(self.session.current().as_bytes())?)
     }
 
-    pub(crate) fn rename_for_save(&mut self, filename: String) {
+    pub fn rename_for_save(&mut self, filename: String) {
         self.file.replace(filename);
     }
 
-    pub(crate) fn begin_save(&mut self, action: u32, id: String, work: Arc<Work>, status: &str) {
+    pub fn begin_save(&mut self, action: u32, id: String, work: Arc<Work>, status: &str) {
         self.pending_clipboard = None;
         self.pending_save = Some((action, id, work));
         self.status = status.to_owned();
     }
 
-    pub(crate) fn take_save(&mut self, id: u32) -> Option<(String, Arc<Work>)> {
+    pub fn take_save(&mut self, id: u32) -> Option<(String, Arc<Work>)> {
         self.pending_save
             .take_if(|(action, _, _)| *action == id)
             .map(|(_, filename, work)| (filename, work))
     }
 
-    pub(crate) fn mark_saved(&mut self, id: String, status: &str) {
+    pub fn mark_saved(&mut self, id: String, status: &str) {
         self.saved = Draft {
             source: self.session.current_source(),
             file: id.clone(),
@@ -271,11 +272,11 @@ impl Studio {
         self.status = status.to_owned();
     }
 
-    pub(crate) fn begin_paste(&mut self, id: u32, paste: Paste) {
+    pub fn begin_paste(&mut self, id: u32, paste: Paste) {
         self.pending_clipboard = Some((id, paste, self.session.revision()));
     }
 
-    pub(crate) fn complete_paste(
+    pub fn complete_paste(
         &mut self,
         id: u32,
         text: Result<&str>,
@@ -297,39 +298,39 @@ impl Studio {
         true
     }
 
-    pub(crate) fn set_status(&mut self, status: String) {
+    pub fn set_status(&mut self, status: String) {
         self.status = status;
     }
 
-    pub(crate) fn has_focus(&self) -> bool {
+    pub fn has_focus(&self) -> bool {
         self.focus.is_some()
     }
 
-    pub(crate) fn set_editor_focus(&mut self, focused: bool) {
+    pub fn set_editor_focus(&mut self, focused: bool) {
         self.change_focus(focused.then_some(StudioAction::Source));
     }
 
-    pub(crate) fn page_changed(&mut self, editor_focused: bool) {
+    pub fn page_changed(&mut self, editor_focused: bool) {
         self.cancel_pointer();
         self.pending_clipboard = None;
         self.set_editor_focus(editor_focused);
         self.invalidate_preview();
     }
 
-    pub(crate) fn is_dragging(&self) -> bool {
+    pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
 
-    pub(crate) fn preview_needs_refresh(&self) -> bool {
+    pub fn preview_needs_refresh(&self) -> bool {
         self.refresh_preview
     }
 
-    pub(crate) fn advance_preview(&mut self, dt: f32, swing: Swing) {
+    pub fn advance_preview(&mut self, dt: f32, swing: Swing) {
         let changed = self.session.advance_preview(f64::from(dt), swing);
         self.refresh_preview |= changed && self.display_mode() != DisplayMode::Material;
     }
 
-    pub(crate) fn rebuild_preview(
+    pub fn rebuild_preview(
         &mut self,
         force: bool,
         surface: PreviewSurface,
@@ -345,15 +346,15 @@ impl Studio {
         Some(previous_error != self.preview.frame_error)
     }
 
-    pub(crate) fn preview_content(&self) -> &Arc<SaberContent> {
+    pub fn preview_content(&self) -> &Arc<SaberContent> {
         &self.preview.content
     }
 
-    pub(crate) fn preview_time_s(&self) -> f64 {
+    pub fn preview_time_s(&self) -> f64 {
         self.session.preview_time_s()
     }
 
-    pub(crate) fn preview_paints(
+    pub fn preview_paints(
         &self,
         content: &SaberContent,
         hand: FrameHand,
@@ -364,26 +365,26 @@ impl Studio {
             .preview_paints(content.frame.as_ref(), &content.trails, hand, time, speed)
     }
 
-    pub(crate) fn invalidate_preview(&mut self) {
+    pub fn invalidate_preview(&mut self) {
         self.refresh_preview = true;
     }
 
-    pub(crate) fn clear_preview_capture(&mut self) {
+    pub fn clear_preview_capture(&mut self) {
         if self.preview.capture.take().is_some() {
             self.preview.highlight = true;
             self.invalidate_preview();
         }
     }
 
-    pub(crate) fn standalone_name(&self) -> Option<&str> {
+    pub fn standalone_name(&self) -> Option<&str> {
         self.origin.is_empty().then_some(&self.file.text)
     }
 
-    pub(crate) fn status_text(&self) -> &str {
+    pub fn status_text(&self) -> &str {
         &self.status
     }
 
-    pub(crate) fn status(&self) -> Value {
+    pub fn status(&self) -> Value {
         let (stop, count, stale) = self.session.selected_step();
         let view = self.session.view_settings();
         let section = &self.session.scene().section;
@@ -410,15 +411,15 @@ impl Studio {
         })
     }
 
-    pub(crate) fn placed_preview(&self) -> &PlacedPreview {
+    pub fn placed_preview(&self) -> &PlacedPreview {
         &self.preview.placed
     }
 
-    pub(crate) fn scene(&self) -> PreviewScene {
+    pub fn scene(&self) -> PreviewScene {
         self.preview.placed.scene
     }
 
-    pub(crate) fn mesh(&self, index: u32) -> Option<&PreviewMesh> {
+    pub fn mesh(&self, index: u32) -> Option<&PreviewMesh> {
         self.preview.placed.meshes.get(index as usize)
     }
 
@@ -434,7 +435,7 @@ impl Studio {
         )
     }
 
-    pub(crate) fn rotation_clip(&self, layout: &Layout, vr: bool) -> Rect {
+    pub fn rotation_clip(&self, layout: &Layout, vr: bool) -> Rect {
         if self.display_mode() == DisplayMode::Preview || !vr && is_3d_mode(self.display_mode()) {
             layout.slot(SlotId::SourcePreviewContent)
         } else {
@@ -442,18 +443,18 @@ impl Studio {
         }
     }
 
-    pub(crate) fn blocks_preview_scroll(&self, layout: &Layout, point: [f32; 2]) -> bool {
+    pub fn blocks_preview_scroll(&self, layout: &Layout, point: [f32; 2]) -> bool {
         self.diagnostic_tip.keeps_hover(point)
             || [SlotId::CodeEditor, SlotId::DetailsPanel]
                 .into_iter()
                 .any(|slot| layout.slot(slot).contains(point))
     }
 
-    pub(crate) fn trail(&self, index: u32) -> Option<&PreviewTrail> {
+    pub fn trail(&self, index: u32) -> Option<&PreviewTrail> {
         self.preview.placed.trails.get(index as usize)
     }
 
-    pub(crate) fn cancel_pointer(&mut self) {
+    pub fn cancel_pointer(&mut self) {
         self.cancel_preview_pointer();
         self.cancel_detail_pointer();
         self.pointers = Default::default();
@@ -482,7 +483,7 @@ impl Studio {
         }
     }
 
-    pub(crate) fn fit_viewport(&mut self, layout: &Layout, atlas: &Atlas, editor_pane: Pane) {
+    pub fn fit_viewport(&mut self, layout: &Layout, atlas: &Atlas, editor_pane: Pane) {
         self.cancel_pane_pointer(layout.pane, editor_pane);
         self.refresh_preview |= layout.pane == Pane::Main;
         if layout.slot(SlotId::CodeEditor).height() > 0.0 {
@@ -510,7 +511,7 @@ impl Studio {
             .update_analysis(&self.session, source_focused, select_completion);
     }
 
-    pub(crate) fn input(
+    pub fn input(
         &mut self,
         input: Input,
         layout: &Layout,
@@ -1054,7 +1055,7 @@ impl Studio {
     }
 }
 
-pub(crate) fn source_filename(name: &str) -> bool {
+pub fn source_filename(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -1085,8 +1086,11 @@ pub(crate) fn source_filename(name: &str) -> bool {
             .any(|ch| ch.is_control() || "<>:\"/\\|?*".contains(ch))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;
 
-#[cfg(test)]
-pub(crate) use tests::support as test_support;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support {
+    pub use crate::tests::host::{GUTTER, section_point, text_left};
+}

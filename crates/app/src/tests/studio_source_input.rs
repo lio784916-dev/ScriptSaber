@@ -1,8 +1,8 @@
 use super::super::*;
 use super::studio_support::{SECTION, input, open_source, session, source_layout, workspace_hit};
-use crate::studio::test_support::{GUTTER, text_left};
 use crate::tests::support::tip_bounds;
 use scriptsaber_abi::UI_SOLID;
+use scriptsaber_studio::test_support::{GUTTER, text_left};
 use scriptsaber_ui::Viewport;
 use scriptsaber_ui::editor::{FONT_SIZE, TEXT_ROW};
 use scriptsaber_ui::painter::{Rect, rgba};
@@ -93,11 +93,7 @@ fn source_and_diagnostics_share_painted_positions_with_pointer_input() {
                 [Input::Press(caret), Input::Move(end), Input::Release(end)],
             );
             assert_eq!(
-                app.studio
-                    .as_ref()
-                    .unwrap()
-                    .editor_for_test()
-                    .range(session(&app)),
+                app.studio.as_ref().unwrap().range_for_test(session(&app)),
                 first.len().."// 日A本".len(),
             );
             assert_eq!(session(&app).current(), source);
@@ -140,7 +136,7 @@ fn source_and_diagnostics_share_painted_positions_with_pointer_input() {
                 }],
             );
             assert_eq!(
-                app.studio.as_ref().unwrap().editor_for_test().detail_scroll,
+                app.studio.as_ref().unwrap().detail_scroll_for_test(),
                 list.max_scroll()
             );
             workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));
@@ -195,17 +191,14 @@ fn shortcut_strip_leaves_source_hit_testing_and_reveal_in_the_code_rect() {
             ],
         );
         let studio = app.studio.as_ref().unwrap();
-        let last_row_bottom = (studio
-            .editor_for_test()
-            .caret_row(studio.session_for_test())
-            + 1) as f32
-            * TEXT_ROW;
+        let last_row_bottom =
+            (studio.caret_row_for_test(studio.session_for_test()) + 1) as f32 * TEXT_ROW;
         assert_eq!(
-            studio.editor_for_test().scroll,
+            studio.scroll_for_test(),
             last_row_bottom - layout.slot(SlotId::CodeEditor).height()
         );
         let cursor = studio.session_for_test().cursor_byte();
-        let scroll = studio.editor_for_test().scroll;
+        let scroll = studio.scroll_for_test();
         input(
             &mut app,
             [
@@ -219,24 +212,14 @@ fn shortcut_strip_leaves_source_hit_testing_and_reveal_in_the_code_rect() {
         );
         let studio = app.studio.as_ref().unwrap();
         assert_eq!(studio.session_for_test().cursor_byte(), cursor);
-        assert_eq!(studio.editor_for_test().scroll, scroll);
-        assert!(
-            studio
-                .editor_for_test()
-                .range(studio.session_for_test())
-                .is_empty()
-        );
+        assert_eq!(studio.scroll_for_test(), scroll);
+        assert!(studio.range_for_test(studio.session_for_test()).is_empty());
         input(&mut app, [Input::Press(code)]);
         let cursor = session(&app).cursor_byte();
         input(&mut app, [Input::Move(band), Input::Release(band)]);
         let studio = app.studio.as_ref().unwrap();
         assert_eq!(studio.session_for_test().cursor_byte(), cursor);
-        assert!(
-            studio
-                .editor_for_test()
-                .range(studio.session_for_test())
-                .is_empty()
-        );
+        assert!(studio.range_for_test(studio.session_for_test()).is_empty());
         workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Sabers));
     }
 }
@@ -274,7 +257,7 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
             },
         ],
     );
-    let display = &app.studio.as_ref().unwrap().editor_for_test().display;
+    let display = app.studio.as_ref().unwrap().display_for_test();
     let first = display.rows[0].end;
     let second = display.rows[1].end;
     let reconstructed: String = display
@@ -293,27 +276,17 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
     input(&mut app, [Input::Press(near_end), Input::Release(near_end)]);
     assert_eq!(session(&app).cursor_byte(), first);
     let studio = app.studio.as_ref().unwrap();
-    assert_eq!(
-        studio
-            .editor_for_test()
-            .caret_row(studio.session_for_test()),
-        0
-    );
+    assert_eq!(studio.caret_row_for_test(studio.session_for_test()), 0);
     input(&mut app, [Input::Key(Key::Down)]);
     let studio = app.studio.as_ref().unwrap();
-    assert_eq!(
-        studio
-            .editor_for_test()
-            .caret_row(studio.session_for_test()),
-        1
-    );
+    assert_eq!(studio.caret_row_for_test(studio.session_for_test()), 1);
     input(
         &mut app,
         [Input::Key(Key::Home), Input::Select(Direction::End)],
     );
     let studio = app.studio.as_ref().unwrap();
     assert_eq!(
-        studio.editor_for_test().range(studio.session_for_test()),
+        studio.range_for_test(studio.session_for_test()),
         first..second
     );
     let start = point(0, 0.0);
@@ -323,21 +296,17 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
         [Input::Press(start), Input::Move(end), Input::Release(end)],
     );
     let studio = app.studio.as_ref().unwrap();
-    assert_eq!(
-        studio.editor_for_test().range(studio.session_for_test()),
-        3..second
-    );
+    assert_eq!(studio.range_for_test(studio.session_for_test()), 3..second);
 
     input(
         &mut app,
         [Input::Key(Key::Right), Input::Preedit("仮".repeat(26))],
     );
     let studio = app.studio.as_ref().unwrap();
-    let composition = studio.editor_for_test().display.composition_range();
+    let composition = studio.display_for_test().composition_range();
     assert!(
         studio
-            .editor_for_test()
-            .display
+            .display_for_test()
             .rows
             .iter()
             .filter(|row| row.start < composition.end && row.end > composition.start)
@@ -354,14 +323,7 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
     input(&mut app, [Input::Key(Key::Undo), Input::Key(Key::Undo)]);
     assert_eq!(session(&app).current(), source);
 
-    let narrow_rows = app
-        .studio
-        .as_ref()
-        .unwrap()
-        .editor_for_test()
-        .display
-        .rows
-        .len();
+    let narrow_rows = app.studio.as_ref().unwrap().display_for_test().rows.len();
     app.set_viewport(
         Pane::Main,
         Viewport {
@@ -384,11 +346,11 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
         }],
     );
     let studio = app.studio.as_ref().unwrap();
-    let rows = &studio.editor_for_test().display.rows;
+    let rows = &studio.display_for_test().rows;
     assert!(rows.len() < narrow_rows);
     assert_eq!(rows.last().unwrap().start, source.len());
     assert_eq!(
-        studio.editor_for_test().scroll,
+        studio.scroll_for_test(),
         (rows.len() as f32 * TEXT_ROW - layout.slot(SlotId::CodeEditor).height()).max(0.0)
     );
 }

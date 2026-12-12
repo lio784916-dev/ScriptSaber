@@ -22,7 +22,7 @@ pub(super) const BUTTON_PADDING: f32 = THEME.space.xs;
 pub(super) const HEADING_SIZE: f32 = THEME.text.subtitle;
 
 impl Studio {
-    pub(crate) fn pointer_state(&self, pane: Pane, action: StudioAction) -> PointerState {
+    pub fn pointer_state(&self, pane: Pane, action: StudioAction) -> PointerState {
         let pointer = self.pointers[pane as usize];
         if pointer.pressed == Some(action) {
             PointerState::Pressed
@@ -33,19 +33,14 @@ impl Studio {
         }
     }
 
-    pub(crate) fn diagnostic_target(&self, pane: Pane) -> Option<StudioAction> {
+    pub fn diagnostic_target(&self, pane: Pane) -> Option<StudioAction> {
         self.pointers[pane as usize]
             .hover
             .filter(|action| matches!(action, StudioAction::Diagnostic(_)))
             .or(self.diagnostic_focus)
     }
 
-    pub(crate) fn view_model(
-        &self,
-        language: Language,
-        host: HostKind,
-        editor: bool,
-    ) -> SourceView {
+    pub fn view_model(&self, language: Language, host: HostKind, editor: bool) -> SourceView {
         let tr = |en, ja| language.text(en, ja);
         let stale = self.session.selected_step().2;
         let frame_error = self.preview.frame_error.as_deref();
@@ -131,7 +126,7 @@ impl Studio {
         }
     }
 
-    pub(crate) fn draw_detail_tip(
+    pub fn draw_detail_tip(
         &mut self,
         painter: &mut Painter<'_>,
         panel: Rect,
@@ -158,12 +153,7 @@ impl Studio {
         caption
     }
 
-    pub(crate) fn draw_slots(
-        &mut self,
-        painter: &mut Painter<'_>,
-        layout: &Layout,
-        language: Language,
-    ) {
+    pub fn draw_slots(&mut self, painter: &mut Painter<'_>, layout: &Layout, language: Language) {
         let code = layout.slot(SlotId::CodeEditor);
         if code.has_area() {
             self.source.layout(&self.session, code, painter.atlas);

@@ -11,10 +11,9 @@ use scriptsaber_authoring::{
 use scriptsaber_preview::uses_world_preview;
 use scriptsaber_views::{Layout, Page, SlotId};
 
-use crate::{
-    App, AppError, Input, catalog_label,
-    studio::{self, Intent, Studio, source_filename},
-};
+use scriptsaber_studio::{self as studio, Intent, Studio, source_filename};
+
+use crate::{App, AppError, Input, catalog_label};
 
 impl App {
     pub(crate) fn set_page(&mut self, page: Page) {

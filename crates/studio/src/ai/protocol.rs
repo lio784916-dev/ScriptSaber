@@ -26,7 +26,7 @@ capture [focus <all|blade|grip|part.name|z=<len>|z=<min>..<max>>] [zoom <0.25..1
     Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 89), bottom (0, -89), iso (35, 30). Explicit angle and pitch override the preset. The live camera clamps pitch to ±89°. The step, mode, framing, and swing stay visible after capture. Swing starts upright and advances by the given seconds.
 write, step, rotate, swing, event, combo, capture, new, and save show the result in Studio, opening the AI tab from other tabs. get, diagnostics, bounds, and complete leave the current tab and preview in place.";
 
-pub(crate) fn chat_guide(language: Language) -> String {
+pub fn chat_guide(language: Language) -> String {
     let intro = language.text(
         "You control ScriptSaber by returning one scriptsaber-ai fenced command block per reply. The user pastes it into ScriptSaber's AI tab, runs it, and pastes the auto-copied result back to you. Start with get when editing the open saber. For write, put the full .scriptsaber source on the lines after write. Use capture when you need to inspect the 3D, XY or RZ section, texture, or material preview.",
         "返信ごとに scriptsaber-ai のコードブロックを 1 つ返し、ScriptSaber を操作します。ユーザーが AI タブに貼り付けて実行し、自動コピーされた結果を返します。開いているセイバーを編集する場合は get から始めます。write の次の行から .scriptsaber の全文を記述します。3D・XY または RZ の断面・テクスチャ・材質のプレビューを確認するには capture を使います。",
@@ -34,7 +34,7 @@ pub(crate) fn chat_guide(language: Language) -> String {
     guide(intro)
 }
 
-pub(crate) fn agent_guide(host: &Host) -> String {
+pub fn agent_guide(host: &Host) -> String {
     let live = host.live_prefix();
     let exe = host.exe();
     let pipe_arg = if host.pipe.is_empty() {
@@ -59,13 +59,13 @@ fn guide(intro: &str) -> String {
 }
 
 #[derive(Default)]
-pub(crate) struct Host {
+pub struct Host {
     exe: String,
     pipe: String,
 }
 
 impl Host {
-    pub(crate) fn new(exe: String, pipe: String) -> Result<Self> {
+    pub fn new(exe: String, pipe: String) -> Result<Self> {
         let host = Self { exe, pipe };
         if host.exe.chars().any(|c| c.is_control() || c == '"') {
             return Err("The host executable must be a single path without quotes".into());
@@ -98,7 +98,7 @@ impl Host {
         }
     }
 
-    pub(crate) fn prompt(&self, request: &str) -> String {
+    pub fn prompt(&self, request: &str) -> String {
         let mut prompt = format!(
             "Inspect and edit the running ScriptSaber app via live AI commands.\n\
              First run \"{}\" ai-guide for the DSL specification and exact CLI commands.\n\
@@ -116,7 +116,7 @@ impl Host {
     }
 }
 
-pub(crate) enum Stop<'a> {
+pub enum Stop<'a> {
     Index(usize),
     Last,
     Target(&'a str),
@@ -173,21 +173,21 @@ pub(super) const GET_FIELDS: &[&str] = &[
 ];
 
 #[derive(Default)]
-pub(crate) struct Capture<'a> {
-    pub angle: Option<f32>,
-    pub pitch: Option<f32>,
-    pub zoom: Option<f32>,
-    pub hand: Option<HandSelection>,
-    pub focus: Option<Focus>,
-    pub mode: Option<DisplayMode>,
-    pub stop: Option<Stop<'a>>,
-    pub swing: Option<(Swing, f64)>,
-    pub highlight: bool,
-    pub isolate: bool,
-    pub size: Option<[u32; 2]>,
+pub struct Capture<'a> {
+    pub(super) angle: Option<f32>,
+    pub(super) pitch: Option<f32>,
+    pub(super) zoom: Option<f32>,
+    pub(super) hand: Option<HandSelection>,
+    pub(super) focus: Option<Focus>,
+    pub(super) mode: Option<DisplayMode>,
+    pub(super) stop: Option<Stop<'a>>,
+    pub(super) swing: Option<(Swing, f64)>,
+    pub(super) highlight: bool,
+    pub(super) isolate: bool,
+    pub(super) size: Option<[u32; 2]>,
 }
 
-pub(crate) enum Command<'a> {
+pub enum Command<'a> {
     Get(Vec<&'a str>),
     Diagnostics,
     Bounds(Focus),
@@ -208,14 +208,14 @@ pub(crate) enum Command<'a> {
 }
 
 impl Command<'_> {
-    pub(crate) fn changes_preview(&self) -> bool {
+    pub fn changes_preview(&self) -> bool {
         !matches!(
             self,
             Self::Get(_) | Self::Diagnostics | Self::Bounds(_) | Self::Complete(..)
         )
     }
 
-    pub(crate) fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Get(_) => "get",
             Self::Diagnostics => "diagnostics",
@@ -234,12 +234,12 @@ impl Command<'_> {
     }
 }
 
-pub(crate) enum Origin<'a> {
+pub enum Origin<'a> {
     Chat,
     Agent(&'a str),
 }
 
-pub(crate) fn parse<'a>(input: &'a str, origin: Origin<'a>) -> Result<Command<'a>> {
+pub fn parse<'a>(input: &'a str, origin: Origin<'a>) -> Result<Command<'a>> {
     let (line, payload) = match origin {
         Origin::Chat => {
             let block = command_block(input)?;
@@ -364,7 +364,7 @@ fn parse_length(text: &str) -> Result<f32> {
         .ok_or_else(|| "focus z requires a finite length in mm, cm, or m (or 0)".into())
 }
 
-pub(crate) fn parse_capture_size(text: &str) -> Result<[u32; 2]> {
+pub fn parse_capture_size(text: &str) -> Result<[u32; 2]> {
     let (width, height) = text.split_once(['x', 'X']).unwrap_or((text, text));
     let parse = |value: &str| {
         value
@@ -376,7 +376,7 @@ pub(crate) fn parse_capture_size(text: &str) -> Result<[u32; 2]> {
     Ok([parse(width)?, parse(height)?])
 }
 
-pub(crate) fn capture_rect([width, height]: [u32; 2]) -> Rect {
+pub fn capture_rect([width, height]: [u32; 2]) -> Rect {
     Rect::new(0.0, 0.0, width as f32, height as f32)
 }
 
@@ -625,7 +625,7 @@ fn fenced_body(mut rest: &str, ticks: usize, nested_source: bool) -> Result<(&st
     }
 }
 
-pub(crate) fn ai_filename(name: &str) -> Result<String> {
+pub fn ai_filename(name: &str) -> Result<String> {
     let mut filename = name.to_owned();
     if !filename
         .rsplit_once('.')
@@ -640,13 +640,13 @@ pub(crate) fn ai_filename(name: &str) -> Result<String> {
 }
 
 #[derive(Default)]
-pub(crate) struct Activity {
+pub struct Activity {
     history: std::collections::VecDeque<String>,
     sequence: u64,
 }
 
 impl Activity {
-    pub(crate) fn detail(capture: bool, reply: &serde_json::Value) -> String {
+    pub fn detail(capture: bool, reply: &serde_json::Value) -> String {
         if capture {
             "preview".to_owned()
         } else if let Some(diagnostics) = reply["diagnostics"].as_array() {
@@ -656,7 +656,7 @@ impl Activity {
         }
     }
 
-    pub(crate) fn record(&mut self, name: &str, detail: &str) -> String {
+    pub fn record(&mut self, name: &str, detail: &str) -> String {
         self.sequence += 1;
         if self.history.len() == 20 {
             self.history.pop_front();
@@ -666,8 +666,9 @@ impl Activity {
         self.history.make_contiguous().join("\n")
     }
 
-    #[cfg(test)]
-    pub(crate) fn history_for_test(&self) -> &std::collections::VecDeque<String> {
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn history_for_test(&self) -> &std::collections::VecDeque<String> {
         &self.history
     }
 }

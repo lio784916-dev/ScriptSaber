@@ -17,7 +17,6 @@ mod studio_source_input;
 mod studio_source_ui;
 mod studio_step_follow;
 mod studio_support;
-mod studio_texture;
 pub(crate) mod support;
 mod viewer_preview;
 mod vr_ui;

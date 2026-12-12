@@ -37,7 +37,7 @@ fn chat_and_agent_share_the_dsl_and_command_reference() {
         chat.split_once("\nAI commands").unwrap().1,
         guide.split_once("\nAI commands").unwrap().1,
     );
-    assert!(guide.ends_with(include_str!("../studio/ai/dsl-reference.txt")));
+    assert!(guide.ends_with(include_str!("../../../studio/src/ai/dsl-reference.txt")));
 }
 
 #[test]
@@ -112,12 +112,7 @@ fn ai_write_preserves_exact_source_and_is_one_undoable_edit_with_live_diagnostic
     assert_eq!(invalid["overwroteUnsavedDraft"], true);
     assert!(!invalid["diagnostics"].as_array().unwrap().is_empty());
     assert_eq!(
-        app.studio
-            .as_ref()
-            .unwrap()
-            .editor_for_test()
-            .diagnostics
-            .len(),
+        app.studio.as_ref().unwrap().diagnostics_for_test().len(),
         invalid["diagnostics"].as_array().unwrap().len()
     );
     assert_eq!(chat_result(&mut app, "get")["source"], "blade {\n");

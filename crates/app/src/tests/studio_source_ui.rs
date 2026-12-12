@@ -2,9 +2,9 @@ use super::super::*;
 use super::studio_support::{
     SECTION, complete, open_source, session, source_layout, workspace_hit,
 };
-use crate::studio::test_support::text_left;
 use crate::tests::support::{assert_resolved_ui, click_on_pane, pane_control, vr_app};
 use scriptsaber_abi::HostKind;
+use scriptsaber_studio::test_support::text_left;
 use scriptsaber_ui::Viewport;
 use scriptsaber_ui::editor::{FONT_SIZE, TEXT_ROW};
 use scriptsaber_views::DisplayMode;
@@ -180,13 +180,12 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
     );
     let layout = studio_layout(&app, Pane::Right);
     let studio = app.studio.as_ref().unwrap();
-    assert!(!studio.editor_for_test().diagnostics.is_empty());
+    assert!(!studio.diagnostics_for_test().is_empty());
     studio_click(&mut app, Pane::Right, StudioAction::Diagnostic(0));
     let caret = broken.find("czzz").unwrap();
     let studio = app.studio.as_ref().unwrap();
     let (index, row) = studio
-        .editor_for_test()
-        .display
+        .display_for_test()
         .rows
         .iter()
         .enumerate()
@@ -195,7 +194,7 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
     let x = text_left(layout.slot(SlotId::CodeEditor))
         + app.atlas.measure(&broken[row.start..caret], FONT_SIZE);
     let y = layout.slot(SlotId::CodeEditor).top() + (index as f32 + 0.5) * TEXT_ROW
-        - studio.editor_for_test().scroll;
+        - studio.scroll_for_test();
     let view = app.views[Pane::Right as usize];
     let pointer = [x / view.width, y / view.height];
     right_input(
@@ -204,7 +203,7 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
     );
     assert_eq!(session(&app).cursor_byte(), caret);
     let studio = app.studio.as_ref().unwrap();
-    assert!(studio.editor_for_test().completion.is_some());
+    assert!(studio.completion_for_test().is_some());
     studio_click(&mut app, Pane::Right, StudioAction::Candidate(0));
     assert_ne!(session(&app).current(), broken);
 
@@ -218,10 +217,7 @@ fn vr_source_controls_fit_and_use_pane_local_input() {
     }
     app.push_input(Pane::Left, Input::FocusLost).unwrap();
     assert!(app.step(0.0).unwrap().text_focused);
-    assert_eq!(
-        app.studio.as_ref().unwrap().editor_for_test().composing,
-        "編集中"
-    );
+    assert_eq!(app.studio.as_ref().unwrap().composing_for_test(), "編集中");
     let edited = format!("{SECTION}// 右ペインで編集\n");
     right_input(
         &mut app,

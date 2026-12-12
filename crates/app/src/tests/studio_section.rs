@@ -1,6 +1,6 @@
 use super::super::*;
 use super::studio_support::{SECTION, click, hit, input, open_source, session, source_layout};
-use crate::studio::test_support::{section_point, text_left};
+use scriptsaber_studio::test_support::{section_point, text_left};
 use scriptsaber_ui::editor::TEXT_ROW;
 use scriptsaber_ui::painter::Rect;
 use scriptsaber_views::DisplayMode;
@@ -154,14 +154,13 @@ fn clicking_a_path_line_in_section_mode_selects_its_operation() {
     let code = source_layout(&app).slot(SlotId::CodeEditor);
     let studio = app.studio.as_ref().unwrap();
     let (index, _) = studio
-        .editor_for_test()
-        .display
+        .display_for_test()
         .rows
         .iter()
         .enumerate()
         .find(|(_, row)| row.number == Some(3))
         .unwrap();
-    let y = code.top() + TEXT_ROW * (index as f32 + 0.5) - studio.editor_for_test().scroll;
+    let y = code.top() + TEXT_ROW * (index as f32 + 0.5) - studio.scroll_for_test();
     let rect = Rect::new(
         text_left(code) + 10.0,
         y - 1.0,

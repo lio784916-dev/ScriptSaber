@@ -151,6 +151,7 @@ dependencies = [
  "scriptsaber-lang",
  "scriptsaber-model",
  "scriptsaber-preview",
+ "scriptsaber-studio",
  "scriptsaber-ui",
  "scriptsaber-views",
  "serde",
@@ -215,6 +216,22 @@ dependencies = [
  "scriptsaber-geometry",
  "scriptsaber-model",
  "scriptsaber-ui",
+]
+
+[[package]]
+name = "scriptsaber-studio"
+version = "0.1.0"
+dependencies = [
+ "scriptsaber-abi",
+ "scriptsaber-analysis",
+ "scriptsaber-authoring",
+ "scriptsaber-geometry",
+ "scriptsaber-lang",
+ "scriptsaber-model",
+ "scriptsaber-preview",
+ "scriptsaber-ui",
+ "scriptsaber-views",
+ "serde_json",
 ]
 
 [[package]]

@@ -4,16 +4,15 @@ use scriptsaber_preview::{PreviewCamera, uses_world_preview};
 use scriptsaber_views::Page;
 use serde_json::{Value, json};
 
-use crate::{
-    App,
-    studio::{
-        Studio,
-        ai::{
-            Controls,
-            protocol::{self, Activity, Command, Origin, ai_filename},
-        },
+use scriptsaber_studio::{
+    Studio,
+    ai::{
+        Controls,
+        protocol::{self, Activity, Command, Origin, ai_filename},
     },
 };
+
+use crate::App;
 
 impl App {
     pub(crate) fn run_ai(

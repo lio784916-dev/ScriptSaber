@@ -12,9 +12,10 @@ use scriptsaber_views::{
     self as views, AdjustmentRow, CatalogItem, EventRow, Layout, Page, SlotId, UiAction, ViewModel,
 };
 
+use scriptsaber_studio::{Studio, ai::protocol::capture_rect};
+
 use crate::{
     App,
-    studio::{Studio, ai::protocol::capture_rect},
     widgets::{Adjustment, Widget},
 };
 

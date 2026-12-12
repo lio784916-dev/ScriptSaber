@@ -9,7 +9,7 @@ use scriptsaber_lang::{
 use scriptsaber_model::{FrameNotification, MAX_VERTICES};
 use serde_json::{Value, json};
 
-pub(crate) mod protocol;
+pub mod protocol;
 
 use protocol::{Capture, Command, Stop};
 
@@ -18,17 +18,17 @@ use super::{
     *,
 };
 
-pub(crate) struct Controls {
-    pub(crate) angle: f32,
-    pub(crate) camera: PreviewCamera,
-    pub(crate) hand: HandSelection,
-    pub(crate) vr: bool,
-    pub(crate) swing: Swing,
-    pub(crate) default_bpm: f64,
+pub struct Controls {
+    pub angle: f32,
+    pub camera: PreviewCamera,
+    pub hand: HandSelection,
+    pub vr: bool,
+    pub swing: Swing,
+    pub default_bpm: f64,
 }
 
 impl Studio {
-    pub(crate) fn run_ai(
+    pub fn run_ai(
         &mut self,
         command: Command<'_>,
         layout: &Layout,

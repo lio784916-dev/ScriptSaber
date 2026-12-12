@@ -2,7 +2,6 @@ mod actions;
 mod ai;
 mod runtime;
 mod settings;
-mod studio;
 mod studio_host;
 mod ui;
 mod widgets;
@@ -27,6 +26,7 @@ use scriptsaber_preview::{
     PreviewSurface, PreviewTrail, ProjectedGrid, SaberContent, VIEWER_PLAYER_COLORS, evaluated,
     project_grid, rgb, trail_info, uses_world_preview, viewer_pose,
 };
+use scriptsaber_studio as studio;
 use scriptsaber_views::{Language, Layout, Page, SlotId, TempoChange, UiAction};
 use settings::Settings;
 use widgets::{Adjustment, Widget};

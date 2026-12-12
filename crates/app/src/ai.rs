@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::{App, IO_LIMIT, Input};
 use scriptsaber_views::{AiAction, Language, Layout, SlotId, UiAction};
 
-use crate::studio::ai::protocol::{Activity, Host, Origin, capture_rect, chat_guide};
+use scriptsaber_studio::ai::protocol::{Activity, Host, Origin, capture_rect, chat_guide};
 
 #[derive(Default)]
 pub(crate) struct State {

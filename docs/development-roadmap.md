@@ -29,10 +29,10 @@ PC Mod は Beat Saber のメインメニューと Solo 選曲タブから、Wind
 
 ### 残る分割課題
 
-- `crates/app` の Studio モジュールを独立クレートへ切り出し、`App` を責務ごとに分解する。
+- `crates/app` の `App` を責務ごとに分解する。
 - PC Mod（`mod/ScriptSaber`）と TestHarness（`mod/ScriptSaber.TestHarness`）の本体を分割する。
 
-分割を進め、対象ごとに精読予算の暫定上限を解消する。
+PC Mod と TestHarness の分割を進め、それぞれの精読予算の暫定上限を解消する。
 
 ## 公開製品と開発・検証用コードの境界
 

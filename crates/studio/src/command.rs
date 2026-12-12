@@ -3,7 +3,7 @@ use scriptsaber_authoring::diagnostic_value;
 use super::{Atlas, Intent, Layout, Result, Studio, Value, json};
 
 impl Studio {
-    pub(crate) fn open_reply(&self) -> Value {
+    pub fn open_reply(&self) -> Value {
         let (stop, count, _) = self.session.selected_step();
         json!({
             "diagnostics": self.source.diagnostics.len(),
@@ -12,7 +12,7 @@ impl Studio {
         })
     }
 
-    pub(crate) fn run_command(
+    pub fn run_command(
         &mut self,
         command: &str,
         fields: &[&str],

@@ -1,0 +1,23 @@
+[package]
+name = "scriptsaber-studio"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+scriptsaber-abi = { path = "../abi" }
+scriptsaber-analysis = { path = "../analysis" }
+scriptsaber-authoring = { path = "../authoring" }
+scriptsaber-geometry = { path = "../geometry" }
+scriptsaber-lang = { path = "../lang" }
+scriptsaber-model = { path = "../model" }
+scriptsaber-preview = { path = "../preview" }
+scriptsaber-ui = { path = "../ui" }
+scriptsaber-views = { path = "../views" }
+serde_json = "1"

@@ -1,7 +1,7 @@
 use super::super::*;
 use super::studio_support::{complete, hit, input, open_source, session, source_layout};
-use crate::studio::test_support::text_left;
 use scriptsaber_abi::HostKind;
+use scriptsaber_studio::test_support::text_left;
 use scriptsaber_ui::Viewport;
 use scriptsaber_ui::editor::{FONT_SIZE, TEXT_ROW};
 use scriptsaber_views::Language;
@@ -29,8 +29,7 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
     let set_caret = |app: &mut App| {
         let studio = app.studio.as_ref().unwrap();
         let (index, row) = studio
-            .editor_for_test()
-            .display
+            .display_for_test()
             .rows
             .iter()
             .enumerate()
@@ -42,28 +41,24 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
             x / viewport.width,
             (layout.slot(SlotId::CodeEditor).top() + 8.0) / viewport.height,
         ];
-        let delta_y = (index as f32 - 1.0) * TEXT_ROW - studio.editor_for_test().scroll;
+        let delta_y = (index as f32 - 1.0) * TEXT_ROW - studio.scroll_for_test();
         input(app, [Input::Scroll { position, delta_y }]);
         let studio = app.studio.as_ref().unwrap();
         let point = [
             (x + offset) / viewport.width,
             (layout.slot(SlotId::CodeEditor).top() + (index as f32 + 0.5) * TEXT_ROW
-                - studio.editor_for_test().scroll)
+                - studio.scroll_for_test())
                 / viewport.height,
         ];
         input(app, [Input::Press(point), Input::Release(point)]);
         assert_eq!(session(app).cursor_byte(), caret);
     };
     let completion_state = |app: &App| {
-        let source = app.studio.as_ref().unwrap().editor_for_test();
-        let count = source
-            .completion
-            .as_ref()
+        let studio = app.studio.as_ref().unwrap();
+        let count = studio
+            .completion_for_test()
             .map_or(0, |completion| completion.candidates.len());
-        (
-            count,
-            source.keyboard_completion.then_some(source.candidate),
-        )
+        (count, studio.keyboard_candidate_for_test())
     };
     let hints = |app: &App, language, host| {
         app.studio
@@ -155,10 +150,7 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
         hints(&app, Language::Ja, HostKind::Vr),
         ["↑↓ 選択", "Enter/Tab 確定", "Esc 本文へ"]
     );
-    assert_eq!(
-        app.studio.as_ref().unwrap().editor_for_test().detail_scroll,
-        0.0
-    );
+    assert_eq!(app.studio.as_ref().unwrap().detail_scroll_for_test(), 0.0);
     input(
         &mut app,
         [
@@ -168,7 +160,7 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
         ],
     );
     assert_eq!(completion_state(&app), (4, Some(3)));
-    assert!(app.studio.as_ref().unwrap().editor_for_test().detail_scroll > 0.0);
+    assert!(app.studio.as_ref().unwrap().detail_scroll_for_test() > 0.0);
     input(&mut app, [Input::Key(Key::Up)]);
     assert_eq!(completion_state(&app), (4, Some(2)));
     assert_eq!(session(&app).cursor_byte(), caret);
@@ -262,10 +254,9 @@ fn argument_hints_follow_the_caret_without_candidates() {
     let mut app = App::new().unwrap();
     open_source(&mut app);
     let signature = |app: &App| {
-        let source = app.studio.as_ref().unwrap().editor_for_test();
-        source
-            .signature
-            .as_ref()
+        let studio = app.studio.as_ref().unwrap();
+        studio
+            .signature_for_test()
             .map(|signature| (signature.operation, signature.active_parameter))
     };
     input(
@@ -276,7 +267,7 @@ fn argument_hints_follow_the_caret_without_candidates() {
         ],
     );
     let studio = app.studio.as_ref().unwrap();
-    assert!(studio.editor_for_test().completion.is_none());
+    assert!(studio.completion_for_test().is_none());
     assert_eq!(signature(&app), Some(("box", Some(2))));
     let first = session(&app).current().find("10mm").unwrap();
     for _ in 0.."10mm, 20mm, z = ".len() {
