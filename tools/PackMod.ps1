@@ -8,19 +8,18 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $game = (Resolve-Path -LiteralPath $BeatSaberDir).Path
-$manifest = Get-Content -LiteralPath (Join-Path $root 'mod/ScriptSaber/manifest.json') -Raw | ConvertFrom-Json
 $build = Join-Path $root ('target/distribution/' + [Guid]::NewGuid().ToString('N'))
 $stage = Join-Path $build 'package'
-$name = "ScriptSaber-$($manifest.version)-BeatSaber-$($manifest.gameVersion)-win-x64.zip"
 
 Push-Location $root
 try {
-    $null = & (Join-Path $PSScriptRoot 'BuildShaderBundle.ps1')
     & cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber
     if ($LASTEXITCODE -ne 0) { throw "Rust build failed ($LASTEXITCODE)." }
     $managed = Join-Path $build 'dotnet'
-    & dotnet build mod/ScriptSaber/ScriptSaber.csproj -c Release -m:1 --disable-build-servers "-p:BeatSaberDir=$game" "-p:ArtifactsPath=$managed"
-    if ($LASTEXITCODE -ne 0) { throw "Mod build failed ($LASTEXITCODE)." }
+    $buildProperties = & dotnet build mod/ScriptSaber/ScriptSaber.csproj -c Release -m:1 --disable-build-servers -t:Build "-p:BeatSaberDir=$game" "-p:ArtifactsPath=$managed" '-getProperty:ScriptSaberModVersion,ScriptSaberGameVersion'
+    if ($LASTEXITCODE -ne 0) { throw "Mod build failed (${LASTEXITCODE}). ${buildProperties}" }
+    $properties = ($buildProperties -join "`n" | ConvertFrom-Json).Properties
+    $name = "ScriptSaber-$($properties.ScriptSaberModVersion)-BeatSaber-$($properties.ScriptSaberGameVersion)-win-x64.zip"
     $product = Join-Path $managed 'bin/ScriptSaber/release'
 
     foreach ($directory in @('Plugins', 'Libs/Native', 'UserData/ScriptSaber')) {

@@ -1,0 +1,129 @@
+<Project>
+  <Import Project="GameVersions.props" />
+
+  <UsingTask TaskName="ReadScriptSaberGameVersion" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <GameDir ParameterType="System.String" />
+      <GameVersion ParameterType="System.String" Output="true" />
+      <ReadError ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        if (string.IsNullOrWhiteSpace(GameDir))
+        {
+            ReadError = "Set BeatSaberDir to a PC Beat Saber directory.";
+            return true;
+        }
+
+        string path = Path.Combine(GameDir, "Beat Saber_Data", "globalgamemanagers");
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
+        {
+            ReadError = ex.Message;
+            return true;
+        }
+
+        const string marker = "public.app-category.games";
+        string ascii = Encoding.ASCII.GetString(bytes);
+        int markerIndex = ascii.IndexOf(marker, StringComparison.Ordinal);
+        if (markerIndex >= 0)
+        {
+            var versionPattern = new Regex(@"\A([0-9]+\.[0-9]+\.[0-9]+)(?:_[0-9A-Za-z]+)?\z");
+            for (int offset = markerIndex + marker.Length; offset <= bytes.Length - 4; offset++)
+            {
+                int length = bytes[offset] | (bytes[offset + 1] << 8) |
+                    (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24);
+                if (length < 5 || length > bytes.Length - offset - 4)
+                    continue;
+
+                var match = versionPattern.Match(ascii, offset + 4, length);
+                if (match.Success)
+                {
+                    GameVersion = match.Groups[1].Value;
+                    return true;
+                }
+            }
+        }
+
+        ReadError = $"No game version was found in '{path}'.";
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <UsingTask TaskName="WriteScriptSaberManifest" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Template ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+      <GameVersion ParameterType="System.String" Required="true" />
+      <BSIPA ParameterType="System.String" Required="true" />
+      <BSML ParameterType="System.String" />
+      <ModVersion ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Reference Include="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/tools/net472/Newtonsoft.Json.dll" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="Newtonsoft.Json.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var manifest = JObject.Parse(File.ReadAllText(Template));
+        manifest["gameVersion"] = GameVersion;
+        var dependencies = (JObject)manifest["dependsOn"];
+        if (dependencies == null)
+            manifest["dependsOn"] = dependencies = new JObject();
+        dependencies["BSIPA"] = BSIPA;
+        if (!string.IsNullOrEmpty(BSML))
+            dependencies["BeatSaberMarkupLanguage"] = BSML;
+
+        ModVersion = (string)manifest["version"];
+        string json = manifest.ToString();
+        Directory.CreateDirectory(Path.GetDirectoryName(Destination));
+        if (!File.Exists(Destination) || File.ReadAllText(Destination) != json)
+            File.WriteAllText(Destination, json);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="DetectScriptSaberGameVersion">
+    <ReadScriptSaberGameVersion GameDir="$(BeatSaberDir)">
+      <Output TaskParameter="GameVersion" PropertyName="ScriptSaberGameVersion" />
+      <Output TaskParameter="ReadError" PropertyName="_ScriptSaberGameVersionError" />
+    </ReadScriptSaberGameVersion>
+    <Error Condition="'$(_ScriptSaberGameVersionError)' != ''"
+           Text="Could not detect the Beat Saber version (detected: unknown). $(_ScriptSaberGameVersionError) Supported versions: @(ScriptSaberGameProfile, ', ')." />
+  </Target>
+
+  <Target Name="SelectScriptSaberGameProfile" DependsOnTargets="DetectScriptSaberGameVersion">
+    <ItemGroup>
+      <_ScriptSaberSelectedProfile Include="@(ScriptSaberGameProfile)"
+                                   Condition="'%(ScriptSaberGameProfile.Identity)' == '$(ScriptSaberGameVersion)'" />
+    </ItemGroup>
+    <Error Condition="'@(_ScriptSaberSelectedProfile)' == ''"
+           Text="Beat Saber $(ScriptSaberGameVersion) is unsupported. Supported versions: @(ScriptSaberGameProfile, ', ')." />
+    <PropertyGroup>
+      <ScriptSaberUnityVersion>@(_ScriptSaberSelectedProfile->'%(UnityVersion)')</ScriptSaberUnityVersion>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="GenerateScriptSaberManifest" BeforeTargets="PrepareForBuild"
+          DependsOnTargets="SelectScriptSaberGameProfile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_ScriptSaberGeneratedManifest>$(IntermediateOutputPath)manifest.json</_ScriptSaberGeneratedManifest>
+      <_ScriptSaberManifestBSML Condition="'$(ScriptSaberManifestUsesBSML)' == 'true'">@(_ScriptSaberSelectedProfile->'%(BSML)')</_ScriptSaberManifestBSML>
+    </PropertyGroup>
+    <WriteScriptSaberManifest Template="$(MSBuildProjectDirectory)/manifest.json"
+                             Destination="$(_ScriptSaberGeneratedManifest)" GameVersion="$(ScriptSaberGameVersion)"
+                             BSIPA="@(_ScriptSaberSelectedProfile->'%(BSIPA)')" BSML="$(_ScriptSaberManifestBSML)">
+      <Output TaskParameter="ModVersion" PropertyName="ScriptSaberModVersion" />
+    </WriteScriptSaberManifest>
+    <ItemGroup>
+      <EmbeddedResource Include="$(_ScriptSaberGeneratedManifest)" LogicalName="$(MSBuildProjectName).manifest.json" />
+      <FileWrites Include="$(_ScriptSaberGeneratedManifest)" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [string] $UnityPath = (Join-Path ${env:ProgramFiles} 'Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe')
+    [Parameter(Mandatory)]
+    [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+[A-Za-z][0-9]+\z')]
+    [string] $UnityVersion
 )
 
 Set-StrictMode -Version Latest
@@ -13,9 +15,10 @@ $shaders = @(
     (Join-Path $root 'mod\ScriptSaber\Shaders\Ui.shader')
 )
 $builder = Join-Path $PSScriptRoot 'ShaderBundleBuild.cs'
+$UnityPath = Join-Path ${env:ProgramFiles} "Unity\Hub\Editor\$UnityVersion\Editor\Unity.exe"
 $unity = Get-Item -LiteralPath $UnityPath -ErrorAction SilentlyContinue
 if ($null -eq $unity -or $unity.PSIsContainer) {
-    throw "Unity Editor executable was not found at '$UnityPath'. Pass its path as -UnityPath."
+    throw "Unity Editor $UnityVersion was not found at '$UnityPath'."
 }
 $windowsSupport = Join-Path $unity.DirectoryName 'Data\PlaybackEngines\WindowsStandaloneSupport'
 if (-not [IO.Directory]::Exists($windowsSupport)) {
@@ -27,7 +30,7 @@ foreach ($file in @($shaders + $builder)) {
     }
 }
 
-$target = Join-Path $root 'target\shaders'
+$target = Join-Path $root "target\shaders\$UnityVersion"
 $null = [IO.Directory]::CreateDirectory($target)
 $lockPath = Join-Path $target 'build.lock'
 try {
@@ -52,9 +55,7 @@ try {
     $manifest = Join-Path $packages 'manifest.json'
     [IO.File]::WriteAllText($manifest, '{"dependencies":{"com.unity.modules.assetbundle":"1.0.0"}}')
     $version = Join-Path $settings 'ProjectVersion.txt'
-    if (-not [IO.File]::Exists($version)) {
-        [IO.File]::WriteAllText($version, "m_EditorVersion: 2022.3.22f1`n")
-    }
+    [IO.File]::WriteAllText($version, "m_EditorVersion: $UnityVersion`n")
 
     $log = Join-Path $build 'unity.log'
     $arguments = @(
@@ -64,7 +65,7 @@ try {
         '-executeMethod', 'ShaderBundleBuild.BuildWindows',
         '-scriptsaberOutput', ('"' + $build + '"')
     )
-    $process = Start-Process -FilePath $unity.FullName -ArgumentList $arguments -PassThru
+    $process = Start-Process -FilePath $unity.FullName -ArgumentList $arguments -PassThru -WindowStyle Hidden
     try {
         $process.WaitForExit()
         if ($process.ExitCode -ne 0) {

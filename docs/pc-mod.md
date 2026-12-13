@@ -14,7 +14,7 @@ cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scri
 dotnet build .\mod\ScriptSaber\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$beatSaberDir"
 ```
 
-通常のインストール先に Unity Editor があれば、`dotnet build` が必要に応じて Surface、Trail、Ui の Direct3D 11 シェーダーを 1 つのバンドルへ生成し、Mod DLL に組み込む。Unity の場所が異なる場合は、先に `tools/BuildShaderBundle.ps1 -UnityPath <Unity.exe>` を実行する。生成済みのバンドルは `-p:ScriptSaberShaderBundle=<ファイルのパス>` で指定できる。
+`dotnet build` は `BeatSaberDir` からゲーム版を検出し、その版のプロファイルで manifest を生成する。必要に応じて Unity Hub の標準インストール先にある Editor を使い、Surface、Trail、Ui の Direct3D 11 シェーダーを `target/shaders/<Unity 版>/scriptsaber-shaders.bundle` に生成して Mod DLL に組み込む。使う Unity 版はゲーム版ごとに [版プロファイル](../mod/GameVersions.props) で決まる。手動で生成する場合は `./tools/BuildShaderBundle.ps1 -UnityVersion <Unity 版>` を実行する。生成済みのバンドルは `-p:ScriptSaberShaderBundle=<ファイルのパス>` で指定できる。
 
 ゲームを終了してから、次のファイルを対象インスタンスへ配置する。
 

@@ -11,7 +11,6 @@
   <ItemGroup>
     <ProjectReference Include="../ScriptSaber/ScriptSaber.csproj" Private="false" />
     <EmbeddedResource Include="ProbeTab.bsml" LogicalName="ScriptSaber.TestHarness.ProbeTab.bsml" />
-    <EmbeddedResource Include="manifest.json" LogicalName="ScriptSaber.TestHarness.manifest.json" />
     <Reference Include="BSML" HintPath="$(BeatSaberDir)/Plugins/BSML.dll" Private="false" />
     <Reference Include="0Harmony" HintPath="$(BeatSaberDir)/Libs/0Harmony.dll" Private="false" />
     <Reference Include="BGLib.AppFlow" HintPath="$(ManagedDir)/BGLib.AppFlow.dll" Private="false" />
@@ -44,4 +43,6 @@
     <Reference Include="UnityEngine.IMGUIModule" HintPath="$(ManagedDir)/UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="Zenject" HintPath="$(ManagedDir)/Zenject.dll" Private="false" />
   </ItemGroup>
+
+  <Import Project="../GameProfile.targets" />
 </Project>
