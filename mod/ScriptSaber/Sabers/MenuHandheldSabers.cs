@@ -4,8 +4,6 @@ using ScriptSaber.Game;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
 using UnityEngine;
-using UnityEngine.AddressableAssets;
-using UnityEngine.ResourceManagement.AsyncOperations;
 using VRUIControls;
 using Logger = IPA.Logging.Logger;
 using Object = UnityEngine.Object;
@@ -14,14 +12,13 @@ namespace ScriptSaber.Sabers
 {
     internal sealed class MenuHandheldSabers : IDisposable
     {
-        private const string StockModel = "Assets/Prefabs/Sabers/BasicSaberModel.prefab";
         private readonly SaberShaders shaders;
         private readonly Logger logger;
         private readonly SaberTrailOrder trailOrder = new SaberTrailOrder();
         private MenuPlayerController? player;
         private Hand? left, right;
         private uint generation;
-        private AsyncOperationHandle<GameObject> stockModel;
+        private readonly HandheldTrail stockTrail = new HandheldTrail();
         private bool stockLoadFailed;
 
         internal MenuHandheldSabers(SaberShaders shaders, Logger logger)
@@ -73,11 +70,14 @@ namespace ScriptSaber.Sabers
         private SaberTrail? GetStockTemplate()
         {
             if (stockLoadFailed) return null;
-            if (!stockModel.IsValid()) stockModel = Addressables.LoadAssetAsync<GameObject>(StockModel);
-            if (!stockModel.IsDone) return null;
-            var template = stockModel.Status == AsyncOperationStatus.Succeeded
-                ? stockModel.Result.GetComponent<SaberTrail>() : null;
-            if (template != null) return template;
+            try
+            {
+                if (!stockTrail.TryGet(out var template) || template != null) return template;
+            }
+            catch (Exception error)
+            {
+                logger.Warn(error.Message);
+            }
             stockLoadFailed = true;
             logger.Warn("ScriptSaber could not load Beat Saber's stock trail for the handheld preview.");
             return null;
@@ -95,8 +95,7 @@ namespace ScriptSaber.Sabers
         {
             ClearHands();
             player = null;
-            if (stockModel.IsValid()) Addressables.Release(stockModel);
-            stockModel = default;
+            stockTrail.Dispose();
             stockLoadFailed = false;
         }
 

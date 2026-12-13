@@ -2,5 +2,6 @@
   <ItemGroup>
     <ScriptSaberGameProfile Include="1.40.8" HarnessStage="full" UnityVersion="2022.3.22f1" BSIPA="^4.3.6" BSML="^1.12.5" />
     <ScriptSaberGameProfile Include="1.39.1" HarnessStage="smoke" UnityVersion="2022.3.22f1" BSIPA="^4.3.6" BSML="^1.12.4" />
+    <ScriptSaberGameProfile Include="1.34.2" HarnessStage="smoke" UnityVersion="2021.3.16f1" BSIPA="^4.3.6" BSML="^1.8.1" />
   </ItemGroup>
 </Project>

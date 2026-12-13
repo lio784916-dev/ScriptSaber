@@ -63,7 +63,7 @@ namespace ScriptSaber.Game
             InputModule = Field<FlowCoordinator, BaseInputModule>("_baseInputModule");
 
             BeforeActivation = Method(typeof(LevelScenesTransitionSetupDataSO),
-                nameof(LevelScenesTransitionSetupDataSO.BeforeScenesWillBeActivatedAsync), missing);
+                "BeforeScenesWillBeActivatedAsync", missing);
             ManualUpdate = Method(typeof(Saber), nameof(Saber.ManualUpdate), missing);
             ComboStart = Method(typeof(ComboController), "Start", missing);
             SeekTo = Method(typeof(AudioTimeSyncController), "SeekTo", missing, typeof(float));

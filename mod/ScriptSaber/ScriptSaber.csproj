@@ -13,14 +13,13 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Viewer/ViewerTab.bsml" LogicalName="ScriptSaber.ViewerTab.bsml" />
+    <SplitGameAssembly Include="BGLib.AppFlow;BGLib.UnityExtension;DataModels;BeatSaber.ViewSystem;SaberTrail" />
+    <SplitGamePath Include="@(SplitGameAssembly->'$(ManagedDir)/%(Identity).dll')" />
+    <Reference Include="@(SplitGamePath->Exists())" Private="false" />
     <Reference Include="BeatmapCore" HintPath="$(ManagedDir)/BeatmapCore.dll" Private="false" />
-    <Reference Include="BGLib.AppFlow" HintPath="$(ManagedDir)/BGLib.AppFlow.dll" Private="false" />
-    <Reference Include="BGLib.UnityExtension" HintPath="$(ManagedDir)/BGLib.UnityExtension.dll" Private="false" />
     <Reference Include="Colors" HintPath="$(ManagedDir)/Colors.dll" Private="false" />
-    <Reference Include="DataModels" HintPath="$(ManagedDir)/DataModels.dll" Private="false" />
     <Reference Include="HMLib" HintPath="$(ManagedDir)/HMLib.dll" Private="false" />
     <Reference Include="HMRendering" HintPath="$(ManagedDir)/HMRendering.dll" Private="false" />
-    <Reference Include="BeatSaber.ViewSystem" HintPath="$(ManagedDir)/BeatSaber.ViewSystem.dll" Private="false" />
     <Reference Include="HMUI" HintPath="$(ManagedDir)/HMUI.dll" Private="false" />
     <Reference Include="Newtonsoft.Json" HintPath="$(ManagedDir)/Newtonsoft.Json.dll" Private="false" />
     <Reference Include="UnityEngine.UI" HintPath="$(ManagedDir)/UnityEngine.UI.dll" Private="false" />
@@ -31,7 +30,6 @@
     <Reference Include="UnityEngine.XRModule" HintPath="$(ManagedDir)/UnityEngine.XRModule.dll" Private="false" />
     <Reference Include="Main" HintPath="$(ManagedDir)/Main.dll" Private="false" />
     <Reference Include="GameplayCore" HintPath="$(ManagedDir)/GameplayCore.dll" Private="false" />
-    <Reference Include="SaberTrail" HintPath="$(ManagedDir)/SaberTrail.dll" Private="false" />
     <Reference Include="IPA.Loader" HintPath="$(ManagedDir)/IPA.Loader.dll" Private="false" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(ManagedDir)/UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="UnityEngine.AssetBundleModule" HintPath="$(ManagedDir)/UnityEngine.AssetBundleModule.dll" Private="false" />
@@ -66,7 +64,7 @@
   </Target>
 
   <Target Name="CheckGameReferences" BeforeTargets="ResolveAssemblyReferences">
-    <Error Condition="!Exists('$(ManagedDir)/Main.dll') Or !Exists('$(ManagedDir)/BGLib.AppFlow.dll') Or !Exists('$(ManagedDir)/BGLib.UnityExtension.dll') Or !Exists('$(ManagedDir)/IPA.Loader.dll') Or !Exists('$(BeatSaberDir)/Libs/0Harmony.dll')"
+    <Error Condition="!Exists('$(ManagedDir)/Main.dll') Or !Exists('$(ManagedDir)/IPA.Loader.dll') Or !Exists('$(BeatSaberDir)/Libs/0Harmony.dll')"
            Text="Set BeatSaberDir to a PC Beat Saber directory with BSIPA installed." />
     <Error Condition="!Exists('$(BeatSaberDir)/Plugins/BSML.dll')" Text="Install BeatSaberMarkupLanguage in BeatSaberDir." />
     <Error Condition="!Exists('$(ScriptSaberNativeDll)')"

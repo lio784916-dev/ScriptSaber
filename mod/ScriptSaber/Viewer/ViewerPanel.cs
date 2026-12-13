@@ -91,9 +91,10 @@ namespace ScriptSaber.Viewer
 
                 // HMUI bends the entire root canvas; each screen or tab sits partway along that arc.
                 Vector3 center = root.InverseTransformPoint(mount.TransformPoint(mount.rect.center));
-                float yaw = center.x / settings.radius * Mathf.Rad2Deg;
-                Quaternion rotation = root.rotation * Quaternion.Euler(0f, yaw, 0f);
-                Vector3 position = root.TransformPoint(settings.TransformPointFromCanvasTo3D(center));
+                float angle = center.x / settings.radius;
+                Quaternion rotation = root.rotation * Quaternion.Euler(0f, angle * Mathf.Rad2Deg, 0f);
+                Vector3 position = root.TransformPoint(new Vector3(
+                    Mathf.Sin(angle) * settings.radius, center.y, Mathf.Cos(angle) * settings.radius - settings.radius));
                 bounds.SetPositionAndRotation(position - rotation * Vector3.forward * (forwardOffset * root.lossyScale.x), rotation);
                 return true;
             }
