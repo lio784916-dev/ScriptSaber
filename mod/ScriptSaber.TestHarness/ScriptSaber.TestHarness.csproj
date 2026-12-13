@@ -45,4 +45,18 @@
   </ItemGroup>
 
   <Import Project="../GameProfile.targets" />
+
+  <Target Name="SelectHarnessStage" BeforeTargets="PrepareForBuild;ResolveAssemblyReferences"
+          DependsOnTargets="SelectScriptSaberGameProfile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup Condition="'$(ScriptSaberHarnessStage)' == 'full'">
+      <Compile Remove="Execution/Smoke/**/*.cs" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(ScriptSaberHarnessStage)' == 'smoke'">
+      <Compile Remove="Execution/Full/**/*.cs;Observation/Probes/**/*.cs;Checks/Gameplay/**/*.cs;
+                       Checks/Motion/**/*.cs;Checks/Surface/**/*.cs;Checks/Menu/**/*.cs;Checks/Handheld/**/*.cs" />
+      <EmbeddedResource Remove="ProbeTab.bsml" />
+      <Reference Remove="BSML;SaberTrail;HMRendering;Unity.TextMeshPro;UnityEngine.UI;UnityEngine.UIModule;
+                         UnityEngine.XRModule;Interactable;SegmentedControl;VRUI;UnityEngine.IMGUIModule" />
+    </ItemGroup>
+  </Target>
 </Project>

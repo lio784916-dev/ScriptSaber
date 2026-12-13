@@ -9,7 +9,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber.TestHarness.Observation
+namespace ScriptSaber.TestHarness.Observation.Probes
 {
     internal static class MenuNavigation
     {

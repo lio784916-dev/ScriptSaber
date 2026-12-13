@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using ScriptSaber.Interop;
 using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Observation;
+using ScriptSaber.TestHarness.Observation.Probes;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness.Checks.Surface

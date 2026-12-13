@@ -382,6 +382,8 @@ Mod は曲の開始時に部品ごとの静的メッシュを左右それぞれ�
 
 `mod/ScriptSaber/` は単一の Mod DLL を作る。ルートの `Plugin` が共有資材を用意し、各機能を起動・停止する。
 
+[版プロファイル](../mod/GameVersions.props) はゲーム版ごとに Unity 版、BSIPA・BSML の依存条件、[TestHarness の検査段階](test-harness.md#testharness-の構成)（`HarnessStage` に `full` または `smoke`）を定める。
+
 - `Host/` はカタログとファイルの永続化を扱う。`Interop/` はランタイムと ABI の接続、`Unity/` と `Shaders/` は共有の描画資材を担う。
 - `Sabers/` は曲中のセイバーと手持ちプレビューを担う。`Viewer/` はメニューと展示プレビューを担い、手持ちプレビューには `Sabers/` を利用する。
 - `Host/`・`Interop/`・`Unity/` は両機能から利用でき、機能側への参照を持たない。

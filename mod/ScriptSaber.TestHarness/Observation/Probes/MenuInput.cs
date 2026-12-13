@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using VRUIControls;
 
-namespace ScriptSaber.TestHarness.Observation
+namespace ScriptSaber.TestHarness.Observation.Probes
 {
     internal sealed class MenuInput
     {

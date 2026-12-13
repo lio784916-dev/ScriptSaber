@@ -95,19 +95,25 @@ $modDependencies = @{
 $harnessUnit = 'mod/ScriptSaber.TestHarness'
 $harnessBody = Get-SourceFiles (Join-Path $root $harnessUnit) $modExtensions $modExclude
 $harnessShared = 'Execution/Contracts', 'Observation'
+$harnessProbes = $harnessShared + 'Observation/Probes'
+$harnessEvents = $harnessShared + @('Checks/Sabers', 'Checks/Events')
 $harnessDependencies = [ordered]@{
     '.' = @('Execution')
-    'Execution' = $harnessShared + @('Checks/Sabers', 'Checks/Trails', 'Checks/Surface', 'Checks/Menu',
-        'Checks/Handheld', 'Checks/Events', 'Checks/Motion')
+    'Execution' = $harnessShared + 'Checks/Sabers'
+    'Execution/Smoke' = $harnessEvents + 'Execution'
+    'Execution/Full' = $harnessEvents + @('Execution', 'Checks/Gameplay', 'Checks/Surface', 'Checks/Menu',
+        'Checks/Handheld', 'Checks/Motion')
     'Execution/Contracts' = @()
     'Observation' = @('Execution/Contracts')
+    'Observation/Probes' = $harnessShared
+    'Checks/Gameplay' = $harnessShared + 'Checks/Trails'
     'Checks/Sabers' = $harnessShared
     'Checks/Trails' = $harnessShared + 'Checks/Sabers'
-    'Checks/Surface' = $harnessShared + 'Checks/Sabers'
-    'Checks/Menu' = $harnessShared + @('Checks/Handheld', 'Checks/Sabers', 'Checks/Surface', 'Checks/Events', 'Checks/Trails')
-    'Checks/Handheld' = $harnessShared + @('Checks/Sabers', 'Checks/Trails', 'Checks/Surface')
+    'Checks/Surface' = $harnessProbes + 'Checks/Sabers'
+    'Checks/Menu' = $harnessProbes + @('Checks/Gameplay', 'Checks/Handheld', 'Checks/Sabers', 'Checks/Surface', 'Checks/Events')
+    'Checks/Handheld' = $harnessProbes + @('Checks/Gameplay', 'Checks/Sabers', 'Checks/Surface')
     'Checks/Events' = $harnessShared + @('Checks/Sabers', 'Checks/Trails')
-    'Checks/Motion' = $harnessShared + @('Checks/Sabers', 'Checks/Trails', 'Checks/Surface')
+    'Checks/Motion' = $harnessProbes + @('Checks/Gameplay', 'Checks/Sabers', 'Checks/Trails', 'Checks/Surface')
 }
 
 function Get-SourceFolder($path, $project) {
@@ -208,6 +214,10 @@ function Find-DependencyViolations($files, $project, $namespace, $dependencies, 
         }
         if ($ExactFolders) {
             $expectedNamespace = if ($folder -eq '.') { $namespace } else { "$namespace.$($folder.Replace('/', '.'))" }
+            # The selected stage supplies the other half of HarnessRun.
+            if ($file.Path -cin @("$harnessUnit/Execution/Full/HarnessRun.cs", "$harnessUnit/Execution/Smoke/HarnessRun.cs")) {
+                $expectedNamespace = "$namespace.Execution"
+            }
             $declared = [regex]::Matches($code, '\bnamespace\s+([\w.\s]+?)\s*[{;]')
             if ($declared.Count -ne 1 -or ($declared[0].Groups[1].Value -replace '\s', '') -cne $expectedNamespace) {
                 "$($file.Path): expected namespace $expectedNamespace"

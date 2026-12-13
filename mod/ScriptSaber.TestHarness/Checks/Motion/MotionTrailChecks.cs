@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Interop;
+using ScriptSaber.TestHarness.Checks.Gameplay;
 using ScriptSaber.TestHarness.Checks.Sabers;
+using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness.Checks.Trails
+namespace ScriptSaber.TestHarness.Checks.Motion
 {
     internal sealed class MotionTrailChecks
     {
@@ -56,8 +58,8 @@ namespace ScriptSaber.TestHarness.Checks.Trails
                         && frame.Right.StockTrailRendererId == rightTrail)));
             if (expectStock && expectedSaber?.StockTrail is TrailInfo stock && (stock.LengthScale != 1f
                 || stock.DurationScale != 1f || stock.OpacityScale != 1f || stock.HasColorOverride != 0))
-                stockFrames &= frames.All(frame => frame.Left.StockTrailAdjustment?.Matches(stock) == true
-                    && frame.Right.StockTrailAdjustment?.Matches(stock) == true);
+                stockFrames &= frames.All(frame => (frame.Left.StockTrailAdjustment as StockTrailObservation)?.Matches(stock) == true
+                    && (frame.Right.StockTrailAdjustment as StockTrailObservation)?.Matches(stock) == true);
             else
                 stockFrames &= frames.All(frame => frame.Left.StockTrailAdjustment == null
                     && frame.Right.StockTrailAdjustment == null);

@@ -17,22 +17,6 @@ namespace ScriptSaber.TestHarness.Execution.Contracts
         internal object Frames { get; }
     }
 
-    internal sealed class MotionCaseResult : CaseResult
-    {
-        internal MotionCaseResult(Dictionary<string, bool> assertions, string screenshot, object observed, object frames,
-            IReadOnlyList<string> warnings, object? customTrailFailure)
-            : base(assertions, observed, frames)
-        {
-            Screenshot = screenshot;
-            Warnings = warnings;
-            CustomTrailFailure = customTrailFailure;
-        }
-
-        internal string Screenshot { get; }
-        internal IReadOnlyList<string> Warnings { get; }
-        internal object? CustomTrailFailure { get; }
-    }
-
     internal sealed class EventCaseResult : CaseResult
     {
         internal EventCaseResult(string check, Dictionary<string, bool> assertions, Func<string> screenshot, object observed,

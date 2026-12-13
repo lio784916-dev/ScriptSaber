@@ -55,7 +55,7 @@ GitHub Actions は全ブランチへの push と pull request で、ロック済
 
 生成物の `*.g.cs` と `*.generated.*` は本体とテストの両方から除く。PC Mod は `Sabers/`・`Viewer/`・`Game/` をそれぞれ独立した単位とし、残りを `mod/ScriptSaber` として数える。依存規則への違反は警告し、`-Strict` では終了コード 1 を返す。[PC Mod の構成](pc-mod.md#pc-mod-の構成)
 
-TestHarness はルートと `Execution/`、`Execution/Contracts/`、`Observation/`、`Checks/` 配下の各検査フォルダーを個別に数える。PC Mod と共通の検査で、許可した単位間の C# 名前空間参照を照合する。TestHarness の未登録フォルダーと配置に合わない名前空間も警告し、`-Strict` では依存違反とともに終了コード 1 の対象とする。[TestHarness の構成](test-harness.md#testharness-の構成)
+TestHarness はルートと `Execution/`、`Observation/`、`Checks/` 配下の各精読単位を段階別の入口も含めて個別に数える。PC Mod と共通の検査で、許可した単位間の C# 名前空間参照を照合する。TestHarness の未登録フォルダーと配置に合わない名前空間も警告し、`-Strict` では依存違反とともに終了コード 1 の対象とする。[TestHarness の構成](test-harness.md#testharness-の構成)
 
 ## デスクトップ（`hosts/desktop`）
 
@@ -79,6 +79,7 @@ BSIPA 4.3.6 と BSML 1.12.5 を導入した Beat Saber 1.40.8 を用意し、そ
 | ID | コマンド |
 | --- | --- |
 | `cs-build` | `dotnet build ScriptSaber.sln -c Release -m:1 --disable-build-servers "-p:BeatSaberDir=$beatSaberDir"` |
+| `cs-harness-smoke` | `dotnet build mod/ScriptSaber.TestHarness -c Release -m:1 --disable-build-servers "-p:BeatSaberDir=$beatSaberDir" -p:ScriptSaberHarnessStage=smoke` |
 | `interop` | `app-dll` の後に `dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release --no-build` |
 
 Windows のサンドボックス環境（AppContainer・制限トークン）では、MSBuild 並列ワーカーノード（`MSBuild<pid>`）と Roslyn 共有コンパイラサーバー（`VBCSCompiler`）の名前付きパイプ接続が `Access to the path is denied` で拒否され、既定の並列ビルドが 0 エラーのまま終了コード 1（`MSB5021`）で取り消される。`-m:1 --disable-build-servers`（および `Directory.Build.props` の既定 `UseSharedCompilation=false`）により単一プロセスで安定してビルドでき、サーバープロセスも残留しない。`%AppData%\NuGet\NuGet.Config` を読めないサンドボックス内で `project.assets.json` が生成済みの場合は、`cs-build` に `--no-restore` を付ける。

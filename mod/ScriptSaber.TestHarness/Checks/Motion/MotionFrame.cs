@@ -5,6 +5,7 @@ using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Checks.Surface;
 using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Observation;
+using ScriptSaber.TestHarness.Observation.Probes;
 using UnityEngine;
 
 namespace ScriptSaber.TestHarness.Checks.Motion

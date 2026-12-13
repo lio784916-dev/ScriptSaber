@@ -6,11 +6,13 @@ using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Gameplay;
 using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Checks.Surface;
 using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Execution.Contracts;
 using ScriptSaber.TestHarness.Observation;
+using ScriptSaber.TestHarness.Observation.Probes;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -22,7 +24,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
         {
             internal PlayerColorOverride()
             {
-                Scheme = SaberObservation.MakeColorScheme("HarnessColorOverride", Left, Right);
+                Scheme = GameplaySaberChecks.MakeColorScheme("HarnessColorOverride", Left, Right);
             }
 
             internal Color Left { get; } = new Color32(0xFF, 0x32, 0xB4, 0xFF);
@@ -63,11 +65,11 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 SaberVisual? leftVisual = SaberFeature.GetGameplayBlade(sabers.leftSaber);
                 SaberVisual? rightVisual = SaberFeature.GetGameplayBlade(sabers.rightSaber);
                 colorOverrideApplied = leftVisual != null && rightVisual != null
-                    && SaberObservation.ColorMatches(leftVisual.PlayerColor, playerOverride.Left)
-                    && SaberObservation.ColorMatches(rightVisual.PlayerColor, playerOverride.Right)
-                    && SaberObservation.RgbaMatches(reference.LeftSaber.PlayerColorRgba, playerOverride.Left)
-                    && SaberObservation.RgbaMatches(reference.RightSaber.PlayerColorRgba, playerOverride.Right);
-                foreach (object? step in SaberObservation.VerifyDynamicSaberColors(sabers,
+                    && GameplaySaberChecks.ColorMatches(leftVisual.PlayerColor, playerOverride.Left)
+                    && GameplaySaberChecks.ColorMatches(rightVisual.PlayerColor, playerOverride.Right)
+                    && GameplaySaberChecks.RgbaMatches(reference.LeftSaber.PlayerColorRgba, playerOverride.Left)
+                    && GameplaySaberChecks.RgbaMatches(reference.RightSaber.PlayerColorRgba, playerOverride.Right);
+                foreach (object? step in GameplaySaberChecks.VerifyDynamicSaberColors(sabers,
                     (passed, details) =>
                     {
                         dynamicSaberColorTracked = passed;
@@ -81,7 +83,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 ["inputMatchesRequest"] = sourceReads == 1 && inputSha256 == expectedInputSha256,
                 ["expectedDefinitionOpened"] = expectedSaber != null,
             };
-            int replacementRendererCount = SaberObservation.CountReplacementRenderers();
+            int replacementRendererCount = GameplaySaberChecks.CountReplacementRenderers();
             foreach (var assertion in capture.BuildAssertions(replacementRendererCount))
                 assertions.Add(assertion.Key, assertion.Value);
             if (surfaceReflectionCheck != null)
@@ -188,7 +190,6 @@ namespace ScriptSaber.TestHarness.Checks.Motion
         private readonly Pose originalCamera;
         private readonly ControlledSaber left;
         private readonly ControlledSaber right;
-        private readonly GameplayPoseInput poseInput;
         private readonly Action<string, byte[]> writeImage;
         private readonly SaberExpectation? expectedSaber;
         private readonly bool requireTrailOverlap;
@@ -233,7 +234,6 @@ namespace ScriptSaber.TestHarness.Checks.Motion
             right = new ControlledSaber(sabers.rightSaber, containers);
             if (left.InputTransform == right.InputTransform)
                 throw new InvalidOperationException("The left and right gameplay sabers share the same pose input.");
-            poseInput = new GameplayPoseInput(harmony, sabers, left, right, AdvanceSwing);
         }
 
         internal IReadOnlyList<MotionFrame> Frames => frames;
@@ -250,7 +250,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
             try
             {
                 activeCapture = this;
-                poseInput.PatchMotion(new HarmonyMethod(typeof(MotionCapture), nameof(RecordSaberUpdate)));
+                PatchMotion(new HarmonyMethod(typeof(MotionCapture), nameof(RecordSaberUpdate)));
                 if (surfaceProbe != null)
                 {
                     var renderImage = AccessTools.DeclaredMethod(typeof(MainEffectController), "ImageEffectControllerCallback",
@@ -519,12 +519,11 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 return;
 
             activeCapture = null;
-            poseInput.StopMotion();
             effect.afterImageEffectEvent -= RecordPostprocess;
             Camera.onPreCull -= SetCaptureCamera;
             try
             {
-                poseInput.Unpatch();
+                harmony.UnpatchSelf();
             }
             finally
             {
@@ -533,6 +532,29 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 right.Restore();
             }
         }
+
+        private void PatchMotion(HarmonyMethod recordUpdate)
+        {
+            harmony.Patch(UpdateMethod<SaberManager>(),
+                prefix: new HarmonyMethod(typeof(MotionCapture), nameof(ApplyMotion)), postfix: recordUpdate);
+            if (left.Controller != null || right.Controller != null)
+                harmony.Patch(UpdateMethod<VRController>(),
+                    prefix: new HarmonyMethod(typeof(MotionCapture), nameof(AllowMotionTracking)));
+        }
+
+        private static System.Reflection.MethodInfo UpdateMethod<T>() where T : MonoBehaviour =>
+            AccessTools.DeclaredMethod(typeof(T), "Update", Type.EmptyTypes)
+            ?? throw new MissingMethodException(typeof(T).Name, "Update");
+
+        private static void ApplyMotion(SaberManager __instance)
+        {
+            var capture = activeCapture;
+            if (capture != null && capture.sabers == __instance)
+                capture.AdvanceSwing();
+        }
+
+        private static bool AllowMotionTracking(VRController __instance) =>
+            activeCapture?.left.Controller != __instance && activeCapture?.right.Controller != __instance;
 
         private static void RecordSaberUpdate(SaberManager __instance)
         {
@@ -597,7 +619,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
             var trails = SaberTrailObservation.Inspect(controlled.Saber, controlled.StockModel, camera, expectedSaber,
                 measuredFrame == frame && Vector3.Distance(controlled.Saber.transform.position, controlled.Target.position) < 0.001f
                     && Quaternion.Angle(controlled.Saber.transform.rotation, controlled.Target.rotation) < 0.1f,
-                controlled.Controller != null, (part, material) =>
+                controlled.Controller != null, StockTrailObservation.Inspect, (part, material) =>
                     surfaces.Add(new PartSurfaceObservation(part, material, expectedSurfaces.ElementAtOrDefault(surfaces.Count))));
             return new MotionSaberObservation(trails, surfaces.ToArray());
         }

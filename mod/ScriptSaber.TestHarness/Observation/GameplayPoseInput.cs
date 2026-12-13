@@ -1,14 +1,10 @@
 using System;
-using System.Reflection;
 using HarmonyLib;
-using UnityEngine;
 
 namespace ScriptSaber.TestHarness.Observation
 {
     internal sealed class GameplayPoseInput
     {
-        // Use distinct patch methods so each Harmony owner retains its own registration and callback.
-        private static GameplayPoseInput? motion;
         private static GameplayPoseInput? events;
         private readonly Harmony harmony;
         private readonly SaberManager sabers;
@@ -26,16 +22,6 @@ namespace ScriptSaber.TestHarness.Observation
             this.apply = apply;
         }
 
-        internal void PatchMotion(HarmonyMethod recordUpdate)
-        {
-            motion = this;
-            harmony.Patch(UpdateMethod<SaberManager>(),
-                prefix: new HarmonyMethod(typeof(GameplayPoseInput), nameof(ApplyMotion)), postfix: recordUpdate);
-            if (left.Controller != null || right.Controller != null)
-                harmony.Patch(UpdateMethod<VRController>(),
-                    prefix: new HarmonyMethod(typeof(GameplayPoseInput), nameof(AllowMotionTracking)));
-        }
-
         internal void PatchEvents()
         {
             events = this;
@@ -46,11 +32,9 @@ namespace ScriptSaber.TestHarness.Observation
                     prefix: new HarmonyMethod(typeof(GameplayPoseInput), nameof(AllowEventTracking)));
         }
 
-        internal void StopMotion() => motion = null;
         internal void StopEvents() => events = null;
         internal void Unpatch() => harmony.UnpatchSelf();
 
-        private static void ApplyMotion(SaberManager __instance) => motion?.Apply(__instance);
         private static void ApplyEvents(SaberManager __instance) => events?.Apply(__instance);
 
         private void Apply(SaberManager manager)
@@ -59,14 +43,7 @@ namespace ScriptSaber.TestHarness.Observation
                 apply();
         }
 
-        private static bool AllowMotionTracking(VRController __instance) =>
-            motion?.left.Controller != __instance && motion?.right.Controller != __instance;
-
         private static bool AllowEventTracking(VRController __instance) =>
             events?.left.Controller != __instance && events?.right.Controller != __instance;
-
-        private static MethodInfo UpdateMethod<T>() where T : MonoBehaviour =>
-            AccessTools.DeclaredMethod(typeof(T), "Update", Type.EmptyTypes)
-            ?? throw new MissingMethodException(typeof(T).Name, "Update");
     }
 }

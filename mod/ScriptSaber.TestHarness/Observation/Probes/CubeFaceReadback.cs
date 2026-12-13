@@ -4,7 +4,7 @@ using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace ScriptSaber.TestHarness.Observation
+namespace ScriptSaber.TestHarness.Observation.Probes
 {
     internal static class CubeFaceReadback
     {

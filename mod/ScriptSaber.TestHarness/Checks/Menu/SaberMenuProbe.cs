@@ -14,13 +14,14 @@ using IPA.Utilities;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Gameplay;
 using ScriptSaber.TestHarness.Checks.Events;
 using ScriptSaber.TestHarness.Checks.Handheld;
 using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Checks.Surface;
-using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Execution.Contracts;
 using ScriptSaber.TestHarness.Observation;
+using ScriptSaber.TestHarness.Observation.Probes;
 using ScriptSaber.Unity;
 using ScriptSaber.Viewer;
 using UnityEngine;
@@ -39,15 +40,15 @@ namespace ScriptSaber.TestHarness.Checks.Menu
         {
             int gameplaySceneHandle = off.Scene.handle;
             using (var cutProbe = new GameplayEventProbe(off.Scene, off.Setup, off.Sabers, off.Camera, off.Effect,
-                context.Deadline, new List<GameplayEventProbe.Frame>(), context.WriteImage))
+                context.Deadline, new List<GameplayEventProbe.Frame>(), context.WriteImage, StockTrailObservation.Inspect))
             {
                 foreach (object? step in cutProbe.CheckFirstCut()) yield return step;
                 yield return null;
                 yield return new WaitForEndOfFrame();
                 var note = cutProbe.Notes.Single();
-                var leftOff = SaberTrailObservation.ObserveStandard(off.Sabers.leftSaber, off.Camera);
-                var rightOff = SaberTrailObservation.ObserveStandard(off.Sabers.rightSaber, off.Camera);
-                int replacements = SaberObservation.CountReplacementRenderers();
+                var leftOff = StockTrailObservation.ObserveStandard(off.Sabers.leftSaber, off.Camera);
+                var rightOff = StockTrailObservation.ObserveStandard(off.Sabers.rightSaber, off.Camera);
+                int replacements = GameplaySaberChecks.CountReplacementRenderers();
                 bool eventsSubscribed = GameplayEventsFor(off.Scene);
                 var runtime = (RuntimeSession?)AccessTools.Field(typeof(SaberFeature), "gameplay").GetValue(ActiveSaberFeature())
                     ?? throw new InvalidDataException("ScriptSaber did not initialize its gameplay runtime.");

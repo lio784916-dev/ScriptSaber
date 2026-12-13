@@ -3,30 +3,51 @@ using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness.Checks.Trails
+namespace ScriptSaber.TestHarness.Checks.Gameplay
 {
     internal sealed class StockTrailObservation
     {
         private static readonly System.Reflection.FieldInfo? SaberTrailField =
             AccessTools.DeclaredField(typeof(SaberModelController), "_saberTrail");
 
-        internal static Behaviour? GetStockTrail(SaberModelController model)
+        internal static (int? RendererId, object? Adjustment) Inspect(SaberModelController model)
+        {
+            Behaviour? original = GetStockTrail(model);
+            Behaviour? adjusted = GetAdjustedStockTrail(original);
+            int? rendererId = GetStockTrailRendererId(adjusted ?? original);
+            return (rendererId, original != null && adjusted != null ? new StockTrailObservation(original, adjusted) : null);
+        }
+
+        internal static (bool StandardBody, int? StandardTrailRendererId) ObserveStandard(Saber saber, Camera camera)
+        {
+            var controlled = new ControlledSaber(saber, UnityEngine.Object.FindObjectsOfType<SaberModelContainer>());
+            var model = controlled.StockModel;
+            var original = model == null ? null : GetStockTrail(model);
+            var observation = SaberTrailObservation.Inspect(saber, model, camera, null, false, false, Inspect);
+            bool untouched = SaberFeature.GetGameplayBlade(saber) == null && observation.Saber.ReplacementRendererCount == 0;
+            return (untouched && observation.Saber.StandardRenderersShown,
+                untouched && GetAdjustedStockTrail(original) == null
+                    ? GetStockTrailRendererId(original) : null);
+        }
+
+        private static Behaviour? GetStockTrail(SaberModelController model)
         {
             return SaberTrailField?.GetValue(model) as Behaviour
                 ?? model.GetComponentsInChildren<MonoBehaviour>(true).FirstOrDefault(
                     behaviour => behaviour != null && behaviour.GetType().Name == "SaberTrail");
         }
 
-        internal static SaberTrail? GetAdjustedStockTrail(Behaviour? original) =>
+        private static SaberTrail? GetAdjustedStockTrail(Behaviour? original) =>
             original?.GetComponentsInChildren<SaberTrail>().FirstOrDefault(trail =>
                 trail != original && trail.gameObject.name == "ScriptSaber adjusted stock trail"
                     && trail.isActiveAndEnabled);
 
-        internal static int? GetStockTrailRendererId(Behaviour? trail)
+        private static int? GetStockTrailRendererId(Behaviour? trail)
         {
             if (trail == null || !trail.isActiveAndEnabled)
                 return null;

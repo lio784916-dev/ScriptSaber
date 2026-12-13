@@ -18,12 +18,13 @@ namespace ScriptSaber.TestHarness.Checks.Events
     internal sealed class GameplayEventProbe : IDisposable
     {
         internal static IEnumerator RunCase(string check, string expectedHash, bool definitionOpened,
-            GameFlow flow, BeatmapKey key, SoloGameplay solo, CaseContext context, Action? observeFirstCut)
+            GameFlow flow, BeatmapKey key, SoloGameplay solo, CaseContext context, Action? observeFirstCut,
+            ObserveStockTrail? observeStockTrail)
         {
             bool fullCombo = check == "FullCombo";
             var frames = new List<Frame>();
             GameplayEventProbe CreateProbe(SoloGameplay level) => new GameplayEventProbe(level.Scene, level.Setup,
-                level.Sabers, level.Camera, level.Effect, context.Deadline, frames, context.WriteImage);
+                level.Sabers, level.Camera, level.Effect, context.Deadline, frames, context.WriteImage, observeStockTrail);
 
             var levelInfo = new
             {
@@ -144,6 +145,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
         private readonly ControlledSaber right;
         private readonly GameplayPoseInput poseInput;
         private readonly Action<string, byte[]> write;
+        private readonly ObserveStockTrail? observeStockTrail;
         private readonly float deadline;
         private readonly List<NoteController> activeNotes = new List<NoteController>();
         private readonly List<NoteNotice> notes = new List<NoteNotice>();
@@ -159,7 +161,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
 
         internal GameplayEventProbe(Scene scene, StandardLevelScenesTransitionSetupDataSO setup,
             SaberManager sabers, Camera camera, MainEffectController effect, float deadline,
-            List<Frame> frames, Action<string, byte[]> write)
+            List<Frame> frames, Action<string, byte[]> write, ObserveStockTrail? observeStockTrail)
         {
             this.scene = scene;
             this.setup = setup;
@@ -168,6 +170,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
             this.deadline = deadline;
             this.frames = frames;
             this.write = write;
+            this.observeStockTrail = observeStockTrail;
             audio = FindInScene<AudioTimeSyncController>(scene);
             song = FindInScene<GameSongController>(scene);
             combo = FindInScene<ComboController>(scene);
@@ -409,7 +412,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
 
         private HandFrame ProbeHand(Saber saber, float time)
         {
-            var trails = SaberTrailObservation.Inspect(saber, null, camera, null, false, true);
+            var trails = SaberTrailObservation.Inspect(saber, null, camera, null, false, true, observeStockTrail);
             SaberObservation observation = trails.Saber;
             var history = expectedHands[saber.saberType == SaberType.SaberA ? 0 : 1];
             FrameEvent latest = fullComboAt.HasValue ? FrameEvent.FullCombo : history.Latest;

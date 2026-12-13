@@ -2,7 +2,7 @@ using System;
 using HarmonyLib;
 using ScriptSaber.Sabers;
 
-namespace ScriptSaber.TestHarness.Checks.Trails
+namespace ScriptSaber.TestHarness.Checks.Gameplay
 {
     internal sealed class FirstGameplayTrailPose : IDisposable
     {

@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness.Observation
+namespace ScriptSaber.TestHarness.Observation.Probes
 {
     /// <summary>
     /// Immutable copy of the capture camera's pose and projection, so deferred measurements use the
