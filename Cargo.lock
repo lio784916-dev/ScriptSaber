@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-app",
@@ -127,11 +127,11 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-abi"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "scriptsaber-analysis"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-frame",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-analysis",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-authoring"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-analysis",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-frame"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-model",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-geometry"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-model",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-lang"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-frame",
@@ -202,14 +202,14 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
 ]
 
 [[package]]
 name = "scriptsaber-preview"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-authoring",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-studio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "scriptsaber-analysis",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-abi",
  "ttf-parser",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "scriptsaber-views"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scriptsaber-preview",
  "scriptsaber-ui",

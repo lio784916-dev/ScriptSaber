@@ -2,7 +2,7 @@
 
 ## 配布 ZIP から導入する
 
-配布先は [配布ページ](https://lio784916-dev.github.io/ScriptSaber/)・[導入ガイド](https://lio784916-dev.github.io/ScriptSaber/guide.html)（実体は [GitHub Releases](https://github.com/lio784916-dev/ScriptSaber/releases)）です。Windows x64 の Beat Saber 1.40.8 に BSIPA 4.3.6 と BeatSaberMarkupLanguage（BSML）1.12.5 を用意し、BSManager の **Mod** タブへ対応バージョンの Mod ZIP をドラッグ＆ドロップして Beat Saber を起動します（BSIPA の `IPA/Pending` 経由で自動配置されます）。手動で入れる場合はゲームを終了して ZIP をゲームフォルダー直下に展開し、`Plugins/ScriptSaber.dll` と `Libs/Native/scriptsaber.dll` が配置されたことを確認します。内蔵作例は本体に組み込まれているため、自作の `.scriptsaber` だけを `UserData/ScriptSaber/` に置きます。
+配布先は [配布ページ](https://lio784916-dev.github.io/ScriptSaber/)・[導入ガイド](https://lio784916-dev.github.io/ScriptSaber/guide.html)（実体は [GitHub Releases](https://github.com/lio784916-dev/ScriptSaber/releases)）です。Windows x64 の Beat Saber 1.40.8・1.39.1・1.34.2・1.29.1 のいずれかに、[版プロファイル](../mod/GameVersions.props) の範囲の BSIPA と BeatSaberMarkupLanguage（BSML）を用意し、BSManager の **Mod** タブへ対応バージョンの Mod ZIP をドラッグ＆ドロップして Beat Saber を起動します（BSIPA の `IPA/Pending` 経由で自動配置されます）。手動で入れる場合はゲームを終了して ZIP をゲームフォルダー直下に展開し、`Plugins/ScriptSaber.dll` と `Libs/Native/scriptsaber.dll` が配置されたことを確認します。内蔵作例は本体に組み込まれているため、自作の `.scriptsaber` だけを `UserData/ScriptSaber/` に置きます。
 
 ## ソースからビルドする
 

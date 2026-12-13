@@ -224,8 +224,8 @@ try {
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1280, height: 720 });
   const restoredFrame = await canvas.boundingBox();
-  const expectedModUrl = "https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-BeatSaber-1.40.8-win-x64.zip";
-  const expectedDesktopUrl = "https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.1.0/ScriptSaber-0.1.0-Desktop-win-x64.zip";
+  const expectedModUrl = "https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.2.0/ScriptSaber-0.2.0-BeatSaber-1.40.8-win-x64.zip";
+  const expectedDesktopUrl = "https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.2.0/ScriptSaber-0.2.0-Desktop-win-x64.zip";
   check("distribution-landing-frame", {
     headerVisible, downloadsVisible, releaseLinks, inlineModLinks, inlineDesktopLinks,
     japanese, english, japaneseChrome, englishChrome,

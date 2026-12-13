@@ -2,9 +2,9 @@
   "id": "ScriptSaber.TestHarness",
   "name": "ScriptSaber Test Harness",
   "author": "ScriptSaber contributors",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Runs ScriptSaber's opt-in gameplay capture and assertions.",
   "dependsOn": {
-    "ScriptSaber": "=0.1.0"
+    "ScriptSaber": "=0.2.0"
   }
 }

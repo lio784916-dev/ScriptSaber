@@ -1,7 +1,66 @@
 {
   "repository": "lio784916-dev/ScriptSaber",
-  "latest": "0.1.0",
+  "latest": "0.2.0",
   "releases": [
+    {
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "status": "preview",
+      "mods": [
+        {
+          "gameVersion": "1.40.8",
+          "platform": "Windows x64",
+          "requirements": [
+            "BSIPA 4.3.6+",
+            "BSML 1.12.5+"
+          ],
+          "asset": "ScriptSaber-0.2.0-BeatSaber-1.40.8-win-x64.zip"
+        },
+        {
+          "gameVersion": "1.39.1",
+          "platform": "Windows x64",
+          "requirements": [
+            "BSIPA 4.3.6+",
+            "BSML 1.12.4+"
+          ],
+          "asset": "ScriptSaber-0.2.0-BeatSaber-1.39.1-win-x64.zip"
+        },
+        {
+          "gameVersion": "1.34.2",
+          "platform": "Windows x64",
+          "requirements": [
+            "BSIPA 4.3.6+",
+            "BSML 1.8.1+"
+          ],
+          "asset": "ScriptSaber-0.2.0-BeatSaber-1.34.2-win-x64.zip"
+        },
+        {
+          "gameVersion": "1.29.1",
+          "platform": "Windows x64",
+          "requirements": [
+            "BSIPA 4.3.6+",
+            "BSML 1.6.10+"
+          ],
+          "asset": "ScriptSaber-0.2.0-BeatSaber-1.29.1-win-x64.zip"
+        }
+      ],
+      "desktop": {
+        "platform": "Windows 10/11 x64",
+        "asset": "ScriptSaber-0.2.0-Desktop-win-x64.zip"
+      },
+      "notes": {
+        "en": [
+          "Adds Beat Saber 1.39.1, 1.34.2 and 1.29.1 alongside 1.40.8. Download the PC Mod ZIP that matches your game version.",
+          "The same .scriptsaber files run unchanged on every supported game version.",
+          "On 1.34.2 and 1.29.1, the handheld preview shows the stock trail after you have played one Solo song."
+        ],
+        "ja": [
+          "1.40.8 に加えて Beat Saber 1.39.1・1.34.2・1.29.1 に対応。ゲームの版に合った PC Mod の ZIP を選んでください。",
+          "同じ .scriptsaber ファイルが、対応するどの版でもそのまま動きます。",
+          "1.34.2 と 1.29.1 では、ソロを 1 曲遊ぶと手持ちプレビューに標準トレイルが表示されます。"
+        ]
+      }
+    },
     {
       "version": "0.1.0",
       "tag": "v0.1.0",
