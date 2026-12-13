@@ -1,11 +1,10 @@
 using System;
-using System.Reflection;
 using BeatSaberMarkupLanguage.Attributes;
 using BeatSaberMarkupLanguage.GameplaySetup;
 using BeatSaberMarkupLanguage.MenuButtons;
-using BeatSaberMarkupLanguage.Util;
 using HarmonyLib;
 using HMUI;
+using ScriptSaber.Game;
 using ScriptSaber.Host;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
@@ -49,12 +48,12 @@ namespace ScriptSaber.Viewer
         internal void Start()
         {
             active = this;
-            MainMenuAwaiter.MainMenuInitializing += Register;
+            MenuRegistration.Start(Register);
         }
 
         internal void Patch(Harmony harmony)
         {
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(VRPointer), nameof(VRPointer.Process)),
+            harmony.Patch(GameMembers.ProcessPointer,
                 postfix: new HarmonyMethod(typeof(ViewerMenu), nameof(ForwardHover)));
         }
 
@@ -62,14 +61,14 @@ namespace ScriptSaber.Viewer
         {
             Try(() =>
             {
-                var current = MenuButtons.Instance;
+                var current = MenuRegistration.Buttons();
                 if (buttons == current) return;
                 current.RegisterButton(openButton);
                 buttons = current;
             });
             Try(() =>
             {
-                var current = GameplaySetup.Instance;
+                var current = MenuRegistration.Setup();
                 if (setup == current) return;
                 current.AddTab(Title, "ScriptSaber.ViewerTab.bsml", this, MenuType.Solo);
                 setup = current;
@@ -147,7 +146,7 @@ namespace ScriptSaber.Viewer
             GameObject target = __0.pointerCurrentRaycast.gameObject;
             if (target != null && target.TryGetComponent(out ViewerPanel panel))
             {
-                VRController controller = __instance.lastSelectedVrController;
+                var controller = PointerController.Active(__instance);
                 if (controller != null && controller.active && panel.CanReceivePointer)
                     active?.Try(() => panel.Hover(__0, panel.ReadsStick ? ReadStick(controller) : (Vector2?)null));
             }
@@ -169,7 +168,7 @@ namespace ScriptSaber.Viewer
         public void Dispose()
         {
             active = null;
-            MainMenuAwaiter.MainMenuInitializing -= Register;
+            MenuRegistration.Stop(Register);
             Try(() => buttons?.UnregisterButton(openButton));
             Try(RemoveCompact);
             Try(() => setup?.RemoveTab(Title));
@@ -197,8 +196,7 @@ namespace ScriptSaber.Viewer
             this.owner = owner;
             this.session = session;
             (this.mainView, this.leftView, this.rightView) = (mainView, leftView, rightView);
-            FieldInfo input = AccessTools.Field(typeof(FlowCoordinator), "_baseInputModule");
-            input.SetValue(this, input.GetValue(owner));
+            GameMembers.InputModule(this) = GameMembers.InputModule(owner);
         }
 
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)

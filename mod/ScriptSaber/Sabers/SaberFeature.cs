@@ -1,8 +1,8 @@
 using System;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Reflection;
 using HarmonyLib;
+using ScriptSaber.Game;
 using ScriptSaber.Host;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
@@ -29,10 +29,6 @@ namespace ScriptSaber.Sabers
         private RuntimeSession? gameplay;
         private bool hasGameplaySaber;
         private readonly SaberTrailOrder trailOrder = new SaberTrailOrder();
-        private FieldInfo? bladeBottom;
-        private FieldInfo? bladeTop;
-        private FieldInfo? saberLight;
-        private FieldInfo? saberTrail;
         private int? gameplaySceneHandle;
         private bool standardLevelIsSolo;
         private StandardLevelScenesTransitionSetupDataSO? eventSetup;
@@ -50,52 +46,16 @@ namespace ScriptSaber.Sabers
             this.respond = respond;
         }
 
-        internal void Start()
-        {
-            bladeBottom = AccessTools.DeclaredField(typeof(Saber), "_saberBladeBottomTransform")
-                ?? throw new MissingFieldException(nameof(Saber), "_saberBladeBottomTransform");
-            bladeTop = AccessTools.DeclaredField(typeof(Saber), "_saberBladeTopTransform")
-                ?? throw new MissingFieldException(nameof(Saber), "_saberBladeTopTransform");
-            saberLight = AccessTools.DeclaredField(typeof(SaberModelController), "_saberLight")
-                ?? throw new MissingFieldException(nameof(SaberModelController), "_saberLight");
-            saberTrail = AccessTools.DeclaredField(typeof(SaberModelController), "_saberTrail")
-                ?? throw new MissingFieldException(nameof(SaberModelController), "_saberTrail");
-        }
-
         internal void Patch(Harmony harmony)
         {
-            var init = AccessTools.DeclaredMethod(typeof(SaberModelController), nameof(SaberModelController.Init),
-                new[] { typeof(Transform), typeof(Saber), typeof(Color) })
-                ?? throw new MissingMethodException(nameof(SaberModelController), nameof(SaberModelController.Init));
-            var initColor = AccessTools.DeclaredMethod(typeof(SaberModelController), nameof(SaberModelController.InitColor),
-                new[] { typeof(SaberType) })
-                ?? throw new MissingMethodException(nameof(SaberModelController), nameof(SaberModelController.InitColor));
-            var setColorScheme = AccessTools.DeclaredMethod(typeof(ColorManager), nameof(ColorManager.SetColorScheme),
-                new[] { typeof(ColorScheme) })
-                ?? throw new MissingMethodException(nameof(ColorManager), nameof(ColorManager.SetColorScheme));
-            var setup = AccessTools.DeclaredMethod(typeof(LevelScenesTransitionSetupDataSO),
-                nameof(LevelScenesTransitionSetupDataSO.BeforeScenesWillBeActivatedAsync), Type.EmptyTypes)
-                ?? throw new MissingMethodException(nameof(LevelScenesTransitionSetupDataSO),
-                    nameof(LevelScenesTransitionSetupDataSO.BeforeScenesWillBeActivatedAsync));
-            var update = AccessTools.DeclaredMethod(typeof(Saber), nameof(Saber.ManualUpdate), Type.EmptyTypes)
-                ?? throw new MissingMethodException(nameof(Saber), nameof(Saber.ManualUpdate));
-
-            var startCombo = AccessTools.DeclaredMethod(typeof(ComboController), "Start", Type.EmptyTypes)
-                ?? throw new MissingMethodException(nameof(ComboController), "Start");
-            var seek = AccessTools.DeclaredMethod(typeof(AudioTimeSyncController), "SeekTo", new[] { typeof(float) })
-                ?? throw new MissingMethodException(nameof(AudioTimeSyncController), "SeekTo");
-
-            harmony.Patch(setup, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(RecordLevelMode)));
-            harmony.Patch(init, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterModelInitialized)));
-            harmony.Patch(initColor, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterModelColorInitialized)));
-            harmony.Patch(setColorScheme, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterColorSchemeChanged)));
-            var siraSetColor = AccessTools.Method("SiraUtil.Extras.SaberExtensions:SetColor",
-                new[] { typeof(SaberModelController), typeof(Color) });
+            harmony.Patch(GameMembers.BeforeActivation, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(RecordLevelMode)));
+            SaberColorHooks.Patch(harmony, AfterModelInitialized, AfterModelColorInitialized, AfterColorSchemeChanged);
+            var siraSetColor = GameMembers.SiraSetColor();
             if (siraSetColor != null)
                 harmony.Patch(siraSetColor, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterExternalColorSet)));
-            harmony.Patch(update, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterSaberUpdated)));
-            harmony.Patch(startCombo, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterComboStarted)));
-            harmony.Patch(seek, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterSeek)));
+            harmony.Patch(GameMembers.ManualUpdate, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterSaberUpdated)));
+            harmony.Patch(GameMembers.ComboStart, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterComboStarted)));
+            harmony.Patch(GameMembers.SeekTo, postfix: new HarmonyMethod(typeof(SaberFeature), nameof(AfterSeek)));
             StockTrailAppearance.Patch(harmony);
             active = this;
             SceneManager.sceneUnloaded += OnSceneUnloaded;
@@ -119,8 +79,7 @@ namespace ScriptSaber.Sabers
                 && string.Equals(feature.eventSetup.gameMode, SoloGameMode, StringComparison.Ordinal);
         }
 
-        private static void AfterComboStarted(ComboController __instance, BeatmapObjectManager ____beatmapObjectManager,
-            int ____combo)
+        private static void AfterComboStarted(ComboController __instance)
         {
             if (!(active is SaberFeature feature) || !feature.standardLevelIsSolo
                 || feature.eventSetup == null || __instance.gameObject.scene.name != StandardGameplayScene)
@@ -137,8 +96,8 @@ namespace ScriptSaber.Sabers
                     return;
                 feature.PrepareGame(sceneHandle);
                 if (feature.hasGameplaySaber)
-                    feature.gameplayEvents = new GameplayEvents(feature.gameplay!, audio, __instance, ____beatmapObjectManager,
-                        feature.eventSetup, ____combo);
+                    feature.gameplayEvents = new GameplayEvents(feature.gameplay!, audio, __instance, GameMembers.BeatmapObjects(__instance),
+                        feature.eventSetup, GameMembers.Combo(__instance));
             }
             catch (Exception error)
             {
@@ -155,16 +114,16 @@ namespace ScriptSaber.Sabers
             feature.saberB?.ClearTrails();
         }
 
-        private static void AfterModelInitialized(SaberModelController __instance, Saber __1, ColorManager ____colorManager)
+        private static void AfterModelInitialized(SaberModelController __instance, Saber __1, ColorManager colors)
         {
-            active?.PrepareVisual(__instance, __1, ____colorManager);
+            active?.PrepareVisual(__instance, __1, colors);
         }
 
-        private static void AfterModelColorInitialized(SaberModelController __instance, SaberType __0, ColorManager ____colorManager)
+        private static void AfterModelColorInitialized(SaberModelController __instance, SaberType __0, ColorManager colors)
         {
-            if (!(active is SaberFeature feature) || ____colorManager == null)
+            if (!(active is SaberFeature feature) || colors == null)
                 return;
-            Color color = ____colorManager.ColorForSaberType(__0);
+            Color color = colors.ColorForSaberType(__0);
             if (feature.saberA?.Model == __instance)
                 feature.saberA.OnModelColorInitialized(color);
             if (feature.saberB?.Model == __instance)
@@ -271,8 +230,8 @@ namespace ScriptSaber.Sabers
                     gameplay!.ResetTrails();
                 }
 
-                var bottom = (Transform)bladeBottom!.GetValue(saber);
-                var top = (Transform)bladeTop!.GetValue(saber);
+                var bottom = GameMembers.BladeBottom(saber);
+                var top = GameMembers.BladeTop(saber);
                 var type = saber.saberType;
                 ref GameplaySaberVisual? slot = ref (type == SaberType.SaberA ? ref saberA : ref saberB);
                 if (slot?.Model == model && slot.Saber == saber)
@@ -286,8 +245,8 @@ namespace ScriptSaber.Sabers
                     gameplay!.ResetTrails();
                 }
 
-                var light = saberLight?.GetValue(model) as TubeBloomPrePassLight;
-                var trail = saberTrail?.GetValue(model) as SaberTrail;
+                var light = GameMembers.Light(model);
+                var trail = GameMembers.Trail(model);
                 slot = new GameplaySaberVisual(model, saber, bottom.position, top.position, colors, light, trail, gameplay!, shaders);
                 if (saberA == null || saberB == null) return;
 

@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
-using System.Reflection;
-using HarmonyLib;
+using ScriptSaber.Game;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
 using UnityEngine;
@@ -10,8 +9,6 @@ namespace ScriptSaber.Sabers
 {
     internal sealed class GameplaySaberVisual : SaberVisual
     {
-        private static readonly FieldInfo TrailColorField = AccessTools.DeclaredField(typeof(SaberTrail), "_color");
-
         private readonly ColorManager colorManager;
         private readonly TubeBloomPrePassLight? saberLight;
         private readonly SaberTrail? saberTrail;
@@ -120,9 +117,9 @@ namespace ScriptSaber.Sabers
 
         private static Color? ReadTrailColor(SaberTrail? trail)
         {
-            if (trail == null || TrailColorField == null)
+            if (trail == null)
                 return null;
-            Color value = (Color)TrailColorField.GetValue(trail);
+            Color value = GameMembers.BaseColor(trail);
             return new Color(value.r, value.g, value.b, 1f);
         }
 
@@ -137,14 +134,14 @@ namespace ScriptSaber.Sabers
         {
             if (!Shown) return;
             SyncPlayerColor();
-            Update(frame, trailTime, Saber.saberBladeBottomPosForVisualEffects, Saber.saberBladeTopPosForVisualEffects);
+            Update(frame, trailTime, SaberMotion.BladeBottom(Saber), SaberMotion.BladeTop(Saber));
         }
 
         internal override void Show()
         {
             if (Shown) return;
             SyncPlayerColor();
-            stockTrail = StockTrailAppearance.Apply(saberTrail, Saber.movementDataForVisualEffects, StockTrail);
+            stockTrail = StockTrailAppearance.Apply(saberTrail, SaberMotion.Movement(Saber), StockTrail);
             stockTrail?.SyncColor(PlayerColor);
             base.Show();
         }

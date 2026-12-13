@@ -3,6 +3,7 @@ using System.IO;
 using HarmonyLib;
 using IPA;
 using IPA.Utilities;
+using ScriptSaber.Game;
 using ScriptSaber.Host;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
@@ -34,12 +35,19 @@ namespace ScriptSaber
         {
             try
             {
+                var missing = GameCheck.Run();
+                if (missing.Count != 0)
+                {
+                    logger.Error("ScriptSaber is disabled because this Beat Saber version lacks: " + string.Join(", ", missing));
+                    return;
+                }
+                logger.Info($"ScriptSaber verified {GameMembers.VerifiedCount} game members.");
+
                 native = NativeMethods.Load(Path.Combine(UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
                 var files = new SourceFiles(Path.Combine(UnityGame.UserDataPath, "ScriptSaber"), message => logger.Warn(message));
                 viewer = new ViewerMenu(native, files, shaders, logger);
                 sabers = new SaberFeature(native, files, shaders, logger, ViewerIo.Respond);
                 viewer.Start();
-                sabers.Start();
                 viewer.Patch(harmony);
                 sabers.Patch(harmony);
                 SceneManager.sceneLoaded += shaders.OnSceneLoaded;

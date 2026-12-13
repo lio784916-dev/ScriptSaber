@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using ScriptSaber.Game;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
 using UnityEngine;
@@ -110,7 +111,7 @@ namespace ScriptSaber.Sabers
             internal Hand(VRController controller, RuntimeSession runtime, uint hand, Color color, SaberShaders shaders)
             {
                 this.controller = controller;
-                anchor = controller.viewAnchorTransform;
+                anchor = HandheldAnchor.Anchor(controller);
                 // The game parents its laser to this same anchor. Hide the handle's renderers only.
                 var renderers = anchor.GetComponentsInChildren<Renderer>(true)
                     .Where(renderer => !renderer.forceRenderingOff
@@ -124,7 +125,7 @@ namespace ScriptSaber.Sabers
             internal SaberVisual Visual { get; }
 
             internal bool Matches(VRController current) =>
-                controller == current && anchor == current.viewAnchorTransform && Visual.IsAlive;
+                controller == current && anchor == HandheldAnchor.Anchor(current) && Visual.IsAlive;
 
             internal void Update(float now, double previewTime, Color color, SaberTrail? template, float stockIntensity)
             {

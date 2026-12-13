@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
+using ScriptSaber.Game;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
 using UnityEngine;
@@ -13,13 +14,6 @@ namespace ScriptSaber.Sabers
     /// <summary>Runs the game's stock renderer with visual-only settings, keeping the original trail intact.</summary>
     internal sealed class StockTrailAppearance : IDisposable
     {
-        private static readonly FieldInfo RendererPrefab = Field("_trailRendererPrefab");
-        private static readonly FieldInfo Duration = Field("_trailDuration");
-        private static readonly FieldInfo Frequency = Field("_samplingFrequency");
-        private static readonly FieldInfo Granularity = Field("_granularity");
-        private static readonly FieldInfo WhiteDuration = Field("_whiteSectionMaxDuration");
-        private static readonly FieldInfo BaseColor = Field("_color");
-        private static readonly FieldInfo TrailRenderer = Field("_trailRenderer");
         private static readonly Dictionary<SaberTrailRenderer, float> Opacities = new Dictionary<SaberTrailRenderer, float>();
         private static readonly HashSet<SaberTrailRenderer> MenuRenderers = new HashSet<SaberTrailRenderer>();
 
@@ -46,7 +40,7 @@ namespace ScriptSaber.Sabers
             {
                 native.enabled = false;
                 if (appearance.HasValue && adjustment.wasEnabled)
-                    adjustment.Create(native, native.transform, movement, appearance.Value, (Color)BaseColor.GetValue(native));
+                    adjustment.Create(native, native.transform, movement, appearance.Value, GameMembers.BaseColor(native));
                 return adjustment;
             }
             catch
@@ -80,11 +74,11 @@ namespace ScriptSaber.Sabers
             root = new GameObject("ScriptSaber adjusted stock trail") { layer = parent.gameObject.layer };
             root.SetActive(false);
             adjusted = root.AddComponent<SaberTrail>();
-            RendererPrefab.SetValue(adjusted, RendererPrefab.GetValue(template));
-            Duration.SetValue(adjusted, (float)Duration.GetValue(template) * appearance.DurationScale);
-            Frequency.SetValue(adjusted, Frequency.GetValue(template));
-            Granularity.SetValue(adjusted, Granularity.GetValue(template));
-            WhiteDuration.SetValue(adjusted, hasColorOverride ? 0f : WhiteDuration.GetValue(template));
+            GameMembers.RendererPrefab(adjusted) = GameMembers.RendererPrefab(template);
+            GameMembers.Duration(adjusted) = GameMembers.Duration(template) * appearance.DurationScale;
+            GameMembers.Frequency(adjusted) = GameMembers.Frequency(template);
+            GameMembers.Granularity(adjusted) = GameMembers.Granularity(template);
+            GameMembers.WhiteDuration(adjusted) = hasColorOverride ? 0f : GameMembers.WhiteDuration(template);
 
             if (hasColorOverride)
             {
@@ -98,7 +92,7 @@ namespace ScriptSaber.Sabers
             // inactive. The normal Init then sizes both history and renderer on the first frames.
             root.SetActive(true);
             root.transform.SetParent(parent, false);
-            renderer = (SaberTrailRenderer)TrailRenderer.GetValue(adjusted);
+            renderer = GameMembers.TrailRenderer(adjusted);
             if (renderer == null) throw new InvalidOperationException("The stock trail renderer was not created.");
             if (appearance.OpacityScale != 1f)
                 Opacities.Add(renderer, appearance.OpacityScale);
@@ -107,27 +101,26 @@ namespace ScriptSaber.Sabers
         internal void SyncColor(Color srgbPlayerColor)
         {
             if (hasColorOverride || adjusted == null) return;
-            Color current = (Color)BaseColor.GetValue(adjusted);
+            Color current = GameMembers.BaseColor(adjusted);
             Color updated = srgbPlayerColor.linear;
             updated.a = current.a;
-            BaseColor.SetValue(adjusted, updated);
+            GameMembers.BaseColor(adjusted) = updated;
         }
 
         internal static void Patch(Harmony harmony)
         {
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(SaberTrailRenderer), "UpdateVertices"),
+            harmony.Patch(GameMembers.UpdateVertices,
                 postfix: new HarmonyMethod(typeof(StockTrailAppearance), nameof(ApplyOpacity)),
                 transpiler: new HarmonyMethod(typeof(StockTrailAppearance), nameof(UseTrailClock)));
         }
 
         private static IEnumerable<CodeInstruction> UseTrailClock(IEnumerable<CodeInstruction> instructions)
         {
-            MethodInfo gameClock = AccessTools.PropertyGetter(typeof(TimeHelper), nameof(TimeHelper.time));
             MethodInfo trailClock = AccessTools.DeclaredMethod(typeof(StockTrailAppearance), nameof(TrailClock));
             // SaberTrail records the supplied sample times; its renderer compares them with the game clock.
             foreach (var instruction in instructions)
             {
-                if (instruction.Calls(gameClock))
+                if (instruction.Calls(GameMembers.GameClock))
                 {
                     yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction);
                     yield return new CodeInstruction(OpCodes.Call, trailClock);
@@ -139,15 +132,16 @@ namespace ScriptSaber.Sabers
         private static float TrailClock(SaberTrailRenderer renderer) =>
             MenuRenderers.Contains(renderer) ? Time.unscaledTime : TimeHelper.time;
 
-        private static void ApplyOpacity(SaberTrailRenderer __instance, Color[] ____colors)
+        private static void ApplyOpacity(SaberTrailRenderer __instance)
         {
             if (!Opacities.TryGetValue(__instance, out float opacity)) return;
+            Color[] colors = GameMembers.VertexColors(__instance);
             // Apply the factor to the generated ribbon, including its native white section.
-            for (int index = 0; index < ____colors.Length; index++)
+            for (int index = 0; index < colors.Length; index++)
             {
-                Color color = ____colors[index] * opacity;
+                Color color = colors[index] * opacity;
                 color.a = Mathf.Clamp01(color.a);
-                ____colors[index] = color;
+                colors[index] = color;
             }
         }
 
@@ -168,9 +162,6 @@ namespace ScriptSaber.Sabers
             renderer = null;
             if (original != null) original.enabled = wasEnabled;
         }
-
-        private static FieldInfo Field(string name) => AccessTools.DeclaredField(typeof(SaberTrail), name)
-            ?? throw new MissingFieldException(nameof(SaberTrail), name);
 
         private sealed class ScaledMovement : IBladeMovementData
         {
