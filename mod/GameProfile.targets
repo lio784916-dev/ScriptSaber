@@ -57,6 +57,60 @@
     </Task>
   </UsingTask>
 
+  <UsingTask TaskName="SelectScriptSaberGameSources" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <GameSourceDir ParameterType="System.String" Required="true" />
+      <GameVersion ParameterType="System.String" Required="true" />
+      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+      <ExcludedSources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var targetVersion = Version.Parse(GameVersion);
+        var filePattern = new Regex(@"\A([0-9]+\.[0-9]+\.[0-9]+)\.cs\z");
+        var excluded = new HashSet<string>(Path.DirectorySeparatorChar == '\\'
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var seam in new DirectoryInfo(GameSourceDir).EnumerateDirectories())
+        {
+            Version selectedVersion = null;
+            string selectedPath = null;
+            foreach (var entry in seam.EnumerateFileSystemInfos())
+            {
+                var match = filePattern.Match(entry.Name);
+                if (!(entry is FileInfo) || !match.Success ||
+                    !Version.TryParse(match.Groups[1].Value, out var version))
+                {
+                    Log.LogError($"Game/{seam.Name} for Beat Saber {GameVersion}: invalid entry '{entry.Name}'. Expected only <version>.cs files.");
+                    return false;
+                }
+
+                excluded.Add(entry.FullName);
+                if (version <= targetVersion &&
+                    (selectedVersion == null || version > selectedVersion ||
+                     (version == selectedVersion && string.CompareOrdinal(entry.FullName, selectedPath) < 0)))
+                {
+                    selectedVersion = version;
+                    selectedPath = entry.FullName;
+                }
+            }
+
+            if (selectedPath == null)
+            {
+                Log.LogError($"Game/{seam.Name} for Beat Saber {GameVersion}: no implementation at or below {GameVersion}.");
+                return false;
+            }
+            excluded.Remove(selectedPath);
+        }
+
+        ExcludedSources = Sources?.Where(source => excluded.Contains(source.GetMetadata("FullPath"))).ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
   <UsingTask TaskName="WriteScriptSaberManifest" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <Template ParameterType="System.String" Required="true" />
@@ -124,6 +178,18 @@
     <ItemGroup>
       <EmbeddedResource Include="$(_ScriptSaberGeneratedManifest)" LogicalName="$(MSBuildProjectName).manifest.json" />
       <FileWrites Include="$(_ScriptSaberGeneratedManifest)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="SelectScriptSaberVersionedSources" BeforeTargets="CoreCompile"
+          DependsOnTargets="SelectScriptSaberGameProfile"
+          Condition="Exists('$(MSBuildProjectDirectory)/Game')">
+    <SelectScriptSaberGameSources GameSourceDir="$(MSBuildProjectDirectory)/Game"
+                                  GameVersion="$(ScriptSaberGameVersion)" Sources="@(Compile)">
+      <Output TaskParameter="ExcludedSources" ItemName="_ScriptSaberExcludedGameSources" />
+    </SelectScriptSaberGameSources>
+    <ItemGroup>
+      <Compile Remove="@(_ScriptSaberExcludedGameSources)" />
     </ItemGroup>
   </Target>
 </Project>

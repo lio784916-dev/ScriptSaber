@@ -79,16 +79,17 @@ $modUnit = 'mod/ScriptSaber'
 $modExtensions = @('.cs', '.shader')
 $modExclude = @('bin', 'obj')
 $modBody = Get-SourceFiles (Join-Path $root $modUnit) $modExtensions $modExclude
-$modFeatures = 'Sabers', 'Viewer'
+$modSeparateUnits = 'Sabers', 'Viewer', 'Game'
 
-$modShared = 'Host', 'Interop', 'Unity'
+$modShared = 'Host', 'Interop', 'Unity', 'Game'
 $modDependencies = @{
-    '.' = $modShared + $modFeatures
+    '.' = $modShared + 'Sabers' + 'Viewer'
     'Host' = $modShared
     'Interop' = $modShared
     'Unity' = $modShared
     'Sabers' = $modShared
     'Viewer' = $modShared + 'Sabers'
+    'Game' = @()
 }
 
 $harnessUnit = 'mod/ScriptSaber.TestHarness'
@@ -170,6 +171,19 @@ function Find-DependencyViolations($files, $project, $namespace, $dependencies, 
             Code = [regex]::Replace($source, $nonCode, { param($match) $match.Value -replace '[^\r\n]', ' ' })
         }
     })
+    $rootReference = $null
+    if ($project -eq $modUnit) {
+        $rootTypes = @(foreach ($file in $sourceFiles) {
+            if ($file.Folder -ne '.') { continue }
+            foreach ($type in [regex]::Matches($file.Code, '\b(?:class|struct|enum|interface|record)\s+(\w+)')) {
+                $type.Groups[1].Value
+            }
+        })
+        if ($rootTypes.Count -gt 0) {
+            $typePattern = ($rootTypes | Sort-Object -Unique) -join '|'
+            $rootReference = "(?<![\w.])(?<!\.\s*)(?:$prefix\s*\.\s*)?(?:$typePattern)\b|\busing\s+$prefix\s*;"
+        }
+    }
     foreach ($short in $shortNames.Keys) {
         $types = @(foreach ($file in $sourceFiles) {
             if ($file.Folder -cne $shortNames[$short]) { continue }
@@ -186,6 +200,12 @@ function Find-DependencyViolations($files, $project, $namespace, $dependencies, 
     foreach ($file in $sourceFiles) {
         $folder = $file.Folder
         $code = $file.Code
+        if ($folder -ceq 'Game' -and $rootReference) {
+            foreach ($use in [regex]::Matches($code, $rootReference)) {
+                $line = [regex]::Matches($code.Substring(0, $use.Index), '\n').Count + 1
+                "$($file.Path):${line}: $folder must not reference the $namespace root"
+            }
+        }
         if ($ExactFolders) {
             $expectedNamespace = if ($folder -eq '.') { $namespace } else { "$namespace.$($folder.Replace('/', '.'))" }
             $declared = [regex]::Matches($code, '\bnamespace\s+([\w.\s]+?)\s*[{;]')
@@ -222,9 +242,9 @@ $rows = @(
             Measure-Unit "crates/$($crate.Name)" $body $tests
         }
     }
-    Measure-Unit $modUnit ($modBody | Where-Object Path -NotMatch "^$modUnit/($($modFeatures -join '|'))/")
-    foreach ($feature in $modFeatures) {
-        $unit = "$modUnit/$feature"
+    Measure-Unit $modUnit ($modBody | Where-Object Path -NotMatch "^$modUnit/($($modSeparateUnits -join '|'))/")
+    foreach ($folder in $modSeparateUnits) {
+        $unit = "$modUnit/$folder"
         Measure-Unit $unit ($modBody | Where-Object Path -Like "$unit/*")
     }
     foreach ($folder in $harnessDependencies.Keys) {
