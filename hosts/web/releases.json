@@ -52,12 +52,12 @@
         "en": [
           "Adds Beat Saber 1.39.1, 1.34.2 and 1.29.1 alongside 1.40.8. Download the PC Mod ZIP that matches your game version.",
           "The same .scriptsaber files run unchanged on every supported game version.",
-          "On 1.34.2 and 1.29.1, the handheld preview shows the stock trail after you have played one Solo song."
+          "On 1.34.2 and 1.29.1, the handheld preview in the ScriptSaber screen does not show the `stock` trail (Beat Saber's standard trail) until you have played one Solo song after launching the game. Gameplay is not affected."
         ],
         "ja": [
           "1.40.8 に加えて Beat Saber 1.39.1・1.34.2・1.29.1 に対応。ゲームの版に合った PC Mod の ZIP を選んでください。",
           "同じ .scriptsaber ファイルが、対応するどの版でもそのまま動きます。",
-          "1.34.2 と 1.29.1 では、ソロを 1 曲遊ぶと手持ちプレビューに標準トレイルが表示されます。"
+          "1.34.2 と 1.29.1 では、ゲーム起動後に一度ソロを遊ぶまで、専用画面の手持ちプレビューで `stock` トレイル（標準トレイル）が表示されません。プレイ中の表示には影響しません。"
         ]
       }
     },
