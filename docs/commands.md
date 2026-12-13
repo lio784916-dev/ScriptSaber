@@ -74,7 +74,7 @@ TestHarness はルートと `Execution/`、`Observation/`、`Checks/` 配下の�
 
 ## C#（PC Mod・TestHarness・InteropSmoke）
 
-BSIPA 4.3.6 と BSML 1.12.5 を導入した Beat Saber 1.40.8 を用意し、そのフォルダーのパスを `$beatSaberDir` に設定する。
+[版プロファイル](../mod/GameVersions.props) の依存条件を満たす BSIPA と BSML を導入し、ゲームフォルダーの絶対パスを `$beatSaberDir` に設定する。`cs-build` は検出したゲーム版の `HarnessStage` を使い、`cs-harness-smoke` は `smoke` を指定する。
 
 | ID | コマンド |
 | --- | --- |

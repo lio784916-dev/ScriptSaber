@@ -1,6 +1,6 @@
 # TestHarness CLI
 
-Windows x64 の Beat Saber 1.40.8、BSIPA 4.3.6、BeatSaberMarkupLanguage（BSML）1.12.5 を使う。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、Unity Editor 2022.3.22f1 を用意する。[シェーダーのビルド手順](pc-mod.md)
+Windows x64 の Beat Saber に、[版プロファイル](../mod/GameVersions.props) の依存条件を満たす BSIPA と BeatSaberMarkupLanguage（BSML）を導入する。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、プロファイル指定の Unity Editor を用意する。[シェーダーのビルド手順](pc-mod.md)
 
 BSIPA と BSML を導入したゲームのコピーを検証専用に用意し、Steam の `steamapps\common` 以外のローカルドライブに置く。ジャンクションやシンボリックリンクを経由しないパスを指定する。検証専用のコピーのパスを `$harnessDir` に設定し、`-BeatSaberDir` に渡す。ゲームを終了した状態で、リポジトリのルートから Windows PowerShell で実行する。
 
@@ -17,7 +17,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 ## TestHarness の構成
 
-`mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。[版プロファイル](../mod/GameVersions.props) の `HarnessStage` で検査の段階を選ぶ。1.40.8 は全検査を含む `full`。ビルド時に [`-p:ScriptSaberHarnessStage=smoke`](commands.md#cpc-modtestharnessinteropsmoke) で上書きすると、起動、メニュー到達、通常ソロの処理系入力と描画を検査する。`smoke` は単独起動の `-Smoke`、`-EventCheck Cuts`、`-EventCheck FullCombo` を受け付け、対象外の要求は曲の読み込み前に不合格にする。
+`mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。[版プロファイル](../mod/GameVersions.props) の `HarnessStage` で検査の段階を選ぶ。`full` は全検査を含み、ビルド時に [`-p:ScriptSaberHarnessStage=smoke`](commands.md#cpc-modtestharnessinteropsmoke) で `smoke` に切り替えられる。`smoke` は起動、メニュー到達、通常ソロの処理系入力と描画を検査する。単独起動の `-Smoke`、`-EventCheck Cuts`、`-EventCheck FullCombo` を受け付け、対象外の要求は曲の読み込み前に不合格にする。
 
 両段階に `Game/`、ルート・`Execution`・`Execution/Contracts`・`Observation` の直下と、`Checks` の `Events`・`Smoke`・`Sabers`・`Trails` を含める。`Execution/Full` と `Execution/Smoke` は選んだ一方だけが共通の `HarnessRun` を補う。下表の残りの単位は `full` 専用で、旧版に不要なゲーム API への依存を切り離す。
 

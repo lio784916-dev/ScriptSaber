@@ -6,7 +6,7 @@
 
 ## ソースからビルドする
 
-Windows x64 の Beat Saber 1.40.8 と BSIPA 4.3.6、BSML 1.12.5（`Plugins/BSML.dll`）、Rust の Windows MSVC ツールチェーン、.NET Framework 4.7.2 Targeting Pack、Unity Editor 2022.3.22f1 を使用する。PowerShell でリポジトリのルートから実行する。
+Windows x64 の Beat Saber に、[版プロファイル](../mod/GameVersions.props) の依存条件を満たす BSIPA と BSML（`Plugins/BSML.dll`）を導入する。Rust の Windows MSVC ツールチェーン、.NET Framework 4.7.2 Targeting Pack、プロファイル指定の Unity Editor を用意し、PowerShell でリポジトリのルートから実行する。
 
 ```powershell
 $beatSaberDir = 'C:\path\to\BSManager\BSInstances\1.40.8'
