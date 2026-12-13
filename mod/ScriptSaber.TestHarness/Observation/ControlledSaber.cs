@@ -13,7 +13,12 @@ namespace ScriptSaber.TestHarness.Observation
         internal ControlledSaber(Saber saber, SaberModelContainer[] containers)
         {
             Saber = saber;
-            Controller = saber.GetComponentInParent<VRController>(true);
+            for (Transform current = saber.transform; current != null; current = current.parent)
+            {
+                Controller = current.GetComponent<VRController>();
+                if (Controller != null)
+                    break;
+            }
             InputTransform = Controller != null ? Controller.transform : saber.transform;
             original = TransformPose.Local(InputTransform);
             var sourceSaber = AccessTools.DeclaredField(typeof(SaberModelContainer), "_saber")

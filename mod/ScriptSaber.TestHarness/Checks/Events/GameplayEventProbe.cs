@@ -8,6 +8,7 @@ using ScriptSaber.Sabers;
 using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Execution.Contracts;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -18,7 +19,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
     internal sealed class GameplayEventProbe : IDisposable
     {
         internal static IEnumerator RunCase(string check, string expectedHash, bool definitionOpened,
-            GameFlow flow, BeatmapKey key, SoloGameplay solo, CaseContext context, Action? observeFirstCut,
+            GameFlow flow, SoloFixture fixture, SoloGameplay solo, CaseContext context, Action? observeFirstCut,
             ObserveStockTrail? observeStockTrail)
         {
             bool fullCombo = check == "FullCombo";
@@ -30,12 +31,12 @@ namespace ScriptSaber.TestHarness.Checks.Events
             {
                 scene = solo.Scene.name,
                 gameplaySceneHandle = solo.Scene.handle,
-                mode = solo.Setup.gameMode,
-                levelId = key.levelId,
-                song = solo.Setup.beatmapLevel.songName,
-                characteristic = key.beatmapCharacteristic.serializedName,
-                difficulty = key.difficulty.ToString(),
-                environment = solo.Setup.targetEnvironmentInfo.serializedName,
+                mode = solo.Description.Mode,
+                levelId = fixture.LevelId,
+                song = solo.Description.SongName,
+                characteristic = fixture.Characteristic.serializedName,
+                difficulty = fixture.Difficulty.ToString(),
+                environment = solo.Description.EnvironmentName,
                 fpfc = true,
                 camera = solo.CameraName,
             };
@@ -62,7 +63,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
                 probe.Dispose();
 
                 SoloGameplay restarted = null!;
-                foreach (object? step in flow.WaitForSolo(key, solo.Scene.handle, value => restarted = value))
+                foreach (object? step in flow.WaitForSolo(fixture, solo.Scene.handle, value => restarted = value))
                     yield return step;
                 using (var restartedProbe = CreateProbe(restarted))
                     foreach (object step in restartedProbe.Capture("restart"))
@@ -401,7 +402,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
             Vector3 center = target.position;
             // Give the game's speed calculation two movement samples. The native cut handler
             // reads the resulting speed, hand, and direction and creates the notification.
-            SaberMovementData movement = saber.movementDataForLogic;
+            SaberMovementData movement = SaberMotion.LogicMovement(saber);
             float time = movement.lastAddedData.time;
             Vector3 bladeAxis = target.TransformDirection(Vector3.forward);
             movement.AddNewData(center + bladeAxis * 0.7f - direction * 0.4f,

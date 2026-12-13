@@ -3,6 +3,7 @@ using System.Linq;
 using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
@@ -124,11 +125,11 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
 
         private void InspectGameBlade(Saber saber, Camera camera, bool gameUpdatedAtTargetPose)
         {
-            Vector3 bladeBase = saber.saberBladeBottomPosForVisualEffects;
-            Vector3 bladeTip = saber.saberBladeTopPosForVisualEffects;
+            Vector3 bladeBase = SaberMotion.VisualBottom(saber);
+            Vector3 bladeTip = SaberMotion.VisualTop(saber);
             Vector3 viewportBase = camera.WorldToViewportPoint(bladeBase);
             Vector3 viewportTip = camera.WorldToViewportPoint(bladeTip);
-            var movement = saber.movementDataForVisualEffects.lastAddedData;
+            var movement = SaberMotion.VisualMovement(saber).lastAddedData;
             if (UnityValues.Finite(bladeBase) && UnityValues.Finite(bladeTip) && UnityValues.Finite(viewportBase)
                 && UnityValues.Finite(viewportTip))
             {

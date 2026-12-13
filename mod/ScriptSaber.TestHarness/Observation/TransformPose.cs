@@ -9,7 +9,10 @@ namespace ScriptSaber.TestHarness.Observation
         internal static void RestoreLocal(Transform? transform, Pose original)
         {
             if (transform != null)
-                transform.SetLocalPositionAndRotation(original.position, original.rotation);
+            {
+                transform.localPosition = original.position;
+                transform.localRotation = original.rotation;
+            }
         }
 
         internal static void ApplyToAnchor(Transform input, Transform anchor, Pose target)

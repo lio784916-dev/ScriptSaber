@@ -4,11 +4,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
-using BeatSaber.Init;
-using BGLib.DotnetExtension.CommandLine;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using Logger = IPA.Logging.Logger;
@@ -100,7 +99,7 @@ namespace ScriptSaber.TestHarness.Execution
                 yield return null;
             }
 
-            if (!scenes.currentScenesContainer.Resolve<CommandLineParserResult>().Contains(BSAppInit.kFPFCOption))
+            if (!Fpfc.IsEnabled(scenes.currentScenesContainer))
                 throw new InvalidOperationException("The initialized game did not accept the FPFC launch option.");
 
             phase = "request";

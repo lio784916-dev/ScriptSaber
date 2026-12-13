@@ -12,6 +12,7 @@ using ScriptSaber.TestHarness.Checks.Motion;
 using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Checks.Surface;
 using ScriptSaber.TestHarness.Execution.Contracts;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
@@ -90,7 +91,7 @@ namespace ScriptSaber.TestHarness.Execution
             SaberExpectation.Open(menuDiagnostics?.AppliedSource ?? input, requirePixels);
 
         private IEnumerable StartChecks(MenuTransitionsHelper transitions, GameFlow flow, CaseContext context,
-            BeatmapLevel level, BeatmapKey key, GameplayModifiers modifiers, string? eventCheck, string expectedInputSha256,
+            SoloFixture fixture, GameplayModifiers modifiers, string? eventCheck, string expectedInputSha256,
             SaberExpectation? expectedSaber)
         {
             var menuMeasurements = menuDiagnostics;
@@ -101,9 +102,9 @@ namespace ScriptSaber.TestHarness.Execution
             if (menuProbeMode == "save" && menuMeasurements != null)
             {
                 const BeatmapDifficulty offDifficulty = BeatmapDifficulty.Hard;
-                var offKey = new BeatmapKey(level.levelID, key.beatmapCharacteristic, offDifficulty);
+                var offFixture = fixture.WithDifficulty(offDifficulty);
                 SoloGameplay off = null!;
-                foreach (object? step in StartSolo(flow, transitions, level, offKey, modifiers,
+                foreach (object? step in StartSolo(flow, transitions, offFixture, modifiers,
                     playerOverride?.Scheme, null, value => off = value))
                     yield return step;
                 offScene = off.Scene.handle;
@@ -126,7 +127,7 @@ namespace ScriptSaber.TestHarness.Execution
             using var firstGameplayTrail = menuMeasurements?.Handheld is MenuHandheldProbe.HandheldMeasurements handheld
                 ? new FirstGameplayTrailPose(handheld.FirstGameplayPoses) : null;
             SoloGameplay solo = null!;
-            foreach (object? step in StartSolo(flow, transitions, level, key, modifiers,
+            foreach (object? step in StartSolo(flow, transitions, fixture, modifiers,
                 playerOverride?.Scheme, offScene, value => solo = value))
                 yield return step;
 
@@ -136,7 +137,7 @@ namespace ScriptSaber.TestHarness.Execution
                 compareMenuGameplay = (left, right, assertions) =>
                     SaberMenuProbe.CompareGameplay(solo, left, right, expectedSaber, disabled, assertions);
             var steps = eventCheck != null
-                ? GameplayEventProbe.RunCase(eventCheck, expectedInputSha256, expectedSaber != null, flow, key, solo,
+                ? GameplayEventProbe.RunCase(eventCheck, expectedInputSha256, expectedSaber != null, flow, fixture, solo,
                     context, observeReflections, StockTrailObservation.Inspect)
                 : MotionCapture.RunCase(solo, context, expectedInputSha256, expectedSaber, requirePixels,
                     measureSurface, playerOverride, menuProbeMode, menuMeasurements, disabled?.Observation,

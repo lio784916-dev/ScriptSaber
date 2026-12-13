@@ -19,10 +19,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 `mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。[版プロファイル](../mod/GameVersions.props) の `HarnessStage` で検査の段階を選ぶ。1.40.8 は全検査を含む `full`。ビルド時に [`-p:ScriptSaberHarnessStage=smoke`](commands.md#cpc-modtestharnessinteropsmoke) で上書きすると、起動、メニュー到達、通常ソロのイベントと描画だけを検査する。`smoke` は単独起動の `Cuts` と `FullCombo` だけを受け付け、対象外の要求は曲の読み込み前に不合格にする。
 
-両段階にルート、`Execution`、`Execution/Contracts`、`Observation` の直下と、`Checks` の `Events`・`Sabers`・`Trails` を含める。`Execution/Full` と `Execution/Smoke` は選んだ一方だけが共通の `HarnessRun` を補う。下表の残りの単位は `full` 専用で、旧版に不要なゲーム API への依存を切り離す。
+両段階に `Game/`、ルート・`Execution`・`Execution/Contracts`・`Observation` の直下と、`Checks` の `Events`・`Sabers`・`Trails` を含める。`Execution/Full` と `Execution/Smoke` は選んだ一方だけが共通の `HarnessRun` を補う。下表の残りの単位は `full` 専用で、旧版に不要なゲーム API への依存を切り離す。
 
 | フォルダー | 責務 |
 | --- | --- |
+| `Game/` | 両段階で使うゲーム API の版差を吸収する接点と共通の記述型。 |
 | `Execution/` | セッション管理、要求検証、曲の開始、結果の公開、BSIPA エラーの捕捉。 |
 | `Execution/Full/`・`Execution/Smoke/` | 段階ごとの検査選択、診断と画像の列挙。 |
 | `Execution/Contracts/` | 検査に渡す締切、通知、画像出力、ケース結果の契約。 |
@@ -37,7 +38,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `Checks/Events/` | 曲中イベントの通知、履歴、適用結果の判定。 |
 | `Checks/Motion/` | 軌跡の撮影と判定、フレームごとの測定結果の合成。 |
 
-共通単位と `smoke` の入口から `full` 専用単位への参照は禁止する。`Observation` が参照できる内部単位は `Execution/Contracts` のみで、`Execution/Contracts` は独立している。検査間の依存は循環させず、許可する参照先を精読予算のスクリプトで管理する。[精読予算の検証](commands.md#rust-ci-と精読予算)
+全単位が `Game/` を参照でき、`Game/` から他の単位への参照は禁止する。[製品と同じ規則](pc-mod.md#pc-mod-の構成)で次の接点の実装を版ごとに選ぶ。
+
+- `Fpfc` はゲームで FPFC が有効かを判定する。
+- `SceneTransition` は遷移完了を購読し、遷移の設定とコンテナーを通知する。購読の破棄で通知を止める。
+- `SoloFixture` は同梱譜面と環境を選び、実際に読み込まれた曲・特性・難易度・モード・環境を返す。
+- `SoloStart` は選んだ譜面と環境にプレイ条件と配色を指定してソロを開始する。
+- `SaberMotion` は描画用と判定用の刃の根元・先端のワールド座標と移動履歴を返す。
+
+共通単位と `smoke` の入口から `full` 専用単位への参照は禁止する。`Game/` 以外に `Observation` が参照できる内部単位は `Execution/Contracts` のみで、`Execution/Contracts` は `Game/` だけを参照できる。検査間の依存は循環させず、許可する参照先を精読予算のスクリプトで管理する。[精読予算の検証](commands.md#rust-ci-と精読予算)
 
 ## 通常ソロの曲中イベント
 

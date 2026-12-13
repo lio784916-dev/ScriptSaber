@@ -4,6 +4,7 @@ using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
 using ScriptSaber.TestHarness.Checks.Trails;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
@@ -70,15 +71,15 @@ namespace ScriptSaber.TestHarness.Checks.Gameplay
             if (visual == null || original == null) return false;
             float originalDuration = Read<float>(original, "_trailDuration");
             Color originalColor = Read<Color>(original, "_color");
-            Vector3 logicRoot = saber.saberBladeBottomPosForLogic;
-            Vector3 logicTip = saber.saberBladeTopPosForLogic;
+            Vector3 logicRoot = SaberMotion.LogicBottom(saber);
+            Vector3 logicTip = SaberMotion.LogicTop(saber);
             visual.Hide();
             try
             {
                 return original.isActiveAndEnabled && GetAdjustedStockTrail(original) == null
                     && Read<float>(original, "_trailDuration") == originalDuration
                     && Read<Color>(original, "_color") == originalColor
-                    && saber.saberBladeBottomPosForLogic == logicRoot && saber.saberBladeTopPosForLogic == logicTip;
+                    && SaberMotion.LogicBottom(saber) == logicRoot && SaberMotion.LogicTop(saber) == logicTip;
             }
             finally { visual.Show(); }
         }

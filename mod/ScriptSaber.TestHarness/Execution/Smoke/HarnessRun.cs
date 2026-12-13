@@ -7,6 +7,7 @@ using Newtonsoft.Json.Linq;
 using ScriptSaber.TestHarness.Checks.Events;
 using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Execution.Contracts;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 
 namespace ScriptSaber.TestHarness.Execution
@@ -45,14 +46,14 @@ namespace ScriptSaber.TestHarness.Execution
             SaberExpectation.Open(input, Array.Empty<RequiredPartPixels>());
 
         private IEnumerable StartChecks(MenuTransitionsHelper transitions, GameFlow flow, CaseContext context,
-            BeatmapLevel level, BeatmapKey key, GameplayModifiers modifiers, string? eventCheck, string expectedInputSha256,
+            SoloFixture fixture, GameplayModifiers modifiers, string? eventCheck, string expectedInputSha256,
             SaberExpectation? expectedSaber)
         {
             SoloGameplay solo = null!;
-            foreach (object? step in StartSolo(flow, transitions, level, key, modifiers, null, null, value => solo = value))
+            foreach (object? step in StartSolo(flow, transitions, fixture, modifiers, null, null, value => solo = value))
                 yield return step;
 
-            var steps = GameplayEventProbe.RunCase(eventCheck!, expectedInputSha256, expectedSaber != null, flow, key,
+            var steps = GameplayEventProbe.RunCase(eventCheck!, expectedInputSha256, expectedSaber != null, flow, fixture,
                 solo, context, null, null);
             foreach (object? step in Forward(steps))
                 yield return step;

@@ -1,9 +1,8 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using ScriptSaber.TestHarness.Execution.Contracts;
+using ScriptSaber.TestHarness.Game;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Zenject;
@@ -12,15 +11,13 @@ namespace ScriptSaber.TestHarness.Observation
 {
     internal sealed class GameFlow
     {
-        private const string SongName = "ScriptSaber Harness";
         private const string DefaultEnvironmentName = "DefaultEnvironment";
         private const string GameplaySceneName = "StandardGameplay";
 
         private readonly GameScenesManager scenes;
         private readonly CaseContext context;
         private DiContainer menuContainer = null!;
-        private EnvironmentsListModel environments = null!;
-        private EnvironmentInfoSO environment = null!;
+        private SoloFixture.Environment environment = null!;
         private string environmentName = DefaultEnvironmentName;
         private StandardLevelScenesTransitionSetupDataSO? setup;
 
@@ -36,64 +33,23 @@ namespace ScriptSaber.TestHarness.Observation
         {
             environmentName = requestedEnvironment ?? DefaultEnvironmentName;
             menuContainer = scenes.currentScenesContainer;
-            environments = menuContainer.Resolve<EnvironmentsListModel>();
-            environment = environments.environmentInfos.FirstOrDefault(info => info.serializedName == environmentName)
-                ?? throw new InvalidDataException($"Unknown environment '{environmentName}'.");
+            environment = new SoloFixture.Environment(menuContainer, environmentName);
         }
 
-        internal IEnumerable LoadFixture(BeatmapDifficulty difficulty, Action<BeatmapLevel, BeatmapKey> ready)
-        {
-            var levels = menuContainer.Resolve<BeatmapLevelsModel>();
-            BeatmapLevel? level = FindFixture(levels.GetAllPacks());
-            if (level == null)
-            {
-                using var cancellation = new System.Threading.CancellationTokenSource();
-                var reload = levels.ReloadCustomLevelPackCollectionAsync(cancellation.Token);
-                while (!reload.IsCompleted && Time.realtimeSinceStartup < context.Deadline)
-                    yield return null;
+        internal IEnumerable LoadFixture(BeatmapDifficulty difficulty, Action<SoloFixture> ready) =>
+            SoloFixture.Load(menuContainer, difficulty, context.Deadline, ready);
 
-                if (!reload.IsCompleted)
-                {
-                    cancellation.Cancel();
-                    throw new TimeoutException("The game did not load the local custom levels.");
-                }
-                var repository = reload.GetAwaiter().GetResult()
-                    ?? throw new InvalidOperationException("The game did not return a local custom level repository.");
-                level = FindFixture(repository.beatmapLevelPacks);
-            }
-            if (level == null)
-                throw new InvalidDataException($"Could not find the custom level '{SongName}'.");
-
-            var characteristic = level.beatmapBasicData.Keys.Select(key => key.Item1)
-                .FirstOrDefault(value => value.serializedName == "Standard");
-            if (characteristic == null || !level.beatmapBasicData.ContainsKey((characteristic, difficulty)))
-                throw new InvalidDataException($"The fixture must provide Standard {difficulty}.");
-
-            ready(level, new BeatmapKey(level.levelID, characteristic, difficulty));
-        }
-
-        internal void StartSolo(MenuTransitionsHelper menuTransitions, BeatmapLevel level, BeatmapKey beatmapKey,
+        internal void StartSolo(MenuTransitionsHelper menuTransitions, SoloFixture fixture,
             GameplayModifiers modifiers, ColorScheme? playerOverride)
         {
             context.SetPhase("soloTransition");
             setup = null;
-            var original = environments.GetEnvironmentInfoBySerializedName(
-                level.GetEnvironmentName(beatmapKey.beatmapCharacteristic, beatmapKey.difficulty))
-                ?? throw new InvalidDataException($"The fixture's {beatmapKey.difficulty} environment is unavailable.");
-            OverrideEnvironmentSettings? environmentOverride = null;
-            if (original != environment)
-            {
-                environmentOverride = new OverrideEnvironmentSettings { overrideEnvironments = true };
-                environmentOverride.SetEnvironmentInfoForType(original.environmentType, environment);
-            }
-            context.WriteLog($"Starting {level.levelID} in {environmentName} using the game's Solo transition.");
-            menuTransitions.StartStandardLevel(
-                "Solo", beatmapKey, level, environmentOverride, playerOverride, false,
-                level.GetColorScheme(beatmapKey.beatmapCharacteristic, beatmapKey.difficulty), modifiers, new PlayerSpecificSettings(), null, environments, "Menu",
-                false, false, null, null, null, null, null);
+            var environmentOverride = environment.OverrideFor(fixture);
+            context.WriteLog($"Starting {fixture.LevelId} in {environmentName} using the game's Solo transition.");
+            SoloStart.Start(menuTransitions, fixture, environment, environmentOverride, modifiers, playerOverride);
         }
 
-        internal IEnumerable WaitForSolo(BeatmapKey key, int? priorScene, Action<SoloGameplay> ready)
+        internal IEnumerable WaitForSolo(SoloFixture fixture, int? priorScene, Action<SoloGameplay> ready)
         {
             context.SetPhase(priorScene.HasValue ? "restartTransition" : "soloTransition");
             while (setup == null || scenes.isInTransition || SceneManager.GetSceneByName(GameplaySceneName).handle == priorScene)
@@ -104,11 +60,11 @@ namespace ScriptSaber.TestHarness.Observation
             }
             var levelSetup = setup;
             Scene gameplay = SceneManager.GetSceneByName(GameplaySceneName);
-            BeatmapKey loadedKey = levelSetup.beatmapKey;
-            if (!gameplay.IsValid() || !gameplay.isLoaded || levelSetup.gameMode != "Solo"
-                || loadedKey.levelId != key.levelId || loadedKey.beatmapCharacteristic != key.beatmapCharacteristic
-                || loadedKey.difficulty != key.difficulty || levelSetup.targetEnvironmentInfo.serializedName != environmentName
-                || !SceneManager.GetSceneByName(levelSetup.targetEnvironmentInfo.sceneInfo.sceneName).isLoaded)
+            var loaded = SoloFixture.DescribeLoaded(levelSetup);
+            if (!gameplay.IsValid() || !gameplay.isLoaded || loaded.Mode != "Solo"
+                || loaded.LevelId != fixture.LevelId || loaded.Characteristic != fixture.Characteristic
+                || loaded.Difficulty != fixture.Difficulty || loaded.EnvironmentName != environmentName
+                || !SceneManager.GetSceneByName(loaded.EnvironmentScene).isLoaded)
                 throw new InvalidOperationException("The finished transition did not load the requested Solo gameplay and environment.");
 
             context.SetPhase("capture");
@@ -124,7 +80,7 @@ namespace ScriptSaber.TestHarness.Observation
                 if (sabers != null && sabers.leftSaber != null && sabers.rightSaber != null && camera != null)
                 {
                     context.WriteLog($"Using FPFC camera {camera.name} in scene {camera.gameObject.scene.name}.");
-                    ready(new SoloGameplay(gameplay, levelSetup, sabers, camera, camera.GetComponent<MainEffectController>()));
+                    ready(new SoloGameplay(gameplay, levelSetup, loaded, sabers, camera, camera.GetComponent<MainEffectController>()));
                     yield break;
                 }
                 yield return null;
@@ -204,29 +160,21 @@ namespace ScriptSaber.TestHarness.Observation
                 && !SceneManager.GetSceneByName(GameplaySceneName).isLoaded;
         }
 
-        internal void RecordTransition(GameScenesManager.SceneTransitionType type,
-            ScenesTransitionSetupDataSO transition, DiContainer container)
+        internal void RecordTransition(ScenesTransitionSetupDataSO transition, DiContainer container)
         {
             if (transition is StandardLevelScenesTransitionSetupDataSO standard)
                 setup = standard;
         }
-
-        private static BeatmapLevel? FindFixture(IEnumerable<BeatmapLevelPack> packs) =>
-            packs.SelectMany(pack => pack.AllBeatmapLevels())
-                .Where(level => level.levelID.StartsWith(CustomLevelLoader.kCustomLevelPrefixId, StringComparison.Ordinal)
-                    && string.Equals(level.songName, SongName, StringComparison.Ordinal))
-                .GroupBy(level => level.levelID, StringComparer.Ordinal)
-                .Select(matches => matches.First())
-                .SingleOrDefault();
     }
 
     internal sealed class SoloGameplay
     {
         internal SoloGameplay(Scene scene, StandardLevelScenesTransitionSetupDataSO setup,
-            SaberManager sabers, Camera camera, MainEffectController effect)
+            SoloDescription description, SaberManager sabers, Camera camera, MainEffectController effect)
         {
             Scene = scene;
             Setup = setup;
+            Description = description;
             Sabers = sabers;
             Camera = camera;
             CameraName = camera.name;
@@ -235,6 +183,7 @@ namespace ScriptSaber.TestHarness.Observation
 
         internal Scene Scene { get; }
         internal StandardLevelScenesTransitionSetupDataSO Setup { get; }
+        internal SoloDescription Description { get; }
         internal SaberManager Sabers { get; }
         internal Camera Camera { get; }
         internal string CameraName { get; }

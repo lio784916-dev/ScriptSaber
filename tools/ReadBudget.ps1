@@ -94,17 +94,18 @@ $modDependencies = @{
 
 $harnessUnit = 'mod/ScriptSaber.TestHarness'
 $harnessBody = Get-SourceFiles (Join-Path $root $harnessUnit) $modExtensions $modExclude
-$harnessShared = 'Execution/Contracts', 'Observation'
+$harnessShared = 'Execution/Contracts', 'Observation', 'Game'
 $harnessProbes = $harnessShared + 'Observation/Probes'
 $harnessEvents = $harnessShared + @('Checks/Sabers', 'Checks/Events')
 $harnessDependencies = [ordered]@{
-    '.' = @('Execution')
+    '.' = @('Execution', 'Game')
+    'Game' = @()
     'Execution' = $harnessShared + 'Checks/Sabers'
     'Execution/Smoke' = $harnessEvents + 'Execution'
     'Execution/Full' = $harnessEvents + @('Execution', 'Checks/Gameplay', 'Checks/Surface', 'Checks/Menu',
         'Checks/Handheld', 'Checks/Motion')
-    'Execution/Contracts' = @()
-    'Observation' = @('Execution/Contracts')
+    'Execution/Contracts' = @('Game')
+    'Observation' = @('Execution/Contracts', 'Game')
     'Observation/Probes' = $harnessShared
     'Checks/Gameplay' = $harnessShared + 'Checks/Trails'
     'Checks/Sabers' = $harnessShared
@@ -118,6 +119,7 @@ $harnessDependencies = [ordered]@{
 
 function Get-SourceFolder($path, $project) {
     $relative = $path.Substring($project.Length + 1)
+    if ($relative -clike 'Game/*') { return 'Game' }
     $slash = $relative.LastIndexOf('/')
     if ($slash -lt 0) { return '.' }
     $relative.Substring(0, $slash)
@@ -131,7 +133,8 @@ function Find-UnregisteredFolders($path, $folders, $parent = '') {
             "$harnessUnit/${folder}: unregistered folder"
             continue
         }
-        Find-UnregisteredFolders $item.FullName $folders "$folder/"
+        # GameProfile.targets validates the versioned source layout inside Game.
+        if ($folder -cne 'Game') { Find-UnregisteredFolders $item.FullName $folders "$folder/" }
     }
 }
 
@@ -178,7 +181,7 @@ function Find-DependencyViolations($files, $project, $namespace, $dependencies, 
         }
     })
     $rootReference = $null
-    if ($project -eq $modUnit) {
+    if ($dependencies.Contains('Game')) {
         $rootTypes = @(foreach ($file in $sourceFiles) {
             if ($file.Folder -ne '.') { continue }
             foreach ($type in [regex]::Matches($file.Code, '\b(?:class|struct|enum|interface|record)\s+(\w+)')) {

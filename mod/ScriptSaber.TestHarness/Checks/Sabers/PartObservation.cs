@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ScriptSaber.Interop;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using ScriptSaber.Unity;
 using UnityEngine;
@@ -182,8 +183,8 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
 
         private void InspectPlacement(Saber saber, Transform transform)
         {
-            Vector3 gameRoot = saber.saberBladeBottomPosForVisualEffects;
-            Vector3 gameTip = saber.saberBladeTopPosForVisualEffects;
+            Vector3 gameRoot = SaberMotion.VisualBottom(saber);
+            Vector3 gameTip = SaberMotion.VisualTop(saber);
             Vector3 origin = transform.TransformPoint(Vector3.zero);
             Vector3 forward = transform.TransformDirection(Vector3.forward);
             Vector3 scale = transform.lossyScale;

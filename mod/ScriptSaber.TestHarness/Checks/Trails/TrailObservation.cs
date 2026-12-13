@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
@@ -123,8 +124,8 @@ namespace ScriptSaber.TestHarness.Checks.Trails
             MeshAndTimesValid = finite;
             if (vertices.Length >= 2)
             {
-                Vector3 bottom = saber.saberBladeBottomPosForVisualEffects;
-                Vector3 axis = (saber.saberBladeTopPosForVisualEffects - bottom).normalized;
+                Vector3 bottom = SaberMotion.VisualBottom(saber);
+                Vector3 axis = (SaberMotion.VisualTop(saber) - bottom).normalized;
                 Vector3 first = vertices[vertices.Length - 2];
                 Vector3 second = vertices[vertices.Length - 1];
                 if (line)

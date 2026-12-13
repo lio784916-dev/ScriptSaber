@@ -10,6 +10,7 @@ using Newtonsoft.Json.Linq;
 using ScriptSaber.Sabers;
 using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Execution.Contracts;
+using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 using Logger = IPA.Logging.Logger;
@@ -72,7 +73,7 @@ namespace ScriptSaber.TestHarness.Execution
             {
                 var steps = RunCase(request, transitions, flow, context);
                 SaberFeature.GameplaySourceRead += RecordGameplaySource;
-                scenes.transitionDidFinishEvent += flow.RecordTransition;
+                var subscription = SceneTransition.Subscribe(scenes, flow.RecordTransition);
                 try
                 {
                     while (HarnessSession.Advance(steps, out failure))
@@ -80,7 +81,7 @@ namespace ScriptSaber.TestHarness.Execution
                 }
                 finally
                 {
-                    scenes.transitionDidFinishEvent -= flow.RecordTransition;
+                    subscription.Dispose();
                     SaberFeature.GameplaySourceRead -= RecordGameplaySource;
                     (steps as IDisposable)?.Dispose();
                 }
@@ -168,28 +169,23 @@ namespace ScriptSaber.TestHarness.Execution
 
             phase = "levelLoad";
             WriteLog($"Request accepted for case {CaseId}, expected script SHA-256 {expectedInputSha256}.");
-            BeatmapLevel level = null!;
-            BeatmapKey key = default;
-            foreach (object? step in flow.LoadFixture(difficulty, (loadedLevel, loadedKey) =>
-            {
-                level = loadedLevel;
-                key = loadedKey;
-            }))
+            SoloFixture fixture = null!;
+            foreach (object? step in flow.LoadFixture(difficulty, value => fixture = value))
                 yield return step;
             var modifiers = new GameplayModifiers();
             if (eventCheck == "Cuts")
                 modifiers = modifiers.CopyWith(noFailOn0Energy: true);
 
-            foreach (object? step in StartChecks(transitions, flow, context, level, key, modifiers, eventCheck,
+            foreach (object? step in StartChecks(transitions, flow, context, fixture, modifiers, eventCheck,
                 expectedInputSha256, expectedSaber))
                 yield return step;
         }
 
-        private static IEnumerable StartSolo(GameFlow flow, MenuTransitionsHelper transitions, BeatmapLevel level,
-            BeatmapKey key, GameplayModifiers modifiers, ColorScheme? scheme, int? priorScene, Action<SoloGameplay> ready)
+        private static IEnumerable StartSolo(GameFlow flow, MenuTransitionsHelper transitions, SoloFixture fixture,
+            GameplayModifiers modifiers, ColorScheme? scheme, int? priorScene, Action<SoloGameplay> ready)
         {
-            flow.StartSolo(transitions, level, key, modifiers, scheme);
-            return flow.WaitForSolo(key, priorScene, ready);
+            flow.StartSolo(transitions, fixture, modifiers, scheme);
+            return flow.WaitForSolo(fixture, priorScene, ready);
         }
 
         private static IEnumerable Forward(IEnumerator steps)
