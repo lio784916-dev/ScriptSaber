@@ -123,14 +123,23 @@ fn event_tab_shows_the_localized_empty_state_in_each_host() {
 }
 
 fn hundred_combo_source() -> &'static str {
-    include_str!("../../../../docs/part-events.md")
-        .split_once("```text")
-        .unwrap()
-        .1
-        .split_once("```")
-        .unwrap()
-        .0
-        .trim()
+    r#"blade {
+    event hundredCombo = when events.combo > 0 && events.combo % 100 == 0
+    let body = box(40mm, 12mm, 700mm).move(z = 350mm)
+        .onFrame {
+            let fade = (hundredCombo.elapsed / 300ms).clamp(0, 1)
+            self.color(mix(#FFFFFF, #2863AD, fade))
+        }
+}
+grip {}
+trail {
+    event hundredCombo = when events.combo > 0 && events.combo % 100 == 0
+    let ribbon = plane(bottom = 0mm, top = 700mm)
+        .onFrame {
+            let fade = (hundredCombo.elapsed / 800ms).clamp(0, 1)
+            self.color(mix(#FFFFFF, #2863AD, fade))
+        }
+}"#
 }
 
 #[test]

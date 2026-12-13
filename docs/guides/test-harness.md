@@ -1,6 +1,6 @@
 # TestHarness CLI
 
-Windows x64 の Beat Saber に、[版プロファイル](../mod/GameVersions.props) の依存条件を満たす BSIPA と BeatSaberMarkupLanguage（BSML）を導入する。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、プロファイル指定の Unity Editor を用意する。[シェーダーのビルド手順](pc-mod.md)
+Windows x64 の Beat Saber に、[版プロファイル](../../mod/GameVersions.props) の依存条件を満たす BSIPA と BeatSaberMarkupLanguage（BSML）を導入する。Windows 向けの Rust MSVC ツールチェーン、Visual Studio の C++ ビルドツール、.NET 8 SDK、.NET Framework 4.7.2 Targeting Pack、プロファイル指定の Unity Editor を用意する。[シェーダーのビルド手順](pc-mod.md)
 
 BSIPA と BSML を導入したゲームのコピーを検証専用に用意し、Steam の `steamapps\common` 以外のローカルドライブに置く。ジャンクションやシンボリックリンクを経由しないパスを指定する。検証専用のコピーのパスを `$harnessDir` に設定し、`-BeatSaberDir` に渡す。ゲームを終了した状態で、リポジトリのルートから Windows PowerShell で実行する。
 
@@ -21,7 +21,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 ## TestHarness の構成
 
-`mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。[版プロファイル](../mod/GameVersions.props) の `HarnessStage` で検査の段階を選ぶ。`full` は全検査を含み、ビルド時に [`-p:ScriptSaberHarnessStage=smoke`](commands.md#cpc-modtestharnessinteropsmoke) で `smoke` に切り替えられる。`smoke` は起動、メニュー到達、通常ソロの処理系入力と描画を検査する。単独起動の `-Smoke`、`-EventCheck Cuts`、`-EventCheck FullCombo` を受け付け、対象外の要求は曲の読み込み前に不合格にする。
+`mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。[版プロファイル](../../mod/GameVersions.props) の `HarnessStage` で検査の段階を選ぶ。`full` は全検査を含み、ビルド時に [`-p:ScriptSaberHarnessStage=smoke`](commands.md#cpc-modtestharnessinteropsmoke) で `smoke` に切り替えられる。`smoke` は起動、メニュー到達、通常ソロの処理系入力と描画を検査する。単独起動の `-Smoke`、`-EventCheck Cuts`、`-EventCheck FullCombo` を受け付け、対象外の要求は曲の読み込み前に不合格にする。
 
 両段階に `Game/`、ルート・`Execution`・`Execution/Contracts`・`Observation` の直下と、`Checks` の `Events`・`Smoke`・`Sabers`・`Trails` を含める。`Execution/Full` と `Execution/Smoke` は選んだ一方だけが共通の `HarnessRun` を補う。下表の残りの単位は `full` 専用で、旧版に不要なゲーム API への依存を切り離す。
 
@@ -71,7 +71,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 ## 固定スクリプトの互換検査
 
-`-Smoke` は `full` と `smoke` の両段階で同じ[固定スクリプト](../tools/TestHarness/fixtures/smoke.scriptsaber)を使う。ゲームの版によらず、譜面と操作、ゲームから得た通知・配色・時計を基準に、処理系への入力と描画を照合する。独立起動専用で、`-InputPath`、`-EventCheck`、`-MenuCheck`、`-RequirePixels`、`-ColorOverride`、表面・反射の検査とは併用できない。
+`-Smoke` は `full` と `smoke` の両段階で同じ[固定スクリプト](../../tools/TestHarness/fixtures/smoke.scriptsaber)を使う。ゲームの版によらず、譜面と操作、ゲームから得た通知・配色・時計を基準に、処理系への入力と描画を照合する。独立起動専用で、`-InputPath`、`-EventCheck`、`-MenuCheck`、`-RequirePixels`、`-ColorOverride`、表面・反射の検査とは併用できない。
 
 ```powershell
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -Smoke
@@ -88,7 +88,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 ## ゲーム内の選択と調整値の復元
 
-同じ検証用コピーと入力で、各コマンドの終了結果を確認しながら順に実行する。入力を省略すると作者 `param` を持つ [menu-selection.scriptsaber](../tools/TestHarness/fixtures/menu-selection.scriptsaber) を使い、幅を 30 mm から 40 mm、共通調整適用後の幅を 44 mm として照合する。標準トレイルと自作トレイルをあわせて確認する場合は、全コマンドに `-InputPath .\tools\TestHarness\fixtures\menu-appearance.scriptsaber` を加える。
+同じ検証用コピーと入力で、各コマンドの終了結果を確認しながら順に実行する。入力を省略すると作者 `param` を持つ [menu-selection.scriptsaber](../../tools/TestHarness/fixtures/menu-selection.scriptsaber) を使い、幅を 30 mm から 40 mm、共通調整適用後の幅を 44 mm として照合する。標準トレイルと自作トレイルをあわせて確認する場合は、全コマンドに `-InputPath .\tools\TestHarness\fixtures\menu-appearance.scriptsaber` を加える。
 
 メニューの Save と Reset は、イベントタブの先頭に表示される成功カットの設定を操作する。別の入力を使う場合も、パーツのハンドラかイベント条件で `noteCut` を参照する。
 
@@ -120,7 +120,7 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Sour
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -MenuCheck Handheld
 ```
 
-専用の [入力](../tools/TestHarness/fixtures/menu-handheld.scriptsaber) で、FPFC の両手に姿勢を合成する。ゲームのコントローラー補正後の位置に部品があり、コントローラーモデルが隠れること、部品の色が試射で変わり、自作トレイルの画素と標準トレイルのメッシュが出ることを照合する。レーザーでポインターに戻し、部品の除去とモデルの復帰を確認する。レーザー始点とコントローラーのアンカーの距離は両モードで 1 mm 未満とする。Studio のステップ切替、専用画面の閉じ直し、Solo タブも確認する。
+専用の [入力](../../tools/TestHarness/fixtures/menu-handheld.scriptsaber) で、FPFC の両手に姿勢を合成する。ゲームのコントローラー補正後の位置に部品があり、コントローラーモデルが隠れること、部品の色が試射で変わり、自作トレイルの画素と標準トレイルのメッシュが出ることを照合する。レーザーでポインターに戻し、部品の除去とモデルの復帰を確認する。レーザー始点とコントローラーのアンカーの距離は両モードで 1 mm 未満とする。Studio のステップ切替、専用画面の閉じ直し、Solo タブも確認する。
 
 `observed.menuCheck.handheld` には、メニューで振った後の両手の `Preview`・`Active` の姿勢数と、通常ソロで最初に描いた `Active` の姿勢数が入る。メニュー内は `Preview` が 2 件以上、`Active` が 0 件、通常ソロの初回は 1 件以下（メニューの履歴を引き継がない。計測はセイバーの更新直後でトレイルの記録より前のため 0 件もある）で通過する。
 
@@ -166,7 +166,7 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Sour
 
 撮影予定のフレームまでに 100 ms 以上のフレーム間隔があった場合は、そのサンプルを撮らずに、同じ視点の振りを最初からやり直す。やり直しは視点ごとに最大 2 回で、その視点で撮ったフレームとスクリーンショットは捨てる。やり直したときは `warnings` に、視点名・撮影予定だったサンプル番号・引っかかったフレーム間隔（ms）・やり直し回数を記録する。上限に達した後はやり直さずに撮影を続ける。タイミングの警告は、採用した試行のフレーム間隔から作る。
 
-既定では[ハーネス専用のフィクスチャ](../tools/TestHarness/fixtures/default.scriptsaber)を使う。入力の変更には `-InputPath` を指定する。期待する寸法・色・柄はコアが入力 DSL から決める。
+既定では[ハーネス専用のフィクスチャ](../../tools/TestHarness/fixtures/default.scriptsaber)を使う。入力の変更には `-InputPath` を指定する。期待する寸法・色・柄はコアが入力 DSL から決める。
 
 ## 判定（ゲート）
 
@@ -192,9 +192,9 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Sour
 
 トレイルの重なりは、入力が黒の単色平板 1 本（静的な黒、または速度 0 で評価した単色更新が黒、`opacity >= 0.24`）を定義し、`-RequirePixels` に発光倍率 1 の白い無加工部品を含むときに検査する。各フレームでは実測速度とイベントスナップショットからコアが導くトレイル色を使う。
 
-全メッシュと先頭停止色が固定色のときも、後続停止色とフレーム更新には左右それぞれのプレイヤー色が届く。[検証用の作品](../tools/TestHarness/fixtures/trail-player-color.scriptsaber) を `-InputPath` に指定し、`customTrailMeasurements` で静的・動的グラデーションの頂点色を照合する。
+全メッシュと先頭停止色が固定色のときも、後続停止色とフレーム更新には左右それぞれのプレイヤー色が届く。[検証用の作品](../../tools/TestHarness/fixtures/trail-player-color.scriptsaber) を `-InputPath` に指定し、`customTrailMeasurements` で静的・動的グラデーションの頂点色を照合する。
 
-固定色と `.onFrame` の単色更新で `alpha` の重なりを回帰検証する場合は、`RunCase.ps1` の `-InputPath` に次の入力を 1 件ずつ指定し、どちらも `-RequirePixels blade.body` を付ける。[固定色の入力](../tools/TestHarness/fixtures/trail-fixed-alpha.scriptsaber) · [単色更新の入力](../tools/TestHarness/fixtures/trail-frame-alpha.scriptsaber)
+固定色と `.onFrame` の単色更新で `alpha` の重なりを回帰検証する場合は、`RunCase.ps1` の `-InputPath` に次の入力を 1 件ずつ指定し、どちらも `-RequirePixels blade.body` を付ける。[固定色の入力](../../tools/TestHarness/fixtures/trail-fixed-alpha.scriptsaber) · [単色更新の入力](../../tools/TestHarness/fixtures/trail-frame-alpha.scriptsaber)
 
 トレイルの三角形を画面へ投影して候補画素を選び、視線上の白い部品の手前に黒いトレイルが 1 層ある点を採る。実測サンプル時刻と入力の `duration`、`opacity` から被覆率を補間し、0.24 以上の点を測る。`alpha` は白の線形 RGB に `1 - coverage` を掛け、`additive` は白を期待値とする。表示色空間へ変換して実測 RGB と比較し、全フレームで計 6 点以上、各チャンネルの誤差 0.07 以下を合格とする。座標・被覆率・期待値・実測 RGB を `result.json` の `frames[].trailOverlapPixels` に記録する。トレイルなしの対照は同じ白い部品の `pixels.meanRgb` で確認できる。
 
@@ -220,7 +220,7 @@ Left の Mod 切替と `runtime-state.json` の `enabled` を照合する。Sour
     -MeasureSurface -RequirePixels blade.matte,blade.metal,blade.glow,blade.player,grip.updated
 ```
 
-Web の検証環境でリポジトリのルートから Web 版をビルドする。環境変数 `SCRIPTSABER_PC_SURFACE_RESULTS` にその環境から読める `result.json` のパスを設定し、`node hosts/web/tests/run.mjs` を実行すると、同じ視点空間法線・基本色・光学値・発光倍率を WebGL2 の製品シェーダーへ渡す。Linear RGB は独立計算と両シェーダーの結果を比較し、各チャンネル差 0.003 以下とする。PC の実測値は法線をメッシュとカメラから求め直すため明るいほど誤差が増え、0.003 と基準値の最大チャンネルの 1% の大きい方を許容差とする。Bloom を無効にしたケースの非飽和面は、PC の画面と WebGL の sRGB 出力の各チャンネル差 2/255 以下とする。複数の結果を照合する場合は、OS の `PATH` と同じ区切り文字（Windows は `;`、Linux などは `:`）でパスを区切る。PC の framebuffer の A は Bloom 重み、Web の Bloom 出力は `rgb × bloom` として照合する。[Web のビルドと検証手順](../hosts/web/README.md#chromium-での検証)
+Web の検証環境でリポジトリのルートから Web 版をビルドする。環境変数 `SCRIPTSABER_PC_SURFACE_RESULTS` にその環境から読める `result.json` のパスを設定し、`node hosts/web/tests/run.mjs` を実行すると、同じ視点空間法線・基本色・光学値・発光倍率を WebGL2 の製品シェーダーへ渡す。Linear RGB は独立計算と両シェーダーの結果を比較し、各チャンネル差 0.003 以下とする。PC の実測値は法線をメッシュとカメラから求め直すため明るいほど誤差が増え、0.003 と基準値の最大チャンネルの 1% の大きい方を許容差とする。Bloom を無効にしたケースの非飽和面は、PC の画面と WebGL の sRGB 出力の各チャンネル差 2/255 以下とする。複数の結果を照合する場合は、OS の `PATH` と同じ区切り文字（Windows は `;`、Linux などは `:`）でパスを区切る。PC の framebuffer の A は Bloom 重み、Web の Bloom 出力は `rgb × bloom` として照合する。[Web のビルドと検証手順](../../hosts/web/README.md#chromium-での検証)
 
 にじみの強さは入力の `.bloom(0.25)` を `.bloom(0)` と `.bloom(1)` に変更したケースと比べる。同じゲームプロセスの `RunCase.ps1 -MeasureSurface` で測り、同座標でポスト処理前の背景 RGB が等しい箇所の画面値を照合する。
 
@@ -307,7 +307,7 @@ try {
 
 FPFC のゲームも XR の初期化で `vrserver` を起動し、`vrserver` はゲームの終了後も残る。判定には `vrmonitor` と `vrcompositor` を使う。
 
-終了コード 3 は正当な中断であり、失敗や連続失敗には数えない。再試行や待機をせず実機検証を中断し、常駐セッションが残っていれば `Stop.ps1` で止める。SteamVR は止めず、実行したコマンドと中断時の状況を記録する。[実機検証の原則](../AGENTS.md#pc-版の実機検証と-steamvr)
+終了コード 3 は正当な中断であり、失敗や連続失敗には数えない。再試行や待機をせず実機検証を中断し、常駐セッションが残っていれば `Stop.ps1` で止める。SteamVR は止めず、実行したコマンドと中断時の状況を記録する。[実機検証の原則](../../AGENTS.md#pc-版の実機検証と-steamvr)
 
 `result.json` の `observed.expectedParts` には、コアから得た部品の一覧（名前、種類、頂点数、インデックス数、境界、色の取得元、色、`emission`、`.onFrame` の有無、表面の期待値）が入る。`observed.requirePixels` は要求の値。`frames[]` には視点・位相・フレーム番号・フレーム間隔・撮影処理の所要時間 `captureWorkMilliseconds`・カメラ姿勢が入る。`frames[].left.parts` と `frames[].right.parts` には、部品ごとの名前・種類、レンダラー・メッシュ・材質のインスタンス ID、表示、ビューポート内かどうか、形状の一致、刃元からのずれ、向きのずれ、拡大率のずれ、シェーダー、材質の RGBA、期待色、表面の観測値と期待値、画素、縞が入る。CLI は合格した結果について、これらをコアの期待値と照合する。
 

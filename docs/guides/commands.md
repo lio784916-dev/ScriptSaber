@@ -13,7 +13,7 @@ Windows PowerShell 5.1 からネイティブコマンド（`git`、`wsl.exe` な
 
 ## Web の準備
 
-Web のビルドは Node.js 20 以降と `wasm32-unknown-unknown` を追加済みの Rust を使う。Windows では、必要なツールを用意した WSL 環境でも実行できる。ブラウザー検証には Chromium の OS 依存パッケージを事前に用意する。[ビルドと Chromium の準備](../hosts/web/README.md#chromium-での検証)
+Web のビルドは Node.js 20 以降と `wasm32-unknown-unknown` を追加済みの Rust を使う。Windows では、必要なツールを用意した WSL 環境でも実行できる。ブラウザー検証には Chromium の OS 依存パッケージを事前に用意する。[ビルドと Chromium の準備](../../hosts/web/README.md#chromium-での検証)
 
 ブラウザーテスト用の `node_modules` が欠けているかロックファイルが変わった場合は、検証を実行する環境で `npm ci --prefix hosts/web/tests` を実行する。Chromium の実行ファイルが欠けているか Playwright が更新された場合は、同じ環境で `npm exec --prefix hosts/web/tests -- playwright install chromium` を実行する。
 
@@ -21,7 +21,7 @@ Web のビルドは Node.js 20 以降と `wasm32-unknown-unknown` を追加済�
 
 PC Mod の ZIP は Windows PowerShell で `./tools/PackMod.ps1 -BeatSaberDir <検証用ゲームフォルダー>` を実行して作る。共通 DLL と Mod を Release ビルドし、Mod のビルドで必要に応じて Unity Editor を使ってシェーダーを生成する。出力名は `ScriptSaber-<version>-BeatSaber-<gameVersion>-win-x64.zip` で、`gameVersion` にはビルド時に検出したゲーム版が入る。ZIP はゲームフォルダー直下に展開できる。
 
-Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を同じフォルダーに収めて `ScriptSaber-<version>-Desktop-win-x64.zip` としてまとめる。Web 版は `target/web/dist/` を静的サイトとして配信する。公開時は `hosts/web/releases.json` のタグ・ファイル名と GitHub Releases のアセット名を一致させ、対象版で動作を確認した成果物を承認後に GitHub Releases（通常 Release）と Pages へ公開する。Pages のトップページと導入ガイド（`guide.html`）から直ダウンロード URL で配布し、対応ゲーム版別 Mod と Windows 版のダウンロード数は GitHub Releases 側で集計する。[Windows のビルド](../hosts/desktop/README.md#ビルドと起動) · [Pages の公開確認](../hosts/web/README.md#github-pages-で公開する)
+Windows 版は `target/desktop/` の `ScriptSaber.exe` と `scriptsaber.dll` を同じフォルダーに収めて `ScriptSaber-<version>-Desktop-win-x64.zip` としてまとめる。Web 版は `target/web/dist/` を静的サイトとして配信する。公開時は `hosts/web/releases.json` のタグ・ファイル名と GitHub Releases のアセット名を一致させ、対象版で動作を確認した成果物を承認後に GitHub Releases（通常 Release）と Pages へ公開する。Pages のトップページと導入ガイド（`guide.html`）から直ダウンロード URL で配布し、対応ゲーム版別 Mod と Windows 版のダウンロード数は GitHub Releases 側で集計する。[Windows のビルド](../../hosts/desktop/README.md#ビルドと起動) · [Pages の公開確認](../../hosts/web/README.md#github-pages-で公開する)
 
 ## Rust ワークスペース
 
@@ -51,7 +51,7 @@ POSIX シェルでは `SCRIPTSABER_ABI_BLESS=1 cargo test --offline --locked -p 
 
 GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。
 
-`./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` ディレクトリのほか、クレート直下の `tests/` と `benches/` の Rust ファイルを含めて 1 ファイル 30,000 バイト以内とする。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](development-roadmap.md#開発中に守る設計方針)
+`./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` ディレクトリのほか、クレート直下の `tests/` と `benches/` の Rust ファイルを含めて 1 ファイル 30,000 バイト以内とする。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](../../AGENTS.md#変更の単位と精読予算)
 
 生成物の `*.g.cs` と `*.generated.*` は本体とテストの両方から除く。PC Mod は `Sabers/`・`Viewer/`・`Game/` をそれぞれ独立した単位とし、残りを `mod/ScriptSaber` として数える。依存規則への違反は警告し、`-Strict` では終了コード 1 を返す。[PC Mod の構成](pc-mod.md#pc-mod-の構成)
 
@@ -59,7 +59,7 @@ TestHarness はルートと `Execution/`、`Observation/`、`Checks/` 配下の�
 
 ## デスクトップ（`hosts/desktop`）
 
-`powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Build.ps1` で `target/desktop/ScriptSaber.exe` と `scriptsaber.dll` をビルドする。ウィンドウのライブ操作と、オフスクリーン GPU 描画による PNG・JSON の出力を同じ exe で検証できる。[起動・操作と検証例](../hosts/desktop/README.md)
+`powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Build.ps1` で `target/desktop/ScriptSaber.exe` と `scriptsaber.dll` をビルドする。ウィンドウのライブ操作と、オフスクリーン GPU 描画による PNG・JSON の出力を同じ exe で検証できる。[起動・操作と検証例](../../hosts/desktop/README.md)
 
 ## Web（`hosts/web`）
 
@@ -70,11 +70,11 @@ TestHarness はルートと `Execution/`、`Observation/`、`Checks/` 配下の�
 | `web-build` | `node hosts/web/build.mjs --offline` |
 | `web-harness` | `node hosts/web/tests/run.mjs`（`web-build` の後に実行） |
 
-`web-harness` は Chromium で静的成果物を配信サブパスから読み込み、描画と操作を計測する。JSON と PNG は `target/web/runs/<runId>/` に出る。[実ブラウザー検証](../hosts/web/README.md#chromium-での検証)
+`web-harness` は Chromium で静的成果物を配信サブパスから読み込み、描画と操作を計測する。JSON と PNG は `target/web/runs/<runId>/` に出る。[実ブラウザー検証](../../hosts/web/README.md#chromium-での検証)
 
 ## C#（PC Mod・TestHarness・InteropSmoke）
 
-[版プロファイル](../mod/GameVersions.props) の依存条件を満たす BSIPA と BSML を導入し、ゲームフォルダーの絶対パスを `$beatSaberDir` に設定する。`cs-build` は検出したゲーム版の `HarnessStage` を使い、`cs-harness-smoke` は `smoke` を指定する。
+[版プロファイル](../../mod/GameVersions.props) の依存条件を満たす BSIPA と BSML を導入し、ゲームフォルダーの絶対パスを `$beatSaberDir` に設定する。`cs-build` は検出したゲーム版の `HarnessStage` を使い、`cs-harness-smoke` は `smoke` を指定する。
 
 | ID | コマンド |
 | --- | --- |
@@ -86,7 +86,7 @@ Windows のサンドボックス環境（AppContainer・制限トークン）で
 
 ## 実機（Beat Saber FPFC、`device`）
 
-[実機検証の手順](test-harness.md) に沿って検証専用のゲームのコピーを用意し、そのフォルダーのパスを `$harnessDir` に設定して `-BeatSaberDir` に渡す。[実機検証の原則](../AGENTS.md#pc-版の実機検証と-steamvr)
+[実機検証の手順](test-harness.md) に沿って検証専用のゲームのコピーを用意し、そのフォルダーのパスを `$harnessDir` に設定して `-BeatSaberDir` に渡す。[実機検証の原則](../../AGENTS.md#pc-版の実機検証と-steamvr)
 
 ```powershell
 # 単発：ビルド・配置・起動・1 ケース・終了

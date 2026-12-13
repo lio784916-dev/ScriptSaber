@@ -685,7 +685,7 @@ function Build-SummaryMd($infos) {
     [void]$sb.AppendLine('- `04-ffi-boundary.md`: Rust <-> C# / WASM interop boundary declarations')
     [void]$sb.AppendLine('- `05-tests.md`: Test inventory (test names only)')
     if (-not $NoDocs) {
-        [void]$sb.AppendLine('- `docs/`: Copied contract & design docs (`AGENTS.md`, `README.md`, `docs/*.md`)')
+        [void]$sb.AppendLine('- `docs/`: Copied contract & design docs (`AGENTS.md`, `README.md`, `docs/**/*.md`)')
     }
     [void]$sb.AppendLine('')
 
@@ -750,9 +750,11 @@ if (-not $NoDocs) {
     }
     $docsSrc = Join-Path $root 'docs'
     if ([IO.Directory]::Exists($docsSrc)) {
-        foreach ($f in [IO.Directory]::GetFiles($docsSrc, '*.md')) {
-            $name = [IO.Path]::GetFileName($f)
-            [IO.File]::Copy($f, (Join-Path $docsOut $name), $true)
+        foreach ($f in [IO.Directory]::GetFiles($docsSrc, '*.md', [IO.SearchOption]::AllDirectories)) {
+            $relDoc = $f.Substring($docsSrc.Length).TrimStart('\', '/')
+            $dest = Join-Path $docsOut $relDoc
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+            [IO.File]::Copy($f, $dest, $true)
         }
     }
 }

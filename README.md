@@ -52,7 +52,7 @@ mod/
 ├── ScriptSaber.TestHarness/ 実機検証用 Mod
 └── InteropSmoke/            DLL と C# の接続検証
 examples/                    内蔵作例 5 本
-docs/                        仕様・設計契約・開発手順
+docs/                        ビジョン・タスク・仕様・開発手順
 tools/                       ビルド・梱包・検証用スクリプト
 ```
 
@@ -71,16 +71,16 @@ tools/                       ビルド・梱包・検証用スクリプト
 | PC Mod 配布 ZIP | `./tools/PackMod.ps1 -BeatSaberDir <検証用ゲームフォルダー>` |
 | 文書リンク | `powershell -NoProfile -File tools/CheckDocLinks.ps1` |
 
-前提ツール、成果物の保存先、実機検証の手順を確認してください。[検証コマンド](docs/commands.md) · [PC Mod のビルド](docs/pc-mod.md) · [TestHarness CLI](docs/test-harness.md)
+前提ツール、成果物の保存先、実機検証の手順を確認してください。[検証コマンド](docs/guides/commands.md) · [PC Mod のビルド](docs/guides/pc-mod.md) · [TestHarness CLI](docs/guides/test-harness.md)
 
 ## ドキュメント一覧
 
 | 分野 | 参照先 |
 | --- | --- |
-| 言語・描画仕様 | [造形 DSL](docs/geometry-dsl.md) · [パーツイベント](docs/part-events.md) · [描画・形状の再現契約](docs/rendering-contract.md) |
-| 設計・実装境界 | [統合ランタイム](docs/unified-runtime-architecture.md) · [C ABI](docs/unified-runtime-abi.md) · [Studio の編集・解析](docs/studio-architecture.md) · [Windows DLL と C# の接続](docs/windows-interop.md) |
+| ルール・計画 | [恒久ルール](AGENTS.md) · [最終ビジョン](docs/vision.md) · [タスク一覧](docs/tasks/README.md) |
+| 現行仕様（`docs/spec/`） | [言語仕様](docs/spec/language.md) · [描画の再現契約](docs/spec/rendering-contract.md) · [構成と境界](docs/spec/architecture.md) · [C ABI 契約](docs/spec/abi.md) |
 | ホスト開発 | [Windows アプリ](hosts/desktop/README.md) · [Web Studio と GitHub Pages](hosts/web/README.md) |
-| 開発運用 | [開発ロードマップ](docs/development-roadmap.md) · [検証コマンド](docs/commands.md) · [リポジトリ診断](docs/repo-diagnosis-guide.md) · [将来アーキテクチャ設計](docs/future-architecture-design.md) |
+| 開発・検証手順（`docs/guides/`） | [検証コマンド](docs/guides/commands.md) · [PC Mod のビルド](docs/guides/pc-mod.md) · [TestHarness CLI](docs/guides/test-harness.md) · [リポジトリ診断](docs/guides/repo-diagnosis-guide.md) |
 
 ## ライセンス
 

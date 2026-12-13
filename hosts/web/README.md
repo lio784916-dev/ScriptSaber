@@ -6,9 +6,9 @@ Beat Saber プレイヤーとセイバー制作者向けの配布ページです
 
 配布ページと Studio 内の表示言語はブラウザーの設定から選ばれ、ヘッダーの **JP / EN** で一括して切り替えられます。3D プレビュー内のドラッグで視点を動かし、ホイールで拡大・縮小できます。作品一覧などではホイールでリストが、枠の外ではページ全体がスクロールします。
 
-作品はドラッグ＆ドロップ、または **File → Import files（ファイルを開く）** で取り込めます。**Source（ソース）** の **Save（保存）** は UTF-8 の `.scriptsaber` を IndexedDB に保存してダウンロードします。設定や調整した作品は配信 URL のディレクトリーごとに復元されます。[Studio の保存と復元](../../docs/studio-architecture.md)
+作品はドラッグ＆ドロップ、または **File → Import files（ファイルを開く）** で取り込めます。**Source（ソース）** の **Save（保存）** は UTF-8 の `.scriptsaber` を IndexedDB に保存してダウンロードします。設定や調整した作品は配信 URL のディレクトリーごとに復元されます。[Studio の保存と復元](../../docs/spec/architecture.md#2-ワークスペースと永続化契約)
 
-**AI** タブの **Copy AI guide** でガイドをコピーし、チャット AI の返信を **Paste & Run** で実行します。セッション TOML の共有は **File** メニューから行えます。クリップボード操作には HTTPS または localhost を使用します。[AI とセッション TOML の設計](../../docs/studio-architecture.md#セッション-toml-と-ai)
+**AI** タブの **Copy AI guide** でガイドをコピーし、チャット AI の返信を **Paste & Run** で実行します。セッション TOML の共有は **File** メニューから行えます。クリップボード操作には HTTPS または localhost を使用します。[AI とセッション TOML の設計](../../docs/spec/architecture.md#セッション-toml-と-ai-ワークフロー)
 
 ## ビルド
 
@@ -22,7 +22,7 @@ python3 -m http.server 4173 --directory target/web/dist
 
 ブラウザーで `http://localhost:4173/` を開きます。Rust ターゲットと Cargo の依存が揃っていれば、`node hosts/web/build.mjs --offline` でネット接続なしにビルドできます。`target/web/dist/` には HTML、CSS、ES モジュール、WASM、MIT と OFL のライセンスが揃います。アセットは相対 URL で読み込むため、任意の配信サブパスやオフラインのローカル HTTP サーバーでも動きます。`.wasm` は `application/wasm` で配信します。
 
-WASM は Windows DLL と同じ `scriptsaber` クレートから生成します。Web ホストは C ABI 経由で共通 UI と描画データを受け取り、WebGL2 で表示します。[統合ランタイム C ABI](../../docs/unified-runtime-abi.md)
+WASM は Windows DLL と同じ `scriptsaber` クレートから生成します。Web ホストは C ABI 経由で共通 UI と描画データを受け取り、WebGL2 で表示します。[統合ランタイム C ABI](../../docs/spec/abi.md)
 
 ## Chromium での検証
 

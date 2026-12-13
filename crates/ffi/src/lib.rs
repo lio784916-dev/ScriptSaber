@@ -1,4 +1,4 @@
-//! ScriptSaber's C ABI. See include/scriptsaber.h and docs/unified-runtime-abi.md.
+//! ScriptSaber's C ABI. See include/scriptsaber.h and docs/spec/abi.md.
 
 mod buffer;
 mod viewer;
