@@ -80,7 +80,7 @@ tools/                       ビルド・梱包・検証用スクリプト
 | 言語・描画仕様 | [造形 DSL](docs/geometry-dsl.md) · [パーツイベント](docs/part-events.md) · [描画・形状の再現契約](docs/rendering-contract.md) |
 | 設計・実装境界 | [統合ランタイム](docs/unified-runtime-architecture.md) · [C ABI](docs/unified-runtime-abi.md) · [Studio の編集・解析](docs/studio-architecture.md) · [Windows DLL と C# の接続](docs/windows-interop.md) |
 | ホスト開発 | [Windows アプリ](hosts/desktop/README.md) · [Web Studio と GitHub Pages](hosts/web/README.md) |
-| 開発運用 | [開発ロードマップ](docs/development-roadmap.md) · [検証コマンド](docs/commands.md) · [リポジトリ診断](docs/repo-diagnosis-guide.md) · [将来構想](docs/future-vision.md) |
+| 開発運用 | [開発ロードマップ](docs/development-roadmap.md) · [検証コマンド](docs/commands.md) · [リポジトリ診断](docs/repo-diagnosis-guide.md) · [将来アーキテクチャ設計](docs/future-architecture-design.md) |
 
 ## ライセンス
 
