@@ -114,7 +114,7 @@ namespace ScriptSaber.Sabers
                 // The game parents its laser to this same anchor. Hide the handle's renderers only.
                 var renderers = anchor.GetComponentsInChildren<Renderer>(true)
                     .Where(renderer => !renderer.forceRenderingOff
-                        && renderer.GetComponentInParent<VRLaserPointer>(true) == null).ToArray();
+                        && renderer.GetComponentsInParent<VRLaserPointer>(true).Length == 0).ToArray();
                 int layer = renderers.Length == 0 ? anchor.gameObject.layer : renderers[0].gameObject.layer;
                 Visual = new SaberVisual(controller.transform, Pose.identity, renderers, layer, color,
                     runtime, ContentKind.Preview, hand, shaders);

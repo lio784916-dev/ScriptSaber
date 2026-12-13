@@ -199,6 +199,14 @@ Shader "ScriptSaber/Surface"
             static const float3 SKY = float3(0.62, 0.62, 0.62);
             static const float3 GROUND = float3(0.32, 0.32, 0.32);
 
+            half3 DecodeReflection(half4 data, half4 decode)
+            {
+                half alpha = decode.w * (data.a - 1.0) + 1.0;
+                if (_GammaOutput > 0.0)
+                    return (decode.x * alpha) * data.rgb;
+                return (decode.x * pow(alpha, decode.y)) * data.rgb;
+            }
+
             float3 Hemisphere(float directionY)
             {
                 return lerp(GROUND, SKY, 0.5 + 0.5 * directionY);
@@ -219,7 +227,7 @@ Shader "ScriptSaber/Surface"
                     float3 worldReflection = reflect(-worldView, worldNormal);
                     float mip = roughness * (1.7 - 0.7 * roughness) * _SurfaceReflectionParams.x;
                     float4 reflectedColor = texCUBElod(_SurfaceReflectionCube, float4(worldReflection, mip));
-                    environment = DecodeHDR(reflectedColor, _SurfaceReflectionDecode, _GammaOutput > 0.0 ? 1 : 0);
+                    environment = DecodeReflection(reflectedColor, _SurfaceReflectionDecode);
                     if (_GammaOutput > 0.0)
                         environment = float3(GammaToLinearSpaceExact(environment.r),
                             GammaToLinearSpaceExact(environment.g), GammaToLinearSpaceExact(environment.b));

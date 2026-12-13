@@ -37,6 +37,8 @@ namespace ScriptSaber.Game
         internal static MethodInfo SeekTo { get; private set; } = null!;
         internal static MethodInfo UpdateVertices { get; private set; } = null!;
         internal static MethodInfo ProcessPointer { get; private set; } = null!;
+        internal static MethodInfo PresentFlow { get; private set; } = null!;
+        internal static MethodInfo DismissFlow { get; private set; } = null!;
         internal static MethodInfo GameClock { get; private set; } = null!;
 
         internal static MethodInfo? SiraSetColor() => AccessTools.Method("SiraUtil.Extras.SaberExtensions:SetColor",
@@ -70,6 +72,10 @@ namespace ScriptSaber.Game
             UpdateVertices = Method(typeof(SaberTrailRenderer), "UpdateVertices", missing,
                 typeof(TrailElementCollection), typeof(Color));
             ProcessPointer = Method(typeof(VRPointer), nameof(VRPointer.Process), missing, typeof(PointerEventData));
+            PresentFlow = Method(typeof(FlowCoordinator), "PresentFlowCoordinator", missing,
+                typeof(FlowCoordinator), typeof(Action), typeof(ViewController.AnimationDirection), typeof(bool), typeof(bool));
+            DismissFlow = Method(typeof(FlowCoordinator), "DismissFlowCoordinator", missing,
+                typeof(FlowCoordinator), typeof(ViewController.AnimationDirection), typeof(Action), typeof(bool));
             GameClock = AccessTools.PropertyGetter(typeof(TimeHelper), nameof(TimeHelper.time));
             if (GameClock == null)
                 missing.Add("TimeHelper.time");

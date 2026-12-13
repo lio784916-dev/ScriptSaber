@@ -92,7 +92,8 @@ namespace ScriptSaber.Viewer
                 session.Attach(mainPane.Panel, leftPane.Panel, rightPane.Panel);
                 flow.Initialize(main, session, mainPane.View, leftPane.View, rightPane.View);
             }
-            main.PresentFlowCoordinator(flow, null, ViewController.AnimationDirection.Horizontal, false, false);
+            GameMembers.PresentFlow.Invoke(main,
+                new object?[] { flow, null, ViewController.AnimationDirection.Horizontal, false, false });
         });
 
         [UIAction("#post-parse")]
@@ -104,7 +105,7 @@ namespace ScriptSaber.Viewer
             var body = new GameObject("ScriptSaber Solo tab panel", typeof(RectTransform)) { layer = mount.layer };
             body.SetActive(false);
             body.transform.SetParent(mount.transform, false);
-            var group = mount.GetComponentInParent<GameplaySetupViewController>(true).canvasGroup;
+            var group = mount.GetComponentsInParent<GameplaySetupViewController>(true)[0].canvasGroup;
             var session = body.AddComponent<ViewerSession>();
             session.Initialize(native, files, shaders, logger, HostKind.VrSolo);
             soloTab = body.AddComponent<ViewerPanel>();
@@ -214,7 +215,8 @@ namespace ScriptSaber.Viewer
             session?.SetPresented(false);
 
         protected override void BackButtonWasPressed(ViewController topViewController) =>
-            owner.DismissFlowCoordinator(this, ViewController.AnimationDirection.Horizontal, null, false);
+            GameMembers.DismissFlow.Invoke(owner,
+                new object?[] { this, ViewController.AnimationDirection.Horizontal, null, false });
 
         internal void Close()
         {

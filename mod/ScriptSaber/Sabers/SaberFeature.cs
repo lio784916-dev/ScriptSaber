@@ -9,7 +9,6 @@ using ScriptSaber.Unity;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Logger = IPA.Logging.Logger;
-using Object = UnityEngine.Object;
 
 namespace ScriptSaber.Sabers
 {
@@ -90,7 +89,7 @@ namespace ScriptSaber.Sabers
                 return;
             try
             {
-                AudioTimeSyncController? audio = Object.FindObjectsOfType<AudioTimeSyncController>(includeInactive: true)
+                AudioTimeSyncController? audio = Resources.FindObjectsOfTypeAll<AudioTimeSyncController>()
                     .SingleOrDefault(controller => controller.gameObject.scene.handle == sceneHandle);
                 if (audio == null)
                     return;

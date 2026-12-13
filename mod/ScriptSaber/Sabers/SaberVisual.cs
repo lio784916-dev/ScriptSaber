@@ -38,7 +38,8 @@ namespace ScriptSaber.Sabers
             root = new GameObject(ModelObjectName) { layer = layer };
             root.SetActive(false);
             root.transform.SetParent(parent, false);
-            root.transform.SetLocalPositionAndRotation(bladePose.position, bladePose.rotation);
+            root.transform.localPosition = bladePose.position;
+            root.transform.localRotation = bladePose.rotation;
             try
             {
                 for (uint index = 0; index < info.MeshCount; index++)

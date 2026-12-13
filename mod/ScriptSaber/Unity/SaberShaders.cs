@@ -67,9 +67,10 @@ namespace ScriptSaber.Unity
         private void FindNotesReflection()
         {
             searchedForReflection = true;
-            foreach (var probe in UnityEngine.Object.FindObjectsOfType<ReflectionProbe>(includeInactive: true))
+            foreach (var probe in Resources.FindObjectsOfTypeAll<ReflectionProbe>())
             {
-                if (probe.mode == ReflectionProbeMode.Custom && probe.customBakedTexture is Cubemap cube
+                if (probe.gameObject.scene.isLoaded && probe.mode == ReflectionProbeMode.Custom
+                    && probe.customBakedTexture is Cubemap cube
                     && cube.name == NotesReflectionName)
                 {
                     UseReflection(cube, probe.textureHDRDecodeValues);
