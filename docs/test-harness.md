@@ -17,9 +17,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 ## TestHarness の構成
 
-`mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。[版プロファイル](../mod/GameVersions.props) の `HarnessStage` で検査の段階を選ぶ。1.40.8 は全検査を含む `full`。ビルド時に [`-p:ScriptSaberHarnessStage=smoke`](commands.md#cpc-modtestharnessinteropsmoke) で上書きすると、起動、メニュー到達、通常ソロのイベントと描画だけを検査する。`smoke` は単独起動の `Cuts` と `FullCombo` だけを受け付け、対象外の要求は曲の読み込み前に不合格にする。
+`mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。[版プロファイル](../mod/GameVersions.props) の `HarnessStage` で検査の段階を選ぶ。1.40.8 は全検査を含む `full`。ビルド時に [`-p:ScriptSaberHarnessStage=smoke`](commands.md#cpc-modtestharnessinteropsmoke) で上書きすると、起動、メニュー到達、通常ソロの処理系入力と描画を検査する。`smoke` は単独起動の `-Smoke`、`-EventCheck Cuts`、`-EventCheck FullCombo` を受け付け、対象外の要求は曲の読み込み前に不合格にする。
 
-両段階に `Game/`、ルート・`Execution`・`Execution/Contracts`・`Observation` の直下と、`Checks` の `Events`・`Sabers`・`Trails` を含める。`Execution/Full` と `Execution/Smoke` は選んだ一方だけが共通の `HarnessRun` を補う。下表の残りの単位は `full` 専用で、旧版に不要なゲーム API への依存を切り離す。
+両段階に `Game/`、ルート・`Execution`・`Execution/Contracts`・`Observation` の直下と、`Checks` の `Events`・`Smoke`・`Sabers`・`Trails` を含める。`Execution/Full` と `Execution/Smoke` は選んだ一方だけが共通の `HarnessRun` を補う。下表の残りの単位は `full` 専用で、旧版に不要なゲーム API への依存を切り離す。
 
 | フォルダー | 責務 |
 | --- | --- |
@@ -27,8 +27,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `Execution/` | セッション管理、要求検証、曲の開始、結果の公開、BSIPA エラーの捕捉。 |
 | `Execution/Full/`・`Execution/Smoke/` | 段階ごとの検査選択、診断と画像の列挙。 |
 | `Execution/Contracts/` | 検査に渡す締切、通知、画像出力、ケース結果の契約。 |
-| `Observation/` | ゲームの進行、姿勢入力、画面と画素の読み出し。 |
-| `Observation/Probes/` | メニュー操作、スイング、カメラと反射用の読み出し。 |
+| `Observation/` | ゲームの進行、姿勢入力とスイング、画面と画素の読み出し。 |
+| `Observation/Probes/` | メニュー操作、カメラと反射用の読み出し。 |
 | `Checks/Sabers/` | 入力から求めた期待値と、セイバー本体の形状・材質・色の観測。 |
 | `Checks/Trails/` | 追加トレイルの観測。 |
 | `Checks/Gameplay/` | 標準トレイル、配色変更、置換描画の全体検索。 |
@@ -36,6 +36,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 | `Checks/Menu/` | ビューア操作、設定・保存・画面、製品 Mod の有効／無効の判定。 |
 | `Checks/Handheld/` | 手持ちプレビューの姿勢・色・トレイル・ポインターの判定。 |
 | `Checks/Events/` | 曲中イベントの通知、履歴、適用結果の判定。 |
+| `Checks/Smoke/` | 曲中の処理系入力の記録と照合、固定スクリプトのトレイル判定。 |
 | `Checks/Motion/` | 軌跡の撮影と判定、フレームごとの測定結果の合成。 |
 
 全単位が `Game/` を参照でき、`Game/` から他の単位への参照は禁止する。[製品と同じ規則](pc-mod.md#pc-mod-の構成)で次の接点の実装を版ごとに選ぶ。
@@ -63,6 +64,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 ハーネスは実際の曲時刻でスポーン済みノーツを見つけ、ゲームのセイバーの運動履歴に速度計算用のサンプルを入れてから、ゲームが衝突時に使う `CuttableBySaber.Cut` に接触を渡す。カット通知・手と方向の判定・コンボ・自然終了はゲームから取得する。測定点の両手の配置は撮影用に固定しているため、この試行では衝突検出の精度や手振りの軌跡は評価対象外とする。
 
 各チェックポイントで、ゲーム通知、その内容から期待する手別と曲共通の履歴・コンボ・色、製品 Mod が同じフレームに適用した値を `result.json` に記録する。未発生の経過時間は JSON の `null`、発生したイベントの経過時間は曲内秒として記録する。フレームごとにレンダラーの表示と Linear RGB を確認し、各刃の投影範囲から 64 画素以上の RGB 平均も計測する。期待する色の最弱成分は 0.25 以上、期待色に含まれない最強成分との差は 0.10 以上を必要とする。撮影は通常ソロ中の `events-*.png` で行う。実測値や撮影が欠けた場合、期限に達した場合、またはゲートに不一致があった場合は不合格となる。失敗時の `error.json` には取得済みの観測を記録する。
+
+## 固定スクリプトの互換検査
+
+`-Smoke` は `full` と `smoke` の両段階で同じ[固定スクリプト](../tools/TestHarness/fixtures/smoke.scriptsaber)を使う。ゲームの版によらず、譜面と操作、ゲームから得た通知・配色・時計を基準に、処理系への入力と描画を照合する。独立起動専用で、`-InputPath`、`-EventCheck`、`-MenuCheck`、`-RequirePixels`、`-ColorOverride`、表面・反射の検査とは併用できない。
+
+```powershell
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -Smoke
+```
+
+起動、メニュー到達後、`Cuts` と同じ `Standard Hard`、No Fail で左右の成功からリトライまでを走らせる。15 枚の撮影で履歴・コンボ・刃の材質と画素を判定する。成功した手の刃は `events.noteCut.elapsed` が 1 秒未満なら緑、以後は水色になる。曲の 1.5 秒から両手を振り、2 秒を過ぎた最初の撮影では刃と追加トレイル以外のレンダラーを一時的に隠す。
+
+`result.json` の `observed.smoke` に曲中セッションの通知列と期待列、リセット、撮影点ごとの左右の入力、振ったときの測定値を残す。次の判定も `assertions` の合格条件とする。
+
+- `runtimeNotifications` はカットとコンボのゲーム通知から求めた順序、種類、手、値、時刻を照合する。複合誤りは方向違い、手違いの順とし、取り逃しはカットを増やさない。
+- `runtimeResets` は曲中セッションの構築と、その曲の `AudioTimeSyncController.SeekTo` の呼び出しごとに、同じ順序で 1 回ずつ初期化されることを求める。ゲーム自身が開始時に行うシークも数える。24 秒へのシーク後は履歴が消え、リトライでは別シーンの新しいセッションに切り替わることを確認する。
+- `runtimeClocks` はフレーム時刻を曲時計と、トレイル時刻を再生中の Unity 経過時間と照合する。停止中は進まず、再開後に進み、シークとリトライでトレイル時計をゼロから数え直す。時刻の許容差はイベント履歴と共通の 75 ms。
+- `runtimeColors` はゲームの左右色、製品の保持色、トレイルに渡した 8 ビット RGBA を照合する。`smokeTrailMesh` は両手ともプレイヤー色の面が三角形を持ち、軌跡が 20 mm を超えることを求める。`smokeTrailPixels` は各面の投影内で 64 画素以上を測り、プレイヤー色の最大成分に対応する平均値が 0.15 以上、配色の成分差が 0.1 以上なら最小成分との差が 0.05 以上であることを求める。
 
 ## ゲーム内の選択と調整値の復元
 

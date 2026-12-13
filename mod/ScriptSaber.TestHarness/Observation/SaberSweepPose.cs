@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace ScriptSaber.TestHarness.Observation.Probes
+namespace ScriptSaber.TestHarness.Observation
 {
     internal static class SaberSweepPose
     {

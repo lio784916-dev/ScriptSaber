@@ -466,6 +466,9 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
     if ($EventCheck) {
         $gates = @('inputMatchesRequest', 'noGameErrors', 'expectedDefinitionOpened',
             'gameNoteNotifications', 'eventFrames', 'eventRenderers', 'eventPixels')
+        if ($EventCheck -ceq 'Smoke') {
+            $gates += @('runtimeNotifications', 'runtimeResets', 'runtimeClocks', 'runtimeColors', 'smokeTrailMesh', 'smokeTrailPixels')
+        }
         if ($EventCheck -ceq 'FullCombo') { $gates += 'naturalFullCombo' }
         else { $gates += @('pauseAndResume', 'seekResetsHistory', 'restartStartsFresh') }
     } elseif ($null -ne $Result.observed.menuCheck) {
@@ -620,6 +623,34 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
 
 function Assert-EventMeasurements($Result, [string[]] $Images, [string] $Check) {
     $observed = $Result.observed
+    if ($Check -ceq 'Smoke') {
+        $smoke = $observed.smoke
+        if ($smoke.expected.Count -eq 0 -or $smoke.actual.Count -ne $smoke.expected.Count -or
+            $smoke.expectedResets.Count -eq 0 -or $smoke.resets.Count -ne $smoke.expectedResets.Count -or
+            $smoke.samples.Count -ne 2 * $Images.Count -or $smoke.sweeps.Count -ne 2) {
+            throw 'The successful Smoke result is missing runtime inputs or trail measurements.'
+        }
+        for ($i = 0; $i -lt $smoke.resets.Count; $i++) {
+            $actual = $smoke.resets[$i]
+            $expected = $smoke.expectedResets[$i]
+            if ($actual.expectedIndex -ne $i -or $actual.phase -cne $expected.phase -or
+                $actual.scene -ne $expected.scene -or $actual.session -ne $expected.session) {
+                throw 'The successful Smoke result has inconsistent runtime resets.'
+            }
+        }
+        foreach ($sample in $smoke.samples) {
+            if ($sample.clock -cne $true -or $sample.color -cne $true -or $sample.player -ne $sample.expectedPlayer -or
+                -not (Test-FiniteNumber $sample.time) -or -not (Test-FiniteNumber $sample.trail)) {
+                throw 'Invalid runtime sample in the successful Smoke result.'
+            }
+        }
+        foreach ($sweep in $smoke.sweeps) {
+            Assert-ObservationVector $sweep.meanRgb 3 'smoke trail pixels'
+            if ($sweep.meshMatches -cne $true -or $sweep.pixelsMatch -cne $true -or $sweep.sampleCount -lt 64) {
+                throw 'Invalid trail measurement in the successful Smoke result.'
+            }
+        }
+    }
     $expectedNotes = if ($Check -ceq 'FullCombo') { 2 } else { 9 }
     if ([string]::IsNullOrWhiteSpace($observed.levelInfo.camera) -or
         [string]::IsNullOrWhiteSpace($observed.levelInfo.levelId) -or

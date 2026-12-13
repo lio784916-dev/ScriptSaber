@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.TestHarness.Checks.Events;
+using ScriptSaber.TestHarness.Checks.Smoke;
 using ScriptSaber.TestHarness.Checks.Gameplay;
 using ScriptSaber.TestHarness.Checks.Handheld;
 using ScriptSaber.TestHarness.Checks.Menu;
@@ -126,6 +127,7 @@ namespace ScriptSaber.TestHarness.Execution
 
             using var firstGameplayTrail = menuMeasurements?.Handheld is MenuHandheldProbe.HandheldMeasurements handheld
                 ? new FirstGameplayTrailPose(handheld.FirstGameplayPoses) : null;
+            using var smoke = eventCheck == "Smoke" ? new SmokeInputs() : null;
             SoloGameplay solo = null!;
             foreach (object? step in StartSolo(flow, transitions, fixture, modifiers,
                 playerOverride?.Scheme, offScene, value => solo = value))
@@ -138,7 +140,7 @@ namespace ScriptSaber.TestHarness.Execution
                     SaberMenuProbe.CompareGameplay(solo, left, right, expectedSaber, disabled, assertions);
             var steps = eventCheck != null
                 ? GameplayEventProbe.RunCase(eventCheck, expectedInputSha256, expectedSaber != null, flow, fixture, solo,
-                    context, observeReflections, StockTrailObservation.Inspect)
+                    context, observeReflections, StockTrailObservation.Inspect, smoke)
                 : MotionCapture.RunCase(solo, context, expectedInputSha256, expectedSaber, requirePixels,
                     measureSurface, playerOverride, menuProbeMode, menuMeasurements, disabled?.Observation,
                     compareMenuGameplay, surfaceReflectionCheck, observeReflections);

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.TestHarness.Checks.Events;
+using ScriptSaber.TestHarness.Checks.Smoke;
 using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Execution.Contracts;
 using ScriptSaber.TestHarness.Game;
@@ -38,7 +39,7 @@ namespace ScriptSaber.TestHarness.Execution
             if (eventCheck == null || (bool?)request["reflectionCheck"] == true
                 || (bool?)request["surfaceReflectionCheck"] == true || (bool?)request["measureSurface"] == true
                 || (bool?)request["colorOverride"] == true)
-                throw new InvalidDataException("The smoke harness only supports standalone Cuts and FullCombo event checks.");
+                throw new InvalidDataException("The smoke harness only supports standalone Smoke, Cuts and FullCombo checks.");
             SaberExpectation.ReadRequirePixels(request["requirePixels"]);
         }
 
@@ -49,12 +50,13 @@ namespace ScriptSaber.TestHarness.Execution
             SoloFixture fixture, GameplayModifiers modifiers, string? eventCheck, string expectedInputSha256,
             SaberExpectation? expectedSaber)
         {
+            using var smoke = eventCheck == "Smoke" ? new SmokeInputs() : null;
             SoloGameplay solo = null!;
             foreach (object? step in StartSolo(flow, transitions, fixture, modifiers, null, null, value => solo = value))
                 yield return step;
 
             var steps = GameplayEventProbe.RunCase(eventCheck!, expectedInputSha256, expectedSaber != null, flow, fixture,
-                solo, context, null, null);
+                solo, context, null, null, smoke);
             foreach (object? step in Forward(steps))
                 yield return step;
         }

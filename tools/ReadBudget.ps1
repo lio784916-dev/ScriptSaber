@@ -96,7 +96,7 @@ $harnessUnit = 'mod/ScriptSaber.TestHarness'
 $harnessBody = Get-SourceFiles (Join-Path $root $harnessUnit) $modExtensions $modExclude
 $harnessShared = 'Execution/Contracts', 'Observation', 'Game'
 $harnessProbes = $harnessShared + 'Observation/Probes'
-$harnessEvents = $harnessShared + @('Checks/Sabers', 'Checks/Events')
+$harnessEvents = $harnessShared + @('Checks/Sabers', 'Checks/Events', 'Checks/Smoke')
 $harnessDependencies = [ordered]@{
     '.' = @('Execution', 'Game')
     'Game' = @()
@@ -113,7 +113,8 @@ $harnessDependencies = [ordered]@{
     'Checks/Surface' = $harnessProbes + 'Checks/Sabers'
     'Checks/Menu' = $harnessProbes + @('Checks/Gameplay', 'Checks/Handheld', 'Checks/Sabers', 'Checks/Surface', 'Checks/Events')
     'Checks/Handheld' = $harnessProbes + @('Checks/Gameplay', 'Checks/Sabers', 'Checks/Surface')
-    'Checks/Events' = $harnessShared + @('Checks/Sabers', 'Checks/Trails')
+    'Checks/Smoke' = $harnessShared + @('Checks/Sabers', 'Checks/Trails')
+    'Checks/Events' = $harnessShared + @('Checks/Sabers', 'Checks/Trails', 'Checks/Smoke')
     'Checks/Motion' = $harnessProbes + @('Checks/Gameplay', 'Checks/Sabers', 'Checks/Trails', 'Checks/Surface')
 }
 

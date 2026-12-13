@@ -13,6 +13,7 @@ param(
     [string] $MenuCheck,
     [ValidateSet('Cuts', 'FullCombo')]
     [string] $EventCheck,
+    [switch] $Smoke,
     [string] $RestartSessionId,
     [ValidateNotNullOrEmpty()]
     [string] $Environment = 'DefaultEnvironment',
@@ -36,6 +37,7 @@ $gameExitCode = $null
 $case = $null
 $bsipaLogPath = $null
 $caseId = '01'
+$eventMode = $EventCheck
 $phase = 'setup'
 $exitCode = 1
 $message = $null
@@ -53,14 +55,21 @@ try {
     if ($SurfaceReflectionCheck -and ($MeasureSurface -or $EventCheck -or ($MenuCheck -and $MenuCheck -ne 'Handheld'))) {
         throw 'SurfaceReflectionCheck requires a motion case or MenuCheck Handheld.'
     }
-    if ($EventCheck) {
+    if ($Smoke) {
+        if ($EventCheck -or $MenuCheck -or $PSBoundParameters.ContainsKey('InputPath') -or $RequirePixels.Count -ne 0 -or
+            $ColorOverride -or $ReflectionCheck -or $SurfaceReflectionCheck -or $MeasureSurface) {
+            throw 'Smoke requires a standalone run with its dedicated input and no other checks.'
+        }
+        $eventMode = 'Smoke'
+        $InputPath = Join-Path $PSScriptRoot 'fixtures\smoke.scriptsaber'
+    } elseif ($EventCheck) {
         if ($MenuCheck -or $InputPath -or $RequirePixels.Count -ne 0 -or $ColorOverride) {
             throw 'The gameplay events check uses its dedicated input and cannot be combined with InputPath, MenuCheck, RequirePixels, or ColorOverride.'
         }
         if ($EventCheck -eq 'FullCombo' -and $CaseTimeoutSeconds -lt 120) {
             throw 'FullCombo checks natural song completion. Specify -CaseTimeoutSeconds 120 or greater.'
         }
-        $EventCheck = if ($EventCheck -eq 'Cuts') { 'Cuts' } else { 'FullCombo' }
+        $eventMode = if ($EventCheck -eq 'Cuts') { 'Cuts' } else { 'FullCombo' }
         $InputPath = Join-Path $PSScriptRoot 'fixtures\gameplay-events.scriptsaber'
     }
     $repo = Get-HarnessRepository
@@ -142,14 +151,14 @@ try {
         requirePixels = @($RequirePixels)
         environment = $Environment
     }
-    if ($EventCheck) { $request.eventCheck = $EventCheck }
+    if ($eventMode) { $request.eventCheck = $eventMode }
     if ($MeasureSurface) { $request.measureSurface = $true }
     if ($ColorOverride) { $request.colorOverride = $true }
     if ($ReflectionCheck) { $request.reflectionCheck = $true }
     if ($SurfaceReflectionCheck) { $request.surfaceReflectionCheck = $true }
     Write-JsonFile (Join-Path $runDirectory 'request.json') $request
 
-    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck $EventCheck `
+    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck $eventMode `
         -MeasureSurface $MeasureSurface -ColorOverride $ColorOverride -Environment $Environment -ReflectionCheck $ReflectionCheck `
         -SurfaceReflectionCheck $SurfaceReflectionCheck
     $exitCode = $case.exitCode
@@ -234,9 +243,9 @@ if ($message) {
     $summary.message = $message
 }
 $images = $motionImages
-if ($EventCheck) {
-    $summary.eventCheck = $EventCheck
-    $images = Get-EventImages $EventCheck
+if ($eventMode) {
+    $summary.eventCheck = $eventMode
+    $images = Get-EventImages $eventMode
 }
 if ($MenuCheck -ceq 'Handheld') {
     $summary.menuCheck = $MenuCheck

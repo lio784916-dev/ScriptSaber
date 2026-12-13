@@ -150,6 +150,7 @@ namespace ScriptSaber.TestHarness.Execution
             {
                 null => BeatmapDifficulty.Normal,
                 "Cuts" => BeatmapDifficulty.Hard,
+                "Smoke" => BeatmapDifficulty.Hard,
                 "FullCombo" => BeatmapDifficulty.Expert,
                 _ => throw new InvalidDataException("Unknown gameplay events check."),
             };
@@ -157,6 +158,8 @@ namespace ScriptSaber.TestHarness.Execution
                 || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SCRIPTSABER_VERIFY_MENU"))))
                 throw new InvalidDataException("The gameplay events check requires its own standalone run.");
 
+            if (eventCheck == "Smoke" && (bool?)request["reflectionCheck"] == true)
+                throw new InvalidDataException("Smoke requires its own standalone run.");
             ValidateChecks(request, eventCheck);
             string expectedInputSha256;
             using (var stream = File.OpenRead(inputPath!))
@@ -173,7 +176,7 @@ namespace ScriptSaber.TestHarness.Execution
             foreach (object? step in flow.LoadFixture(difficulty, value => fixture = value))
                 yield return step;
             var modifiers = new GameplayModifiers();
-            if (eventCheck == "Cuts")
+            if (eventCheck == "Cuts" || eventCheck == "Smoke")
                 modifiers = modifiers.CopyWith(noFailOn0Energy: true);
 
             foreach (object? step in StartChecks(transitions, flow, context, fixture, modifiers, eventCheck,

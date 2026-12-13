@@ -6,6 +6,7 @@ using HarmonyLib;
 using ScriptSaber.Interop;
 using ScriptSaber.Sabers;
 using ScriptSaber.TestHarness.Checks.Sabers;
+using ScriptSaber.TestHarness.Checks.Smoke;
 using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Execution.Contracts;
 using ScriptSaber.TestHarness.Game;
@@ -20,12 +21,12 @@ namespace ScriptSaber.TestHarness.Checks.Events
     {
         internal static IEnumerator RunCase(string check, string expectedHash, bool definitionOpened,
             GameFlow flow, SoloFixture fixture, SoloGameplay solo, CaseContext context, Action? observeFirstCut,
-            ObserveStockTrail? observeStockTrail)
+            ObserveStockTrail? observeStockTrail, SmokeInputs? smoke)
         {
             bool fullCombo = check == "FullCombo";
             var frames = new List<Frame>();
             GameplayEventProbe CreateProbe(SoloGameplay level) => new GameplayEventProbe(level.Scene, level.Setup,
-                level.Sabers, level.Camera, level.Effect, context.Deadline, frames, context.WriteImage, observeStockTrail);
+                level.Sabers, level.Camera, level.Effect, context.Deadline, frames, context.WriteImage, observeStockTrail, smoke);
 
             var levelInfo = new
             {
@@ -40,11 +41,15 @@ namespace ScriptSaber.TestHarness.Checks.Events
                 fpfc = true,
                 camera = solo.CameraName,
             };
-            context.SetPhase("gameplayEvents");
+            context.SetPhase(smoke == null ? "gameplayEvents" : "capture");
             context.WriteLog($"Running the opt-in {check} gameplay events check.");
             using var probe = CreateProbe(solo);
-            context.ReportDiagnostics(() => new { check, levelInfo, frames, notes = probe.Notes,
-                comboChanges = probe.ComboChanges, finishes = probe.Finishes });
+            context.ReportDiagnostics(() =>
+            {
+                var events = new { check, levelInfo, frames, notes = probe.Notes,
+                    comboChanges = probe.ComboChanges, finishes = probe.Finishes };
+                return smoke == null ? (object)events : new { events, smoke };
+            });
             foreach (object step in probe.Run(fullCombo, observeFirstCut))
                 yield return step;
 
@@ -59,6 +64,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
             {
                 assertions["pauseAndResume"] = probe.PauseAndResumeMatched;
                 assertions["seekResetsHistory"] = probe.SeekMatched;
+                smoke?.BeforeRestart();
                 flow.RestartLevel();
                 probe.Dispose();
 
@@ -78,18 +84,23 @@ namespace ScriptSaber.TestHarness.Checks.Events
             assertions["eventFrames"] = frames.Count == (fullCombo ? 4 : 15) && frames.All(frame => frame.HistoryMatches);
             assertions["eventRenderers"] = frames.All(frame => frame.MaterialMatches);
             assertions["eventPixels"] = frames.All(frame => frame.PixelsMatch);
-            var observations = new
+            var observations = new Dictionary<string, object?>
             {
-                eventCheck = check,
-                levelInfo,
-                processId = context.ProcessId,
-                inputSha256,
-                expectedInputSha256 = expectedHash,
-                sourceReads,
-                notes = probe.Notes,
-                comboChanges = probe.ComboChanges,
-                finishes = probe.Finishes,
+                ["eventCheck"] = check,
+                ["levelInfo"] = levelInfo,
+                ["processId"] = context.ProcessId,
+                ["inputSha256"] = inputSha256,
+                ["expectedInputSha256"] = expectedHash,
+                ["sourceReads"] = sourceReads,
+                ["notes"] = probe.Notes,
+                ["comboChanges"] = probe.ComboChanges,
+                ["finishes"] = probe.Finishes,
             };
+            if (smoke != null)
+            {
+                smoke.Check(assertions);
+                observations["smoke"] = smoke;
+            }
             context.Complete(new EventCaseResult(check, assertions, () => frames[frames.Count - 1].Image, observations, frames));
         }
 
@@ -147,6 +158,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
         private readonly GameplayPoseInput poseInput;
         private readonly Action<string, byte[]> write;
         private readonly ObserveStockTrail? observeStockTrail;
+        private readonly SmokeInputs? smoke;
         private readonly float deadline;
         private readonly List<NoteController> activeNotes = new List<NoteController>();
         private readonly List<NoteNotice> notes = new List<NoteNotice>();
@@ -162,8 +174,9 @@ namespace ScriptSaber.TestHarness.Checks.Events
 
         internal GameplayEventProbe(Scene scene, StandardLevelScenesTransitionSetupDataSO setup,
             SaberManager sabers, Camera camera, MainEffectController effect, float deadline,
-            List<Frame> frames, Action<string, byte[]> write, ObserveStockTrail? observeStockTrail)
+            List<Frame> frames, Action<string, byte[]> write, ObserveStockTrail? observeStockTrail, SmokeInputs? smoke = null)
         {
+            this.smoke = smoke;
             this.scene = scene;
             this.setup = setup;
             this.camera = camera;
@@ -266,7 +279,9 @@ namespace ScriptSaber.TestHarness.Checks.Events
 
             // Seek forward to a quiet section so the next scheduled note remains in the same run.
             const float seekTime = 24f;
+            smoke?.BeforeSeek();
             GameFlow.SeekSong(song, seekTime);
+            smoke?.AfterSeek();
             foreach (var hand in expectedHands)
                 hand.Clear();
             expectedCombo = 0;
@@ -283,7 +298,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
         {
             // The level fades in over the first frames of a new Solo scene.
             if (name == "initial" || name == "restart")
-                while (audio.songTime < 1f)
+                while (audio.songTime < (smoke != null && name == "initial" ? 2f : 1f))
                     yield return Tick(name);
 
             // The coroutine can submit input after SaberManager.Update. Measure only a
@@ -296,6 +311,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
             }
             while (Time.frameCount == inputFrame || cameraFrame != Time.frameCount || renderedFrame != Time.frameCount);
 
+            smoke?.RestoreScene();
             float time = audio.songTime;
             var leftFrame = ProbeHand(left.Saber, time);
             var rightFrame = ProbeHand(right.Saber, time);
@@ -305,6 +321,8 @@ namespace ScriptSaber.TestHarness.Checks.Events
             Color32[] pixels = screenshot.GetPixels32();
             leftFrame.MeasurePixels(pixels, screenshot.Width, screenshot.Height);
             rightFrame.MeasurePixels(pixels, screenshot.Width, screenshot.Height);
+            smoke?.Capture(name, left.Saber, leftFrame.Observation!, camera, pixels, screenshot.Width, screenshot.Height);
+            smoke?.Capture(name, right.Saber, rightFrame.Observation!, camera, pixels, screenshot.Width, screenshot.Height);
             var frame = new Frame
             {
                 Name = name,
@@ -421,7 +439,8 @@ namespace ScriptSaber.TestHarness.Checks.Events
             FrameContext? applied = observation.AppliedEventFrame;
             bool historyMatches = applied.HasValue && Matches(applied.Value, reference) && gameCombo == expectedCombo;
             PartObservation? part = observation.Parts.SingleOrDefault();
-            float[] expectedColor = ColorFor(latest);
+            float[] expectedColor = smoke != null && latest == FrameEvent.NoteCut && reference.NoteCut.Elapsed >= 1.0
+                ? new[] { 0f, 1f, 1f, 0f } : ColorFor(latest);
             bool materialMatches = part?.RendererShown == true && part.InViewport
                 && observation.StandardRenderersHidden && observation.ReplacementRendererCount == 1
                 && MaterialExpectation.Matches(part.MaterialRgba, expectedColor);
@@ -442,7 +461,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
 
         private static bool Matches(FrameEventState actual, FrameEventState expected) => actual.Count == expected.Count
             && (expected.Count == 0 ? double.IsPositiveInfinity(actual.Elapsed)
-                : Math.Abs(actual.Elapsed - expected.Elapsed) <= 0.075);
+                : Math.Abs(actual.Elapsed - expected.Elapsed) <= SmokeInputs.TimeTolerance);
 
         private static float[] ColorFor(FrameEvent kind)
         {
@@ -475,20 +494,34 @@ namespace ScriptSaber.TestHarness.Checks.Events
         {
             gameCombo = value;
             comboChanges.Add(value);
+            smoke?.Expect(FrameEvent.None, RuntimeSession.Song, audio.songTime, (uint)value);
         }
 
-        private void OnCut(NoteController note, in NoteCutInfo cut) => notes.Add(new NoteNotice
+        private void OnCut(NoteController note, in NoteCutInfo cut)
         {
-            ChartTime = note.noteData.time,
-            SongTime = audio.songTime,
-            Hand = cut.saberType.ToString(),
-            Bomb = note.noteData.gameplayType == NoteData.GameplayType.Bomb,
-            SpeedOK = cut.speedOK,
-            SaberSpeed = cut.saberSpeed,
-            DirectionOK = cut.directionOK,
-            HandOK = cut.saberTypeOK,
-            AllOK = cut.allIsOK,
-        });
+            var notice = new NoteNotice
+            {
+                ChartTime = note.noteData.time,
+                SongTime = audio.songTime,
+                Hand = cut.saberType.ToString(),
+                Bomb = note.noteData.gameplayType == NoteData.GameplayType.Bomb,
+                SpeedOK = cut.speedOK,
+                SaberSpeed = cut.saberSpeed,
+                DirectionOK = cut.directionOK,
+                HandOK = cut.saberTypeOK,
+                AllOK = cut.allIsOK,
+            };
+            notes.Add(notice);
+            if (smoke == null) return;
+            uint hand = cut.saberType == SaberType.SaberA ? RuntimeSession.Left : RuntimeSession.Right;
+            if (notice.Bomb) smoke.Expect(FrameEvent.BombCut, hand, notice.SongTime);
+            else if (cut.allIsOK) smoke.Expect(FrameEvent.NoteCut, hand, notice.SongTime);
+            else
+            {
+                if (!cut.directionOK) smoke.Expect(FrameEvent.WrongDirection, hand, notice.SongTime);
+                if (!cut.saberTypeOK) smoke.Expect(FrameEvent.WrongHand, hand, notice.SongTime);
+            }
+        }
 
         private void OnMiss(NoteController note) => notes.Add(new NoteNotice
         {
@@ -515,6 +548,13 @@ namespace ScriptSaber.TestHarness.Checks.Events
 
         private void ApplyDisplayPoses()
         {
+            if (smoke != null && frames.Count == 0)
+            {
+                float phase = Mathf.Clamp01((audio.songTime - 1.5f) / 0.8f);
+                left.Apply(SaberSweepPose.At(-1f, phase));
+                right.Apply(SaberSweepPose.At(1f, phase));
+                return;
+            }
             left.Apply(DisplayPose(-1f));
             right.Apply(DisplayPose(1f));
         }
@@ -528,6 +568,8 @@ namespace ScriptSaber.TestHarness.Checks.Events
                 return;
             var position = new Vector3(0f, 1.65f, -1.75f);
             camera.transform.SetPositionAndRotation(position, Quaternion.LookRotation(new Vector3(0f, 1.41f, 0.16f) - position));
+            if (smoke != null && frames.Count == 0 && audio.songTime >= 2f)
+                smoke.IsolateSweep(left.Saber, right.Saber);
             cameraFrame = Time.frameCount;
         }
 
