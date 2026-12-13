@@ -116,7 +116,16 @@ function Publish-File([string] $Source, [string] $Destination) {
     try {
         [IO.File]::Copy($Source, $temporary)
         if ([IO.File]::Exists($Destination)) {
-            [IO.File]::Replace($temporary, $Destination, [NullString]::Value)
+            # Scanners can briefly hold a file the game has just released.
+            for ($attempt = 1; ; $attempt++) {
+                try {
+                    [IO.File]::Replace($temporary, $Destination, [NullString]::Value)
+                    break
+                } catch [IO.IOException] {
+                    if ($attempt -ge 20) { throw }
+                    Start-Sleep -Milliseconds 250
+                }
+            }
         } else {
             [IO.File]::Move($temporary, $Destination)
         }
