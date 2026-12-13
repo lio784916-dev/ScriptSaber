@@ -13,14 +13,11 @@
     <EmbeddedResource Include="ProbeTab.bsml" LogicalName="ScriptSaber.TestHarness.ProbeTab.bsml" />
     <Reference Include="BSML" HintPath="$(BeatSaberDir)/Plugins/BSML.dll" Private="false" />
     <Reference Include="0Harmony" HintPath="$(BeatSaberDir)/Libs/0Harmony.dll" Private="false" />
-    <Reference Include="BGLib.AppFlow" HintPath="$(ManagedDir)/BGLib.AppFlow.dll" Private="false" />
-    <Reference Include="BGLib.DotnetExtension" HintPath="$(ManagedDir)/BGLib.DotnetExtension.dll" Private="false" />
-    <Reference Include="BGLib.UnityExtension" HintPath="$(ManagedDir)/BGLib.UnityExtension.dll" Private="false" />
-    <Reference Include="BeatSaber.Init" HintPath="$(ManagedDir)/BeatSaber.Init.dll" Private="false" />
-    <Reference Include="BeatSaber.ViewSystem" HintPath="$(ManagedDir)/BeatSaber.ViewSystem.dll" Private="false" />
+    <SplitGameAssembly Include="BGLib.AppFlow;BGLib.DotnetExtension;BGLib.UnityExtension;BeatSaber.Init;BeatSaber.ViewSystem;DataModels" />
+    <SplitGamePath Include="@(SplitGameAssembly->'$(ManagedDir)/%(Identity).dll')" />
+    <Reference Include="@(SplitGamePath->Exists())" Private="false" />
     <Reference Include="BeatmapCore" HintPath="$(ManagedDir)/BeatmapCore.dll" Private="false" />
     <Reference Include="Colors" HintPath="$(ManagedDir)/Colors.dll" Private="false" />
-    <Reference Include="DataModels" HintPath="$(ManagedDir)/DataModels.dll" Private="false" />
     <Reference Include="GameplayCore" HintPath="$(ManagedDir)/GameplayCore.dll" Private="false" />
     <Reference Include="SaberTrail" HintPath="$(ManagedDir)/SaberTrail.dll" Private="false" />
     <Reference Include="HMLib" HintPath="$(ManagedDir)/HMLib.dll" Private="false" />
