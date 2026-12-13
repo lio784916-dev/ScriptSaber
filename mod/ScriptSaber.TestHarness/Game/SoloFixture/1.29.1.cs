@@ -24,10 +24,6 @@ namespace ScriptSaber.TestHarness.Game
         internal string LevelId => Preview.levelID;
         internal BeatmapCharacteristicSO Characteristic => Map.parentDifficultyBeatmapSet.beatmapCharacteristic;
         internal BeatmapDifficulty Difficulty => Map.difficulty;
-        internal ColorScheme? MapColor =>
-            Map.level is CustomBeatmapLevel custom && Map is CustomDifficultyBeatmap difficulty
-                ? custom.GetBeatmapLevelColorScheme(difficulty.beatmapColorSchemeIdx)
-                : null;
 
         internal static IEnumerable Load(DiContainer menuContainer, BeatmapDifficulty difficulty,
             float deadline, Action<SoloFixture> ready)

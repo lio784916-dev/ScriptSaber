@@ -13,6 +13,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
     -BeatSaberDir $harnessDir
 ```
 
+1.29.1 以前は FPFC でも起動時に OpenVR を初期化して SteamVR を立ち上げ、`vr-busy` で止まる。これらの版の検証用コピーでは `Beat Saber_Data\Plugins\x86_64\openvr_api.dll` を取り除いておく。1.34.2 以降は不要。
+
+固定曲の譜面は、1.29.1 の版の読み取りに合わせて `"version":"3.3.0"` をコロンの後に空白を置かずに書く。
+
 `Run.ps1` は Rust DLL と `ScriptSaber.sln` をビルドし、検証用コピーに Mod DLL、Rust DLL、固定曲、`UserData\ScriptSaber\active.scriptsaber` を配置する。ゲームを FPFC で起動し、ケース完了後に自分が起動したプロセスの終了を確認する。起動準備は `-ReadyTimeoutSeconds`（既定 180 秒）、ケース実行は `-CaseTimeoutSeconds`（既定 60 秒）で待機期限を指定できる。
 
 ## TestHarness の構成
@@ -41,11 +45,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 全単位が `Game/` を参照でき、`Game/` から他の単位への参照は禁止する。[製品と同じ規則](pc-mod.md#pc-mod-の構成)で次の接点の実装を版ごとに選ぶ。
 
-- `Fpfc` はメニュー初期化後にゲームで FPFC が有効かを判定する。1.34.2 では有効な `FirstPersonFlyingController` の存在を確認する。
+- `Fpfc` はメニュー初期化後にゲームで FPFC が有効かを判定する。1.29.1 と 1.34.2 では有効な `FirstPersonFlyingController` の存在を確認する。
 - `SceneTransition` は遷移完了を購読し、遷移の設定とコンテナーを通知する。購読の破棄で通知を止める。
-- `SoloFixture` は同梱譜面と環境を選び、実際に読み込まれた曲・特性・難易度・モード・環境を返す。1.34.2 では譜面一覧の再読み込みと譜面本体の取得に同じケース期限を使い、期限切れで進行中の読み込みをキャンセルする。
-- `SoloStart` は選んだ譜面と環境にプレイ条件と配色を指定してソロを開始する。
-- `SaberMotion` は描画用と判定用の刃の根元・先端のワールド座標と移動履歴を返す。1.34.2 では両者が共通で、カット判定のために追加した移動サンプルは描画側にも見える。
+- `SoloFixture` は同梱譜面と環境を選び、実際に読み込まれた曲・特性・難易度・モード・環境を返す。1.29.1 と 1.34.2 では譜面一覧の再読み込みと譜面本体の取得に同じケース期限を使い、期限切れで進行中の読み込みをキャンセルする。
+- `SoloStart` は選んだ譜面と環境にプレイ条件と配色を指定してソロを開始する。1.29.1 では譜面配色を独立して渡せない。
+- `SaberMotion` は描画用と判定用の刃の根元・先端のワールド座標と移動履歴を返す。1.29.1 と 1.34.2 では両者が共通で、カット判定のために追加した移動サンプルは描画側にも見える。
 
 共通単位と `smoke` の入口から `full` 専用単位への参照は禁止する。`Game/` 以外に `Observation` が参照できる内部単位は `Execution/Contracts` のみで、`Execution/Contracts` は `Game/` だけを参照できる。検査間の依存は循環させず、許可する参照先を精読予算のスクリプトで管理する。[精読予算の検証](commands.md#rust-ci-と精読予算)
 
