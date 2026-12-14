@@ -173,11 +173,10 @@ namespace ScriptSaber.TestHarness.Execution
             if (eventCheck == "Smoke" && (bool?)request["reflectionCheck"] == true)
                 throw new InvalidDataException("Smoke requires its own standalone run.");
             using var checkScope = SetUpChecks(request, eventCheck);
-            string expectedInputSha256;
-            using (var stream = File.OpenRead(inputPath!))
-            using (var hash = SHA256.Create())
-                expectedInputSha256 = FormatHash(hash.ComputeHash(stream));
             byte[] input = File.ReadAllBytes(inputPath!);
+            string expectedInputSha256;
+            using (var hash = SHA256.Create())
+                expectedInputSha256 = FormatHash(hash.ComputeHash(input));
             foreach (object? step in PrepareChecks(request, input, context, eventCheck))
                 yield return step;
             using SaberExpectation? expectedSaber = OpenSaber(input);
@@ -232,7 +231,7 @@ namespace ScriptSaber.TestHarness.Execution
             WriteJson("result.json", new
             {
                 runId, caseId = CaseId, sessionId, processId, inputSha256, outcome = resultOutcome,
-                screenshot = events.Screenshot(),
+                screenshot = events.Screenshot,
                 assertions, observed = events.Observed, frames = events.Frames, gameErrors = errors, reflectionCheck,
             });
             WriteLog($"The gameplay events check {events.Check} {resultOutcome}.");

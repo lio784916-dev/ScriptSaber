@@ -281,7 +281,7 @@ impl Default for FrameEventState {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameContext {
     pub speed_mps: f32,
-    latest: u32,
+    latest: FrameEvent,
     pub combo: u32,
     pub events: [FrameEventState; scriptsaber_abi::FRAME_EVENT_COUNT],
 }
@@ -295,7 +295,7 @@ impl FrameContext {
     ) -> Self {
         Self {
             speed_mps,
-            latest: latest as u32,
+            latest,
             combo,
             events,
         }
@@ -311,7 +311,7 @@ impl FrameContext {
     }
 
     pub fn latest(&self) -> Option<FrameEvent> {
-        FrameEvent::from_code(self.latest)
+        Some(self.latest)
     }
 
     pub fn state(&self, kind: FrameEvent) -> Option<FrameEventState> {
@@ -328,9 +328,9 @@ impl FrameContext {
         }) {
             return false;
         }
-        match self.latest() {
-            Some(FrameEvent::None) => self.events.iter().all(|state| state.count == 0),
-            Some(kind) => {
+        match self.latest {
+            FrameEvent::None => self.events.iter().all(|state| state.count == 0),
+            kind => {
                 let latest = self.events[kind as usize - 1];
                 latest.count != 0
                     && self
@@ -338,7 +338,6 @@ impl FrameContext {
                         .iter()
                         .all(|state| state.elapsed >= latest.elapsed)
             }
-            None => false,
         }
     }
 }

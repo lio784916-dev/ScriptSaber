@@ -85,13 +85,6 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
             return result;
         }
 
-        internal MaterialExpectation?[] TrailMaterialsAt(float? speed, uint hand)
-        {
-            PaintInfo?[] frame = TrailUpdatesAt(speed, hand);
-            return Trails.Select((trail, index) => new MaterialExpectation(frame[index] is PaintInfo paint
-                ? new TrailMaterial(paint.First, trail.Material.Emission) : trail.Material)).ToArray();
-        }
-
         internal TrailColorSample[] TrailSamplesAt(int trailIndex, float[] ages, uint playerColor, float speed, uint hand)
         {
             var result = new TrailColorSample[ages.Length];

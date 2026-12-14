@@ -542,9 +542,8 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             PreviewScene after = main.Runtime.Preview();
             if ((string?)State(main)["source"]?["displayMode"] != "preview" || after.Top <= before.Top || after.MeshCount == 0)
                 throw new InvalidDataException("The final line step did not show the 3D preview below the Source strip.");
-            bool japanese = (string?)State(main)["settings"]?["language"] == "ja";
             float modeY = after.Top - 12f;
-            float sectionX = japanese ? 115f : 148f;
+            const float sectionX = 115f;
             foreach (object? step in Click(main, 139.5f, stepY)) yield return step;
             foreach (object? step in Click(main, sectionX, modeY)) yield return step;
             if ((string?)State(main)["source"]?["displayMode"] != "preview")
@@ -561,12 +560,12 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                 float modeX = display switch
                 {
                     "section" => sectionX,
-                    "texture" => japanese ? 188f : 221f,
-                    "material" => japanese ? 252f : 287f,
+                    "texture" => 188f,
+                    "material" => 252f,
                     _ => 0f,
                 };
                 if (modeX == 0f || display == null || measured.SourcePaneVertices.ContainsKey(display)) continue;
-                foreach (object? step in Click(main, japanese ? 53f : 64f, modeY)) yield return step;
+                foreach (object? step in Click(main, 53f, modeY)) yield return step;
                 if ((string?)State(main)["source"]?["displayMode"] != "preview")
                     throw new InvalidDataException($"The laser could not switch from {display} to 3D.");
                 foreach (object? step in Click(main, modeX, modeY)) yield return step;

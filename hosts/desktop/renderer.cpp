@@ -586,10 +586,9 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
         atlas_generation_ = step.atlas_generation;
     }
     preview_clock_ = step.preview_time_s;
-    const auto scene = runtime.preview();
     if (scene_generation_ == step.scene_generation
         && sample.time_s == sample_.time_s && sample.speed_mps == sample_.speed_mps) return;
-    scene_ = scene;
+    scene_ = runtime.preview();
     meshes_.clear();
     trails_.clear();
     grid_ = nullptr;

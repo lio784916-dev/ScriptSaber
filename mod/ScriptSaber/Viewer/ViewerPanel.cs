@@ -42,7 +42,6 @@ namespace ScriptSaber.Viewer
         internal bool IsVisible => isActiveAndEnabled && (menuGroup == null || menuGroup.alpha > 0f);
         internal bool CanReceivePointer => IsVisible && layoutReady && session.Runtime != null
             && (menuGroup == null || menuGroup.interactable && menuGroup.blocksRaycasts);
-        internal bool HasRuntime => session.Runtime != null;
         internal RuntimeSession Runtime => session.Runtime!;
         internal RectTransform Bounds => bounds;
         internal bool IsSoloTab { get; private set; }

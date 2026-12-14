@@ -175,8 +175,6 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 return FailTrail("trailObservations", "available", null, frame, hand);
             SaberObservation blade = side.Saber;
             float? speed = blade.GameBladeSpeedMetresPerSecond;
-            MaterialExpectation?[] materials = expectedSaber?.TrailMaterialsAt(speed, blade.Hand)
-                ?? Array.Empty<MaterialExpectation?>();
             PaintInfo?[] frameUpdates = expectedSaber?.TrailUpdatesAt(speed, blade.Hand)
                 ?? Array.Empty<PaintInfo?>();
             for (int index = 0; index < expected.Count; index++)
@@ -208,7 +206,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 PaintInfo? update = frameUpdates.ElementAtOrDefault(index);
                 if (update is PaintInfo current && current.StopCount == 1)
                 {
-                    if (!SolidTrailMatches(blade, trail, materials.ElementAtOrDefault(index), observed, Fail))
+                    if (!SolidTrailMatches(blade, trail, trail.MaterialAt(update), observed, Fail))
                         return false;
                 }
                 else if (update is PaintInfo gradientUpdate)
@@ -230,7 +228,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                         || !GradientTrailMatches(blade, trail, index, observed, null, Fail))
                         return false;
                 }
-                else if (!SolidTrailMatches(blade, trail, materials.ElementAtOrDefault(index), observed, Fail))
+                else if (!SolidTrailMatches(blade, trail, trail.MaterialAt(update), observed, Fail))
                 {
                     return false;
                 }
@@ -257,16 +255,16 @@ namespace ScriptSaber.TestHarness.Checks.Motion
         private static bool SolidTrailMatches(
             SaberObservation blade,
             TrailDefinition trail,
-            MaterialExpectation? expectation,
+            MaterialExpectation expectation,
             TrailObservation observed,
             Func<string, object?, object?, bool> fail)
         {
             Color? playerColor = blade.PlayerColorRgba is float[] player && player.Length >= 3
                 ? new Color(player[0], player[1], player[2]) : (Color?)null;
-            float[]? expected = expectation?.TrailTint(playerColor);
+            float[]? expected = expectation.TrailTint(playerColor);
             if (expected == null)
-                return fail("solidMaterialExpectation", "available", new { colorSource = expectation?.ColorSource, blade.PlayerColorRgba });
-            float bloomAlpha = expectation!.ColorSource == "context.playerColor" ? Mathf.Clamp01(expectation.Emission) : 0f;
+                return fail("solidMaterialExpectation", "available", new { colorSource = expectation.ColorSource, blade.PlayerColorRgba });
+            float bloomAlpha = expectation.ColorSource == "context.playerColor" ? Mathf.Clamp01(expectation.Emission) : 0f;
             if (!MaterialExpectation.Matches(observed.TintLinear, expected))
                 return fail("solidMaterialColor", expected, observed.TintLinear);
             int expectedVertices = observed.SampleTimes.Length * 2;

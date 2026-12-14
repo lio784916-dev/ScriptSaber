@@ -165,7 +165,7 @@ impl Studio {
             ..ViewSettings::default()
         })?;
         let (_, total, _) = session.selected_step();
-        session.step(Some(total), |_| Ok(()))?;
+        session.step_with(Some(total), |_| Ok(()))?;
         let filename = draft.map_or_else(|| file.clone(), |draft| draft.file.clone());
         Ok(Self::from_session(
             origin,
@@ -1028,9 +1028,10 @@ impl Studio {
         stop: usize,
         layout: &Layout,
         atlas: &Atlas,
-        publish: impl FnOnce(Value) -> Result<()>,
+        publish: impl FnOnce(usize) -> Result<()>,
     ) -> Result<()> {
-        self.session.step(Some(stop), publish)?;
+        self.session
+            .step_with(Some(stop), |geometry| publish(geometry.displayed_stop))?;
         self.step_changed(layout, atlas);
         Ok(())
     }
@@ -1060,7 +1061,7 @@ impl Studio {
             .iter()
             .rposition(|step| step.line == line + 1)
         {
-            self.session.step(Some(index + 1), |_| Ok(()))?;
+            self.session.step_with(Some(index + 1), |_| Ok(()))?;
             self.preview.view = preview::PreviewView::Automatic;
             self.preview.highlight = true;
             self.refresh_preview = true;

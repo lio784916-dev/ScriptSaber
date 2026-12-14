@@ -42,9 +42,7 @@ impl Studio {
                         .parse()
                         .map_err(|_| "studio step requires a nonnegative step number or last")?
                 };
-                self.select_step(next, layout, atlas, |view| {
-                    publish(json!({"stop": view["stop"]}))
-                })?;
+                self.select_step(next, layout, atlas, |stop| publish(json!({"stop": stop})))?;
                 return Ok(Intent::ShowSource);
             }
             _ => return Err(format!("Unknown Studio command: {command}").into()),

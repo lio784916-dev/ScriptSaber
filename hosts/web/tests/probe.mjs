@@ -162,21 +162,12 @@ export async function measureScreenshot(page, png, clip, baseline, background) {
     const bare = background ? await read(background) : null;
     const ratio = image.width / innerWidth;
     const [left, top, right, bottom] = clip.map(point => Math.round(point * ratio));
-    const count = { painted: 0, changed: 0, brighter: 0, halo: 0, fixed: 0, warm: 0, green: 0, blue: 0, white: 0, shades: 0 };
-    const colors = new Set();
+    const count = { changed: 0, brighter: 0, halo: 0, fixed: 0 };
     for (let y = top; y < bottom; y++) {
       for (let x = left; x < right; x++) {
         const px = (y * image.width + x) * 4;
         const [r, g, b] = image.data.subarray(px, px + 3);
-        if (Math.max(r, g, b) > 48) {
-          count.painted++;
-          colors.add(r * 65_536 + g * 256 + b);
-        }
         if (Math.abs(r - 128) <= 1 && Math.abs(g - 64) <= 1 && Math.abs(b - 32) <= 1) count.fixed++;
-        if (r > g + 25 && g > b + 10) count.warm++;
-        if (g > Math.max(r, b) + 12) count.green++;
-        if (b > Math.max(r, g) + 12) count.blue++;
-        if (Math.min(r, g, b) > 200) count.white++;
         if (basis) {
           const difference = Math.max(...[r, g, b].map((v, i) => Math.abs(v - basis.data[px + i])));
           if (difference >= 3) count.changed++;
@@ -187,7 +178,6 @@ export async function measureScreenshot(page, png, clip, baseline, background) {
         }
       }
     }
-    count.shades = colors.size;
     return count;
   }, {
     png: png.toString("base64"), clip,

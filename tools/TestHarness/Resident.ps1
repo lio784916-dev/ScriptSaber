@@ -137,22 +137,6 @@ function Wait-ResidentReady($Session, [Diagnostics.Process] $Process, [int] $Tim
     throw "Timed out after $TimeoutSeconds seconds waiting for ready.json."
 }
 
-function Stop-OwnedGame([Diagnostics.Process] $Process, [int] $GraceMilliseconds) {
-    if ($Process.HasExited -or $Process.WaitForExit($GraceMilliseconds)) {
-        return $false
-    }
-    try {
-        $Process.Kill()
-    } catch {
-        if (-not $Process.HasExited) { throw }
-        return $false
-    }
-    if (-not $Process.WaitForExit(10000)) {
-        throw 'The owned Beat Saber process did not stop.'
-    }
-    return $true
-}
-
 function Stop-ResidentForVr($Summary) {
     # Call after releasing the instance lock. Stop.ps1 takes the lock itself.
     $stop = & (Join-Path $PSScriptRoot 'Stop.ps1') -SessionId $Summary.sessionId -LockTimeoutSeconds 0 -ShutdownTimeoutSeconds 1 | ConvertFrom-Json

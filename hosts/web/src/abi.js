@@ -138,7 +138,7 @@ export class Runtime {
       ui: u[word(StepInfo.mesh_generations) + PANE_MAIN],
       atlas: u[word(StepInfo.atlas_generation)], scene: u[word(StepInfo.scene_generation)],
       pages: u[word(StepInfo.atlas_pages)], pending: u[word(StepInfo.pending_actions)],
-      previewContent: u[word(StepInfo.preview_content_generation)], focused: Boolean(u[word(StepInfo.text_focused)]),
+      focused: Boolean(u[word(StepInfo.text_focused)]),
     };
   }
 
@@ -206,8 +206,7 @@ export class Runtime {
       targetM: vector(PreviewScene.target_m, 3), up: vector(PreviewScene.up, 3),
       fov: f[word(PreviewScene.fov_y_radians)], nearM: f[word(PreviewScene.near_m)], farM: f[word(PreviewScene.far_m)],
       meshes: u[word(PreviewScene.mesh_count)], visible: Boolean(u[word(PreviewScene.visible)]),
-      speed: f[word(PreviewScene.speed_mps)], studio: Boolean(u[word(PreviewScene.studio)]),
-      trails: u[word(PreviewScene.trail_count)], gridCount: u[word(PreviewScene.grid_count)], hand: u[word(PreviewScene.hand)],
+      trails: u[word(PreviewScene.trail_count)], gridCount: u[word(PreviewScene.grid_count)],
     };
   }
 
@@ -227,28 +226,28 @@ export class Runtime {
     });
   }
 
-  geometry(name, index, stride, layout, modeOffset, valueOffset) {
+  geometry(name, index, stride, layout) {
     const out = this.region("result", layout.size);
     check(this.call(name, index, 0, 0, 0, 0, out), "query " + name, SMALL);
     const u = this.words(out, word(layout.size));
     const vertexCount = u[word(layout.vertex_count)], indexCount = u[word(layout.index_count)];
-    const mode = u[word(modeOffset)], color = u[word(valueOffset)];
-    const emission = this.floats(out, u.length)[word(valueOffset)];
+    const info = layout === MeshInfo
+      ? { color: u[word(MeshInfo.color)] }
+      : { blend: u[word(PreviewTrailInfo.blend)], emission: this.floats(out, u.length)[word(PreviewTrailInfo.emission)] };
     const vertices = this.region("previewVertices", vertexCount * stride);
     const indices = this.region("previewIndices", indexCount * WORD);
     check(this.call(name, index, vertices, vertexCount, indices, indexCount, out), "read " + name);
-    return {
-      vertices: this.bytes(vertices, vertexCount * stride), indices: this.words(indices, indexCount),
-      color, blend: mode, emission,
-    };
+    info.vertices = this.bytes(vertices, vertexCount * stride);
+    info.indices = this.words(indices, indexCount);
+    return info;
   }
 
   mesh(index) {
-    return this.geometry("preview_mesh", index, MeshVertex.size, MeshInfo, MeshInfo.part, MeshInfo.color);
+    return this.geometry("preview_mesh", index, MeshVertex.size, MeshInfo);
   }
 
   trail(index) {
-    return this.geometry("preview_trail_vertices", index, PreviewTrailVertex.size, PreviewTrailInfo, PreviewTrailInfo.blend, PreviewTrailInfo.emission);
+    return this.geometry("preview_trail_vertices", index, PreviewTrailVertex.size, PreviewTrailInfo);
   }
 
   material(index) {
@@ -268,7 +267,7 @@ export class Runtime {
     const texture = u[word(MaterialInfo.texture)];
     const colors = word(MaterialInfo.stripe_colors), range = word(MaterialInfo.noise_range);
     return {
-      inverse, color: u[word(MaterialInfo.color)], emission: f[word(MaterialInfo.emission)],
+      inverse, emission: f[word(MaterialInfo.emission)],
       optics: Float32Array.of(f[word(MaterialInfo.metallic)], f[word(MaterialInfo.roughness)], f[word(MaterialInfo.fresnel)]),
       bloom: f[word(MaterialInfo.bloom)], unlit: u[word(MaterialInfo.unlit)],
       stripes: [texture === TEXTURE_STRIPES ? u[word(MaterialInfo.stripe_repeat)] : 0, u[word(MaterialInfo.stripe_axis)]],

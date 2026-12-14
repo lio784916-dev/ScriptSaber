@@ -73,9 +73,9 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                         white.Add(isTarget);
                 }
 
-                MaterialExpectation? color = expected.TrailMaterialsAt(hand.Saber.GameBladeSpeedMetresPerSecond, hand.Saber.Hand)[0];
+                PaintInfo? update = expected.TrailUpdatesAt(hand.Saber.GameBladeSpeedMetresPerSecond, hand.Saber.Hand)[0];
                 TrailObservation? trail = hand.Trails?.SingleOrDefault();
-                if (color?.ColorSource != "#000000" || trail?.RendererShown != true)
+                if (definition.MaterialAt(update).ColorSource != "#000000" || trail?.RendererShown != true)
                     return Array.Empty<TrailOverlap>();
                 Vector3[] vertices = trail.PlaneVertices;
                 int[] indices = trail.PlaneIndices;

@@ -28,6 +28,9 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
         internal TrailMaterial Material => new TrailMaterial(info.Paint.First, info.Emission);
         internal IReadOnlyList<ColorStop>? Gradient => Stops(info.Paint);
 
+        internal MaterialExpectation MaterialAt(PaintInfo? update) =>
+            new MaterialExpectation(update is PaintInfo paint ? new TrailMaterial(paint.First, info.Emission) : Material);
+
         internal static IReadOnlyList<ColorStop>? Stops(PaintInfo paint)
         {
             if (paint.StopCount < 2) return null;

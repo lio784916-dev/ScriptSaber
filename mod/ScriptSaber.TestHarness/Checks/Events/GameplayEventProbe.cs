@@ -124,7 +124,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
                     observations["handheld"] = handheld;
                 }
             }
-            context.Complete(new EventCaseResult(check, assertions, () => frames[frames.Count - 1].Image, observations, frames));
+            context.Complete(new EventCaseResult(check, assertions, frames[frames.Count - 1].Image, observations, frames));
         }
 
         private static readonly Cut[] CutPlan =

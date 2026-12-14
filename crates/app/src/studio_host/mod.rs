@@ -454,7 +454,8 @@ impl App {
         result: IoResult,
         bytes: &[u8],
     ) -> std::result::Result<bool, AppError> {
-        let workspace = self.layout(self.catalog_pane());
+        let workspace = (kind == ActionKind::ReadClipboard && self.studio.is_some())
+            .then(|| self.layout(self.catalog_pane()));
         let Some(studio) = &mut self.studio else {
             return Ok(false);
         };
@@ -482,14 +483,14 @@ impl App {
                 self.finish_chat_save(filename, outcome);
             }
         } else {
-            let pasted = kind == ActionKind::ReadClipboard && {
+            let pasted = workspace.is_some_and(|workspace| {
                 let text = if result == IoResult::Success {
                     std::str::from_utf8(bytes).map_err(Box::<dyn std::error::Error>::from)
                 } else {
                     Err(error().into())
                 };
                 studio.complete_paste(id, text, &workspace, &self.atlas)
-            };
+            });
             if !pasted {
                 if kind != ActionKind::WriteClipboard {
                     return Ok(false);

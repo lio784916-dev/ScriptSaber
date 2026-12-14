@@ -69,6 +69,22 @@ function Test-SameHarnessExecutable([string] $First, [string] $Second) {
         (Test-SameHarnessPath $First $Second)
 }
 
+function Stop-OwnedGame([Diagnostics.Process] $Process, [int] $GraceMilliseconds) {
+    if ($Process.HasExited -or $Process.WaitForExit($GraceMilliseconds)) {
+        return $false
+    }
+    try {
+        $Process.Kill()
+    } catch {
+        if (-not $Process.HasExited) { throw }
+        return $false
+    }
+    if (-not $Process.WaitForExit(10000)) {
+        throw 'The owned Beat Saber process did not stop.'
+    }
+    return $true
+}
+
 function Assert-GameStopped([string] $Executable) {
     foreach ($candidate in @(Get-Process -Name 'Beat Saber' -ErrorAction SilentlyContinue)) {
         if (-not $candidate.HasExited) {

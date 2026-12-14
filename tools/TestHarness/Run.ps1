@@ -170,16 +170,7 @@ try {
         try {
             # Free the machine at once when the user starts VR.
             $grace = if ($exitCode -eq $vrBusyExitCode) { 0 } else { 10000 }
-            if (-not $gameProcess.HasExited -and -not $gameProcess.WaitForExit($grace)) {
-                try {
-                    $gameProcess.Kill()
-                } catch {
-                    if (-not $gameProcess.HasExited) { throw }
-                }
-                if (-not $gameProcess.WaitForExit(10000)) {
-                    throw 'The owned Beat Saber process did not stop.'
-                }
-            }
+            $null = Stop-OwnedGame $gameProcess $grace
             $gameExitCode = $gameProcess.ExitCode
         } catch {
             $cleanupMessages += $_.Exception.Message

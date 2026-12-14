@@ -57,14 +57,7 @@ impl SaberTrail {
                 ..TrailSettings::default()
             };
         }
-        TrailSettings {
-            kind: trail.kind as u32,
-            bottom: trail.bottom,
-            top: trail.top,
-            z: trail.z,
-            duration: trail.duration,
-            opacity: trail.opacity,
-        }
+        TrailSettings::from(trail)
     }
 
     pub fn ribbon(

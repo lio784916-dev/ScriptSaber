@@ -34,13 +34,6 @@ namespace ScriptSaber.Interop
                 Check(native.LoadState(handle, data, (uint)json.Length));
         }
 
-        internal void Select(string id)
-        {
-            byte[] bytes = Encoding.UTF8.GetBytes(id);
-            fixed (byte* data = bytes)
-                Check(native.SelectSource(handle, data, (uint)bytes.Length));
-        }
-
         internal Status Register(string id, byte[] source) => RegisterSource(id, source, adjusted: false);
 
         internal Status RegisterAdjustedSource(string parentContentId, byte[] source) =>

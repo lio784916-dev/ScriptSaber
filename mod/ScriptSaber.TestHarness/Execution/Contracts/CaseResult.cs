@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace ScriptSaber.TestHarness.Execution.Contracts
@@ -19,7 +18,7 @@ namespace ScriptSaber.TestHarness.Execution.Contracts
 
     internal sealed class EventCaseResult : CaseResult
     {
-        internal EventCaseResult(string check, Dictionary<string, bool> assertions, Func<string> screenshot, object observed,
+        internal EventCaseResult(string check, Dictionary<string, bool> assertions, string screenshot, object observed,
             object frames)
             : base(assertions, observed, frames)
         {
@@ -28,6 +27,6 @@ namespace ScriptSaber.TestHarness.Execution.Contracts
         }
 
         internal string Check { get; }
-        internal Func<string> Screenshot { get; }
+        internal string Screenshot { get; }
     }
 }

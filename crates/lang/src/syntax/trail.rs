@@ -312,24 +312,31 @@ impl<'a> Parser<'a> {
                 let number = self.number_expression(resolve)?.number;
                 match argument {
                     "bottom" if kind == TrailKind::Plane => {
-                        let bottom = self.trail_length(number, value_start, "bottom")?;
+                        let bottom =
+                            self.trail_scalar(number, value_start, "bottom", Dimension::Length)?;
                         if number.value < 0.0 || bottom < 0.0 {
                             return Err(self.error(value_start, "`bottom` must be at least 0"));
                         }
                         arguments.bottom = Some(bottom);
                     }
                     "top" if kind == TrailKind::Plane => {
-                        arguments.top = Some(self.trail_length(number, value_start, "top")?)
+                        arguments.top = Some(self.trail_scalar(
+                            number,
+                            value_start,
+                            "top",
+                            Dimension::Length,
+                        )?)
                     }
                     "z" if kind == TrailKind::Line => {
-                        let z = self.trail_length(number, value_start, "z")?;
+                        let z = self.trail_scalar(number, value_start, "z", Dimension::Length)?;
                         if number.value < 0.0 || z < 0.0 {
                             return Err(self.error(value_start, "`z` must be at least 0"));
                         }
                         arguments.z = Some(z);
                     }
                     "width" if kind == TrailKind::Line => {
-                        let width = self.trail_length(number, value_start, "width")?;
+                        let width =
+                            self.trail_scalar(number, value_start, "width", Dimension::Length)?;
                         if !(number.value > 0.0
                             && number.value <= MAX_TRAIL_WIDTH_M
                             && width > 0.0
@@ -460,14 +467,6 @@ impl<'a> Parser<'a> {
             ));
         }
         Ok(stops)
-    }
-
-    fn trail_length(&self, number: Number, start: usize, name: &str) -> Result<f32, Diagnostic> {
-        let value = self.trail_scalar(number, start, name, Dimension::Length)?;
-        if !value.is_finite() || (value == 0.0 && number.value != 0.0) {
-            return Err(self.error(start, format!("`{name}` must be representable in meters")));
-        }
-        Ok(value)
     }
 
     fn trail_scalar(

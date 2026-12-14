@@ -73,13 +73,7 @@ pub unsafe fn read<'a, T>(ptr: *const T) -> Result<&'a T, Status> {
 }
 
 pub unsafe fn bytes<'a>(ptr: *const u8, length: u32, limit: u32) -> Result<&'a [u8], Status> {
-    if length == 0 {
-        return Ok(&[]);
-    }
-    if length > limit || !valid_span(ptr, length as usize) {
-        return Err(Status::InvalidArgument);
-    }
-    Ok(unsafe { slice::from_raw_parts(ptr, length as usize) })
+    unsafe { read_slice(ptr, length, limit) }
 }
 
 pub unsafe fn read_slice<'a, T>(ptr: *const T, count: u32, limit: u32) -> Result<&'a [T], Status> {
