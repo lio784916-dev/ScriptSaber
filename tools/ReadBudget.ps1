@@ -1,6 +1,14 @@
-﻿param([switch]$Strict)
+﻿param(
+    [switch]$Strict,
+    [switch]$Json
+)
 
 $ErrorActionPreference = 'Stop'
+if ($Json) {
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    try { [Console]::OutputEncoding = $utf8NoBom } catch {}
+    $OutputEncoding = $utf8NoBom
+}
 $root = Split-Path -Parent $PSScriptRoot
 $budget = 200000
 $warningThreshold = 160000
@@ -292,16 +300,6 @@ $rows = @(
     Measure-Unit 'hosts/desktop' ($desktop | Where-Object Name -ne 'Test.ps1') ($desktop | Where-Object Name -eq 'Test.ps1')
 )
 
-$rows | Format-Table Unit, Body, Tests, MaxTest, BodyLimit, Status, MaxTestFile -AutoSize | Out-String -Width 160
-foreach ($row in $rows) {
-    if ($row.BodyStatus -ne 'ok') {
-        $reason = if ($row.BodyReason) { "; $($row.BodyReason)" }
-        Write-Warning "$($row.Unit) body: $($row.BodyStatus) ($($row.Body) / $($row.BodyLimit) bytes$reason)"
-    }
-    foreach ($test in $row.TestIssues) {
-        Write-Warning "$($test.Path): over ($($test.Bytes) / $($test.Limit) bytes)"
-    }
-}
 $dependencyViolations = @(
     Find-DependencyViolations $modBody $modUnit 'ScriptSaber' $modDependencies
     Find-DependencyViolations $harnessBody $harnessUnit 'ScriptSaber.TestHarness' $harnessDependencies -ExactFolders
@@ -319,6 +317,33 @@ $dependencyViolations = @(
         }
     }
 )
+$hasErrors = ($rows.Status -contains 'over') -or ($dependencyViolations.Count -gt 0)
+if ($Json) {
+    $payload = [ordered]@{
+        budget = $budget
+        warning_threshold = $warningThreshold
+        test_budget = $testBudget
+        ok = (-not $hasErrors)
+        warn_count = @($rows | Where-Object { $_.Status -eq 'warn' }).Count
+        exception_count = @($rows | Where-Object { $_.Status -eq 'exception' }).Count
+        over_count = @($rows | Where-Object { $_.Status -eq 'over' }).Count
+        dependency_violations = @($dependencyViolations)
+        rows = @($rows)
+    }
+    $payload | ConvertTo-Json -Depth 6
+    if ($Strict -and $hasErrors) { exit 1 }
+    exit 0
+}
+$rows | Format-Table Unit, Body, Tests, MaxTest, BodyLimit, Status, MaxTestFile -AutoSize | Out-String -Width 160
+foreach ($row in $rows) {
+    if ($row.BodyStatus -ne 'ok') {
+        $reason = if ($row.BodyReason) { "; $($row.BodyReason)" }
+        Write-Warning "$($row.Unit) body: $($row.BodyStatus) ($($row.Body) / $($row.BodyLimit) bytes$reason)"
+    }
+    foreach ($test in $row.TestIssues) {
+        Write-Warning "$($test.Path): over ($($test.Bytes) / $($test.Limit) bytes)"
+    }
+}
 foreach ($violation in $dependencyViolations) { Write-Warning $violation }
-if ($Strict -and ($rows.Status -contains 'over' -or $dependencyViolations.Count -gt 0)) { exit 1 }
+if ($Strict -and $hasErrors) { exit 1 }
 exit 0

@@ -36,6 +36,9 @@ jobs:
       - name: Check documentation links
         run: pwsh -NoProfile -File tools/CheckDocLinks.ps1
 
+      - name: Check task metadata
+        run: pwsh -NoProfile -File tools/Status.ps1 -Check
+
       - name: Check reading budgets
         run: pwsh -NoProfile -File tools/ReadBudget.ps1 -Strict
 

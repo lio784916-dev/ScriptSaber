@@ -55,7 +55,9 @@ POSIX シェルでは `SCRIPTSABER_ABI_BLESS=1 cargo test --offline --locked -p 
 
 ## Rust CI と精読予算
 
-GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算、版別の接点を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。PR と `main` への push では Windows でも Desktop と DLL をビルドし、ゲーム不要の InteropSmoke を実行する。Web CI と Pages は共通の [検証手順](../../.github/actions/verify-web/action.yml) で配布表・ABI 生成一致・Chromium を照合してから配信対象を確定する。
+GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、タスクメタデータ（`./tools/Status.ps1 -Check`）、精読予算、版別の接点を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。PR と `main` への push では Windows でも Desktop と DLL をビルドし、ゲーム不要の InteropSmoke を実行する。Web CI と Pages は共通の [検証手順](../../.github/actions/verify-web/action.yml) で配布表・ABI 生成一致・Chromium を照合してから配信対象を確定する。
+
+`./tools/Status.ps1` は `docs/tasks/*.md`・Git 状態・精読予算からプロジェクトの現在地とタスク一覧・次の発番を導出して表示する（`-Check` はタスクのフロントマター・ID 形式・重複を検査し、`-Json` は構造化出力、`-SkipBudget` は精読予算集計を省略する）。
 
 `dotnet msbuild tools/CheckGameSources.proj` はゲーム本体を使わず、PC Mod と TestHarness の `Game/` で全対応版の接点をビルドと同じ規則で選べるか検査する。
 

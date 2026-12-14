@@ -1,3 +1,7 @@
+---
+phase: now
+---
+
 # T04: Crimson Katana の反り軽減
 
 ## 目的
