@@ -98,7 +98,7 @@ if ($LASTEXITCODE -ne 0) { return }
 
 同じ検証用コピーと入力で、各コマンドの終了結果を確認しながら順に実行する。入力を省略すると作者 `param` を持つ [menu-selection.scriptsaber](../../tools/TestHarness/fixtures/menu-selection.scriptsaber) を使い、幅を 30 mm から 40 mm、共通調整適用後の幅を 44 mm として照合する。標準トレイルと自作トレイルをあわせて確認する場合は、全コマンドに `-InputPath .\tools\TestHarness\fixtures\menu-appearance.scriptsaber` を加える。
 
-既定の `menu-selection.scriptsaber` では Save で作者の幅を 40 mm に変更し、Save・Restore・Hide で保存値を検査する。同じ入力では Main と Solo の試射時に展示用の線のメッシュと材質だけを128角の描画先へ投影し、各帯の発色が16画素以上であることも確認する。別の入力にはこの幅と画素数を要求しない。
+既定の `menu-selection.scriptsaber` では Save で作者の幅を 40 mm に変更し、Save・Restore・Hide で保存値を検査する。これらの Main と Solo の試射時には展示用の線のメッシュと材質だけを128角の描画先へ投影し、各帯の発色が16画素以上であることを確認する。Hide で非表示に切り替えた後の Solo では、コアの帯数と表示中の帯がともに 0 であることを確認し、発色を 0 画素と記録する。別の入力にはこの幅と画素数を要求しない。
 
 メニューの Save と Reset は、イベントタブの先頭に表示される成功カットの設定を操作する。別の入力を使う場合も、パーツのハンドラかイベント条件で `noteCut` を参照する。
 

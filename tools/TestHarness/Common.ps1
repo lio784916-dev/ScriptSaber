@@ -958,9 +958,12 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
             throw "The panel has incomplete vector drawing or a missing world model: $name."
         }
     }
-    foreach ($screen in @($menu.main, $menu.solo)) {
-        if ($CheckWidth -and (-not (Test-Integer $screen.ribbonPixels) -or $screen.ribbonPixels -lt 16)) {
-            throw 'The exhibit line did not render in both menus.'
+    foreach ($name in @('main', 'solo')) {
+        $screen = $menu.$name
+        $hidden = $Check -ceq 'Hide' -and $name -ceq 'solo'
+        if ($CheckWidth -and (-not (Test-Integer $screen.ribbonPixels) -or
+            ($hidden -and $screen.ribbonPixels -ne 0) -or (-not $hidden -and $screen.ribbonPixels -lt 16))) {
+            throw "Unexpected exhibit line visibility in $name."
         }
         if (-not (Test-FiniteNumber $screen.swingTravel) -or $screen.swingTravel -le 0.00001) {
             throw 'Swing playback did not move the preview in both menus.'

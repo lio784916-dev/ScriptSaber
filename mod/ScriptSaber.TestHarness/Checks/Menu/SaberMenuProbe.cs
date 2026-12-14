@@ -343,7 +343,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             foreach (object? step in ProbeStick(compact, soloStick)) yield return step;
             measured.SoloStick = soloStick;
             foreach (object? step in Measure(compact, compact, "viewer-solo.png", write, value => measured.Solo = value)) yield return step;
-            foreach (object? step in ProbeSwing(compact, measured.Solo!, checkWidth)) yield return step;
+            foreach (object? step in ProbeSwing(compact, measured.Solo!, checkWidth, mode == "hide")) yield return step;
 
             measured.ParentSha256 = Hash(File.ReadAllBytes(Path.Combine(UserDirectory, Source)));
             if (measured.ParentSha256 != parentHash)
@@ -683,7 +683,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             }
         }
 
-        private IEnumerable ProbeSwing(ViewerPanel panel, ScreenMeasurement screen, bool checkRibbon)
+        private IEnumerable ProbeSwing(ViewerPanel panel, ScreenMeasurement screen, bool checkRibbon, bool hidden = false)
         {
             float slower = SwingControlX(panel, "slower"), faster = SwingControlX(panel, "faster");
             float y = Height(panel) - 36f;
@@ -717,10 +717,10 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                 float deadline = Time.realtimeSinceStartup + 0.45f;
                 while (Time.realtimeSinceStartup < deadline) yield return null;
                 var ribbons = ExhibitRenderers(panel).Where(r => r.sharedMaterial.shader.name == "ScriptSaber/Trail").ToArray();
-                if (ribbons.Length == 0 || ribbons.Length != panel.Runtime.Preview().TrailCount)
-                    throw new InvalidDataException("The swinging exhibit has no visible ribbon.");
-                screen.RibbonPixels = ribbons.Min(MeasureRibbon);
-                if (screen.RibbonPixels < 16)
+                if ((ribbons.Length == 0) != hidden || ribbons.Length != panel.Runtime.Preview().TrailCount)
+                    throw new InvalidDataException("The swinging exhibit ribbon visibility does not match the adjustment.");
+                screen.RibbonPixels = hidden ? 0 : ribbons.Min(MeasureRibbon);
+                if (!hidden && screen.RibbonPixels < 16)
                     throw new InvalidDataException($"The swinging exhibit ribbon drew only {screen.RibbonPixels} pixels.");
             }
             float travel = 0f, until = Time.realtimeSinceStartup + 0.6f;
