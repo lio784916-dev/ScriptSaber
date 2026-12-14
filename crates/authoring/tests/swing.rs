@@ -483,3 +483,22 @@ fn playing_and_stopped_round_trip_through_session_toml() {
         Swing::Stopped
     );
 }
+
+#[test]
+fn incomplete_previews_estimate_a_missing_blade_only_until_completion() {
+    let source = b"blade { let body = box(10mm, 10mm, 10mm).move(z = -100mm) }
+        grip { let handle = box(10mm, 10mm, 700mm).move(z = 100mm) }
+        trail {}";
+    let at = |stop| scriptsaber_lang::evaluate_geometry(source, stop).unwrap();
+    let mut preview = at(0);
+    assert!(preview.halt.is_none());
+    assert_eq!(scriptsaber_authoring::blade_length(&preview), 1.0);
+    preview = at(usize::MAX);
+    assert_eq!(scriptsaber_authoring::blade_length(&preview), 0.0);
+    preview
+        .scene
+        .meshes
+        .retain(|m| m.kind != scriptsaber_model::MeshKind::Blade);
+    preview.displayed_stop -= 1;
+    assert!(close(scriptsaber_authoring::blade_length(&preview), 0.45));
+}

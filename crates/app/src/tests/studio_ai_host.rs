@@ -23,6 +23,20 @@ fn chat_and_agent_share_the_dsl_and_command_reference() {
     assert!(guide.contains(r#""ScriptSaber.exe" live ai write --stdin"#));
     assert!(guide.contains(r#""ScriptSaber.exe" live ai write --file <path>"#));
     assert!(guide.contains("capture [options] --out <path.png>"));
+    let fields = guide
+        .split_once("Fields: ")
+        .unwrap()
+        .1
+        .split_once('.')
+        .unwrap()
+        .0;
+    let explicit = reply(&mut app, &format!("ai get --fields {fields}"), "");
+    let mut expected = explicit["result"].clone();
+    let all = expected.as_object_mut().unwrap();
+    assert_eq!(all.len(), fields.split(',').count());
+    assert!(all.remove("steps").unwrap().is_array());
+    assert_eq!(reply(&mut app, "ai get", "")["result"], expected);
+    assert_eq!(reply(&mut app, "ai get --fields missing", "")["ok"], false);
     for hint in [
         ".rotate(x = -θ)` tilts `+Z` toward `+Y`",
         ".rotate(y = +θ)` tilts `+Z` toward `+X`",
@@ -215,6 +229,102 @@ fn ai_draft_save_and_bounds_use_the_workspace_source() {
 }
 
 #[test]
+fn chat_save_reserves_its_reply_until_the_host_finishes() {
+    use super::studio_support::paste_ai;
+    for held in [126, 127] {
+        let mut app = App::new().unwrap();
+        workspace_hit(&mut app, UiAction::Page(Page::Ai));
+        for _ in 0..held {
+            app.actions
+                .request(ActionKind::ReadClipboard, Vec::new())
+                .unwrap();
+            app.take_action();
+        }
+        paste_ai(&mut app, "save Limit");
+        assert!(app.actions.reserve(1).is_err());
+        if held == 126 {
+            complete(&mut app, ActionKind::SaveSource, IoResult::Success, &[]);
+            assert!(app.actions.reserve(1).is_err());
+            complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+        }
+        let bytes = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+        let reply: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reply["saved"] == true, held == 126);
+        assert_eq!(reply["error"].is_string(), held == 127);
+        assert!(app.next_action().is_none());
+    }
+}
+
+#[test]
+fn chat_save_reports_only_the_completed_request_and_allows_retry() {
+    use super::studio_support::paste_ai;
+    let mut app = App::new().unwrap();
+    workspace_hit(&mut app, UiAction::Page(Page::Ai));
+    for result in [IoResult::Failed, IoResult::Canceled, IoResult::Success] {
+        paste_ai(&mut app, "save Chat");
+        assert_eq!(app.actions.len(), 1, "no success copy while saving");
+        assert!(!app.ai.has_result());
+        let save = complete(&mut app, ActionKind::SaveSource, result, b"denied");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&save).unwrap()["id"],
+            "Chat.scriptsaber"
+        );
+        if result == IoResult::Success {
+            complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+        }
+        let copy = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+        let reply: Value = serde_json::from_slice(&copy).unwrap();
+        if result == IoResult::Success {
+            assert_eq!(reply, json!({"file":"Chat.scriptsaber","saved":true}));
+            assert_eq!(app.settings.selected, "Chat.scriptsaber");
+        } else {
+            assert_eq!(reply, json!({"error":"denied"}));
+            assert_ne!(app.settings.selected, "Chat.scriptsaber");
+        }
+        assert!(app.next_action().is_none());
+    }
+}
+
+#[test]
+fn studio_save_matches_exact_web_keys_and_preserves_desktop_collision_checks() {
+    for host in [HostKind::Web, HostKind::Desktop] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        app.sync_catalog(br#"[{"id":"Blue.scriptsaber","name":"Blue"}]"#)
+            .unwrap();
+        assert_eq!(reply(&mut app, "ai new blue", "")["ok"], true);
+        assert_eq!(reply(&mut app, "ai save Blue", "")["ok"], false);
+        assert_eq!(reply(&mut app, "ai save", "")["ok"], host == HostKind::Web);
+        if host == HostKind::Web {
+            let bytes = complete(&mut app, ActionKind::SaveSource, IoResult::Success, &[]);
+            let created: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(created["id"], "blue.scriptsaber");
+            assert_eq!(created["intent"], "create");
+            complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+            assert_eq!(reply(&mut app, "ai write", SECTION)["ok"], true);
+            assert_eq!(reply(&mut app, "ai save", "")["ok"], true);
+            let bytes = complete(&mut app, ActionKind::SaveSource, IoResult::Success, &[]);
+            let updated: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(updated["id"], "blue.scriptsaber");
+            assert_eq!(updated["intent"], "update");
+            assert_eq!(reply(&mut app, "ai save BLUE", "")["ok"], true);
+            let bytes = complete(
+                &mut app,
+                ActionKind::SaveSource,
+                IoResult::Failed,
+                b"collision",
+            );
+            let copy: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(copy["intent"], "create");
+            assert_eq!(copy["id"], "BLUE.scriptsaber");
+            assert_eq!(app.studio.as_ref().unwrap().origin(), "blue.scriptsaber");
+            assert_eq!(app.settings.selected, "blue.scriptsaber");
+            assert_eq!(session(&app).current(), SECTION);
+        }
+    }
+}
+
+#[test]
 fn agent_prompt_uses_host_hints_and_activity_keeps_the_twenty_latest_commands() {
     use scriptsaber_views::AiAction;
 
@@ -229,8 +339,12 @@ fn agent_prompt_uses_host_hints_and_activity_keeps_the_twenty_latest_commands() 
     let prompt = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
     let prompt = std::str::from_utf8(&prompt).unwrap();
     assert_eq!(prompt.lines().count(), 6);
-    assert!(prompt.contains(r#""C:\Program Files\ScriptSaber.exe" ai-guide"#));
+    assert!(prompt.contains(r#""C:\Program Files\ScriptSaber.exe" ai-guide --pipe editing-test"#));
     assert!(prompt.contains("live --pipe editing-test ai <command>"));
+    let guide = reply(&mut app, "ai-guide", "");
+    let guide = guide["result"]["guide"].as_str().unwrap();
+    assert!(guide.contains("live --pipe editing-test ai write --stdin"));
+    assert!(!guide.contains(" live ai "));
     assert!(prompt.contains("diagnostics is empty"));
     assert!(prompt.contains("visually inspect PNGs"));
     assert!(prompt.ends_with("Request: 刃の色を変更"));

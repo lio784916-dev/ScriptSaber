@@ -2,7 +2,10 @@ use std::{collections::HashMap, fmt::Write, ops::Range};
 
 use scriptsaber_analysis::analyze;
 use scriptsaber_lang::editor::{TokenKind, tokens};
-use scriptsaber_model::{Dimension, SaberAdjustments, SaberDefinition};
+use scriptsaber_model::{
+    Dimension, SaberAdjustments, SaberDefinition,
+    catalog::{ADJUSTMENT_FIELDS, AdjustmentKey},
+};
 use serde_json::value::RawValue;
 
 use crate::catalog::Work;
@@ -28,21 +31,28 @@ pub fn source(
     parameters: &[f64],
 ) -> Result<Option<String>, serde_json::Error> {
     let mut block = String::new();
-    for (key, value) in [
-        ("thickness", values.thickness),
-        ("length", values.length),
-        ("trailLength", values.trail_length),
-        ("trailOpacity", values.trail_opacity),
-    ] {
-        if value != 1.0 {
-            writeln!(block, "    {key} = {value}").expect("write to String");
+    let defaults = SaberAdjustments::default();
+    for &(name, key) in ADJUSTMENT_FIELDS {
+        match key {
+            AdjustmentKey::Scale(scale) => {
+                let value = scale.value(values);
+                if value != scale.value(defaults) {
+                    writeln!(block, "    {name} = {value}").expect("write to String");
+                }
+            }
+            AdjustmentKey::TrailColor => {
+                if let Some([r, g, b]) = values.trail_color {
+                    writeln!(block, "    {name} = #{r:02X}{g:02X}{b:02X}")
+                        .expect("write to String");
+                }
+            }
+            AdjustmentKey::ShowTrail => {
+                if values.show_trail != defaults.show_trail {
+                    writeln!(block, "    {name} = {}", values.show_trail).expect("write to String");
+                }
+            }
+            AdjustmentKey::Parameter(_) => unreachable!("parameters belong to the work"),
         }
-    }
-    if let Some([r, g, b]) = values.trail_color {
-        writeln!(block, "    trailColor = #{r:02X}{g:02X}{b:02X}").expect("write to String");
-    }
-    if !values.show_trail {
-        block.push_str("    showTrail = false\n");
     }
     for (parameter, &value) in base.definition.parameters().iter().zip(parameters) {
         if value != parameter.default {

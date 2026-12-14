@@ -12,40 +12,58 @@ namespace ScriptSaber.Viewer
     {
         private readonly GameObject pane;
         private readonly Camera camera;
-        private readonly CommandBuffer commands = new CommandBuffer { name = "ScriptSaber material sample" };
-        private readonly RenderTexture texture = new RenderTexture(512, 512, 24, RenderTextureFormat.ARGB32);
-        private readonly Mesh sphere = new Mesh { name = "ScriptSaber material sphere" };
-        private readonly Mesh surface = new Mesh { name = "ScriptSaber pane material" };
+        private readonly GameObject cameraObject;
+        private readonly CommandBuffer commands;
+        private readonly RenderTexture texture;
+        private readonly Mesh sphere, surface;
         private readonly Material shading, image;
         private readonly UnityMeshAdapter writer = new UnityMeshAdapter();
         private MeshBuffer? source;
 
         internal PreviewMaterialVisual(Transform parent, SaberShaders shaders)
         {
-            pane = new GameObject(surface.name) { layer = parent.gameObject.layer };
-            pane.transform.SetParent(parent, false);
-            pane.AddComponent<MeshFilter>().sharedMesh = surface;
-            var renderer = pane.AddComponent<MeshRenderer>();
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
-            image = new Material(Graphic.defaultGraphicMaterial) { renderQueue = 3900, mainTexture = texture };
-            renderer.sharedMaterial = image;
+            try
+            {
+                commands = new CommandBuffer();
+                commands.name = "ScriptSaber material sample";
+                texture = new RenderTexture(512, 512, 24, RenderTextureFormat.ARGB32);
+                sphere = new Mesh();
+                sphere.name = "ScriptSaber material sphere";
+                surface = new Mesh();
+                surface.name = "ScriptSaber pane material";
+                pane = new GameObject(surface.name);
+                pane.layer = parent.gameObject.layer;
+                pane.transform.SetParent(parent, false);
+                pane.AddComponent<MeshFilter>().sharedMesh = surface;
+                var renderer = pane.AddComponent<MeshRenderer>();
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                image = new Material(Graphic.defaultGraphicMaterial);
+                image.renderQueue = 3900;
+                image.mainTexture = texture;
+                renderer.sharedMaterial = image;
 
-            shading = shaders.CreateSurfaceMaterial();
-            var cameraObject = new GameObject("ScriptSaber material camera");
-            cameraObject.transform.SetParent(parent, false);
-            camera = cameraObject.AddComponent<Camera>();
-            camera.enabled = false;
-            camera.stereoTargetEye = StereoTargetEyeMask.None;
-            camera.cullingMask = 0;
-            camera.renderingPath = RenderingPath.Forward;
-            camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = Color.clear;
-            camera.allowHDR = false;
-            camera.allowMSAA = false;
-            camera.targetTexture = texture;
-            camera.aspect = 1f;
-            camera.AddCommandBuffer(CameraEvent.AfterForwardOpaque, commands);
+                shading = shaders.CreateSurfaceMaterial();
+                cameraObject = new GameObject("ScriptSaber material camera");
+                cameraObject.transform.SetParent(parent, false);
+                camera = cameraObject.AddComponent<Camera>();
+                camera.enabled = false;
+                camera.stereoTargetEye = StereoTargetEyeMask.None;
+                camera.cullingMask = 0;
+                camera.renderingPath = RenderingPath.Forward;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.clear;
+                camera.allowHDR = false;
+                camera.allowMSAA = false;
+                camera.targetTexture = texture;
+                camera.aspect = 1f;
+                camera.AddCommandBuffer(CameraEvent.AfterForwardOpaque, commands);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         internal void Draw(RuntimeSession runtime, PreviewScene scene, ViewerSurface curve, Rect rect, Vector2 logicalSize)
@@ -112,10 +130,10 @@ namespace ScriptSaber.Viewer
             {
                 camera.RemoveCommandBuffer(CameraEvent.AfterForwardOpaque, commands);
                 camera.targetTexture = null;
-                Object.Destroy(camera.gameObject);
             }
-            commands.Dispose();
-            texture.Release();
+            Object.Destroy(cameraObject);
+            commands?.Dispose();
+            if (texture != null) texture.Release();
             Object.Destroy(texture);
             Object.Destroy(shading);
             Object.Destroy(sphere);

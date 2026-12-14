@@ -20,7 +20,10 @@ vec3 srgbToLinear(vec3 rgb) {
 }`;
 
 // Keep mesh shading in sync with mod/ScriptSaber/Shaders/Surface.shader.
-export const surfaceFragment = `#version 300 es
+export const surfaceFragment = features => `#version 300 es
+#define COLOR_NOISE ${features & 1}
+#define NORMAL_NOISE ${(features >> 1) & 1}
+#define UNLIT ${(features >> 2) & 1}
 precision highp float;
 precision highp int;
 
@@ -29,10 +32,10 @@ in vec3 vObjectNormal;
 in vec2 vUv;
 
 uniform mat3 uNormalToUnityView;
+uniform mat4 uInversePlacement;
 uniform vec3 uBaseColorLinear;
 uniform float uBloom;
 uniform float uEmission;
-uniform bool uPackedSrgb;
 uniform vec2 uStripeParams;
 uniform vec3 uStripeColorA;
 uniform vec3 uStripeColorB;
@@ -40,13 +43,11 @@ uniform vec3 uNoiseColorParams;
 uniform uint uNoiseColorSeed;
 uniform vec2 uNoiseNormalParams;
 uniform uint uNoiseNormalSeed;
-uniform bool uUnlit;
 uniform vec3 uOptics;
 
 layout(location = 0) out vec4 sceneColor;
 layout(location = 1) out vec4 bloomColor;
 
-${linearToSrgb}
 
 // Integral of the second stripe's coverage over a unit-period square wave.
 float stripeIntegral(float phase) {
@@ -184,34 +185,32 @@ vec3 shadeSurface() {
     rgb *= stripeColor(vUv);
   }
 
-  float noiseScale = uNoiseColorParams.x;
-  vec4 noise = vec4(0.0);
-  if (noiseScale > 0.0) {
-    noise = sampleNoise(vObjectPosition, noiseScale, uNoiseColorSeed);
-    rgb *= mix(uNoiseColorParams.y, uNoiseColorParams.z, noise.x);
-  }
+  #if COLOR_NOISE || NORMAL_NOISE
+  vec3 local = (uInversePlacement * vec4(vObjectPosition, 1.0)).xyz;
+  vec4 noise;
+  #endif
+  #if COLOR_NOISE
+  noise = sampleNoise(local, uNoiseColorParams.x, uNoiseColorSeed);
+  rgb *= mix(uNoiseColorParams.y, uNoiseColorParams.z, noise.x);
+  #endif
 
-  if (!uUnlit) {
-    vec3 normal = normalize(vObjectNormal);
-    float normalScale = uNoiseNormalParams.x;
-    float normalHeight = uNoiseNormalParams.y;
-    if (normalScale > 0.0 && normalHeight > 0.0) {
-      if (normalScale != noiseScale || uNoiseNormalSeed != uNoiseColorSeed) {
-        noise = sampleNoise(vObjectPosition, normalScale, uNoiseNormalSeed);
-      }
-      normal = perturbNormal(normal, noise.yzw, normalScale, normalHeight);
-    }
-
-    vec3 viewNormal = normalize(uNormalToUnityView * normal);
-    rgb = lightSurface(rgb, viewNormal);
-  }
+  #if !UNLIT
+  vec3 normal = normalize(vObjectNormal);
+  #if NORMAL_NOISE
+  #if COLOR_NOISE
+  if (uNoiseNormalParams.x != uNoiseColorParams.x || uNoiseNormalSeed != uNoiseColorSeed)
+  #endif
+    noise = sampleNoise(local, uNoiseNormalParams.x, uNoiseNormalSeed);
+  normal = perturbNormal(normal, noise.yzw * mat3(uInversePlacement), uNoiseNormalParams.x, uNoiseNormalParams.y);
+  #endif
+  rgb = lightSurface(rgb, normalize(uNormalToUnityView * normal));
+  #endif
   return rgb;
 }
 
 void main() {
   vec3 rgb = shadeSurface() * uEmission;
-  // In RGBA8, encode only the scene color to retain precision at low intensities.
-  sceneColor = vec4(uPackedSrgb ? linearToSrgb(rgb) : rgb, 1.0);
+  sceneColor = vec4(rgb, 1.0);
   bloomColor = vec4(rgb * uBloom, 1.0);
 }`;
 
@@ -243,6 +242,7 @@ export const trailVertex = `#version 300 es
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec4 aColor;
 layout(location = 2) in float aBloomAlpha;
+layout(location = 3) in float aIntensity;
 uniform float uEmission;
 out vec3 vColor;
 out float vIntensity;
@@ -252,7 +252,7 @@ ${previewPosition}
 void main() {
   gl_Position = project(aPosition);
   vColor = srgbToLinear(aColor.rgb) * uEmission;
-  vIntensity = aColor.a;
+  vIntensity = aIntensity;
   vBloomAlpha = aBloomAlpha;
 }
 `;
@@ -262,14 +262,11 @@ precision highp float;
 in vec3 vColor;
 in float vIntensity;
 in float vBloomAlpha;
-uniform bool uPackedSrgb;
 uniform bool uAlpha;
 layout(location = 0) out vec4 sceneColor;
 layout(location = 1) out vec4 bloomColor;
-${linearToSrgb}
 void main() {
-  vec3 rgb = uPackedSrgb ? linearToSrgb(vColor) : vColor;
-  sceneColor = vec4(rgb * vIntensity, uAlpha ? vIntensity : 0.0);
+  sceneColor = vec4(vColor * vIntensity, uAlpha ? vIntensity : 0.0);
   bloomColor = vec4(vColor * vIntensity * vBloomAlpha, 0.0);
 }
 `;
@@ -370,18 +367,15 @@ in vec2 vUv;
 uniform highp sampler2D uScene;
 uniform highp sampler2D uBloom;
 uniform bool uHasBloom;
-uniform bool uPackedSrgb;
 out vec4 fragment;
 ${linearToSrgb}
-${srgbToLinear}
 void main() {
   vec4 scene = texture(uScene, vUv);
   vec3 glow = uHasBloom ? texture(uBloom, vUv).rgb * 0.5 : vec3(0.0);
   float coverage = clamp(scene.a, 0.0, 1.0);
   vec3 surface = coverage > 0.0 ? scene.rgb / coverage : vec3(0.0);
-  if (uPackedSrgb) surface = srgbToLinear(surface);
   vec3 backgroundGlow = glow;
-  if (coverage <= 0.0) backgroundGlow += uPackedSrgb ? srgbToLinear(scene.rgb) : scene.rgb;
+  if (coverage <= 0.0) backgroundGlow += scene.rgb;
   vec3 litSurface = clamp(linearToSrgb(surface + glow), 0.0, 1.0);
   vec3 halo = clamp(linearToSrgb(backgroundGlow), 0.0, 1.0);
   float haloAlpha = max(halo.r, max(halo.g, halo.b));

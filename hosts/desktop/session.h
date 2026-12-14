@@ -6,6 +6,8 @@ namespace desktop {
 constexpr uint32_t source_limit = SCRIPTSABER_MAX_SOURCE_BYTES;
 constexpr uint32_t io_limit = SCRIPTSABER_MAX_IO_BYTES;
 
+std::wstring key_names();
+
 struct SourceDirectory {
     explicit SourceDirectory(const fs::path& path, bool follow_links = true);
     fs::path path;

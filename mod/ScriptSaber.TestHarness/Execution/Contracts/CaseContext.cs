@@ -1,11 +1,12 @@
 using System;
+using System.Collections.Generic;
 
 namespace ScriptSaber.TestHarness.Execution.Contracts
 {
     internal sealed class CaseContext
     {
         internal CaseContext(float deadline, int processId, Action<string> setPhase, Action<string> writeLog,
-            Action<string, byte[]> writeImage, Func<(int Count, string? Sha256)> finishSourceRead,
+            Action<string, byte[]> writeImage, Func<IReadOnlyList<string>> finishSourceRead,
             Action<Func<object>> reportDiagnostics, Action<CaseResult> complete)
         {
             Deadline = deadline;
@@ -23,7 +24,7 @@ namespace ScriptSaber.TestHarness.Execution.Contracts
         internal Action<string> SetPhase { get; }
         internal Action<string> WriteLog { get; }
         internal Action<string, byte[]> WriteImage { get; }
-        internal Func<(int Count, string? Sha256)> FinishSourceRead { get; }
+        internal Func<IReadOnlyList<string>> FinishSourceRead { get; }
         internal Action<Func<object>> ReportDiagnostics { get; }
         internal Action<CaseResult> Complete { get; }
     }

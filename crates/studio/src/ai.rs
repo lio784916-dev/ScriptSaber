@@ -11,10 +11,15 @@ use serde_json::{Value, json};
 
 pub mod protocol;
 
-use protocol::{Capture, Command, Stop};
+use protocol::{Capture, Command, GetField, Stop};
+
+pub struct CaptureOutput {
+    pub rect: [f32; 4],
+    pub size: Option<[u32; 2]>,
+}
 
 use super::{
-    preview::{CaptureFraming, CaptureView, focus_points},
+    preview::{CaptureFraming, PreviewView, focus_points},
     *,
 };
 
@@ -35,19 +40,14 @@ impl Studio {
         atlas: &Atlas,
         mut controls: Controls,
         publish: impl FnOnce(Value) -> Result<()>,
-    ) -> Result<Controls> {
+    ) -> Result<(Controls, Option<CaptureOutput>)> {
+        let mut capture = None;
         match command {
-            Command::Get(fields) => publish(self.ai_fields(
-                if fields.is_empty() {
-                    protocol::GET_FIELDS
-                } else {
-                    &fields
-                },
+            Command::Get(fields) => publish(self.ai_fields(&fields, &controls))?,
+            Command::Diagnostics => publish(self.ai_fields(
+                &[GetField::File, GetField::Dirty, GetField::Diagnostics],
                 &controls,
             ))?,
-            Command::Diagnostics => {
-                publish(self.ai_fields(&["file", "dirty", "diagnostics"], &controls))?
-            }
             Command::Bounds(target) => publish(self.bounds(&target)?)?,
             Command::New(_) | Command::Save(_) => {
                 unreachable!("new and save require the workspace host")
@@ -151,47 +151,40 @@ impl Studio {
                 self.refresh_preview = true;
             }
             Command::Capture(options) => {
-                self.capture_ai(options, layout, atlas, &mut controls, publish)?
+                capture = Some(self.capture_ai(options, layout, atlas, &mut controls, publish)?)
             }
         }
-        Ok(controls)
+        Ok((controls, capture))
     }
 
-    fn ai_fields(&self, fields: &[&str], controls: &Controls) -> Value {
-        let (stop, count, _) = self.session.selected_step();
-        let framing = self
-            .preview
-            .capture
-            .as_ref()
-            .and_then(|view| view.framing.as_ref());
+    fn ai_fields(&self, fields: &[GetField], controls: &Controls) -> Value {
+        let (stop, count, stale) = self.session.selected_step();
+        let framing = self.preview.view.framing();
         let camera = controls.camera;
-        let geometry = fields
-            .iter()
-            .any(|&field| matches!(field, "meshes" | "totalVertices" | "vertexBudgetWarning"))
-            .then(|| evaluate_geometry(self.session.current().as_bytes(), usize::MAX).ok())
-            .flatten()
-            .filter(|geometry| geometry.halt.is_none());
-        let meshes = geometry
-            .as_ref()
-            .map_or(&[][..], |geometry| geometry.scene.meshes.as_slice());
-        let (total, warning) = vertex_budget(meshes);
+        let meshes = std::cell::LazyCell::new(|| self.final_meshes().unwrap_or_default());
+        let budget = std::cell::LazyCell::new(|| vertex_budget(&meshes));
         Value::Object(
             fields
                 .iter()
                 .map(|&field| {
                     let value = match field {
-                        "file" => json!(self.file.text),
-                        "dirty" => json!(self.dirty()),
-                        "diagnostics" => json!(
+                        GetField::File => json!(self.file.text),
+                        GetField::Dirty => json!(self.dirty()),
+                        GetField::Diagnostics => json!(
                             self.source
                                 .diagnostics
                                 .iter()
                                 .map(diagnostic_value)
                                 .collect::<Vec<_>>()
                         ),
-                        "stop" => json!(stop),
-                        "stepCount" => json!(count),
-                        "steps" => Value::Array(
+                        GetField::Stop => json!(stop),
+                        GetField::StepCount => json!(count),
+                        GetField::StepSource => json!({
+                            "displayedRevision": self.session.displayed_revision(),
+                            "currentRevision": self.session.revision(),
+                            "stale": stale,
+                        }),
+                        GetField::Steps => Value::Array(
                             self.session
                                 .steps()
                                 .operations()
@@ -200,43 +193,47 @@ impl Studio {
                                 .map(|(index, step)| operation(index + 1, step))
                                 .collect(),
                         ),
-                        "displayMode" => json!(super::display_mode_key(self.display_mode())),
-                        "angleDeg" => json!(controls.angle),
-                        "pitchDeg" => json!(camera.pitch),
-                        "focus" => json!(framing.map_or("all", |view| view.focus.name())),
-                        "zoom" => json!(camera.zoom),
-                        "hand" => json!(controls.hand.key()),
-                        "swing" => controls.swing.json(),
-                        "previewTime" => json!(self.session.preview_time_s()),
-                        "combo" => json!(self.session.combo()),
-                        "source" => json!(self.session.current()),
-                        "meshes" => Value::Array(
+                        GetField::DisplayMode => {
+                            json!(super::display_mode_key(self.display_mode()))
+                        }
+                        GetField::AngleDeg => json!(controls.angle),
+                        GetField::PitchDeg => json!(camera.pitch),
+                        GetField::Focus => json!(framing.map_or("all", |view| view.focus.name())),
+                        GetField::Zoom => json!(camera.zoom),
+                        GetField::Hand => json!(controls.hand.key()),
+                        GetField::Swing => controls.swing.json(),
+                        GetField::PreviewTime => json!(self.session.preview_time_s()),
+                        GetField::Combo => json!(self.session.combo()),
+                        GetField::Source => json!(self.session.current()),
+                        GetField::Meshes => Value::Array(
                             meshes
                                 .iter()
                                 .map(|mesh| Value::Object(mesh_fields(mesh)))
                                 .collect(),
                         ),
-                        "totalVertices" => json!(total),
-                        "maxVertices" => json!(MAX_VERTICES),
-                        "vertexBudgetWarning" => json!(warning),
-                        _ => unreachable!("validated get field"),
+                        GetField::TotalVertices => json!(budget.0),
+                        GetField::MaxVertices => json!(MAX_VERTICES),
+                        GetField::VertexBudgetWarning => json!(budget.1),
                     };
-                    (field.to_owned(), value)
+                    (field.name().to_owned(), value)
                 })
                 .collect(),
         )
     }
 
-    fn bounds(&self, focus: &Focus) -> Result<Value> {
+    fn final_meshes(&self) -> Result<Vec<SceneMesh>> {
         let geometry = evaluate_geometry(self.session.current().as_bytes(), usize::MAX)?;
+        if let Some(halt) = geometry.halt {
+            return Err(halt.diagnostic.into());
+        }
+        Ok(geometry.scene.meshes)
+    }
+
+    fn bounds(&self, focus: &Focus) -> Result<Value> {
+        let meshes = self.final_meshes()?;
         let mut aggregate = Bounds::default();
         let mut parts = Vec::new();
-        for mesh in geometry
-            .scene
-            .meshes
-            .iter()
-            .filter(|mesh| focus.matches(&mesh.name))
-        {
+        for mesh in meshes.iter().filter(|mesh| focus.matches(&mesh.name)) {
             let mut part = Bounds::default();
             for point in &mesh.positions_m {
                 part.include_point(point.map(f64::from));
@@ -254,7 +251,7 @@ impl Studio {
             aggregate.extents().ok_or_else(|| no_meshes(focus))?,
         ));
         reply["parts"] = json!(parts);
-        let (total, warning) = vertex_budget(&geometry.scene.meshes);
+        let (total, warning) = vertex_budget(&meshes);
         reply["totalVertices"] = json!(total);
         reply["maxVertices"] = json!(MAX_VERTICES);
         reply["vertexBudgetWarning"] = json!(warning);
@@ -276,7 +273,7 @@ impl Studio {
         atlas: &Atlas,
         controls: &mut Controls,
         publish: impl FnOnce(Value) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<CaptureOutput> {
         let rect = options
             .size
             .map_or_else(|| layout.slot(SlotId::Preview), protocol::capture_rect);
@@ -389,20 +386,23 @@ impl Studio {
             publish(reply)
         })?;
         self.step_changed(layout, atlas);
-        self.preview.capture = Some(CaptureView {
-            mode: preview_mode,
-            framing: Some(CaptureFraming {
+        self.preview.view = PreviewView::Capture(
+            preview_mode,
+            CaptureFraming {
                 focus,
                 isolated: options.isolate,
-            }),
-        });
+            },
+        );
         self.preview.highlight = options.highlight;
         self.session.advance_preview(seconds, swing);
         controls.swing = swing;
         controls.angle = angle;
         controls.camera = camera;
         controls.hand = hand;
-        Ok(())
+        Ok(CaptureOutput {
+            rect: rect.0,
+            size: options.size,
+        })
     }
 }
 

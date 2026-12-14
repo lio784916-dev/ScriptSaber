@@ -24,11 +24,11 @@
     <section class="guide-card" id="install" aria-labelledby="install-title">
       <div class="card-title-row">
         <h2 id="install-title" data-ja="PC Mod のインストール">Install PC Mod</h2>
-        <span class="version-badge" id="guide-version-badge">v0.2.0</span>
+        <span class="version-badge" id="guide-version-badge" {{release.badge}}</span>
       </div>
       <div class="install-download-bar">
         <div class="inline-downloads" id="guide-mod-downloads">
-          <a class="download-link primary" href="https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.2.0/ScriptSaber-0.2.0-BeatSaber-1.40.8-win-x64.zip" download>Download PC Mod (BS 1.40.8)</a>
+          {{release.mods}}
         </div>
         <span class="preview-note" data-ja="v0.x 先行公開版 — v1.0 までは仕様が変わる場合があります">v0.x preview — specifications may change before v1.0</span>
       </div>
@@ -36,11 +36,11 @@
       <div class="step-grid step-grid-2">
         <div class="step-box">
           <div class="step-head"><span class="step-num">1</span><strong data-ja="ZIP をドロップ">Drop the ZIP</strong></div>
-          <p data-ja="BSManager の「Mod」タブへ ZIP をドラッグ＆ドロップしてください（右上の ⋮ → モッドをインポート でも可）。">Drag and drop the downloaded ZIP onto BSManager’s Mods tab (or use ⋮ → Import mods).</p>
+          <p data-ja="対応版の BSIPA と BSML を先に導入し、BSManager の「Mod」タブへ ZIP をドラッグ＆ドロップしてください（右上の ⋮ → モッドをインポート でも可）。">Install the matching BSIPA and BSML versions first. Drag and drop the downloaded ZIP onto BSManager’s Mods tab (or use ⋮ → Import mods).</p>
         </div>
         <div class="step-box">
           <div class="step-head"><span class="step-num">2</span><strong data-ja="起動して開く">Launch &amp; open</strong></div>
-          <p data-ja="Beat Saber を起動すると自動で配置されます。左メニューの ScriptSaber から内蔵 5 本をすぐ選べます。">Launch Beat Saber to finish setup automatically, then open ScriptSaber from the left menu.</p>
+          <p data-ja="Beat Saber を起動すると自動で配置されます。左メニューの ScriptSaber から内蔵作例をすぐ選べます。">Launch Beat Saber to finish setup automatically, then open ScriptSaber from the left menu.</p>
         </div>
       </div>
 
@@ -83,7 +83,7 @@
           <p><span data-ja="ほとんどの操作は ">Most tasks work directly in </span><a href="./" data-ja="Web Studio">Web Studio</a><span data-ja=" で完結します。ローカルフォルダーを直接編集したい場合や、Agent AI を使う場合のみご利用ください（ZIP を展開して ScriptSaber.exe を起動）。">. Only needed for direct local folder access or Agent AI (extract the ZIP and run ScriptSaber.exe).</span></p>
         </div>
         <div class="inline-downloads" id="guide-desktop-downloads">
-          <a class="download-link" href="https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.2.0/ScriptSaber-0.2.0-Desktop-win-x64.zip" download data-ja="Windows アプリ (v0.2.0)">Windows App (v0.2.0)</a>
+          {{release.desktop}}
         </div>
       </div>
     </section>

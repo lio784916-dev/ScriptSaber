@@ -39,12 +39,14 @@ uint32_t size(std::string_view text) {
 #define IMPORT(name, export_name) name##_(symbol<decltype(name##_)>(dll_.get(), "scriptsaber_" #export_name "_v1"))
 Runtime::Runtime()
     : dll_(load_runtime()), IMPORT(create, create), IMPORT(destroy, destroy),
-      IMPORT(set_viewport, set_viewport), IMPORT(sync_catalog, sync_catalog), IMPORT(load_state, load_state),
+      IMPORT(set_viewport, set_viewport), IMPORT(sync_catalog, sync_catalog),
+      IMPORT(sync_adjusted, sync_adjusted), IMPORT(load_state, load_state),
       IMPORT(select_source, select_source), IMPORT(save_source, save_source), IMPORT(poll_action, poll_action),
       IMPORT(complete_io, complete_io), IMPORT(push_input, push_input), IMPORT(step, step),
       IMPORT(ui_mesh, ui_mesh), IMPORT(ui_atlas, ui_atlas), IMPORT(preview_scene, preview_scene),
-      IMPORT(preview_grid, preview_grid), IMPORT(set_preview_player_colors, set_preview_player_colors),
-      IMPORT(preview_mesh, preview_mesh), IMPORT(preview_material, preview_material), IMPORT(preview_trail, preview_trail),
+      IMPORT(preview_grid, preview_grid_lines), IMPORT(set_preview_player_colors, set_preview_player_colors),
+      IMPORT(preview_mesh, preview_mesh), IMPORT(preview_material, preview_material),
+      IMPORT(preview_mesh_inverse, preview_mesh_inverse), IMPORT(preview_trail, preview_trail_vertices),
       IMPORT(register_catalog_source, register_catalog_source),
       IMPORT(register_adjusted_source, register_adjusted_source),
       IMPORT(catalog_list, catalog_list), IMPORT(viewer_state, viewer_state),
@@ -59,6 +61,10 @@ Runtime::~Runtime() { destroy_(id_); }
 
 void Runtime::viewport(float width, float height, float dpi) {
     check(set_viewport_(id_, SCRIPTSABER_PANE_MAIN, width, height, dpi), "Set viewport");
+}
+
+void Runtime::sync_adjusted(std::string_view json) {
+    check(sync_adjusted_(id_, bytes(json), size(json)), "Sync adjusted sources");
 }
 
 void Runtime::catalog(std::string_view json) {
@@ -148,7 +154,11 @@ bool Runtime::poll(Action& action) {
 }
 
 void Runtime::complete(const Action& action, uint32_t result, std::string_view data) {
-    check(complete_io_(id_, action.info.id, result, bytes(data), size(data)), "Complete I/O action");
+    const auto status = complete_io_(id_, action.info.id, result, bytes(data), size(data));
+    // A completed read can leave an invalid work open for diagnosis.
+    if (action.info.kind == SCRIPTSABER_ACTION_READ_SOURCE && result == SCRIPTSABER_IO_SUCCESS &&
+        status == SCRIPTSABER_INVALID_SOURCE) return;
+    check(status, "Complete I/O action");
 }
 
 void Runtime::input(const ScriptSaberInputEvent& event, std::string_view text) {
@@ -186,7 +196,9 @@ AtlasPage Runtime::atlas(uint32_t index, uint32_t uploaded_generation) {
 
 std::vector<ScriptSaberPreviewGridLine> Runtime::preview_grid(uint32_t count) {
     std::vector<ScriptSaberPreviewGridLine> lines(count);
-    check(preview_grid_(id_, lines.data(), count), "Read preview grid");
+    uint32_t written = 0;
+    check(preview_grid_(id_, lines.data(), count, &written), "Read preview grid");
+    if (written != count) throw std::runtime_error("Preview grid changed after reading the scene");
     return lines;
 }
 
@@ -213,6 +225,12 @@ MeshData Runtime::mesh(uint32_t index) {
 ScriptSaberMaterialInfo Runtime::preview_material(uint32_t index) {
     ScriptSaberMaterialInfo result{};
     check(preview_material_(id_, index, &result), "Read preview material");
+    return result;
+}
+
+ScriptSaberPreviewRigidTransform Runtime::preview_mesh_inverse(uint32_t index) {
+    ScriptSaberPreviewRigidTransform result{};
+    check(preview_mesh_inverse_(id_, index, &result), "Read inverse placement");
     return result;
 }
 

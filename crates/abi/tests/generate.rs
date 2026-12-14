@@ -191,11 +191,12 @@ fn csharp() -> String {
         writeln!(out, "    internal {modifier}partial struct {name}\n    {{").unwrap();
         for field in layout.fields {
             let (element, count) = array_elements(field.ty);
-            let default_name = pascal_case(field.name);
-            let mut names = field
-                .managed_names
-                .unwrap_or(&default_name)
-                .split_ascii_whitespace();
+            let names = match field.managed_names {
+                Some("FrameEvent") => frame_event_names(),
+                Some(names) => names.to_owned(),
+                None => pascal_case(field.name),
+            };
+            let mut names = names.split_ascii_whitespace();
             let managed = managed_type(element, field.managed_type);
             if matches!(field.ty, Type::Array { .. }) && field.managed_names.is_none() {
                 let name = names.next().unwrap();
@@ -250,6 +251,26 @@ fn csharp() -> String {
     }
     out.push_str("    }\n}\n");
     out
+}
+
+fn frame_event_names() -> String {
+    let events = ENUMS
+        .iter()
+        .find(|group| group.managed == Some("FrameEvent"))
+        .unwrap();
+    // Code zero means no latest event and has no history slot.
+    let mut names = [""; scriptsaber_abi::FRAME_EVENT_COUNT];
+    for event in events
+        .values
+        .iter()
+        .filter(|event| event.value != scriptsaber_abi::LATEST_NONE)
+    {
+        let name = &mut names[event.value as usize - 1];
+        assert!(name.is_empty());
+        *name = event.variant;
+    }
+    assert!(names.iter().all(|name| !name.is_empty()));
+    names.join(" ")
 }
 
 fn cs_parameters(function: &scriptsaber_abi::bindings::Function) -> String {
@@ -336,5 +357,11 @@ fn javascript() -> String {
     for (name, value) in constants() {
         writeln!(out, "export const {name} = {value};").unwrap();
     }
+    out.push_str("\nexport const FUNCTIONS = Object.freeze({\n");
+    for function in FUNCTIONS {
+        let params: Vec<_> = function.params.iter().map(|param| param.name).collect();
+        writeln!(out, "  {}: {params:?},", function.name).unwrap();
+    }
+    out.push_str("});\n");
     out
 }

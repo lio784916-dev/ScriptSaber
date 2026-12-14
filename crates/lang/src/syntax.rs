@@ -7,6 +7,13 @@ use scriptsaber_model::{
     catalog::{CUBIC_SEGMENTS, ParameterHint},
     valid_dimension,
 };
+/// 符号なし十進リテラルの整数上限を浮動小数点変換前に検査する。
+pub fn decimal_at_most(integer: &str, fraction: &str, max: u32) -> bool {
+    integer.parse::<u32>().is_ok_and(|value| {
+        value < max || (value == max && fraction.bytes().all(|byte| byte == b'0'))
+    })
+}
+
 mod adjustment;
 pub use adjustment::{ParameterAdjustment, adjusted_parameter_values, recover_adjustment_entry};
 mod frame;
@@ -24,14 +31,15 @@ pub use geometry_scene::{
     evaluate_geometry, geometry_scene,
 };
 use geometry_scene::{SceneCapture, ScenePoint};
-use geometry_steps::{Bounds, GeometryTrace};
 pub use geometry_steps::{
     GeometryChange, GeometryOperation, GeometryStep, MaterialReference, SceneMaterial,
     TextureReference, geometry_steps,
 };
+use geometry_steps::{GeometryTrace, SectionHistory};
 use number::ResolveNumber;
 pub use parameter::parameter_at;
 use static_scene::{GlobalValue, LocalValue, MeshBudget};
+pub use trail::check_gradient_position;
 
 /// The first error found when reading a definition.
 #[derive(Debug, PartialEq, Eq)]
@@ -344,31 +352,29 @@ impl<'a> Parser<'a> {
         resolve: &ResolveNumber<'_>,
     ) -> Result<LocalValue, Diagnostic> {
         let first_step = self.next_scene_step();
-        let mut handles = Vec::new();
+        let mut history = SectionHistory {
+            target,
+            meshes,
+            handles: Vec::new(),
+            bounds: None,
+            points: 0,
+        };
         let point = self.section_point(resolve)?;
         let mut section = vec![SectionPoint {
             position: point.position_m,
             smooth: false,
         }];
-        self.record_scene_section(meshes, &section, false, &mut handles, [("start", point)]);
-        let mut bounds = self
-            .geometry_trace
-            .as_ref()
-            .map(|_| Bounds::new(section[0].position));
-        if let Some(bounds) = bounds {
-            self.record_geometry(path_start, "path2", target, bounds.section(1, false));
-        }
+        history.record(self, path_start, "path2", &section, [("start", point)]);
         loop {
             self.skip_trivia();
             if !self.consume('.') {
                 self.mark_scene_open_path(first_step);
                 return Ok(LocalValue::OpenPath {
                     points: section,
-                    handles,
+                    handles: history.handles,
                 });
             }
             let (method, start) = self.operation_method(Some(target))?;
-            let previous_points = section.len();
             match method {
                 "lineTo" if section.len() < MAX_SECTION_POINTS => {
                     let point = self.section_point(resolve)?;
@@ -376,13 +382,7 @@ impl<'a> Parser<'a> {
                         position: point.position_m,
                         smooth: false,
                     });
-                    self.record_scene_section(
-                        meshes,
-                        &section,
-                        false,
-                        &mut handles,
-                        [("end", point)],
-                    );
+                    history.record(self, start, method, &section, [("end", point)]);
                 }
                 "cubicTo" => {
                     self.punctuation('(')?;
@@ -411,11 +411,11 @@ impl<'a> Parser<'a> {
                         [control1.position_m, control2.position_m, end.position_m],
                         segments,
                     );
-                    self.record_scene_section(
-                        meshes,
+                    history.record(
+                        self,
+                        start,
+                        method,
                         &section,
-                        false,
-                        &mut handles,
                         [("control1", control1), ("control2", control2), ("end", end)],
                     );
                 }
@@ -428,18 +428,7 @@ impl<'a> Parser<'a> {
                         }
                         self.error(path_start, "path2 must enclose a simple section with nonzero area and representable dimensions")
                     })?;
-                    self.record_scene_section(meshes, section.points(), true, &mut handles, []);
-                    if bounds.is_some() {
-                        let bounds = Bounds::from_points(
-                            section.points().iter().map(|point| point.position),
-                        );
-                        self.record_geometry(
-                            start,
-                            method,
-                            target,
-                            bounds.section(section.points().len(), true),
-                        );
-                    }
+                    history.record(self, start, method, section.points(), []);
                     return Ok(LocalValue::ClosedPath(section));
                 }
                 "lineTo" => {
@@ -449,14 +438,6 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 _ => return Err(self.error(start, "expected `lineTo`, `cubicTo`, or `close`")),
-            }
-            if let Some(bounds) = &mut bounds {
-                bounds.extend(
-                    section[previous_points..]
-                        .iter()
-                        .map(|point| point.position),
-                );
-                self.record_geometry(start, method, target, bounds.section(section.len(), false));
             }
         }
     }
@@ -523,10 +504,8 @@ impl<'a> Parser<'a> {
             return Err(self.error(start, expected));
         }
         let out_of_range = || self.error(start, "endScale must be greater than 0 and at most 1");
-        match integer.trim_start_matches('0') {
-            "" => {}
-            "1" if fraction.bytes().all(|byte| byte == b'0') => {}
-            _ => return Err(out_of_range()),
+        if !decimal_at_most(integer, fraction, 1) {
+            return Err(out_of_range());
         }
         let scale = self.source[start..self.offset]
             .parse::<f32>()
@@ -583,10 +562,7 @@ impl<'a> Parser<'a> {
                 format!("emission must be between 0 and {MAX_EMISSION}"),
             )
         };
-        let integer = integer.parse::<u32>().map_err(|_| out_of_range())?;
-        if integer > MAX_EMISSION
-            || (integer == MAX_EMISSION && fraction.bytes().any(|byte| byte != b'0'))
-        {
+        if !decimal_at_most(integer, fraction, MAX_EMISSION) {
             return Err(out_of_range());
         }
         self.source[start..self.offset]
@@ -621,16 +597,11 @@ impl<'a> Parser<'a> {
         }
         let unit_start = self.offset;
         let unit = self.take_while(|ch| ch.is_ascii_alphabetic());
-        let units_per_meter = match unit {
-            "mm" => 1000.0,
-            "cm" => 100.0,
-            "m" => 1.0,
-            _ => return Err(self.error(unit_start, "expected a length unit (`mm`, `cm`, or `m`)")),
-        };
-        let value = self.source[start..unit_start]
-            .parse::<f64>()
-            .map_err(|_| self.error(start, "invalid decimal dimension"))?;
-        Ok(value / units_per_meter)
+        let unit = scriptsaber_model::catalog::Unit::from_suffix(unit)
+            .filter(|unit| unit.dimension == Dimension::Length)
+            .ok_or_else(|| self.error(unit_start, "expected a length unit (`mm`, `cm`, or `m`)"))?;
+        unit.convert(&self.source[start..unit_start])
+            .ok_or_else(|| self.error(start, "length is unrepresentable in meters"))
     }
 
     fn signed_length(&mut self, start: usize, message: &str) -> Result<f32, Diagnostic> {
@@ -687,7 +658,7 @@ impl<'a> Parser<'a> {
         method: &'a str,
         target: Option<(MeshKind, &'a str)>,
     ) {
-        let starts_statement = if matches!(method, "let" | "delete") {
+        let starts_statement = if matches!(method, "let" | "delete" | "event" | "param") {
             let end = self.offset;
             self.skip_trivia();
             let has_name = self

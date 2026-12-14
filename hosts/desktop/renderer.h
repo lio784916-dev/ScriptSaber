@@ -35,6 +35,7 @@ private:
         winrt::com_ptr<ID3D11Texture2D> multisampled;
         winrt::com_ptr<ID3D11Texture2D> color;
         winrt::com_ptr<ID3D11RenderTargetView> target;
+        winrt::com_ptr<ID3D11RenderTargetView> linear_blend;
         winrt::com_ptr<ID3D11DepthStencilView> depth;
     };
 
@@ -51,6 +52,7 @@ private:
         Geometry geometry;
         ScriptSaberMeshInfo info;
         ScriptSaberMaterialInfo material;
+        ScriptSaberPreviewRigidTransform inverse;
     };
 
     struct PreviewTrail {
@@ -74,6 +76,7 @@ private:
     winrt::com_ptr<ID3D11RasterizerState> rasterizer_;
     winrt::com_ptr<ID3D11RasterizerState> mesh_rasterizer_;
     winrt::com_ptr<ID3D11BlendState> blend_;
+    winrt::com_ptr<ID3D11BlendState> overlay_;
     winrt::com_ptr<ID3D11BlendState> additive_;
     winrt::com_ptr<ID3D11DepthStencilState> trail_depth_;
     winrt::com_ptr<ID3D11SamplerState> sampler_;
@@ -82,7 +85,7 @@ private:
     winrt::com_ptr<ID3D11InputLayout> ui_layout_;
     winrt::com_ptr<ID3D11Buffer> ui_constants_;
     winrt::com_ptr<ID3D11VertexShader> preview_vs_;
-    winrt::com_ptr<ID3D11PixelShader> preview_ps_;
+    std::array<winrt::com_ptr<ID3D11PixelShader>, 6> preview_ps_;
     winrt::com_ptr<ID3D11InputLayout> preview_layout_;
     winrt::com_ptr<ID3D11Buffer> preview_constants_;
 
@@ -100,6 +103,7 @@ private:
     ScriptSaberPreviewScene scene_{};
     ScriptSaberSaberInfo saber_{};
     ScriptSaberFrameSample sample_{};
+    double preview_clock_ = 0;
     std::vector<PreviewMesh> meshes_;
     std::vector<PreviewTrail> trails_;
     winrt::com_ptr<ID3D11Buffer> grid_;

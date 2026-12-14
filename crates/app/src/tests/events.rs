@@ -63,7 +63,9 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
         assert_eq!(app.song_time(), 0.0);
         assert_eq!(
             app.evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
-                .unwrap()[0]
+                .unwrap()
+                .next()
+                .unwrap()
                 .paint
                 .stops[0]
                 .color,
@@ -143,6 +145,32 @@ trail {
 }
 
 #[test]
+fn failed_trial_reports_the_error_and_preserves_history() {
+    let source = b"blade {
+        event edge = when events.combo > 0
+        event safe = when events.combo == 0 || events.noteCut.elapsed / 1s % 2 == 0
+        let body = box(1mm, 1mm, 1mm).onFrame {
+            self.color(if edge.count == 1 && safe.count == 1 { #FFFFFF } else { #000000 })
+        }
+    } grip {} trail {}";
+    let mut app = App::new().unwrap();
+    app.sync_catalog(br#"[{"id":"trial","name":"Trial"}]"#)
+        .unwrap();
+    app.register_catalog_source("trial", source).unwrap();
+    app.load_state(br#"{"selected":"trial"}"#).unwrap();
+    click_control(&mut app, UiAction::Page(Page::Events));
+    click_control(&mut app, UiAction::TrialCombo(1));
+    assert!(
+        app.status.contains("Trial evaluation failed"),
+        "{}",
+        app.status
+    );
+    assert_eq!(app.assembly.trial_combo(), 0);
+    app.step(0.5).unwrap();
+    assert_eq!(app.assembly.trial_time(), 0.0);
+}
+
+#[test]
 fn combo_trial_lights_blade_and_trail_and_keeps_the_studio_and_song_separate() {
     let mut app = App::new().unwrap();
     let source = hundred_combo_source().as_bytes();
@@ -204,8 +232,10 @@ fn combo_trial_lights_blade_and_trail_and_keeps_the_studio_and_song_separate() {
     assert_eq!(app.song_time(), 0.0);
     let game = app
         .evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
+        .unwrap()
+        .next()
         .unwrap();
-    assert_eq!(game[0].paint.stops[0].color, base.0);
+    assert_eq!(game.paint.stops[0].color, base.0);
     assert!(app.next_action().is_none());
 
     click_control(&mut app, UiAction::SwingPlayback);

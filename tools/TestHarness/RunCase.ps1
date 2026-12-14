@@ -24,7 +24,7 @@ try {
         throw 'MeasureSurface requires one or more named parts.'
     }
     $session = Get-ResidentSession $SessionId
-    $instanceLock = Open-InstanceLock $session.instance.lockPath $CaseTimeoutSeconds
+    $instanceLock = Open-InstanceLock $session.instance.lockPath $CaseTimeoutSeconds -CheckSteamVr
     $process = Open-ResidentProcess $session
     $summary = Invoke-ResidentCase $session $process (Get-HarnessInputPath $InputPath) $null $RequirePixels $CaseTimeoutSeconds `
         -MeasureSurface $MeasureSurface -ColorOverride $ColorOverride -Environment $Environment -ReflectionCheck $ReflectionCheck
@@ -35,6 +35,10 @@ try {
         phase = 'session'
         exitCode = 1
         message = $_.Exception.Message
+    }
+    if (Test-VrBusyError $_) {
+        $summary.phase = 'vr-busy'
+        $summary.exitCode = $vrBusyExitCode
     }
 } finally {
     if ($process) { $process.Dispose() }

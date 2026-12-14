@@ -11,6 +11,8 @@ namespace ScriptSaber.Game
         private const string StockModel = "Assets/Prefabs/Sabers/BasicSaberModel.prefab";
         private AsyncOperationHandle<GameObject> model;
 
+        internal static void OnModelInitialized() { }
+
         internal bool TryGet(out SaberTrail? template)
         {
             if (!model.IsValid()) model = Addressables.LoadAssetAsync<GameObject>(StockModel);

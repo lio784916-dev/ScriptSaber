@@ -5,9 +5,9 @@ use std::ops::Range;
 use scriptsaber_model::{
     Binary, Dimension, ValueType,
     ValueType::{
-        Axis, BendAxis, ClosedPath2, Color, ColorTexture, Context, Event, EventHistory, Events,
-        FrameMesh, FrameTrail, Material, Mesh, MirrorAxis, Noise, NormalTexture, Number, Path2,
-        Pivot, TextureNamespace, Trail,
+        Axis, ClosedPath2, Color, ColorTexture, Context, Event, EventHistory, Events, FrameMesh,
+        FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, Pivot, TextureNamespace,
+        Trail,
     },
     catalog::{OPERATIONS, Operation, ParameterForm, ParameterHint, mesh_constructor, operation},
 };
@@ -94,10 +94,13 @@ impl Analysis<'_> {
             results: Vec::new(),
         };
         let call = self.active_call(&tokens, scope);
+        let active_parameter = call
+            .as_ref()
+            .and_then(|call| call.active_parameter(&tokens, prefix));
         let signature = call.as_ref().map(|call| SignatureHelp {
             operation: call.operation.name,
             parameters: call.operation.parameters,
-            active_parameter: call.active_parameter(&tokens, prefix),
+            active_parameter,
         });
 
         if scope == Scope::Global && tokens.is_empty() {
@@ -141,7 +144,14 @@ impl Analysis<'_> {
                 }
             }
         } else if let Some(call) = &call {
-            self.argument_candidates(call, &tokens, edited, offset, &mut candidates);
+            self.argument_candidates(
+                call,
+                active_parameter,
+                &tokens,
+                edited,
+                offset,
+                &mut candidates,
+            );
         } else if tokens.is_empty() && matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) {
             candidates.push("event", "event ", CompletionKind::Operation, EventHistory);
         } else if matches!(tokens.as_slice(), [keyword, _, equals] if keyword.text == "event" && equals.text == "=")
@@ -448,6 +458,7 @@ impl Analysis<'_> {
     fn argument_candidates(
         &self,
         call: &ActiveCall,
+        active_parameter: Option<usize>,
         tokens: &[&Token<'_>],
         edited: Option<&Token<'_>>,
         offset: usize,
@@ -461,9 +472,7 @@ impl Analysis<'_> {
                 }
             }
         }
-        let Some(parameter) = call
-            .active_parameter(tokens, candidates.prefix)
-            .map(|index| &call.operation.parameters[index])
+        let Some(parameter) = active_parameter.map(|index| &call.operation.parameters[index])
         else {
             return;
         };
@@ -499,6 +508,16 @@ impl Analysis<'_> {
         if !binding_slot {
             return;
         }
+        let trail = call.operation.result == Trail;
+        if trail && parameter.name == "blend" {
+            for mode in ["additive", "alpha"] {
+                candidates.push(mode, mode, CompletionKind::Value, ValueType::Unknown);
+            }
+            return;
+        }
+        if trail && expected_type == Color {
+            candidates.push("gradient", "gradient", CompletionKind::Operation, Color);
+        }
         if expected_type == Color && matches!(call.operation.receiver, Some(FrameMesh | FrameTrail))
         {
             candidates.push("if", "if", CompletionKind::Operation, Color);
@@ -515,15 +534,8 @@ impl Analysis<'_> {
                 candidates.push(axis, axis, CompletionKind::Value, Axis);
             }
         }
-        if expected_type == BendAxis {
-            for axis in ["x", "y"] {
-                candidates.push(axis, axis, CompletionKind::Value, BendAxis);
-            }
-        }
-        if expected_type == MirrorAxis {
-            for axis in ["x", "y", "z"] {
-                candidates.push(axis, axis, CompletionKind::Value, MirrorAxis);
-            }
+        for axis in expected_type.transform_axes() {
+            candidates.push(axis, axis, CompletionKind::Value, expected_type);
         }
         if expected_type == Mesh && call.operation.name == "merge" {
             let used = &call.starts[..call.starts.len() - 1];
@@ -558,16 +570,11 @@ impl Analysis<'_> {
                 Color,
             );
         }
-        for declaration in self.visible_declarations(candidates.replacement.start) {
+        for declaration in self.visible_bindings(candidates.replacement.start, trail) {
             let value_type = declaration.value_type;
             let allowed = !matches!(value_type, Number(_))
-                || call.positional_or_named()
-                || parameter.is_subdivision()
-                || (call.operation.name == "move" && matches!(parameter.name, "radius" | "angle"))
+                || super::expression::accepts_static_expression(call.operation, parameter, value)
                 || match call.operation.name {
-                    "scale" | "rotate" | "bend" | "twist" | "radial" | "linear" | "path2"
-                    | "lineTo" | "cubicTo" | "plane" | "line" | "metallic" | "roughness"
-                    | "fresnel" | "bloom" => true,
                     "mix" => matches!(value_type, Number(d) if d.usable_in_frame()),
                     "clamp" => {
                         declaration.value.is_some()
@@ -692,14 +699,14 @@ impl ActiveCall {
             if name == parameter.name || (self.operation.name == "scale" && name == "factor") {
                 return false;
             }
-            if self.operation.name == "move" {
-                let polar = ["radius", "angle"];
-                let cartesian = ["x", "y"];
-                if (polar.contains(&name) && cartesian.contains(&parameter.name))
-                    || (cartesian.contains(&name) && polar.contains(&parameter.name))
-                {
-                    return false;
-                }
+            if self.operation.name == "move"
+                && scriptsaber_model::catalog::check_move_axes(
+                    |key| key == name || key == parameter.name,
+                    false,
+                )
+                .is_err()
+            {
+                return false;
             }
         }
         true
@@ -713,15 +720,14 @@ impl ActiveCall {
         let position = self.starts.len() - 1;
         let start = self.argument_start();
         if self.named_arguments() && tokens.len() == start {
-            let name = tokens.get(start).map_or(prefix, |token| token.text);
-            if !name.is_empty() {
+            if !prefix.is_empty() {
                 let mut matches =
                     self.operation
                         .parameters
                         .iter()
                         .enumerate()
                         .filter(|(index, parameter)| {
-                            parameter.name.starts_with(name)
+                            parameter.name.starts_with(prefix)
                                 && self.can_suggest_name(tokens, *index)
                         });
                 if let Some((index, _)) = matches.next()
@@ -800,17 +806,15 @@ impl Candidates<'_> {
         if offset < start {
             return;
         }
-        let units: &[&str] = match dimension {
-            Dimension::Length => &["mm", "cm", "m"],
-            Dimension::Angle => &["deg"],
-            Dimension::Time => &["ms", "s"],
-            Dimension::Scalar | Dimension::Speed => &[],
-        };
+        let units = scriptsaber_model::catalog::Unit::ALL
+            .iter()
+            .filter(|unit| unit.dimension == dimension && !unit.suffix.is_empty())
+            .map(|unit| unit.suffix);
         let prefix = &token.text[digits..offset - token.range.start];
-        for unit in units.iter().filter(|unit| unit.starts_with(prefix)) {
+        for unit in units.filter(|unit| unit.starts_with(prefix)) {
             self.results.push(CompletionCandidate {
-                label: (*unit).to_owned(),
-                insert_text: (*unit).to_owned(),
+                label: unit.to_owned(),
+                insert_text: unit.to_owned(),
                 replacement: start..token.range.end,
                 kind: CompletionKind::Unit,
                 value_type: Number(dimension),

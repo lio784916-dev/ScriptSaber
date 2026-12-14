@@ -77,11 +77,19 @@ const ETCHED: &str = include_str!("fixtures/etched-saber.scriptsaber");
 fn complete_geometry_uses_the_strict_steps_and_selected_scenes() {
     let bytes = ETCHED.as_bytes();
     let steps = geometry_steps(bytes).unwrap();
-    for stop in [0, 1, 8, 18, 21, 28, steps.len()] {
+    for stop in 0..=steps.len() {
         let result = evaluate_geometry(bytes, stop).unwrap();
         assert_eq!(result.steps, steps);
         assert_eq!(result.displayed_stop, stop);
         assert_eq!(result.scene, geometry_scene(bytes, stop).unwrap());
+        for mesh in &result.scene.meshes {
+            let block = match mesh.kind {
+                scriptsaber_model::MeshKind::Blade => "blade.",
+                scriptsaber_model::MeshKind::Grip => "grip.",
+            };
+            assert!(mesh.name.starts_with(block));
+            assert_eq!(steps[mesh.creation_stop - 1].target.as_ref(), mesh.name);
+        }
         assert!(result.halt.is_none());
         for step in result.steps {
             assert_eq!(&ETCHED[step.name_span.clone()], step.operation);
@@ -136,6 +144,63 @@ fn incomplete_receiver_keeps_prefix_without_claiming_the_following_let() {
     let after_dot = same_line.find("section.").unwrap() + "section.".len();
     assert_eq!(operation.name_span, after_dot..after_dot);
     assert_eq!(operation.name, "");
+}
+
+#[test]
+fn unfinished_methods_keep_the_dot_and_the_last_successful_geometry() {
+    let frame = "blade { let body = box(1mm, 1mm, 1mm).onFrame { self.";
+    let valid = format!("{frame}color(#ffffff) }} }} grip {{}} trail {{}}");
+    let complete = evaluate_geometry(valid.as_bytes(), usize::MAX).unwrap();
+    assert!(complete.halt.is_none() && complete.frame.is_some());
+    for (prefix, target) in [
+        (frame, Some("blade.body")),
+        ("blade { let body = box(1mm, 1mm, 1mm).", Some("blade.body")),
+        (
+            "blade { let body = box(1mm, 1mm, 1mm) } let t = texture.",
+            None,
+        ),
+    ] {
+        for suffix in [
+            "",
+            " ",
+            "//one\nlet x = 1 }",
+            "//💥\nlet x = 1 }",
+            "\nevent pulse = when true",
+        ] {
+            let source = format!("{prefix}{suffix}");
+            let result = evaluate_geometry(source.as_bytes(), usize::MAX).unwrap();
+            assert_eq!(result.steps, complete.steps);
+            assert_eq!(result.scene, complete.scene);
+            let halt = result.halt.unwrap();
+            assert_eq!(halt.diagnostic, open(source.as_bytes()).unwrap_err());
+            let operation = halt.operation.unwrap();
+            assert_eq!(operation.name_span, prefix.len()..prefix.len(), "{source}");
+            assert_eq!(operation.target.as_deref(), target);
+            assert!(operation.name.is_empty());
+            assert_eq!(halt.span, operation.name_span);
+        }
+    }
+}
+
+#[test]
+fn frame_update_uses_the_written_method_name_after_trivia() {
+    for name in ["col", "color"] {
+        let source = format!(
+            "meta {{\"名\":\"刀\"}} blade {{ let body = box(1mm, 1mm, 1mm).onFrame {{ self. //💥\n {name}("
+        );
+        let result = evaluate_geometry(source.as_bytes(), usize::MAX).unwrap();
+        let halt = result.halt.unwrap();
+        let operation = halt.operation.unwrap();
+        assert_eq!(operation.name, name);
+        assert_eq!(&source[operation.name_span], name);
+        assert_eq!(operation.target.as_deref(), Some("blade.body"));
+        assert!(source.get(halt.span).is_some());
+        assert_eq!(&source[result.steps[0].name_span.clone()], "box");
+        assert_eq!(
+            &source[result.steps[0].call_span.clone()],
+            "box(1mm, 1mm, 1mm)"
+        );
+    }
 }
 
 #[test]

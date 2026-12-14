@@ -74,10 +74,12 @@ impl Document {
             .find(|statement| statement.contains(&offset))
             .cloned()
             .unwrap_or(offset..offset);
-        if self.issues.iter().any(|(_, issue)| {
-            issue.range == (statement.start..statement.start)
-                && issue.message.as_deref() == Some("expected a closing brace")
-        }) {
+        // A zero-width recovery boundary belongs to the preceding unclosed block.
+        if self
+            .issues
+            .iter()
+            .any(|(boundary, _)| *boundary == (statement.start..statement.start))
+        {
             return;
         }
         if offset > statement.start
@@ -182,18 +184,6 @@ impl Parser<'_, '_> {
             if self.tokens[start].text == "let" {
                 self.declaration(start, end, range, Scope::Global, None);
             } else if self.tokens[start].text == "param" {
-                if let Some(name) = self
-                    .tokens
-                    .get(start + 1)
-                    .filter(|token| start + 1 < end && token.kind == TokenKind::Word)
-                {
-                    self.parameters.entry(name.text).or_insert_with(|| {
-                        (
-                            name.range.clone(),
-                            parameter_at(&self.source[..range.end], range.start).ok(),
-                        )
-                    });
-                }
                 let default_end = (start + 3..end)
                     .find(|&i| self.word(i, "range"))
                     .unwrap_or(end);
@@ -519,8 +509,29 @@ impl Parser<'_, '_> {
         } else {
             (scope, owner)
         };
+        let parameter = scope == Scope::Global && self.word(start, "param");
         let result = if start + 2 >= end || !self.symbol(start + 2, '=') {
             Err(self.missing(start + 2, end, "expected = after the declaration name"))
+        } else if parameter {
+            let source = &self.source[..statement.end];
+            let parsed = parameter_at(source, statement.start);
+            self.parameters.insert(
+                name.text,
+                (name.range.clone(), parsed.as_ref().ok().cloned()),
+            );
+            parsed
+                .map(|definition| Value {
+                    ty: ValueType::Number(definition.dimension),
+                    number: Some(definition.default),
+                })
+                .map_err(|error| {
+                    let span = error
+                        .explicit_span()
+                        .unwrap_or_else(|| token_span(source, error.byte_offset));
+                    let mut problem = Problem::new(span, error.message);
+                    problem.incomplete = error.byte_offset == source.len();
+                    problem
+                })
         } else if event && !has_when {
             Err(self.missing(
                 start + 3,
@@ -556,7 +567,6 @@ impl Parser<'_, '_> {
             })
         };
         let mut incomplete = false;
-        let parameter = scope == Scope::Global && self.word(start, "param");
         let (value_type, value) = match result {
             Ok(value) => {
                 let number = if parameter {
@@ -847,14 +857,8 @@ impl Parser<'_, '_> {
             .is_some_and(|(current, body)| current < body);
         let first = self.tokens.get(index + 3);
         if dedented {
-            // A dedented declaration may follow an omitted brace. Mesh and
-            // path constructors are only valid in a named block.
-            let local_call = first.is_some_and(|token| {
-                token.text == "path2" || mesh_constructor(token.text).is_some()
-            }) && self.symbol(index + 4, '(');
-            let path_mesh = self.symbol(index + 4, '.')
-                && (self.word(index + 5, "extrude") || self.word(index + 5, "lathe"));
-            return !local_call && !path_mesh;
+            // Constructors exclusive to a part cannot start a global declaration.
+            return !self.starts_part_statement(index, self.tokens.len());
         }
         first.is_some_and(|first| first.kind == TokenKind::Color)
             || self.word(index + 3, "material") && self.symbol(index + 4, '(')

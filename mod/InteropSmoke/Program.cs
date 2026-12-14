@@ -48,6 +48,8 @@ internal sealed unsafe class Program
             && Marshal.OffsetOf<PreviewScene>(nameof(PreviewScene.ModelZoomMin)).ToInt32() == 92
             && Marshal.OffsetOf<PreviewScene>(nameof(PreviewScene.GridCount)).ToInt32() == 120
             && Marshal.SizeOf<PreviewGridLine>() == 32
+            && Marshal.SizeOf<PreviewRigidTransform>() == 48
+            && Marshal.SizeOf<PreviewTrailVertex>() == 40
             && Marshal.OffsetOf<PreviewGridLine>(nameof(PreviewGridLine.Mark)).ToInt32() == 28
             && Marshal.SizeOf<SaberInfo>() == 24 && Marshal.SizeOf<UiVertex>() == 48
             && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.BorderColor)).ToInt32() == 32
@@ -83,7 +85,13 @@ internal sealed unsafe class Program
             Require(scene.GridCount == 18 && scene.Hand == 0, "preview grid count and hand");
             var grid = new PreviewGridLine[scene.GridCount];
             fixed (PreviewGridLine* lines = grid)
-                Check(native.PreviewGrid(handle, lines, scene.GridCount));
+            {
+                grid[0].Mark = 99;
+                Require(native.PreviewGrid(handle, lines, scene.GridCount - 1, out uint required) == Status.BufferTooSmall
+                    && required == scene.GridCount && grid[0].Mark == 99, "short grid buffer preserves output");
+                Check(native.PreviewGrid(handle, lines, scene.GridCount, out uint written));
+                Require(written == scene.GridCount, "preview grid length");
+            }
             Require(grid[0].Mark == 1 && grid[0].EndZ == 0f && grid[1].Mark == 1 && grid[1].EndZ == 1f,
                 "preview grid marks in metres");
 
@@ -233,9 +241,13 @@ internal sealed unsafe class Program
             && Near(right.Max(v => v.Y) - right.Min(v => v.Y), 0.032f)
             && Near(right.Min(v => v.Z), 0) && Near(right.Max(v => v.Z), 0.7f)
             && right.Zip(left, (r, l) => Math.Abs(r.X + l.X) < 0.00001f).All(value => value), "box dimensions and hand reflection");
-        CheckName(handle, 0, "body");
+        CheckName(handle, AbiConstants.PAINT_MESH, "body");
         Check(native.SaberMaterial(handle, ContentKind.Active, RightHand, 0, out MeshMaterial material));
         Require(material.ColorSource == BladeColorSource.PlayerColor && material.Bloom == 1, "surface material");
+        Check(native.PreviewMeshInverse(handle, 0, out PreviewRigidTransform inverse));
+        Require(Near(inverse.M00, 1) && Near(inverse.M11, 1) && Near(inverse.M22, 1)
+            && Near(inverse.M13, -0.12f) && native.PreviewMeshInverse(handle, 2, out _) == Status.NotFound,
+            "inverse left placement and out-of-range mesh");
         Require(native.PreviewMesh(handle, 0, null, 0, null, 0, out MeshInfo leftPreview) == Status.BufferTooSmall
             && native.PreviewMesh(handle, 1, null, 0, null, 0, out MeshInfo rightPreview) == Status.BufferTooSmall
             && leftPreview.Color == 0xff030201 && rightPreview.Color == 0xff060504, "independent preview colors");
@@ -267,11 +279,15 @@ internal sealed unsafe class Program
                 let ribbon = plane(bottom = 0mm, top = 600mm, color = gradient(0 context.playerColor, 1 #0000FF))
             }
         "), verifySavedState: false);
-        CheckName(handle, 1, "ribbon");
+        CheckName(handle, AbiConstants.PAINT_TRAIL, "ribbon");
         Check(native.NotifyGame(handle, new GameNotification { Time = 1, Kind = FrameEvent.NoteCut, Hand = LeftHand }));
+        Check(native.NotifyGame(handle, new GameNotification {
+            Time = 1.1, Kind = (FrameEvent)AbiConstants.EVENT_COMBO, Hand = AbiConstants.HAND_SONG, Value = 7
+        }));
         var sample = new FrameSample { Hand = LeftHand, Time = 1.25 };
         Check(native.SongContext(handle, sample, out FrameContext context));
-        Require(context.Latest == FrameEvent.NoteCut && context.NoteCut.Count == 1 && context.NoteCut.Elapsed == 0.25, "ordered song notification");
+        Require(context.Combo == 7 && context.Latest == FrameEvent.NoteCut && context.NoteCut.Count == 1
+            && context.NoteCut.Elapsed == 0.25, "combo notification preserves the latest cut");
         EvaluatedPaint left, right;
         Check(native.EvaluateFrame(handle, ContentKind.Active, sample, &left, 1, out uint paintCount));
         sample.Hand = RightHand;

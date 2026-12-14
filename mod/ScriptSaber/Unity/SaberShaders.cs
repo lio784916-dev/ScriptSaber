@@ -13,6 +13,7 @@ namespace ScriptSaber.Unity
     /// </summary>
     internal sealed class SaberShaders : IDisposable
     {
+        private static readonly int BaseColorLinear = Shader.PropertyToID("_BaseColorLinear");
         private const string ResourceName = "ScriptSaber.Shaders.bundle";
         private const string SurfaceAssetName = "scriptsaber/surface.shader";
         private const string SurfaceShaderName = "ScriptSaber/Surface";
@@ -42,15 +43,24 @@ namespace ScriptSaber.Unity
                 FindNotesReflection();
 
             var material = new Material(surface!);
-            material.SetFloat("_GammaOutput", QualitySettings.activeColorSpace == ColorSpace.Gamma ? 1f : 0f);
-            if (notesReflection != null)
-                SetReflection(material, notesReflection);
-            else
+            try
             {
-                waitingForReflection.RemoveAll(pending => pending == null);
-                waitingForReflection.Add(material);
+                material.SetMatrix("_InversePlacement", Matrix4x4.identity);
+                material.SetFloat("_GammaOutput", QualitySettings.activeColorSpace == ColorSpace.Gamma ? 1f : 0f);
+                if (notesReflection != null)
+                    SetReflection(material, notesReflection);
+                else
+                {
+                    waitingForReflection.RemoveAll(pending => pending == null);
+                    waitingForReflection.Add(material);
+                }
+                return material;
             }
-            return material;
+            catch
+            {
+                UnityEngine.Object.Destroy(material);
+                throw;
+            }
         }
 
         internal void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -113,15 +123,25 @@ namespace ScriptSaber.Unity
         internal Material CreateTrailMaterial(string name, bool alphaBlend)
         {
             EnsureLoaded();
-            var material = new Material(trail!) { name = $"{name} trail material" };
-            // Additive writes RGBA in one pass; alpha overlays RGB and adds Bloom alpha in the second pass.
-            material.SetFloat("_DstBlend", (float)(alphaBlend ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
-            material.SetFloat("_ColorMask", (float)(alphaBlend
-                ? ColorWriteMask.Red | ColorWriteMask.Green | ColorWriteMask.Blue
-                : ColorWriteMask.All));
-            material.SetFloat("_BloomMask", alphaBlend ? (float)ColorWriteMask.Alpha : 0f);
-            material.renderQueue = (int)RenderQueue.Transparent;
-            return material;
+            var material = new Material(trail!);
+            try
+            {
+                material.name = $"{name} trail material";
+                material.SetFloat("_GammaOutput", QualitySettings.activeColorSpace == ColorSpace.Gamma ? 1f : 0f);
+                // Additive writes RGBA in one pass; alpha overlays RGB and adds Bloom alpha in the second pass.
+                material.SetFloat("_DstBlend", (float)(alphaBlend ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
+                material.SetFloat("_ColorMask", (float)(alphaBlend
+                    ? ColorWriteMask.Red | ColorWriteMask.Green | ColorWriteMask.Blue
+                    : ColorWriteMask.All));
+                material.SetFloat("_BloomMask", alphaBlend ? (float)ColorWriteMask.Alpha : 0f);
+                material.renderQueue = (int)RenderQueue.Transparent;
+                return material;
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(material);
+                throw;
+            }
         }
 
         internal Shader UiShader()
@@ -194,14 +214,22 @@ namespace ScriptSaber.Unity
             }
             else material.SetVector("_NoiseNormalParams", Vector4.zero);
 
-            material.SetFloat("_Unlit", settings.Unlit);
+            SetFeature(material, "SS_COLOR_NOISE", settings.TextureKind == ColorTextureKind.Noise);
+            SetFeature(material, "SS_NORMAL_NOISE", settings.Unlit == 0 && settings.NormalKind != 0 && settings.NormalHeight > 0f);
+            SetFeature(material, "SS_UNLIT", settings.Unlit != 0);
             material.SetVector("_Optics", new Vector4(settings.Metallic, settings.Roughness, settings.Fresnel, 0f));
             material.SetFloat("_Emission", settings.Emission);
             material.SetFloat("_Bloom", settings.Bloom);
         }
 
+        private static void SetFeature(Material material, string keyword, bool enabled)
+        {
+            if (enabled) material.EnableKeyword(keyword);
+            else material.DisableKeyword(keyword);
+        }
+
         internal static void SetBaseColor(Material material, Color srgb) =>
-            material.SetVector("_BaseColorLinear", LinearRgb(srgb));
+            material.SetVector(BaseColorLinear, LinearRgb(srgb));
 
         internal static Color ColorFromSrgb(uint color) =>
             new Color32((byte)color, (byte)(color >> 8), (byte)(color >> 16), (byte)(color >> 24));
@@ -218,7 +246,7 @@ namespace ScriptSaber.Unity
             return $"#{bytes.r:X2}{bytes.g:X2}{bytes.b:X2}";
         }
 
-        private static Vector4 LinearRgb(Color srgb) =>
+        internal static Vector4 LinearRgb(Color srgb) =>
             new Vector4(LinearChannel(srgb.r), LinearChannel(srgb.g), LinearChannel(srgb.b), 0f);
 
         private static float LinearChannel(float srgb) =>

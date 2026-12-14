@@ -88,8 +88,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                         Coverage(a), Coverage(b), Coverage(c), hand == left ? "left" : "right"));
                 }
 
-                float Coverage(int vertex) => definition.Opacity *
-                    Mathf.Clamp01(1f - (trail.Now - trail.SampleTimes[vertex / 2]) / definition.Duration);
+                float Coverage(int vertex) => definition.Opacity * trail.Newness(vertex / 2, definition.Duration);
             }
 
             Vector3 origin = camera.Position;

@@ -34,8 +34,7 @@ pub(super) struct EventCondition {
 
 pub(super) struct MatchArm {
     pub pattern: Option<FrameEvent>,
-    pub instructions: Vec<Instruction>,
-    pub value: Operand,
+    pub branch: Branch,
 }
 
 pub(super) enum Instruction {
@@ -80,12 +79,15 @@ pub(super) enum Instruction {
         selector: Operand,
         arms: Vec<MatchArm>,
     },
-    Color {
+    Update {
         target: Target,
-        value: Operand,
+        paint: Paint,
     },
+}
+
+pub(super) enum Paint {
+    Color(Operand),
     Gradient {
-        target: Target,
         stops: [GradientStopOperand; MAX_GRADIENT_STOPS],
         count: u8,
     },
@@ -100,7 +102,7 @@ pub(super) fn compile_frame_program(
 ) -> Option<FrameProgram> {
     let update_count = instructions
         .iter()
-        .filter(|op| matches!(op, Instruction::Color { .. } | Instruction::Gradient { .. }))
+        .filter(|op| matches!(op, Instruction::Update { .. }))
         .count();
     if update_count == 0 && conditions.is_empty() {
         return None;
@@ -186,30 +188,24 @@ fn encode_instructions(bytes: &mut Vec<u8>, instructions: &[Instruction]) {
                 encode_operand(bytes, *selector);
                 bytes.push(arms.len() as u8);
                 for arm in arms {
-                    bytes.extend([
-                        arm.pattern.map_or(WILDCARD, |kind| kind as u8),
-                        arm.instructions.len() as u8,
-                    ]);
-                    encode_instructions(bytes, &arm.instructions);
-                    encode_operand(bytes, arm.value);
+                    bytes.push(arm.pattern.map_or(WILDCARD, |kind| kind as u8));
+                    encode_branch(bytes, &arm.branch);
                 }
             }
-            Instruction::Color { target, value } => {
-                encode_target(bytes, COLOR, *target);
-                encode_operand(bytes, *value);
-            }
-            Instruction::Gradient {
-                target,
-                stops,
-                count,
-            } => {
-                encode_target(bytes, GRADIENT, *target);
-                bytes.push(*count);
-                for stop in &stops[..usize::from(*count)] {
-                    encode_operand(bytes, stop.position);
-                    bytes.extend(color_code(stop.color).to_le_bytes());
+            Instruction::Update { target, paint } => match paint {
+                Paint::Color(value) => {
+                    encode_target(bytes, COLOR, *target);
+                    encode_operand(bytes, *value);
                 }
-            }
+                Paint::Gradient { stops, count } => {
+                    encode_target(bytes, GRADIENT, *target);
+                    bytes.push(*count);
+                    for stop in &stops[..usize::from(*count)] {
+                        encode_operand(bytes, stop.position);
+                        bytes.extend(color_code(stop.color).to_le_bytes());
+                    }
+                }
+            },
         }
     }
 }

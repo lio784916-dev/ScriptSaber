@@ -12,6 +12,8 @@
 mod preview;
 mod render_data;
 mod scene;
+#[cfg(test)]
+mod tests;
 
 use scriptsaber_authoring::SaberView;
 use scriptsaber_model::FrameHand;
@@ -26,7 +28,15 @@ pub use scene::{
 };
 pub use scriptsaber_abi::{HostKind, Pane};
 
-pub const VIEWER_PLAYER_COLORS: [[u8; 3]; 2] = [[234, 71, 85], [95, 190, 255]];
+const fn viewer_rgb(color: u32) -> [u8; 3] {
+    let [r, g, b, _] = color.to_le_bytes();
+    [r, g, b]
+}
+
+pub const VIEWER_PLAYER_COLORS: [[u8; 3]; 2] = [
+    viewer_rgb(scriptsaber_abi::VIEWER_LEFT_RGBA),
+    viewer_rgb(scriptsaber_abi::VIEWER_RIGHT_RGBA),
+];
 
 pub fn viewer_pose(hand: FrameHand) -> SaberView {
     SaberView {

@@ -117,9 +117,7 @@ function Assert-ResidentReady($Session, [Diagnostics.Process] $Process, [switch]
     $ready = Read-JsonFile (Join-Path $Session.directory 'ready.json')
     if ($ready) {
         Assert-SessionSignal $ready 'ready' $Session.id $Process.Id
-        if ($ready.phase -cne 'request' -or $ready.gameVersion -cnotmatch '^1\.40\.8(?:_[0-9]+)?$') {
-            throw 'ready.json does not identify the expected game version and request phase.'
-        }
+        Assert-HarnessReady $ready $Session.state.gameVersion $Process.Id
         return $true
     }
     return $false
@@ -157,7 +155,7 @@ function Stop-OwnedGame([Diagnostics.Process] $Process, [int] $GraceMilliseconds
 
 function Stop-ResidentForVr($Summary) {
     # Call after releasing the instance lock. Stop.ps1 takes the lock itself.
-    $stop = & (Join-Path $PSScriptRoot 'Stop.ps1') -SessionId $Summary.sessionId -ShutdownTimeoutSeconds 1 | ConvertFrom-Json
+    $stop = & (Join-Path $PSScriptRoot 'Stop.ps1') -SessionId $Summary.sessionId -LockTimeoutSeconds 0 -ShutdownTimeoutSeconds 1 | ConvertFrom-Json
     $Summary.sessionStop = $stop
 }
 
@@ -235,19 +233,10 @@ function Invoke-ResidentCase(
             Assert-LocalPath $Session.instance.activeInputPath
             Publish-File $inputSnapshot $Session.instance.activeInputPath
         }
-        $request = @{
-            sessionId = $Session.id
-            runId = $runId
-            caseId = '01'
-            inputPath = $inputSnapshot
-            outputDir = $runDirectory
-            caseTimeoutSeconds = $TimeoutSeconds
-            requirePixels = @($RequirePixels)
-            environment = $Environment
-        }
-        if ($MeasureSurface) { $request.measureSurface = $true }
-        if ($ColorOverride) { $request.colorOverride = $true }
-        if ($ReflectionCheck) { $request.reflectionCheck = $true }
+        $request = New-CaseRequest $runId '01' $inputSnapshot $RequirePixels $Environment $MeasureSurface $ColorOverride $ReflectionCheck
+        $request.sessionId = $Session.id
+        $request.outputDir = $runDirectory
+        $request.caseTimeoutSeconds = $TimeoutSeconds
         Write-JsonFile (Join-Path $runDirectory 'request.json') $request
         Write-JsonFile (Join-Path $Session.directory 'pending.json') @{ sessionId = $Session.id; runId = $runId }
         Write-JsonFile (Join-Path $Session.directory 'request.json') $request
@@ -260,17 +249,19 @@ function Invoke-ResidentCase(
             sessionDirectory = $Session.directory
             gameProcess = $Process
         }
-        $case = Complete-Case $run $TimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) `
-            -MeasureSurface $MeasureSurface -ColorOverride $ColorOverride -Environment $Environment -ReflectionCheck $ReflectionCheck
+        $case = Complete-Case $run $TimeoutSeconds $request ([ref] $phase)
+        $failed = $case.failedAssertions
         if ($Process.HasExited) {
             throw 'The resident process exited during the case.'
         }
         Clear-CompletedPending $Session $Process
         $exitCode = $case.exitCode
         $message = $case.message
-        $failed = $case.failedAssertions
     } catch {
         $message = $_.Exception.Message
+        if ($phase -in @('complete', 'assertions')) {
+            $message = "Resident case cleanup failed: $message"
+        }
         if (Test-VrBusyError $_) {
             $phase = 'vr-busy'
             $exitCode = $vrBusyExitCode

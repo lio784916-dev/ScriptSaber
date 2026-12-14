@@ -92,7 +92,13 @@ fn drag_history_tracks_the_live_cursor_and_noop_keeps_redo() {
     select(&mut session, 18);
     session.begin_drag(1, 1, 18, 18, "control1").unwrap();
     session.preview_drag(1, 1, [Some(-12.5), None]).unwrap();
+    let draft_cursor = session.editor_cursor();
+    assert_eq!(draft_cursor, session.cursor_byte() + 2);
+    session.move_cursor_byte(0);
+    assert_eq!(session.editor_cursor(), 0);
+    session.move_cursor(line as i64, column as i64).unwrap();
     session.commit_edit(1, 1).unwrap();
+    assert_eq!(session.cursor_byte(), draft_cursor);
     assert_eq!((session.line, session.column), (line, column + 2));
     select(&mut session, 19);
     assert_eq!(session.undo(3).unwrap(), json!({"revision": 4, "stop": 19}));
@@ -155,6 +161,11 @@ fn drag_cancellation_and_interruption_keep_independent_step_navigation() {
     select(&mut session, 18);
     session.begin_drag(1, 1, 18, 18, "control1").unwrap();
     session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
+    assert!(
+        session
+            .step_current_with(0, |_| panic!("draft is active"))
+            .is_err()
+    );
     select(&mut session, 19);
     assert_eq!(
         session.cancel_edit(1).unwrap(),

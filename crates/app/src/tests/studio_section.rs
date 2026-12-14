@@ -145,6 +145,51 @@ fn studio_shows_an_open_rz_profile_and_drags_its_literals_at_the_lathe_step() {
 }
 
 #[test]
+fn section_drag_rejects_save_and_preserves_stationary_axes_and_redo() {
+    use super::studio_support::reply;
+    let mut app = App::new().unwrap();
+    let source = SECTION.replace("path2(fixed, 0mm)", "path2(1.2345mm, 0mm)");
+    assert_eq!(reply(&mut app, "open", &source)["ok"], true);
+    app.step(0.0).unwrap();
+    hit(&mut app, StudioAction::StepStart);
+    hit(&mut app, StudioAction::StepNext);
+    let section = session(&app).scene().section.as_ref().unwrap();
+    let [x, y] = section_point(
+        source_layout(&app).slot(SlotId::SourcePreviewContent),
+        section,
+        section.handles[0].position_m,
+    );
+    let viewport = app.views[Pane::Main as usize];
+    let from = [x / viewport.width, y / viewport.height];
+    let to = [from[0], (y + 20.0) / viewport.height];
+    input(&mut app, [Input::Press(from), Input::Move(to)]);
+    assert!(app.studio.as_ref().unwrap().is_dragging());
+    assert_eq!(reply(&mut app, "save", "")["ok"], false);
+    assert!(app.next_action().is_none());
+    input(&mut app, [Input::Release(to)]);
+    let changed = session(&app).current().to_owned();
+    assert!(changed.contains("path2(1.2345mm, -"), "{changed}");
+    hit(&mut app, StudioAction::Undo);
+    let revision = session(&app).revision();
+    input(
+        &mut app,
+        [Input::Press(from), Input::Move(to), Input::Release(from)],
+    );
+    assert_eq!(session(&app).current(), source);
+    assert_eq!(session(&app).revision(), revision);
+    hit(&mut app, StudioAction::Redo);
+    assert_eq!(session(&app).current(), changed);
+    hit(&mut app, StudioAction::Undo);
+    input(&mut app, [Input::Press(from), Input::Move(to)]);
+    assert!(app.studio.as_ref().unwrap().is_dragging());
+    assert_eq!(reply(&mut app, "step 0", "")["ok"], true);
+    assert!(!app.studio.as_ref().unwrap().is_dragging());
+    input(&mut app, [Input::Release(to)]);
+    assert_eq!(session(&app).current(), source);
+    assert_eq!(reply(&mut app, "save", "")["ok"], true);
+}
+
+#[test]
 fn clicking_a_path_line_in_section_mode_selects_its_operation() {
     let mut app = App::new().unwrap();
     app.studio_command("open", SECTION, |_| true);

@@ -16,6 +16,7 @@ private:
     void connect();
     void begin(Stage stage);
     bool reset();
+    bool send_response_chunk();
 
     Handle pipe_;
     Handle event_;
@@ -27,6 +28,7 @@ private:
     char ack_ = 0;
     std::vector<char> request_;
     std::string response_;
+    size_t sent_ = 0;
 };
 
 JsonObject send_commands(std::wstring_view name, const JsonArray& commands);

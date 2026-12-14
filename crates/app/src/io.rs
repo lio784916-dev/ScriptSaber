@@ -16,10 +16,7 @@ impl App {
             return Err(AppError::InvalidArgument);
         }
         let parent = self.known_work(&settings.selected);
-        self.commit_settings(settings, parent, false)?;
-        self.archive_source_workspace();
-        self.reset_preview_view();
-        self.refresh_viewer_preview();
+        self.commit_selection(settings, parent, false, true)?;
         self.request_missing()
     }
 
@@ -29,10 +26,26 @@ impl App {
         parent: Option<Arc<Work>>,
         persist: bool,
     ) -> Result<(), AppError> {
+        self.commit_selection(settings, parent, persist, false)
+    }
+
+    pub(crate) fn commit_selection(
+        &mut self,
+        settings: Settings,
+        parent: Option<Arc<Work>>,
+        persist: bool,
+        replace_workspace: bool,
+    ) -> Result<(), AppError> {
         let work = parent
             .as_ref()
             .map(|work| self.adjusted.get(&work.content_id).unwrap_or(work).clone());
-        self.commit(settings, parent, work, persist, None)
+        self.commit(settings, parent, work, persist, None)?;
+        if replace_workspace {
+            self.archive_source_workspace();
+            self.reset_preview_view();
+        }
+        self.refresh_viewer_preview();
+        Ok(())
     }
 
     pub(crate) fn commit(
@@ -57,7 +70,6 @@ impl App {
         }
         self.parent = parent;
         self.settings = settings;
-        self.refresh_viewer_preview();
         if let Some(payload) = saved_settings {
             self.actions.request(ActionKind::SaveState, payload)?;
         }
@@ -68,12 +80,24 @@ impl App {
     }
 
     pub fn save_source(&mut self, id: &str, bytes: &[u8]) -> Result<u32, AppError> {
+        self.request_source_save(id, bytes, false)
+    }
+
+    pub(crate) fn request_source_save(
+        &mut self,
+        id: &str,
+        bytes: &[u8],
+        update: bool,
+    ) -> Result<u32, AppError> {
         if !valid_catalog_id(id) || id.starts_with("builtin/") || bytes.len() > MAX_SOURCE_BYTES {
             return Err(AppError::InvalidArgument);
         }
         let source = std::str::from_utf8(bytes).map_err(|_| AppError::InvalidArgument)?;
-        let payload = serde_json::to_vec(&serde_json::json!({ "id": id, "source": source }))
-            .map_err(|_| AppError::Internal)?;
+        let mut request = serde_json::json!({ "id": id, "source": source });
+        if self.host == HostKind::Web {
+            request["intent"] = if update { "update" } else { "create" }.into();
+        }
+        let payload = serde_json::to_vec(&request).map_err(|_| AppError::Internal)?;
         self.actions.request(ActionKind::SaveSource, payload)
     }
 
@@ -108,7 +132,9 @@ impl App {
             };
             if result == IoResult::Success {
                 self.register_catalog_source(&source, bytes)?;
-                self.set_status("");
+                if !self.settings_error_visible {
+                    self.set_status("");
+                }
                 return Ok(());
             }
         }
@@ -136,6 +162,9 @@ impl App {
             }
             _ => {}
         }
+        if kind == ActionKind::SaveState && result != IoResult::Success {
+            self.settings_error_visible = true;
+        }
         Ok(())
     }
 
@@ -150,6 +179,7 @@ impl App {
     }
 
     pub(crate) fn set_status(&mut self, message: &str) {
+        self.settings_error_visible = false;
         self.status = single_line(message.trim(), LABEL_LIMIT);
         self.pane_ui_dirty |= if self.host == HostKind::Vr {
             Pane::Left.flag()
@@ -168,6 +198,13 @@ impl App {
             let payload = serde_json::to_vec(&self.settings).expect("valid settings serialize");
             self.request(ActionKind::SaveState, payload);
         }
+    }
+
+    pub(crate) fn report_trial_error(&mut self) {
+        self.message(
+            "Trial evaluation failed. History unchanged.",
+            "試射の評価に失敗しました。履歴は変更されていません",
+        );
     }
 
     pub(crate) fn report_change_error(&mut self, error: AppError) {

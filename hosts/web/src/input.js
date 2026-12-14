@@ -22,7 +22,10 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   let textFocused = false;
   let composing = false;
   let justCommitted;
-  const queue = (kind, code, x, y, value, text) => runtime.input(kind, code, x, y, value, text);
+  let suspended = false;
+  const queue = (...args) => {
+    if (!suspended) runtime.input(...args);
+  };
   const key = code => queue(INPUT_KEY, code);
   const text = (kind, value) => {
     if (encode.encode(value).length > MAX_SOURCE_BYTES) {
@@ -54,7 +57,7 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   }
 
   canvas.addEventListener("pointerdown", event => {
-    if (!event.isPrimary || event.button !== 0 || pointer !== null) return;
+    if (suspended || !event.isPrimary || event.button !== 0 || pointer !== null) return;
     event.preventDefault();
     if (document.activeElement !== textarea) canvas.focus({ preventScroll: true });
     pointer = event.pointerId;
@@ -112,14 +115,17 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   });
 
   textarea.addEventListener("compositionstart", () => {
+    if (suspended) return;
     composing = true;
     justCommitted = undefined;
   });
   textarea.addEventListener("compositionupdate", event => {
+    if (!composing) return;
     text(INPUT_PREEDIT, event.data);
     update();
   });
   textarea.addEventListener("compositionend", event => {
+    if (!composing) return;
     composing = false;
     text(INPUT_PREEDIT, "");
     if (event.data) text(INPUT_TEXT, event.data);
@@ -161,12 +167,14 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   window.addEventListener("drop", event => {
     if (!event.dataTransfer.files.length) return;
     event.preventDefault();
+    if (suspended) return;
     io.import([...event.dataTransfer.files])
       .catch(error => report(error.message || String(error)))
       .finally(() => update());
   });
 
-  return focused => {
+  function focus(focused) {
+    suspended = false;
     if (textFocused === focused) return;
     textFocused = focused;
     if (focused) {
@@ -175,5 +183,15 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
       resetComposition();
       textarea.blur();
     }
-  };
+  }
+
+  function suspend() {
+    if (suspended) return;
+    focusLost();
+    suspended = true;
+    textFocused = false;
+    textarea.blur();
+  }
+
+  return { focus, suspend };
 }

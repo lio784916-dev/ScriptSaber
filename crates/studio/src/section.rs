@@ -147,10 +147,12 @@ impl Drag {
             (self.press[1] - point[1]) / self.plane.scale,
         ];
         let position = std::array::from_fn(|axis| {
-            self.coordinates[axis].map(|base| {
-                let mm = (f64::from(base) + f64::from(delta[axis])) * 1000.0;
-                (mm * 1000.0).round() / 1000.0
-            })
+            self.coordinates[axis]
+                .filter(|_| delta[axis] != 0.0)
+                .map(|base| {
+                    let mm = (f64::from(base) + f64::from(delta[axis])) * 1000.0;
+                    (mm * 1000.0).round() / 1000.0
+                })
         });
         session.preview_drag(self.id, self.sequence + 1, position)?;
         self.sequence += 1;

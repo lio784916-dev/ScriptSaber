@@ -20,15 +20,27 @@ pub(super) struct Preview {
     pub placed: PlacedPreview,
     pub content: Arc<SaberContent>,
     pub frame_error: Option<String>,
-    pub capture: Option<CaptureView>,
+    pub view: PreviewView,
     pub highlight: bool,
     geometry: Weak<PartialGeometry>,
     material: Option<SceneMaterial>,
 }
 
-pub(super) struct CaptureView {
-    pub mode: DisplayMode,
-    pub framing: Option<CaptureFraming>,
+#[derive(Default)]
+pub(super) enum PreviewView {
+    #[default]
+    Automatic,
+    Manual(DisplayMode),
+    Capture(DisplayMode, CaptureFraming),
+}
+
+impl PreviewView {
+    pub fn framing(&self) -> Option<&CaptureFraming> {
+        match self {
+            Self::Capture(_, framing) => Some(framing),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct CaptureFraming {
@@ -51,10 +63,10 @@ pub(super) fn focus_points<'a>(
 
 impl Preview {
     pub fn display_mode(&self, session: &Session) -> DisplayMode {
-        self.capture.as_ref().map_or_else(
-            || super::mode_for_operation(session.selected_operation()),
-            |capture| capture.mode,
-        )
+        match self.view {
+            PreviewView::Automatic => super::mode_for_operation(session.selected_operation()),
+            PreviewView::Manual(mode) | PreviewView::Capture(mode, _) => mode,
+        }
     }
 
     pub fn rebuild(
@@ -88,7 +100,7 @@ impl Preview {
             axial_drag,
             fit_trails: surface.world || matches!(view.swing, Swing::Playing(_)),
             surface,
-            blade_length: blade_length(&geometry.scene),
+            blade_length: blade_length(geometry),
             focus: &Focus::All,
             isolate: false,
             highlight: None,
@@ -114,11 +126,7 @@ impl Preview {
         }
 
         let operation = session.selected_operation();
-        let framing = self
-            .capture
-            .as_ref()
-            .filter(|capture| capture.mode == DisplayMode::Preview)
-            .and_then(|capture| capture.framing.as_ref());
+        let framing = self.view.framing().filter(|_| mode == DisplayMode::Preview);
         let focus_hand = hand.focus_hand();
         let step_focus = if mode == DisplayMode::Preview
             && framing.is_none()
@@ -167,14 +175,9 @@ fn step_content(session: &Session) -> SaberContent {
                 .preview_meshes(hand)
                 .iter()
                 .map(|mesh| {
-                    let part = if mesh.name.starts_with("blade.") {
-                        MeshKind::Blade
-                    } else {
-                        MeshKind::Grip
-                    };
                     PreviewMesh::from_local(
                         &mesh.name,
-                        part,
+                        mesh.kind,
                         mesh.material,
                         hand,
                         mesh.positions_m

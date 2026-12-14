@@ -105,6 +105,23 @@ fn pattern_completions_offer_axes_named_angles_and_count_hints() {
 }
 
 #[test]
+fn primitive_dimensions_only_allow_expressions_starting_with_a_name() {
+    for (prefix, valid) in [("2 * ", false), ("(", false), ("size + ", true), ("", true)] {
+        let tail = if prefix == "(" { ")" } else { "" };
+        let text = format!(
+            "let size = 4mm blade {{ let part = box(x = {prefix}|size{tail}, y = 2mm, z = 3mm) }} grip {{}} trail {{}}"
+        );
+        assert_eq!(labels(&complete(&text)).contains(&"size"), valid, "{text}");
+        let source = text.replace('|', "");
+        assert_eq!(scriptsaber_lang::open(source.as_bytes()).is_ok(), valid);
+        assert_eq!(
+            analyze(&source).declarations()[1].value_type == ValueType::Mesh,
+            valid
+        );
+    }
+}
+
+#[test]
 fn primitive_completions_offer_names_and_length_arguments() {
     for (prefix, name, arguments) in [
         (

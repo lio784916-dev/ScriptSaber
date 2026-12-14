@@ -292,6 +292,12 @@ html.studio-fullscreen {
   margin: 0;
 }
 
+.mod-download {
+  display: grid;
+  gap: 4px;
+  text-align: center;
+}
+
 .inline-downloads {
   display: flex;
   flex-wrap: wrap;
@@ -350,7 +356,13 @@ html.studio-fullscreen {
   margin-bottom: 16px;
 }
 
-.install-download-bar .inline-downloads {
+.install-download-bar .mod-download {
+  display: grid;
+  gap: 4px;
+  text-align: center;
+}
+
+.inline-downloads {
   margin-bottom: 0;
 }
 
@@ -459,7 +471,13 @@ html.studio-fullscreen {
   font-size: 13px;
 }
 
-.optional-row .inline-downloads {
+.optional-row .mod-download {
+  display: grid;
+  gap: 4px;
+  text-align: center;
+}
+
+.inline-downloads {
   margin-bottom: 0;
   flex-shrink: 0;
 }

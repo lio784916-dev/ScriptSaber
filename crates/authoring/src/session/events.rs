@@ -135,6 +135,9 @@ impl Session {
             return Err("the Studio event timeline is full".into());
         }
         let time = self.preview_time_s;
+        if !SongEventHistory::default().notify(time, notification, SongEventHistory::ALL_EVENTS) {
+            return Err("invalid trial notification".into());
+        }
         let index = self.events.through(time);
         publish()?;
         self.events

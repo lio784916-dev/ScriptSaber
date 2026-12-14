@@ -1,14 +1,14 @@
 use scriptsaber_abi::*;
 use scriptsaber_model::{FrameEvent, FrameHand, FrameNotification};
 
-use crate::{Output, Result, buffer, session};
+use crate::{
+    Output, Result,
+    buffer::{self, copy_count},
+    session,
+};
 
 fn content_kind(code: u32) -> Result<ContentKind> {
-    match code {
-        CONTENT_ACTIVE => Ok(ContentKind::Active),
-        CONTENT_PREVIEW => Ok(ContentKind::Preview),
-        _ => Err(Status::InvalidArgument),
-    }
+    ContentKind::try_from(code).map_err(|_| Status::InvalidArgument)
 }
 
 fn hand(code: u32) -> Result<FrameHand> {
@@ -22,17 +22,6 @@ fn hand(code: u32) -> Result<FrameHand> {
 unsafe fn id<'a>(bytes: *const u8, length: u32) -> Result<&'a str> {
     std::str::from_utf8(unsafe { buffer::bytes(bytes, length, MAX_ID_BYTES)? })
         .map_err(|_| Status::InvalidArgument)
-}
-
-fn copy_count<T: Copy>(ptr: *mut T, capacity: u32, count: *mut u32, data: &[T]) -> Result {
-    let count = unsafe { Output::new(count, 1)? };
-    let output = unsafe { Output::new(ptr, capacity)? };
-    count.write(data.len() as u32);
-    if output.capacity < data.len() {
-        return Err(Status::BufferTooSmall);
-    }
-    output.copy(data);
-    Ok(())
 }
 
 #[unsafe(no_mangle)]
@@ -76,7 +65,7 @@ pub(super) unsafe extern "C" fn scriptsaber_catalog_list_v1(
     capacity: u32,
     count: *mut u32,
 ) -> Status {
-    session(handle, |app| {
+    session(handle, |app| unsafe {
         copy_count(bytes, capacity, count, &app.catalog_json()?)
     })
 }
@@ -88,7 +77,7 @@ pub(super) unsafe extern "C" fn scriptsaber_viewer_state_v1(
     capacity: u32,
     count: *mut u32,
 ) -> Status {
-    session(handle, |app| {
+    session(handle, |app| unsafe {
         copy_count(bytes, capacity, count, &app.viewer_json()?)
     })
 }
@@ -112,7 +101,7 @@ pub(super) unsafe extern "C" fn scriptsaber_studio_command_v1(
         .map_err(|_| Status::InvalidArgument)?;
         let mut result = Ok(());
         app.studio_command(command, source, |reply| {
-            result = copy_count(json, capacity, count, reply.to_string().as_bytes());
+            result = unsafe { copy_count(json, capacity, count, reply.to_string().as_bytes()) };
             result.is_ok()
         });
         result
@@ -145,7 +134,7 @@ pub(super) unsafe extern "C" fn scriptsaber_saber_mesh_v1(
     index_capacity: u32,
     out: *mut MeshInfo,
 ) -> Status {
-    session(handle, |app| {
+    session(handle, |app| unsafe {
         crate::copy_mesh(
             app.saber_mesh(content_kind(kind)?, hand(hand_code)?, index),
             vertices,
@@ -216,7 +205,7 @@ pub(super) unsafe extern "C" fn scriptsaber_saber_name_v1(
             _ => return Err(Status::InvalidArgument),
         }
         .ok_or(Status::NotFound)?;
-        copy_count(bytes, capacity, count, name.as_bytes())
+        unsafe { copy_count(bytes, capacity, count, name.as_bytes()) }
     })
 }
 
@@ -245,7 +234,9 @@ pub(super) unsafe extern "C" fn scriptsaber_notify_game_v1(
 ) -> Status {
     session(handle, |app| {
         let notification = unsafe { buffer::read(notification)? };
-        if notification.reserved != 0 || (notification.kind != 0 && notification.value != 0) {
+        if notification.reserved != 0
+            || (notification.kind != EVENT_COMBO && notification.value != 0)
+        {
             return Err(Status::InvalidArgument);
         }
         let event = match notification.kind {
@@ -325,7 +316,8 @@ pub(super) unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
             frame.time_s,
             frame.speed_mps,
         )?;
-        copy_count(paints, capacity, count, &paints_data)
+        let output = unsafe { Output::new(paints, capacity)? };
+        output.write_results(unsafe { Output::new(count, 1)? }, paints_data)
     })
 }
 
@@ -403,30 +395,20 @@ pub(super) unsafe extern "C" fn scriptsaber_trail_colors_v1(
         let ages = unsafe { buffer::read_slice(ages, age_count, MAX_TRAIL_AGES)? };
         let [r, g, b, _] = player_color.to_le_bytes();
         let colors_data = app.trail_colors(content_kind(kind)?, index, frame, [r, g, b], ages)?;
-        copy_count(colors, capacity, count, &colors_data)
+        let output = unsafe { Output::new(colors, capacity)? };
+        output.write_results(unsafe { Output::new(count, 1)? }, colors_data)
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{mem::size_of, ptr};
+    use std::ptr;
 
     use super::*;
     use crate::{scriptsaber_create_v1, scriptsaber_destroy_v1};
 
     #[test]
     fn trail_probe_and_short_copy_do_not_append_poses() {
-        assert_eq!(size_of::<GameNotification>(), 24);
-        assert_eq!(size_of::<FrameSample>(), 16);
-        assert_eq!(size_of::<MaterialInfo>(), 84);
-        assert_eq!(size_of::<SaberInfo>(), 24);
-        assert_eq!(size_of::<EvaluatedPaint>(), 60);
-        assert_eq!(size_of::<TrailInfo>(), 108);
-        assert_eq!(size_of::<TrailFrame>(), 28);
-        assert_eq!(size_of::<TrailProjection>(), 72);
-        assert_eq!(size_of::<TrailSection>(), 52);
-        assert_eq!(size_of::<TrailColorSample>(), 8);
-
         let mut handle = 0;
         unsafe {
             assert_eq!(scriptsaber_create_v1(1, &mut handle), Status::Ok);

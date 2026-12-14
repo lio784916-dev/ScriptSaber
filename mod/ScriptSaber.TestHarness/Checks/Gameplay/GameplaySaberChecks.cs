@@ -66,15 +66,21 @@ namespace ScriptSaber.TestHarness.Checks.Gameplay
                 && BaseColorMatches(left, schemeLeft)
                 && BaseColorMatches(right, schemeRight);
 
-            Color initLeft = new Color32(0xE0, 0x50, 0xFF, 0xFF);
-            Color initRight = new Color32(0x40, 0xE8, 0x90, 0xFF);
-            colors.SetColorScheme(MakeColorScheme("HarnessDynamicInit", initLeft, initRight));
+            // Swap only InitColor's argument. A scheme notification must not supply the expected color.
+            left.Model.InitColor(SaberType.SaberB);
+            right.Model.InitColor(SaberType.SaberA);
+            Color initLeft = left.PlayerColor;
+            Color initRight = right.PlayerColor;
+            bool initColorOk = ColorMatches(initLeft, schemeRight)
+                && ColorMatches(initRight, schemeLeft)
+                && BaseColorMatches(left, schemeRight)
+                && BaseColorMatches(right, schemeLeft);
             left.Model.InitColor(SaberType.SaberA);
             right.Model.InitColor(SaberType.SaberB);
-            bool initColorOk = ColorMatches(left.PlayerColor, initLeft)
-                && ColorMatches(right.PlayerColor, initRight)
-                && BaseColorMatches(left, initLeft)
-                && BaseColorMatches(right, initRight);
+            initColorOk &= ColorMatches(left.PlayerColor, schemeLeft)
+                && ColorMatches(right.PlayerColor, schemeRight)
+                && BaseColorMatches(left, schemeLeft)
+                && BaseColorMatches(right, schemeRight);
 
             Color externalLeft = new Color32(0x30, 0xFF, 0x80, 0xFF);
             Color externalRight = new Color32(0xFF, 0x40, 0xC0, 0xFF);
@@ -93,6 +99,8 @@ namespace ScriptSaber.TestHarness.Checks.Gameplay
             {
                 setSchemeOk,
                 initColorOk,
+                initLeft = SaberShaders.FormatRgb(initLeft),
+                initRight = SaberShaders.FormatRgb(initRight),
                 trailSyncOk,
                 finalLeft = SaberShaders.FormatRgb(left.PlayerColor),
                 finalRight = SaberShaders.FormatRgb(right.PlayerColor),

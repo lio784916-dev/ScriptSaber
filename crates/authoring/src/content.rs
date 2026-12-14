@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use scriptsaber_geometry::trail::{
     MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample, TrailSettings,
-    TrailState, sample_trail_color, update_trail_geometry,
+    TrailState, sample_frame_color, sample_trail_color, update_trail_geometry,
 };
 use scriptsaber_model::{
     BladeColor, FrameHand, FramePaint, FrameProgram, SaberAdjustments, TrailColor, TrailDefinition,
@@ -151,24 +151,29 @@ impl SaberTrail {
 
     pub fn colors<'a>(
         &'a self,
-        index: u32,
-        paints: &[ContentPaint],
+        paint: Option<FramePaint>,
         player: [u8; 3],
         ages: &'a [f32],
-    ) -> impl Iterator<Item = TrailSample> + 'a {
-        let paint = trail_paint(paints, index);
-        ages.iter().map(move |&age| {
-            let color = paint.as_ref().unwrap_or(&self.definition.color);
-            sample_trail_color(color, age, player, self.definition.emission)
+    ) -> impl ExactSizeIterator<Item = TrailSample> + 'a {
+        let trail = &self.definition;
+        ages.iter().map(move |&age| match &paint {
+            Some(paint) => sample_frame_color(paint, age, player, trail.emission),
+            None => sample_trail_color(&trail.color, age, player, trail.emission),
         })
     }
 }
 
-pub fn trail_paint(paints: &[ContentPaint], index: u32) -> Option<TrailColor> {
+pub fn trail_frame_paint(paints: &[ContentPaint], index: u32) -> Option<FramePaint> {
     paints
         .iter()
         .rfind(|&&(target, trail, _)| target == scriptsaber_abi::PAINT_TRAIL && trail == index)
-        .map(|(_, _, paint)| frame_trail_color(paint))
+        .map(|&(_, _, paint)| paint)
+}
+
+pub fn trail_paint(paints: &[ContentPaint], index: u32) -> Option<TrailColor> {
+    trail_frame_paint(paints, index)
+        .as_ref()
+        .map(frame_trail_color)
 }
 
 pub(crate) fn frame_trail_color(paint: &FramePaint) -> TrailColor {
@@ -211,6 +216,18 @@ impl TrailPlayback {
                 }
             }
         }
+        let mut capacity = 0;
+        for (trail, hands) in trails.iter().zip(&mut poses) {
+            if trail.definition.visible && trail.definition.kind != TrailKind::Stock {
+                capacity = MAX_TRAIL_SECTIONS;
+                for hand in hands {
+                    hand.poses
+                        .resize(MAX_TRAIL_SAMPLES, TrailHistorySample::default());
+                }
+            }
+        }
+        self.geometry_scratch
+            .resize(capacity, TrailSection::default());
         self.poses = poses;
     }
 
@@ -259,18 +276,13 @@ impl TrailPlayback {
             staged = history.clone();
             &mut staged
         };
-        history
-            .poses
-            .resize(MAX_TRAIL_SAMPLES, TrailHistorySample::default());
-        self.geometry_scratch
-            .resize(capacity.min(MAX_TRAIL_SECTIONS), TrailSection::default());
         match update_trail_geometry(
             &mut history.state,
             &mut history.poses,
             frame,
             trail.preview_settings(0.0),
             projection,
-            &mut self.geometry_scratch,
+            &mut self.geometry_scratch[..capacity.min(MAX_TRAIL_SECTIONS)],
         ) {
             Ok(count) => Ok(Ok(&self.geometry_scratch[..count])),
             Err(TrailGeometryError::BufferTooSmall { sections, .. }) => Ok(Err(sections)),

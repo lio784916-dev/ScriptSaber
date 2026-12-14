@@ -6,9 +6,13 @@ import { homedir } from "node:os";
 import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import * as abi from "../src/abi.generated.js";
 import { installProbe, measureScreenshot, measureSphereSrgb } from "./probe.mjs";
-import { checkStudio, fixtureName } from "./studio.mjs";
-import { measureOptics, measurePcOptics } from "./surface-reference.mjs";
+import { checkImports, checkStudio, fixtureName } from "./studio.mjs";
+import { checkCatalogLimits, checkSaveConflicts } from "./save.mjs";
+import { checkDownloads, checkStaticDownloads, checkHistory } from "./downloads.mjs";
+import { measureOptics, measurePcOptics, measureTrailBlend } from "./surface-reference.mjs";
+import { spheres, sphereView } from "./desktop-surfaces.mjs";
 
 const prefix = "/preview/scriptsaber/";
 const site = new URL("../../../target/web/dist/", import.meta.url);
@@ -19,6 +23,11 @@ let stage = "startup";
 const types = { html: "text/html", css: "text/css", js: "text/javascript", json: "application/json", wasm: "application/wasm" };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
+  // Chrome requests the origin icon even on sites hosted under a subdirectory.
+  if (path === "/favicon.ico") {
+    res.writeHead(204).end();
+    return;
+  }
   const relative = path === prefix ? "index.html" : path.slice(prefix.length);
   if (!path.startsWith(prefix) || !/^(?:src\/)?[a-zA-Z0-9._-]+$/.test(relative)) {
     res.writeHead(404).end();
@@ -37,19 +46,20 @@ const check = (name, observed, pass) => {
   assert.ok(pass, `Gate failed: ${name}\n${JSON.stringify(observed, null, 2)}`);
 };
 
-let browser, page;
+let browser, page, guidePage;
 try {
   await mkdir(output, { recursive: true });
   const wasm = await readFile(new URL("scriptsaber.wasm", site));
   const paths = [resolve(fileURLToPath(site), "../../.."), homedir(), process.env.CARGO_HOME].filter(Boolean);
   const module = new WebAssembly.Module(wasm);
-  const exports = WebAssembly.Module.exports(module).map(entry => entry.name);
-  check("multi-pane-wasm-abi", { exports: exports.length },
-    exports.includes("scriptsaber_register_adjusted_source_v1")
-    && exports.includes("scriptsaber_set_preview_player_colors_v1"));
   check("standalone-wasm", { bytes: wasm.length, imports: WebAssembly.Module.imports(module).length },
     WebAssembly.Module.imports(module).length === 0
     && paths.every(path => path.length < 2 || !wasm.includes(Buffer.from(path + "/"))));
+  const exports = new WebAssembly.Instance(module).exports;
+  const functions = Object.keys(exports).filter(name => typeof exports[name] === "function");
+  const unexpected = functions.filter(name => !Object.hasOwn(abi.FUNCTIONS, name));
+  const mismatched = Object.keys(abi.FUNCTIONS).filter(name => exports[name]?.length !== abi.FUNCTIONS[name].length);
+  check("wasm-abi", { functions: functions.length, unexpected, mismatched }, !unexpected.length && !mismatched.length);
 
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -58,7 +68,7 @@ try {
     deviceScaleFactor: 1.25, acceptDownloads: true, locale: "ja-JP" });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   page = await context.newPage();
-  await page.addInitScript(installProbe);
+  await page.addInitScript(installProbe, { ...abi });
   page.on("pageerror", error => result.errors.push(error.message));
   page.on("console", msg => { if (msg.type() === "error") result.errors.push(msg.text()); });
   page.on("response", response => {
@@ -96,7 +106,7 @@ try {
     return png;
   };
 
-  // Logical CSS pixels from crates/app/src/ui/views/ and crates/ui/src/engine.rs, independent of DPR.
+  const targets = JSON.parse(await readFile(new URL("../../../tools/TestHarness/fixtures/workspace-targets.json", import.meta.url)));
   const pages = ["sabers", "adjustments", "events", "source", "ai"];
   const previewWidth = () => (page.viewportSize().width - 36) * 0.48;
   const workArea = () => {
@@ -112,7 +122,7 @@ try {
   };
   const tab = async name => {
     const { left, right } = workArea();
-    await page.mouse.click(cell([1, 1.38, 1, 1, 0.65], pages.indexOf(name), left - 2, right - left + 4), 36);
+    await page.mouse.click(left - 2 + targets.tabs[name] * (right - left + 4), 36);
     await wait(name => scriptSaberTest.read().viewer.page === name, name);
   };
   const fileMenu = () => page.mouse.click(64, 30);
@@ -136,7 +146,7 @@ try {
       await waitForFullscreen();
     }
   };
-  const drop = (name, bytes) => page.evaluate(({ name, bytes }) => {
+  const drop = (name, bytes, target = page) => target.evaluate(({ name, bytes }) => {
     const transfer = new DataTransfer();
     transfer.items.add(new File([Uint8Array.from(bytes)], name));
     document.querySelector("canvas").dispatchEvent(new DragEvent("drop", {
@@ -156,7 +166,14 @@ try {
       const db = request.result;
       const tx = db.transaction("files", seed ? "readwrite" : "readonly");
       const store = tx.objectStore("files");
-      const row = seed ? store.put(new TextEncoder().encode(JSON.stringify(seed)), key) : store.get(key);
+      let row;
+      try {
+        row = seed ? store.put(new TextEncoder().encode(JSON.stringify(seed)), key) : store.get(key);
+      } catch (error) {
+        db.close();
+        reject(error);
+        return;
+      }
       tx.oncomplete = () => {
         db.close();
         resolve(seed ? null : row.result === undefined ? null : new TextDecoder("utf-8", { ignoreBOM: true }).decode(row.result));
@@ -194,6 +211,7 @@ try {
     timeOrigin: performance.timeOrigin,
     wasmLoads: performance.getEntriesByType("resource").filter(entry => entry.name.endsWith("/scriptsaber.wasm")).length,
   }));
+  await checkDownloads(page, check, "inline", "ja");
   const japanese = await landingState();
   const japaneseChrome = await page.getByRole("heading", { name: "ダウンロードと導入", exact: true }).isVisible()
     && await page.locator(".site-header").getByRole("link", { name: "導入・使い方", exact: true }).isVisible()
@@ -201,6 +219,7 @@ try {
   await screenshot("landing-page-ja.png", true);
   await page.getByRole("button", { name: "英語に切り替え", exact: true }).click();
   await wait(() => scriptSaberTest.read().viewer.settings.language === "en");
+  await checkDownloads(page, check, "inline", "en");
   const english = await landingState();
   const englishChrome = await page.getByRole("heading", { name: "Download & Setup", exact: true }).isVisible()
     && await page.locator(".site-header").getByRole("link", { name: "Install & Guide", exact: true }).isVisible()
@@ -248,9 +267,9 @@ try {
   const initial = await state();
   const builtinCount = initial.catalog.length;
   const defaultBuiltinId = initial.catalog[0]?.id;
-  check("viewer-sdf-webgl2", { atlas: initial.bufferSizes, catalog: builtinCount, meshes: initial.scene[0] },
+  check("viewer-sdf-webgl2", { atlas: initial.bufferSizes, catalog: builtinCount, meshes: initial.scene.meshes },
     builtinCount >= 1 && initial.catalog.every(source => source.builtin)
-    && initial.viewer.source === null && initial.scene[0] >= 2
+    && initial.viewer.source === null && initial.scene.meshes >= 2
     && initial.bufferSizes.includes(1024 * 1024));
   for (const lang of ["en", "ja"]) {
     if (lang === "ja") await language(lang);
@@ -301,7 +320,7 @@ try {
   check("drag-rotates-with-fixed-framing", turned, turned.changed > 100
     && JSON.stringify((await state()).framing) === JSON.stringify(still.framing));
   const swingY = page.viewportSize().height - 36;
-  const swingButton = index => page.mouse.click(cell([0.85, 0.95, 0.85, 0.85, 0.85, 1.5], index, 22, previewWidth() - 20), swingY);
+  const swingButton = name => page.mouse.click(22 + targets.swing[name] * (previewWidth() - 20), swingY);
   const x = (left + right) / 2;
   await page.mouse.move(x, top + (bottom - top) * 0.25);
   await page.mouse.down();
@@ -317,43 +336,63 @@ try {
     Math.abs(distance(pitched) - distance(still)) < 1e-5 && distance(zoomed) < distance(pitched)
     && zoomed.framing.fov === still.framing.fov && zoomed.gridCount === still.gridCount
     && zoomed.gridCount > 0 && zoomed.draws.grid > 0 && !zoomed.draws.invalid);
-  await swingButton(4);
+  await swingButton("hand");
   await wait(() => scriptSaberTest.read().hand === 1);
   const rightHand = await state();
-  await swingButton(5);
+  await swingButton("reset");
   await wait(() => scriptSaberTest.read().framing.eyeM[2] === scriptSaberTest.read().framing.targetM[2]);
   const resetCamera = await state();
   check("reset-view-keeps-the-selected-hand", resetCamera.framing,
-    resetCamera.hand === 1 && resetCamera.scene[0] * 2 === still.scene[0] && resetCamera.gridCount < still.gridCount
+    resetCamera.hand === 1 && resetCamera.scene.meshes * 2 === still.scene.meshes && resetCamera.gridCount < still.gridCount
       && resetCamera.gridCount === rightHand.gridCount);
-  await swingButton(4);
+  await swingButton("hand");
   await wait(() => scriptSaberTest.read().hand === 2);
-  await swingButton(4);
+  await swingButton("hand");
   await wait(framing => JSON.stringify(scriptSaberTest.read().framing) === JSON.stringify(framing), still.framing);
-  await swingButton(1);
+  await page.evaluate(() => { scriptSaberTest.draws = {}; });
+  await swingButton("play");
   await wait(() => scriptSaberTest.read().draws.alpha > 0 && scriptSaberTest.read().draws.additive > 0);
   const swing = await state();
   await screenshot("viewer-swing.png");
   check("webgl2-draws-both-trail-blends", swing.draws, swing.draws.surface > 0
-    && swing.draws.alpha > 0 && swing.draws.additive > 0 && !swing.draws.invalid);
-  await swingButton(2);
+    && swing.draws.alpha > 0 && swing.draws.alpha === swing.draws.bloomOnly
+    && swing.draws.additive > 0 && !swing.draws.invalid);
+  await swingButton("faster");
   await waitForStorage("", value => value && JSON.parse(value).swing_bpm === 30);
-  await swingButton(1);
+  await swingButton("play");
   await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
   await reload();
   await selected(fixtureName);
   const restoredSwing = (await state()).viewer;
-  await swingButton(1);
+  await swingButton("play");
   await wait(() => scriptSaberTest.read().viewer.swingPlayback?.bpm === 30);
   check("swing-tempo-survives-reload", restoredSwing.settings,
     restoredSwing.swingPlayback === null && restoredSwing.settings.swing_bpm === 30);
-  await swingButton(0);
+  await swingButton("slower");
   await wait(() => scriptSaberTest.read().viewer.swingPlayback?.bpm === 15);
-  await swingButton(0);
+  await swingButton("slower");
   await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
 
+  stage = "single-trail-blends";
+  for (const blend of ["alpha", "additive"]) {
+    const name = `trail-${blend}.scriptsaber`;
+    await drop(name, Buffer.from(`blade { let body = box(52mm, 32mm, 700mm) }
+grip {}
+trail { let ribbon = plane(bottom = 0mm, top = 700mm, blend = ${blend}) }`));
+    await selected(name);
+    await page.evaluate(() => { scriptSaberTest.draws = {}; });
+    await swingButton("play");
+    await wait(() => scriptSaberTest.draws.alpha || scriptSaberTest.draws.additive);
+    const { draws } = await state();
+    check(`webgl2-trail-${blend}-only`, draws, !draws.invalid && draws.surface > 0
+      && (blend === "alpha" ? draws.alpha > 0 && draws.alpha === draws.bloomOnly && !draws.additive
+        : draws.additive > 0 && !draws.alpha && !draws.bloomOnly));
+    await swingButton("play");
+    await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
+  }
+
   stage = "surface-textures-and-halo";
-  const surface = material => `let finish = material().color(#808080)${material}
+  const surface = (material, color = "#808080") => `let finish = material().color(${color})${material}
 blade {
   let body = box(135mm, 110mm, 700mm).move(z = 350mm).material(finish)
 }
@@ -375,16 +414,33 @@ trail {}
   const grain = await textureScreenshot("surface-noise", noise);
   const bumped = await textureScreenshot("surface-normals", normals);
   const glow = await textureScreenshot("surface-bloom", normals + ".bloom(1.0)");
+  await page.evaluate(() => { scriptSaberTest.hideSurface = true; });
+  const background = await textureScreenshot("surface-background", normals);
+  await page.evaluate(() => { scriptSaberTest.hideSurface = false; });
   const textureClip = (await state()).clip;
   const stripes = await measureScreenshot(page, strip, textureClip, plain);
   const noisePixels = await measureScreenshot(page, grain, textureClip, smooth);
   const normalPixels = await measureScreenshot(page, bumped, textureClip, grain);
-  const bloomPixels = await measureScreenshot(page, glow, textureClip, bumped);
-  check("surface-stripes-noise-and-bloom-halo", { stripes, noisePixels, normalPixels, bloomPixels },
+  const bloomPixels = await measureScreenshot(page, glow, textureClip, bumped, background);
+  const silhouette = await measureScreenshot(page, bumped, textureClip, background);
+  check("surface-stripes-noise-and-bloom-halo", { stripes, noisePixels, normalPixels, bloomPixels, silhouette },
     stripes.changed > 1000 && noisePixels.changed > 1000 && normalPixels.changed > 1000
-    && bloomPixels.brighter > 500 && bloomPixels.halo > 100);
+    && silhouette.changed > 1000 && bloomPixels.brighter > 500 && bloomPixels.halo > 100);
+
+  stage = "rgba8-output";
+  await page.evaluate(() => sessionStorage.setItem("forceRgba8", "1"));
+  await reload();
+  const packedName = "surface-rgba8.scriptsaber";
+  await drop(packedName, Buffer.from(surface(".unlit()", "#804020")));
+  await selected(packedName);
+  const final = await measureScreenshot(page, await screenshot("surface-rgba8.png"), (await state()).clip);
+  const rgba8 = await page.evaluate(() => scriptSaberTest.rgba8);
+  check("rgba8-final-srgb", { rgba8, final }, rgba8 && final.fixed > 1000);
+  await reload();
 
   stage = "surface-reference";
+  const trails = await measureTrailBlend(page);
+  check("trail-linear-blend", trails, trails.length === 8 && trails.every(test => test.error <= 2 / 255));
   const optics = await measureOptics(page);
   const pc = [];
   for (const filename of (process.env.SCRIPTSABER_PC_SURFACE_RESULTS ?? "").split(delimiter).filter(Boolean)) {
@@ -398,28 +454,32 @@ trail {}
     stage = "desktop-surface-comparison";
     await tab("ai");
     const cases = [];
-    for (const metallic of [0, 1]) {
-      for (const roughness of ["0.2", "0.5", "0.8"]) {
-        const name = `metal-${metallic}-rough-${roughness}`;
-        const filename = `${name}.png`;
-        const source = await readFile(resolve(desktopSurfaces, "fixtures", `${name}.scriptsaber`), "utf8");
-        const write = await chatReply("write", source);
-        assert.ok(write.ok && write.diagnostics.length === 0, JSON.stringify(write.diagnostics));
-        const { png } = await captureChatPreview("view front size 512 mode 3d focus blade.ball isolate");
-        await writeFile(new URL(filename, output), png);
-        result.screenshots.push(filename);
-        const desktop = await readFile(resolve(desktopSurfaces, "spheres", filename));
-        cases.push({ name, ...await measureSphereSrgb(page, desktop, png) });
-      }
+    for (const { name, source } of spheres) {
+      const filename = `${name}.png`;
+      assert.equal(await readFile(resolve(desktopSurfaces, "fixtures", `${name}.scriptsaber`), "utf8"), source);
+      const write = await chatReply("write", source);
+      assert.ok(write.ok && write.diagnostics.length === 0, JSON.stringify(write.diagnostics));
+      const { png } = await captureChatPreview(sphereView);
+      await writeFile(new URL(filename, output), png);
+      result.screenshots.push(filename);
+      const desktop = await readFile(resolve(desktopSurfaces, "spheres", filename));
+      cases.push({ name, ...await measureSphereSrgb(page, desktop, png) });
     }
     check("desktop-surface-mean-srgb", cases,
-      cases.every(sample => sample.count > 40_000 && sample.delta.every(channel => channel <= 2 / 255)));
+      cases.length === spheres.length && cases.every(sample => sample.count > 40_000 && sample.delta.every(channel => channel <= 2 / 255)));
   }
+  stage = "import-collisions";
+  await checkImports({ page, context, drop, check, selected, stored, waitForStorage, reload, state, wait });
+  stage = "save-conflicts";
+  await checkSaveConflicts({ page, context, drop, check, selected, stored, waitForStorage, reload, state, wait,
+    downloads, tab, workArea, cell });
+  stage = "catalog-limits";
+  await checkCatalogLimits(browser, origin + prefix, check);
   stage = "distribution-guide-page";
   const guideContext = await browser.newContext({
     viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.25, locale: "ja-JP",
   });
-  const guidePage = await guideContext.newPage();
+  guidePage = await guideContext.newPage();
   guidePage.on("pageerror", error => result.errors.push(`guide: ${error.message}`));
   guidePage.on("console", msg => { if (msg.type() === "error") result.errors.push(`guide: ${msg.text()}`); });
   guidePage.on("response", response => {
@@ -427,43 +487,44 @@ trail {}
   });
   await guidePage.goto(origin + prefix + "guide.html");
   await guidePage.locator("#guide-mod-downloads a.download-link").first().waitFor({ state: "visible", timeout: 6000 });
-  const modDirectLinks = await guidePage.locator("#guide-mod-downloads a.download-link").evaluateAll(
-    items => items.map(link => ({ href: link.href, text: link.textContent, hasDownload: link.hasAttribute("download") })),
-  );
-  const desktopDirectLinks = await guidePage.locator("#guide-desktop-downloads a.download-link").evaluateAll(
-    items => items.map(link => ({ href: link.href, text: link.textContent, hasDownload: link.hasAttribute("download") })),
-  );
+  await checkDownloads(guidePage, check, "guide", "ja");
+  await checkHistory(guidePage, check);
   const guideJaVisible = await guidePage.getByRole("heading", { name: "PC Mod のインストール", exact: true }).isVisible()
     && await guidePage.getByRole("heading", { name: "使い方", exact: true }).isVisible()
     && await guidePage.getByText("ZIP をドロップ", { exact: true }).isVisible();
   await guidePage.screenshot({ path: fileURLToPath(new URL("guide-page-ja.png", output)), fullPage: true });
   result.screenshots.push("guide-page-ja.png");
   await guidePage.getByRole("button", { name: "英語に切り替え", exact: true }).click();
+  await checkDownloads(guidePage, check, "guide", "en");
+  await checkStaticDownloads(browser, origin + prefix, check);
   const guideEnVisible = await guidePage.getByRole("heading", { name: "Install PC Mod", exact: true }).isVisible()
     && await guidePage.getByRole("heading", { name: "How to Use", exact: true }).isVisible()
     && await guidePage.getByText("Drop the ZIP", { exact: true }).isVisible();
   await guidePage.screenshot({ path: fileURLToPath(new URL("guide-page-en.png", output)), fullPage: true });
   result.screenshots.push("guide-page-en.png");
-  await guideContext.close();
   check("distribution-guide-page", {
-    modDirectLinks, desktopDirectLinks, guideJaVisible, guideEnVisible,
-  }, guideJaVisible && guideEnVisible
-    && modDirectLinks.length >= 1
-    && modDirectLinks[0].href === expectedModUrl && modDirectLinks[0].hasDownload
-    && desktopDirectLinks.length === 1
-    && desktopDirectLinks[0].href === expectedDesktopUrl && desktopDirectLinks[0].hasDownload);
+    guideJaVisible, guideEnVisible,
+  }, guideJaVisible && guideEnVisible && !result.errors.some(error => error.startsWith("guide")));
 
+  await guideContext.close();
+  stage = "browser-and-webgl-errors";
   const glError = await page.locator("canvas").evaluate(canvas => canvas.getContext("webgl2").getError());
   check("no-browser-or-webgl-errors", { glError, errors: result.errors }, glError === 0 && !result.errors.length);
   result.outcome = "passed";
 } catch (error) {
   result.error = error.stack;
   result.stage = stage;
-  if (page) {
-    result.status = await page.locator('[role="status"]').textContent().catch(() => null);
-    result.failureState = await page.evaluate(() => scriptSaberTest.read()).catch(() => null);
-    await page.screenshot({ path: fileURLToPath(new URL("failure.png", output)) }).catch(() => {});
-    result.screenshots.push("failure.png");
+  const failed = stage === "distribution-guide-page" ? guidePage : page;
+  if (failed) {
+    result.failureUrl = failed.url();
+    result.status = await failed.evaluate(() => document.querySelector('[role="status"]')?.textContent).catch(() => null);
+    result.failureState = await failed.evaluate(() => window.scriptSaberTest?.read()).catch(() => null);
+    try {
+      await failed.screenshot({ path: fileURLToPath(new URL("failure.png", output)), fullPage: failed === guidePage });
+      result.screenshots.push("failure.png");
+    } catch (captureError) {
+      result.captureError = captureError.message;
+    }
   }
   process.exitCode = 1;
 } finally {

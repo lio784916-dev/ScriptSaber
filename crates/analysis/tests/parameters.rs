@@ -8,6 +8,77 @@ fn source(declaration: &str) -> String {
 }
 
 #[test]
+fn invalid_step_is_independent_of_previous_errors() {
+    for prefix in ["", "let broken = unknown\n"] {
+        let text = source(&format!(
+            "{prefix}param width = 32mm range(20mm, 60mm) step(0mm)"
+        ));
+        let analysis = analyze(&text);
+        let width = analysis
+            .declarations()
+            .iter()
+            .find(|d| d.name == "width")
+            .unwrap();
+        assert_eq!(width.value_type, ValueType::Unknown);
+        assert!(
+            analysis
+                .diagnostics()
+                .iter()
+                .any(|d| d.range == width.range && d.message.contains("step"))
+        );
+    }
+}
+
+#[test]
+fn literals_agree_in_static_and_frame_declarations() {
+    let tiny = format!("0.{}1", "0".repeat(400));
+    let small = format!("0.{}1", "0".repeat(300));
+    let converted = format!("0.{}5mm", "0".repeat(323));
+    for (value, dimension) in [
+        (tiny.as_str(), None),
+        (converted.as_str(), None),
+        (small.as_str(), Some(Dimension::Scalar)),
+        ("0.000", Some(Dimension::Scalar)),
+        ("1mm", Some(Dimension::Length)),
+        ("1cm", Some(Dimension::Length)),
+        ("1m", Some(Dimension::Length)),
+        ("1ms", Some(Dimension::Time)),
+        ("1s", Some(Dimension::Time)),
+        ("1deg", Some(Dimension::Angle)),
+        ("1rad", None),
+    ] {
+        for frame in [false, true] {
+            let binding = format!("let value = {value}");
+            let (outer, inner) = if frame {
+                ("", binding.as_str())
+            } else {
+                (binding.as_str(), "")
+            };
+            let text = format!(
+                "{outer} blade {{ let body = box(1mm,1mm,1mm).onFrame {{ {inner} }} }} grip {{}} trail {{}}"
+            );
+            let expected = dimension.filter(|d| !frame || d.usable_in_frame());
+            assert_eq!(
+                scriptsaber_lang::open(text.as_bytes()).is_ok(),
+                expected.is_some(),
+                "{text}"
+            );
+            let analysis = analyze(&text);
+            assert_eq!(
+                analysis
+                    .declarations()
+                    .iter()
+                    .find(|d| d.name == "value")
+                    .unwrap()
+                    .value_type,
+                expected.map_or(ValueType::Unknown, ValueType::Number),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn author_analysis_recognizes_parameters() {
     let text = source("param width = 32mm range(20mm, 60mm) step(1mm) label(\"刃の幅\")");
     let analysis = analyze(&text);

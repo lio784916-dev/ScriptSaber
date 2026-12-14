@@ -1,4 +1,4 @@
-use super::{Node, Page, ViewModel, workspace::*};
+use super::{Node, ViewModel, workspace::*};
 use scriptsaber_preview::Pane;
 
 use scriptsaber_ui::{engine::*, theme::THEME};
@@ -15,7 +15,7 @@ pub fn vr_pane_view(vm: &ViewModel, pane: Pane) -> Node {
         ])
         .gap(s.sm),
         Pane::Main => preview(vm),
-        Pane::Right => tabs(vm, &Page::ALL[..4]),
+        Pane::Right => tabs(vm),
     };
     column([content]).padding(s.md + 2.0)
 }
@@ -30,10 +30,6 @@ pub fn vr_solo_view(vm: &ViewModel) -> Node {
     ])
     .height(36.0)
     .gap(s.sm);
-    let body = row([
-        preview(vm).grow(48.0),
-        tabs(vm, &[Page::Sabers, Page::Adjustments, Page::Events]).grow(52.0),
-    ])
-    .gap(s.md + 2.0);
+    let body = row([preview(vm).grow(48.0), tabs(vm).grow(52.0)]).gap(s.md + 2.0);
     column([header, body]).padding(s.md + 2.0).gap(s.md)
 }

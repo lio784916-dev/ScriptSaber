@@ -8,8 +8,8 @@
 //! - 範囲は解析時に借用したソース上の半開 UTF-8 バイト範囲である。
 //! - 完全で有効なソースは診断を返さない。不完全なソースは後続の宣言やブロックに
 //!   回復し、曖昧なスコープでは確実な候補に絞る。
-//! - 依存は lang、model、frame と Rust 標準ライブラリに限る。frame の演算を
-//!   式の推論でも使う。
+//! - ワークスペース外のクレートに依存しない。式の推論でも frame の演算を使い、
+//!   入力上限は ABI と共有する。
 
 use scriptsaber_abi::MAX_SOURCE_BYTES;
 use std::{collections::HashSet, ops::Range};
@@ -60,14 +60,15 @@ pub struct AnalysisDiagnostic {
     pub message: String,
 }
 
-/// A named `let` declaration recovered from the current document.
+/// A named `let`, `param` or `event` declaration recovered from the current document.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declaration {
     /// The source spelling of the name.
     pub name: String,
     /// Half-open UTF-8 byte range of the name token.
     pub range: Range<usize>,
-    /// Half-open UTF-8 byte range of its right-hand side.
+    /// Half-open UTF-8 byte range of the value (excluding `.onFrame`),
+    /// parameter default or event condition (excluding `when`).
     pub expression: Range<usize>,
     /// Its inferred type, when available.
     pub value_type: ValueType,
@@ -183,11 +184,21 @@ impl Analysis<'_> {
 
     /// In-scope, typed bindings, with shadowed and deleted names removed.
     pub fn visible_declarations(&self, offset: usize) -> impl Iterator<Item = &Declaration> {
+        self.visible_bindings(offset, false)
+    }
+
+    fn visible_bindings(
+        &self,
+        offset: usize,
+        globals_only: bool,
+    ) -> impl Iterator<Item = &Declaration> {
         let context = scope_context(self.source, &self.blocks, offset);
         let mut seen = HashSet::new();
         self.declarations.iter().rev().filter(move |binding| {
             context.is_some_and(|(scope, owner)| {
-                scope != Scope::Adjust && visible_in(binding, owner, offset, &self.blocks)
+                scope != Scope::Adjust
+                    && (!globals_only || binding.scope == Scope::Global)
+                    && visible_in(binding, owner, offset, &self.blocks)
             }) && seen.insert(binding.name.as_str())
                 && binding.value_type != ValueType::Unknown
         })

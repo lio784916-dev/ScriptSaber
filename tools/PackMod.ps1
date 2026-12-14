@@ -13,7 +13,7 @@ $stage = Join-Path $build 'package'
 
 Push-Location $root
 try {
-    & cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber
+    & cargo build --offline --locked --release --target x86_64-pc-windows-msvc --target-dir target -p scriptsaber
     if ($LASTEXITCODE -ne 0) { throw "Rust build failed ($LASTEXITCODE)." }
     $managed = Join-Path $build 'dotnet'
     $buildProperties = & dotnet build mod/ScriptSaber/ScriptSaber.csproj -c Release -m:1 --disable-build-servers -t:Build "-p:BeatSaberDir=$game" "-p:ArtifactsPath=$managed" '-getProperty:ScriptSaberModVersion,ScriptSaberGameVersion'

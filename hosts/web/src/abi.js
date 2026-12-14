@@ -1,6 +1,6 @@
 import {
   ActionInfo, AtlasInfo, InputEvent, MaterialInfo, MeshInfo, MeshVertex, PreviewGridLine,
-  PreviewScene, PreviewTrailInfo, PreviewTrailVertex, StepInfo, UiDrawBatch, UiMeshInfo, UiVertex,
+  PreviewRigidTransform, PreviewScene, PreviewTrailInfo, PreviewTrailVertex, StepInfo, UiDrawBatch, UiMeshInfo, UiVertex,
   BUFFER_TOO_SMALL as SMALL, HOST_WEB, INVALID_SOURCE, NOT_FOUND, OK, PANE_MAIN,
   TEXTURE_NOISE, TEXTURE_STRIPES,
 } from "./abi.generated.js";
@@ -96,8 +96,9 @@ export class Runtime {
     return reply.result;
   }
 
-  catalog(entries) {
+  catalog(entries, adjustedParents) {
     check(this.send("sync_catalog", encode.encode(JSON.stringify(entries))), "sync catalog");
+    check(this.send("sync_adjusted", encode.encode(JSON.stringify(adjustedParents))), "sync adjusted sources");
   }
 
   register(id, bytes, adjusted = false) {
@@ -213,7 +214,9 @@ export class Runtime {
   grid(count) {
     if (!count) return [];
     const out = this.region("previewGrid", count * PreviewGridLine.size);
-    check(this.call("preview_grid", out, count), "preview grid");
+    const written = this.region("result", WORD);
+    check(this.call("preview_grid_lines", out, count, written), "preview grid");
+    if (this.words(written, 1)[0] !== count) throw new Error("Preview grid changed after reading the scene");
     const values = this.floats(out, count * PreviewGridLine.size / WORD);
     const words = this.words(out, values.length);
     return Array.from({ length: count }, (_, index) => {
@@ -245,10 +248,19 @@ export class Runtime {
   }
 
   trail(index) {
-    return this.geometry("preview_trail", index, PreviewTrailVertex.size, PreviewTrailInfo, PreviewTrailInfo.blend, PreviewTrailInfo.emission);
+    return this.geometry("preview_trail_vertices", index, PreviewTrailVertex.size, PreviewTrailInfo, PreviewTrailInfo.blend, PreviewTrailInfo.emission);
   }
 
   material(index) {
+    const matrix = PreviewRigidTransform;
+    const address = this.region("result", matrix.size);
+    check(this.call("preview_mesh_inverse", index, address), "inverse placement");
+    const values = this.floats(address, word(matrix.size));
+    const inverse = new Float32Array(16);
+    [matrix.row_x, matrix.row_y, matrix.row_z].forEach((offset, row) => {
+      for (let col = 0; col < 4; col++) inverse[col * 4 + row] = values[word(offset) + col];
+    });
+    inverse[15] = 1;
     const out = this.region("result", MaterialInfo.size);
     check(this.call("preview_material", index, out), "preview material");
     const f = this.floats(out, MaterialInfo.size / WORD);
@@ -256,7 +268,7 @@ export class Runtime {
     const texture = u[word(MaterialInfo.texture)];
     const colors = word(MaterialInfo.stripe_colors), range = word(MaterialInfo.noise_range);
     return {
-      color: u[word(MaterialInfo.color)], emission: f[word(MaterialInfo.emission)],
+      inverse, color: u[word(MaterialInfo.color)], emission: f[word(MaterialInfo.emission)],
       optics: Float32Array.of(f[word(MaterialInfo.metallic)], f[word(MaterialInfo.roughness)], f[word(MaterialInfo.fresnel)]),
       bloom: f[word(MaterialInfo.bloom)], unlit: u[word(MaterialInfo.unlit)],
       stripes: [texture === TEXTURE_STRIPES ? u[word(MaterialInfo.stripe_repeat)] : 0, u[word(MaterialInfo.stripe_axis)]],

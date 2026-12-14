@@ -94,6 +94,13 @@ abi_structs! {
     }
 
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    struct PreviewRigidTransform {
+        row_x: [f32; 4] => "M00 M01 M02 M03",
+        row_y: [f32; 4] => "M10 M11 M12 M13",
+        row_z: [f32; 4] => "M20 M21 M22 M23",
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
     struct PreviewGridLine {
         start_m: [f32; 3] => "StartX StartY StartZ",
         end_m: [f32; 3] => "EndX EndY EndZ",
@@ -106,6 +113,9 @@ abi_structs! {
         position: [f32; 3] => "X Y Z",
         color: u32,
         bloom_alpha: f32,
+        intensity: f32,
+        direction: [f32; 3] => "DirectionX DirectionY DirectionZ",
+        signed_half_width_m: f32,
     }
 
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -234,7 +244,7 @@ abi_structs! {
         latest: u32 => "Latest" as FrameEvent,
         combo: u32,
         reserved: u32,
-        events: [FrameEventState; FRAME_EVENT_COUNT] => "NoteCut WrongDirection WrongHand BombCut FullCombo",
+        events: [FrameEventState; FRAME_EVENT_COUNT] => "FrameEvent",
     }
 
     #[derive(Clone, Copy, Debug, Default)]

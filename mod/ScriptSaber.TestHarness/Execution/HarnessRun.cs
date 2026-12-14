@@ -20,6 +20,7 @@ namespace ScriptSaber.TestHarness.Execution
     internal sealed partial class HarnessRun
     {
         private const string CaseId = "01";
+        private readonly List<string> images = new List<string>();
         private readonly List<GameError> gameErrors = new List<GameError>();
         private bool gameErrorsClosed;
         private readonly Stopwatch elapsed = Stopwatch.StartNew();
@@ -29,9 +30,9 @@ namespace ScriptSaber.TestHarness.Execution
         private readonly int processId;
         private readonly Logger logger;
         private volatile string phase = "request";
-        private ReadOnlyCollection<byte>? sourceRead;
-        private string? inputSha256;
-        private int sourceReads;
+        private readonly List<ReadOnlyCollection<byte>> sources = new List<ReadOnlyCollection<byte>>();
+        private readonly List<string> sourceHashes = new List<string>();
+        private string? inputSha256 => sourceHashes.LastOrDefault();
         private CaseResult? result;
         private Func<object>? eventDiagnostics;
         private string outcome = "error";
@@ -62,8 +63,8 @@ namespace ScriptSaber.TestHarness.Execution
                 yield break;
             }
 
-            var context = new CaseContext(deadline, processId, value => phase = value, WriteLog, WriteAtomic,
-                ReadInputSource, diagnostics => eventDiagnostics = diagnostics, completed => result = completed);
+            var context = new CaseContext(deadline, processId, value => phase = value, WriteLog, WriteImage,
+                FinishSourceRead, diagnostics => eventDiagnostics = diagnostics, completed => result = completed);
             var flow = new GameFlow(scenes, context);
             Exception? failure;
             string failurePhase;
@@ -104,7 +105,7 @@ namespace ScriptSaber.TestHarness.Execution
 
                     if (returnFailure != null)
                     {
-                        failurePhase = phase;
+                        if (failure == null) failurePhase = phase;
                         failure = failure == null ? returnFailure : new AggregateException(failure, returnFailure);
                     }
                 }
@@ -121,17 +122,28 @@ namespace ScriptSaber.TestHarness.Execution
         internal void Publish(string failurePhase, Exception? failure)
         {
             if (failure == null)
-                PublishResult(result!);
-            else
             {
+                try
+                {
+                    PublishResult(result!);
+                }
+                catch (Exception outputError)
+                {
+                    failure = outputError;
+                }
+            }
+            if (failure != null)
+            {
+                outcome = "error";
                 FinishSourceRead();
+                lock (gameErrors) gameErrorsClosed = true;
                 logger.Error(failure);
                 PublishError(failurePhase, failure);
             }
 
             WriteLog(failure == null ? "Run complete." : $"Run failed in {failurePhase}: {failure}");
             string[] artifacts = new[] { "result.json", "error.json", "harness.log" }
-                .Concat(ImageNames)
+                .Concat(images)
                 .Where(name => File.Exists(Path.Combine(directory, name)))
                 .ToArray();
             WriteJson("done.json", new { runId, caseId = CaseId, sessionId, processId, inputSha256, outcome, artifacts });
@@ -160,7 +172,7 @@ namespace ScriptSaber.TestHarness.Execution
 
             if (eventCheck == "Smoke" && (bool?)request["reflectionCheck"] == true)
                 throw new InvalidDataException("Smoke requires its own standalone run.");
-            ValidateChecks(request, eventCheck);
+            using var checkScope = SetUpChecks(request, eventCheck);
             string expectedInputSha256;
             using (var stream = File.OpenRead(inputPath!))
             using (var hash = SHA256.Create())
@@ -211,46 +223,38 @@ namespace ScriptSaber.TestHarness.Execution
             assertions["noGameErrors"] = errors.Length == 0;
             string resultOutcome = assertions.Values.All(value => value) ? "passed" : "failed";
             PublishChecks(completed, errors, resultOutcome);
+            outcome = resultOutcome;
         }
 
         private void PublishEvents(EventCaseResult events, GameError[] errors, string resultOutcome, object? reflectionCheck)
         {
             var assertions = events.Assertions;
-            outcome = resultOutcome;
             WriteJson("result.json", new
             {
-                runId, caseId = CaseId, sessionId, processId, inputSha256, outcome,
+                runId, caseId = CaseId, sessionId, processId, inputSha256, outcome = resultOutcome,
                 screenshot = events.Screenshot(),
                 assertions, observed = events.Observed, frames = events.Frames, gameErrors = errors, reflectionCheck,
             });
-            WriteLog($"The gameplay events check {events.Check} {outcome}.");
+            WriteLog($"The gameplay events check {events.Check} {resultOutcome}.");
         }
 
-        private (int Count, string? Sha256) ReadInputSource()
-        {
-            FinishSourceRead();
-            return (sourceReads, inputSha256);
-        }
+        private void RecordGameplaySource(ReadOnlyCollection<byte> source) => sources.Add(source);
 
-        private void RecordGameplaySource(ReadOnlyCollection<byte> source)
+        private IReadOnlyList<string> FinishSourceRead()
         {
-            sourceRead = source;
-            sourceReads++;
-        }
-
-        private void FinishSourceRead()
-        {
-            if (sourceRead == null)
-                return;
-
-            using var hash = SHA256.Create();
-            inputSha256 = FormatHash(hash.ComputeHash(sourceRead.ToArray()));
-            sourceRead = null;
+            if (sources.Count != 0)
+            {
+                using var hash = SHA256.Create();
+                foreach (var source in sources)
+                    sourceHashes.Add(FormatHash(hash.ComputeHash(source.ToArray())));
+                sources.Clear();
+            }
+            return sourceHashes;
         }
 
         private void RecordUnityError(string message, string stackTrace, LogType type)
         {
-            if (type == LogType.Error || type == LogType.Assert || type == LogType.Exception)
+            if (!ReadingDiagnosticCube && (type == LogType.Error || type == LogType.Assert || type == LogType.Exception))
                 RecordGameError("UnityEngine", type.ToString(), message, stackTrace);
         }
 
@@ -261,10 +265,8 @@ namespace ScriptSaber.TestHarness.Execution
         {
             lock (gameErrors)
             {
-                string currentPhase = phase;
-                if (!gameErrorsClosed && (currentPhase == "levelLoad" || currentPhase == "soloTransition"
-                    || currentPhase == "capture" || currentPhase == "returnToMenu"))
-                    gameErrors.Add(new GameError(currentPhase, DateTime.UtcNow, source, severity, message, stackTrace));
+                if (!gameErrorsClosed)
+                    gameErrors.Add(new GameError(phase, DateTime.UtcNow, source, severity, message, stackTrace));
             }
         }
 
@@ -285,7 +287,11 @@ namespace ScriptSaber.TestHarness.Execution
 
         private void WriteJson(string name, object value) => HarnessSession.WriteJson(directory, name, value);
 
-        private void WriteAtomic(string name, byte[] bytes) => HarnessSession.WriteAtomic(directory, name, bytes);
+        private void WriteImage(string name, byte[] bytes)
+        {
+            HarnessSession.WriteAtomic(directory, name, bytes);
+            images.Add(name);
+        }
 
         private static string FormatHash(byte[] hash) => BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
 

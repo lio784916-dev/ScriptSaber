@@ -27,6 +27,7 @@ using ScriptSaber.Viewer;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 using VRUIControls;
 using Object = UnityEngine.Object;
@@ -106,12 +107,6 @@ namespace ScriptSaber.TestHarness.Checks.Menu
 
         private const string Source = "active.scriptsaber";
         private static readonly string UserDirectory = Path.Combine(UnityGame.UserDataPath, "ScriptSaber");
-        internal static readonly string[] ImageNames = {
-            "menu-left.png", "menu-mods.png", "viewer-left.png", "viewer-main.png", "viewer-right.png",
-            "viewer-solo.png", "viewer-main-model.png", "viewer-solo-model.png", "source-main.png",
-            "source-right.png", "source-section.png", "source-texture.png", "source-material.png", "gameplay-mod-off.png",
-            "surface-reflection-menu-model.png"
-        };
         private const string Peer = "Harness";
         private readonly MenuInput menuInput = new MenuInput();
         private readonly MenuHandheldProbe handheld = new MenuHandheldProbe();
@@ -177,6 +172,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             public int CameraSamples { get; set; }
             public float FrameMs { get; set; }
             public float? SwingTravel { get; set; }
+            public int? RibbonPixels { get; set; }
         }
 
         internal sealed class StickMeasurement
@@ -189,6 +185,15 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             public float MinZoomScaleRatio { get; set; }
         }
 
+        // Keep the same BSML peer across Solo entries without leaving the menu input patches active.
+        internal sealed class PeerTab : IDisposable
+        {
+            internal PeerTab() =>
+                GameplaySetup.Instance.AddTab(Peer, "ScriptSaber.TestHarness.ProbeTab.bsml", this, MenuType.Solo);
+
+            public void Dispose() => GameplaySetup.Instance.RemoveTab(Peer);
+        }
+
         internal SaberMenuProbe()
         {
             if (MenuInput.IsActive) throw new InvalidOperationException("A menu probe is already active.");
@@ -197,7 +202,6 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             {
                 menuInput.Activate(MeasureRay);
                 ViewerMenu.ReadStick = ReadStick;
-                GameplaySetup.Instance.AddTab(Peer, "ScriptSaber.TestHarness.ProbeTab.bsml", this, MenuType.Solo);
                 menuInput.Patch();
             }
             catch
@@ -209,7 +213,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
 
 
         internal IEnumerable Run(string mode, byte[] input, CaseContext context, Measurements measured,
-            SurfaceReflectionProbe? reflections)
+            SurfaceReflectionProbe? reflections, bool checkWidth)
         {
             float deadline = context.Deadline;
             Action<string, byte[]> write = context.WriteImage;
@@ -262,7 +266,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                 if (visibleCenter >= listBottom)
                     foreach (object? step in Scroll(right, 0.5f, 0.5f, visibleCenter - (listBottom - rowHeight))) yield return step;
                 foreach (object? step in Click(right, (28f + Width(right) - 35f) / 2f, center - ScrollOffset(right))) yield return step;
-                foreach (object? step in SetAdjustments(right, input)) yield return step;
+                foreach (object? step in SetAdjustments(right, checkWidth)) yield return step;
             }
 
             byte[] applied = File.ReadAllBytes(derivative);
@@ -282,7 +286,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             foreach (object? step in Measure(left, main, "viewer-left.png", write, value => measured.Left = value)) yield return step;
             foreach (object? step in Measure(main, main, "viewer-main.png", write, value => measured.Main = value)) yield return step;
             foreach (object? step in Measure(right, main, "viewer-right.png", write, value => measured.Right = value)) yield return step;
-            foreach (object? step in ProbeSwing(main, measured.Main!)) yield return step;
+            foreach (object? step in ProbeSwing(main, measured.Main!, checkWidth)) yield return step;
             foreach (object? step in ProbeSource(main, right, applied, measured, write)) yield return step;
 
             MethodInfoBack(flow, main);
@@ -295,30 +299,27 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                 throw new InvalidDataException("Leaving the dedicated viewer did not hide the model and its grid.");
 
             ViewerPanel compact = null!;
-            Tab mods = null!, peer = null!, soloEntry = null!;
-            SoloFreePlayFlowCoordinator soloFlow = null!;
-            GameplaySetupViewController setup = null!;
+            SoloVisit solo = null!;
             for (int visit = 0; visit < 2; visit++)
             {
-                foreach (object? step in OpenSolo(deadline, (panel, nativeMods, other, tab, selection, selectionFlow) =>
-                {
-                    (compact, mods, peer, soloEntry, setup, soloFlow) = (panel, nativeMods, other, tab, selection, selectionFlow);
-                }, visit == 0 ? write : null)) yield return step;
+                foreach (object? step in OpenSolo(deadline, value => solo = value, visit == 0 ? write : null))
+                    yield return step;
+                compact = solo.Panel;
                 VerifySelection(compact, applied, adjusted: true);
                 VerifySettings(compact, true);
                 if (visit != 0) break;
-                foreach (object? step in ClickNative(MenuNavigation.Cell(peer))) yield return step;
-                if (!peer.isActiveAndEnabled || compact.CanReceivePointer || Exhibit(compact).gameObject.activeInHierarchy
+                foreach (object? step in ClickNative(MenuNavigation.Cell(solo.Peer))) yield return step;
+                if (!solo.Peer.isActiveAndEnabled || compact.CanReceivePointer || Exhibit(compact).gameObject.activeInHierarchy
                     || Grid(compact).gameObject.activeInHierarchy)
                     throw new InvalidDataException("Switching Mods tabs did not release the Solo viewer.");
-                foreach (object? step in MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative)) yield return step;
+                foreach (object? step in MenuNavigation.ExitSolo(deadline, solo.Flow, solo.Setup, solo.Mods, mainMenu, ClickNative)) yield return step;
                 MainEntry(mainMenu);
             }
 
             // The far right of the Solo strip must still be Events. It would be Source with four tabs.
             foreach (string page in new[] { "adjustments", "events", "sabers" })
                 foreach (object? step in SelectPage(compact, page)) yield return step;
-            measured.SoloTabsVerified = (string?)State(compact)["page"] == "sabers" && soloEntry.isActiveAndEnabled;
+            measured.SoloTabsVerified = (string?)State(compact)["page"] == "sabers" && solo.Entry.isActiveAndEnabled;
             if (mode == "hide")
             {
                 foreach (object? step in SelectPage(compact, "adjustments")) yield return step;
@@ -342,7 +343,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             foreach (object? step in ProbeStick(compact, soloStick)) yield return step;
             measured.SoloStick = soloStick;
             foreach (object? step in Measure(compact, compact, "viewer-solo.png", write, value => measured.Solo = value)) yield return step;
-            foreach (object? step in ProbeSwing(compact, measured.Solo!)) yield return step;
+            foreach (object? step in ProbeSwing(compact, measured.Solo!, checkWidth)) yield return step;
 
             measured.ParentSha256 = Hash(File.ReadAllBytes(Path.Combine(UserDirectory, Source)));
             if (measured.ParentSha256 != parentHash)
@@ -358,7 +359,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                 foreach (object? step in SetEnabled(compact, false)) yield return step;
                 measured.SoloOffVerified = true;
             }
-            foreach (object? step in MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative,
+            foreach (object? step in MenuNavigation.ExitSolo(deadline, solo.Flow, solo.Setup, solo.Mods, mainMenu, ClickNative,
                 () => measured.PreviewReleased = !compact.CanReceivePointer && !Exhibit(compact).gameObject.activeInHierarchy
                     && !Grid(compact).gameObject.activeInHierarchy))
                 yield return step;
@@ -370,17 +371,14 @@ namespace ScriptSaber.TestHarness.Checks.Menu
         {
             float deadline = context.Deadline;
             MainMenuViewController mainMenu = MenuNavigation.MainMenu();
-            ViewerPanel compact = null!;
-            Tab mods = null!;
-            GameplaySetupViewController setup = null!;
-            SoloFreePlayFlowCoordinator soloFlow = null!;
-            foreach (object? step in OpenSolo(deadline, (panel, nativeMods, peer, entry, selection, selectionFlow) =>
-                (compact, mods, setup, soloFlow) = (panel, nativeMods, selection, selectionFlow)))
+            SoloVisit solo = null!;
+            foreach (object? step in OpenSolo(deadline, value => solo = value))
                 yield return step;
+            var compact = solo.Panel;
             VerifySettings(compact, false);
             foreach (object? step in SetEnabled(compact, true)) yield return step;
             VerifySelection(compact, measured.AppliedSource, adjusted: true);
-            foreach (object? step in MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative))
+            foreach (object? step in MenuNavigation.ExitSolo(deadline, solo.Flow, solo.Setup, solo.Mods, mainMenu, ClickNative))
                 yield return step;
             measured.SoloOnVerified = true;
             measured.LaserPreserved &= laserPreserved;
@@ -394,18 +392,21 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             var result = measured.Handheld = new MenuHandheldProbe.HandheldMeasurements();
             VerifySelection(main, input, adjusted: false);
             float switchY = Height(main) - 12f - 6f - 36f - 4f - 18f;
-            Tab mods = null!;
-            GameplaySetupViewController setup = null!;
-            SoloFreePlayFlowCoordinator soloFlow = null!;
+            SoloVisit solo = null!;
             foreach (object? step in handheld.Run(flow, panes, main, switchY, deadline, result, write, reflections,
                 clickMain: (x, y) => Click(main, x, y),
                 triggerTrial: TriggerTrial,
                 selectSource: () => SelectPage(right, "source"),
+                sourcePosition: () =>
+                {
+                    var source = State(main)["source"];
+                    return ((int?)source?["stop"], (int?)source?["steps"]);
+                },
                 captureExhibit: CaptureExhibit,
                 close: () => MethodInfoBack(flow, main),
                 reopen: () => ClickNative(MainEntry(mainMenu)),
                 openSolo: OpenHandheldSolo,
-                exitSolo: () => MenuNavigation.ExitSolo(deadline, soloFlow, setup, mods, mainMenu, ClickNative),
+                exitSolo: () => MenuNavigation.ExitSolo(deadline, solo.Flow, solo.Setup, solo.Mods, mainMenu, ClickNative),
                 complete: () =>
                 {
                     measured.ParentSha256 = Hash(File.ReadAllBytes(Path.Combine(UserDirectory, Source)));
@@ -425,7 +426,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                     yield break;
 
                 var model = ExhibitRenderers(main);
-                reflections.Capture("menu-model", model);
+                reflections.Capture(SurfaceReflectionProbe.MenuModel, model);
                 if (model.Length > 0)
                     foreach (object? step in CaptureModel(main, MenuNavigation.MenuCamera(), "surface-reflection-menu-model.png", write))
                         yield return step;
@@ -433,16 +434,21 @@ namespace ScriptSaber.TestHarness.Checks.Menu
 
             IEnumerable OpenHandheldSolo()
             {
-                ViewerPanel solo = null!;
-                foreach (object? step in OpenSolo(deadline, (panel, tab, peer, entry, selection, selectionFlow) =>
-                    (solo, mods, setup, soloFlow) = (panel, tab, selection, selectionFlow)))
+                foreach (object? step in OpenSolo(deadline, value => solo = value))
                     yield return step;
-                VerifySelection(solo, input, adjusted: false);
+                VerifySelection(solo.Panel, input, adjusted: false);
             }
         }
 
-        private IEnumerable OpenSolo(float deadline,
-            Action<ViewerPanel, Tab, Tab, Tab, GameplaySetupViewController, SoloFreePlayFlowCoordinator> opened,
+        private sealed class SoloVisit
+        {
+            internal ViewerPanel Panel = null!;
+            internal Tab Mods = null!, Peer = null!, Entry = null!;
+            internal GameplaySetupViewController Setup = null!;
+            internal SoloFreePlayFlowCoordinator Flow = null!;
+        }
+
+        private IEnumerable OpenSolo(float deadline, Action<SoloVisit> opened,
             Action<string, byte[]>? write = null)
         {
             var registration = ((IEnumerable)AccessTools.Field(typeof(GameplaySetup), "menus").GetValue(GameplaySetup.Instance))
@@ -477,7 +483,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             } while (compact == null || !compact.CanReceivePointer);
             if (!compact.IsSoloTab || compact.TargetPane != Pane.Main)
                 throw new InvalidDataException("The selected tab did not host the Solo viewer.");
-            opened(compact, mods, peer, entry, setup, flow);
+            opened(new SoloVisit { Panel = compact, Mods = mods, Peer = peer, Entry = entry, Setup = setup, Flow = flow });
         }
 
         private IEnumerable SetEnabled(ViewerPanel panel, bool enabled)
@@ -506,15 +512,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             // Panel padding is 10 px and the folder strip has a further 4 px horizontal inset.
             float tabsLeft = panel.IsSoloTab ? 38f + 0.48f * (width - 36f) : 26f;
             float tabsRight = width - 26f;
-            float unit = (tabsRight - tabsLeft - (panel.IsSoloTab ? 8f : 12f)) / (panel.IsSoloTab ? 3.38f : 4.38f);
-            float x = page switch
-            {
-                "sabers" => tabsLeft + unit * 0.5f,
-                "adjustments" => tabsLeft + 4f + unit * 1.69f,
-                "events" => panel.IsSoloTab ? tabsRight - 4f : tabsLeft + 8f + unit * 2.88f,
-                "source" => tabsLeft + 12f + unit * 3.88f,
-                _ => throw new ArgumentOutOfRangeException(nameof(page)),
-            };
+            float x = tabsLeft + (tabsRight - tabsLeft) * Target(panel.IsSoloTab ? "soloTabs" : "vrTabs", page);
             foreach (object? step in Click(panel, x, BodyTop(panel) - 6f - 18f)) yield return step;
             if ((string?)State(panel)["page"] != page || (panel.IsSoloTab && State(panel)["source"]?.Type != JTokenType.Null))
                 throw new InvalidDataException($"The laser did not select the expected {page} tab.");
@@ -631,17 +629,64 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             return vertices;
         }
 
-        private static float SwingControlX(ViewerPanel panel, int index)
+        private static readonly JObject Targets = ReadTargets();
+
+        private static JObject ReadTargets()
         {
-            float previewWidth = panel.IsSoloTab ? 0.48f * (Width(panel) - 36f) : Width(panel) - 24f;
-            float[] weights = { 0.85f, 0.95f, 0.85f, 0.85f, 0.85f, 1.5f };
-            float unit = (previewWidth - 20f - 4f * (weights.Length - 1)) / weights.Sum();
-            return 22f + 4f * index + unit * (weights.Take(index).Sum() + weights[index] * 0.5f);
+            using var stream = typeof(SaberMenuProbe).Assembly.GetManifestResourceStream("workspace-targets.json")
+                ?? throw new InvalidDataException("Missing workspace targets.");
+            using var reader = new StreamReader(stream);
+            return JObject.Parse(reader.ReadToEnd());
         }
 
-        private IEnumerable ProbeSwing(ViewerPanel panel, ScreenMeasurement screen)
+        private static float Target(string row, string name) => (float?)Targets[row]?[name]
+            ?? throw new InvalidDataException($"Missing target {row}.{name}.");
+
+        private static float SwingControlX(ViewerPanel panel, string name)
         {
-            float slower = SwingControlX(panel, 0), faster = SwingControlX(panel, 2);
+            float previewWidth = panel.IsSoloTab ? 0.48f * (Width(panel) - 36f) : Width(panel) - 24f;
+            return 22f + (previewWidth - 20f) * Target("swing", name);
+        }
+
+        private static int MeasureRibbon(MeshRenderer renderer)
+        {
+            // Isolate the actual exhibit geometry and material from the grid, UI and opaque parts.
+            var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
+            var bounds = mesh.bounds;
+            var projection = Matrix4x4.zero;
+            projection.m01 = 0.9f / Mathf.Max(bounds.extents.y, 0.0001f);
+            projection.m12 = 0.9f / Mathf.Max(bounds.extents.z, 0.0001f);
+            projection.m03 = -projection.m01 * bounds.center.y;
+            projection.m13 = -projection.m12 * bounds.center.z;
+            projection.m23 = 0.5f;
+            projection.m33 = 1f;
+            var target = RenderTexture.GetTemporary(128, 128, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            var readback = RenderTextureReadback.SaveActive();
+            Texture2D? pixels = null;
+            try
+            {
+                pixels = new Texture2D(128, 128, TextureFormat.RGBA32, false, true);
+                using var commands = new CommandBuffer();
+                commands.SetRenderTarget(target);
+                commands.ClearRenderTarget(false, true, Color.clear);
+                // Line width uses the world-space eye. Preserve the exhibit's orientation and scale.
+                commands.SetViewProjectionMatrices(renderer.worldToLocalMatrix, projection);
+                commands.DrawMesh(mesh, renderer.localToWorldMatrix, renderer.sharedMaterial, 0, 0);
+                Graphics.ExecuteCommandBuffer(commands);
+                RenderTextureReadback.ReadPixels(target, pixels, false);
+                return pixels.GetPixels32().Count(c => c.r > 2 || c.g > 2 || c.b > 2);
+            }
+            finally
+            {
+                readback.RestoreActive();
+                RenderTexture.ReleaseTemporary(target);
+                if (pixels != null) Object.Destroy(pixels);
+            }
+        }
+
+        private IEnumerable ProbeSwing(ViewerPanel panel, ScreenMeasurement screen, bool checkRibbon)
+        {
+            float slower = SwingControlX(panel, "slower"), faster = SwingControlX(panel, "faster");
             float y = Height(panel) - 36f;
             if (State(panel)["swingPlayback"]?.Type != JTokenType.Null)
                 throw new InvalidDataException("Viewer did not start stopped.");
@@ -668,6 +713,17 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             foreach (object? step in Click(panel, faster, y)) yield return step;
             if ((double?)State(panel)["swingPlayback"]?["bpm"] != 15)
                 throw new InvalidDataException("Viewer Faster did not start at 15 BPM.");
+            if (checkRibbon)
+            {
+                float deadline = Time.realtimeSinceStartup + 0.45f;
+                while (Time.realtimeSinceStartup < deadline) yield return null;
+                var ribbons = ExhibitRenderers(panel).Where(r => r.sharedMaterial.shader.name == "ScriptSaber/Trail").ToArray();
+                if (ribbons.Length == 0 || ribbons.Length != panel.Runtime.Preview().TrailCount)
+                    throw new InvalidDataException("The swinging exhibit has no visible ribbon.");
+                screen.RibbonPixels = ribbons.Min(MeasureRibbon);
+                if (screen.RibbonPixels < 16)
+                    throw new InvalidDataException($"The swinging exhibit ribbon drew only {screen.RibbonPixels} pixels.");
+            }
             float travel = 0f, until = Time.realtimeSinceStartup + 0.6f;
             do
             {
@@ -779,7 +835,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                     menuInput.Target = null;
                 }
             }
-            foreach (object? step in Click(main, SwingControlX(main, 5), Height(main) - 36f)) yield return step;
+            foreach (object? step in Click(main, SwingControlX(main, "reset"), Height(main) - 36f)) yield return step;
             PreviewScene reset = main.Runtime.Preview();
             if (reset.ModelScale != baseline.ModelScale || Mathf.Abs(Exhibit(main).lossyScale.x - baseline.ModelScale) > 0.00001f
                 || !Grid(main).gameObject.activeInHierarchy || MeshTravel(before, mesh.vertices) > 0.00001f
@@ -814,21 +870,35 @@ namespace ScriptSaber.TestHarness.Checks.Menu
         private static IEnumerable CaptureEntry(Component control, string image, Action<string, byte[]> write)
         {
             Camera camera = MenuNavigation.MenuCamera();
-            Quaternion rotation = camera.transform.rotation;
+            return CaptureOriented(camera, image,
+                () => camera.transform.rotation = Quaternion.LookRotation(MenuNavigation.CanvasPoint(control) - camera.transform.position),
+                () => DisplayCapture.WriteScreenshot(image, write));
+        }
+
+        private static IEnumerable CaptureOriented(Camera camera, string image, Action orient, Action capture)
+        {
+            Quaternion original = camera.transform.rotation;
+            float fov = camera.fieldOfView;
+            int cameraFrame = -1;
             void Face(Camera current)
             {
-                if (current == camera) camera.transform.rotation = Quaternion.LookRotation(MenuNavigation.CanvasPoint(control) - camera.transform.position);
+                if (current != camera) return;
+                orient();
+                cameraFrame = Time.frameCount;
             }
             Camera.onPreCull += Face;
             try
             {
                 yield return new WaitForEndOfFrame();
-                DisplayCapture.WriteScreenshot(image, write);
+                if (cameraFrame != Time.frameCount)
+                    throw new InvalidDataException($"The FPFC camera did not render {image}.");
+                capture();
             }
             finally
             {
                 Camera.onPreCull -= Face;
-                camera.transform.rotation = rotation;
+                camera.transform.rotation = original;
+                camera.fieldOfView = fov;
             }
         }
 
@@ -887,7 +957,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
         private static float RowCenter(ViewerPanel panel, int row) =>
             BodyTop(panel) + (panel.IsSoloTab ? 0f : 32f + 6f) + row * 42f + 19f - ScrollOffset(panel);
 
-        private IEnumerable SetAdjustments(ViewerPanel panel, byte[] input)
+        private IEnumerable SetAdjustments(ViewerPanel panel, bool checkWidth)
         {
             foreach (object? step in SelectPage(panel, "adjustments")) yield return step;
             // List body is [28, width - 35]. The track adds shear, panel inset and track padding.
@@ -909,7 +979,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             foreach (object? step in SetSlider(7, 74f / 255f)) yield return step;
             foreach (object? step in SetSlider(8, 182f / 255f)) yield return step;
             foreach (object? step in SetSlider(9, 222f / 255f)) yield return step;
-            if (Encoding.UTF8.GetString(input).Contains("param width = 30mm range(20mm, 60mm) step(10mm)"))
+            if (checkWidth)
             {
                 foreach (object? step in Scroll(panel, 0.5f, 0.5f, 64f)) yield return step;
                 foreach (object? step in SetSlider(11, 0.5f)) yield return step;
@@ -978,27 +1048,11 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             finally { menuInput.Target = null; }
 
             Camera camera = MenuNavigation.MenuCamera();
-            Quaternion original = camera.transform.rotation;
             Vector3 center = World(panel, 0.5f, 0.5f);
-            bool rendered = false;
-            void Face(Camera current)
-            {
-                if (current != camera) return;
-                camera.transform.rotation = Quaternion.LookRotation(center - camera.transform.position, panel.Bounds.up);
-                rendered = true;
-            }
-            Camera.onPreCull += Face;
-            try
-            {
-                yield return new WaitForEndOfFrame();
-                if (!rendered) throw new InvalidDataException("The FPFC camera did not render the oriented panel.");
-                record(Capture(panel, main, camera, pointerError, image, write));
-            }
-            finally
-            {
-                Camera.onPreCull -= Face;
-                camera.transform.rotation = original;
-            }
+            foreach (object? step in CaptureOriented(camera, image,
+                () => camera.transform.rotation = Quaternion.LookRotation(center - camera.transform.position, panel.Bounds.up),
+                () => record(Capture(panel, main, camera, pointerError, image, write))))
+                yield return step;
             if (image == "viewer-main.png" || image == "viewer-solo.png")
                 foreach (object? step in CaptureModel(panel, camera, image.Replace(".png", "-model.png"), write))
                     yield return step;
@@ -1035,7 +1089,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             };
             if (panel == main) MeasureModel(panel, parts, camera, result);
 
-            using var shot = Screenshot.Capture();
+            using var shot = Screenshot.Capture(image);
             Vector3[] corners = { World(panel, 0f, 0f), World(panel, 1f, 0f), World(panel, 0f, 1f), World(panel, 1f, 1f) };
             Vector3[] bounds = corners.Select(camera.WorldToScreenPoint).ToArray();
             if (bounds.Any(corner => corner.z <= 0f || corner.x < 0f || corner.y < 0f
@@ -1148,11 +1202,9 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                 .Concat(WorldVertices(Grid(panel).GetComponent<MeshRenderer>())).ToArray();
             var modelBounds = new Bounds(model[0], Vector3.zero);
             foreach (Vector3 point in model) modelBounds.Encapsulate(point);
-            Quaternion original = camera.transform.rotation;
             float fov = camera.fieldOfView;
-            void Face(Camera current)
+            void Face()
             {
-                if (current != camera) return;
                 Vector3 eye = camera.transform.position;
                 Vector3 panelDirection = (World(panel, 0.5f, 0.5f) - eye).normalized;
                 Vector3 modelDirection = (modelBounds.center - eye).normalized;
@@ -1164,18 +1216,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                 });
                 camera.fieldOfView = Mathf.Max(fov, 2f * Mathf.Atan(extent * 1.1f) * Mathf.Rad2Deg);
             }
-            Camera.onPreCull += Face;
-            try
-            {
-                yield return new WaitForEndOfFrame();
-                DisplayCapture.WriteScreenshot(image, write);
-            }
-            finally
-            {
-                Camera.onPreCull -= Face;
-                camera.transform.rotation = original;
-                camera.fieldOfView = fov;
-            }
+            return CaptureOriented(camera, image, Face, () => DisplayCapture.WriteScreenshot(image, write));
         }
 
         private Vector2 ReadStick(VRController selected) => menuInput.ReadStick(selected, readStick);
@@ -1254,7 +1295,6 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             menuInput.RestoreController();
             ViewerMenu.ReadStick = readStick;
             menuInput.Unpatch();
-            GameplaySetup.Instance.RemoveTab(Peer);
             menuInput.Deactivate();
         }
     }

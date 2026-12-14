@@ -113,25 +113,26 @@ class PreviewTarget {
     this.blurWidth = Math.ceil(width / 2);
     this.blurHeight = Math.ceil(height / 2);
     this.format = float ? gl.RGBA16F : gl.RGBA8;
-    this.packed = !float;
+    const sceneFormat = float ? this.format : gl.SRGB8_ALPHA8;
     this.textures = [];
     this.framebuffers = [];
     this.renderbuffers = [];
 
     this.scene = this.framebuffer();
-    this.color = this.attachTexture(gl.COLOR_ATTACHMENT0, width, height, gl.NEAREST);
+    this.color = this.attachTexture(gl.COLOR_ATTACHMENT0, width, height, gl.NEAREST, sceneFormat);
     this.bloom = this.attachTexture(gl.COLOR_ATTACHMENT1, width, height, gl.LINEAR);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     this.valid = this.complete();
     this.draw = this.scene;
 
     if (this.valid) {
-      const colorSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, this.format, gl.SAMPLES);
+      const colorSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, sceneFormat, gl.SAMPLES);
+      const bloomSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, this.format, gl.SAMPLES);
       const depthSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, gl.SAMPLES);
-      const samples = colorSamples.find(n => n > 1 && n <= 4 && depthSamples.includes(n));
+      const samples = colorSamples.find(n => n > 1 && n <= 4 && depthSamples.includes(n) && bloomSamples.includes(n));
       if (samples) {
         this.draw = this.framebuffer();
-        this.attachBuffer(gl.COLOR_ATTACHMENT0, this.format, samples);
+        this.attachBuffer(gl.COLOR_ATTACHMENT0, sceneFormat, samples);
         this.attachBuffer(gl.COLOR_ATTACHMENT1, this.format, samples);
         gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
       }
@@ -158,10 +159,10 @@ class PreviewTarget {
     return fb;
   }
 
-  attachTexture(attachment, width, height, filter) {
+  attachTexture(attachment, width, height, filter, format = this.format) {
     const gl = this.gl;
     const handle = texture(gl, filter);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, this.format, width, height);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, attachment, gl.TEXTURE_2D, handle, 0);
     this.textures.push(handle);
     return handle;
@@ -211,7 +212,8 @@ export class Renderer {
     this.gl = gl;
     this.floatColor = Boolean(gl.getExtension("EXT_color_buffer_float"));
     this.ui = program(gl, shader.uiVertex, shader.uiFragment);
-    this.surface = program(gl, shader.surfaceVertex, shader.surfaceFragment);
+    this.surfaces = Array.from({ length: 6 }, (_, features) =>
+      program(gl, shader.surfaceVertex, shader.surfaceFragment(features)));
     this.trail = program(gl, shader.trailVertex, shader.trailFragment);
     this.blur = program(gl, shader.fullscreenVertex, shader.blurFragment);
     this.composite = program(gl, shader.fullscreenVertex, shader.compositeFragment);
@@ -223,7 +225,8 @@ export class Renderer {
     ]);
     this.surfaceAttributes = [[3, gl.FLOAT, MeshVertex.position], [3, gl.FLOAT, MeshVertex.normal], [2, gl.FLOAT, MeshVertex.uv]];
     this.trailAttributes = [[3, gl.FLOAT, PreviewTrailVertex.position],
-      [4, gl.UNSIGNED_BYTE, PreviewTrailVertex.color], [1, gl.FLOAT, PreviewTrailVertex.bloom_alpha]];
+      [4, gl.UNSIGNED_BYTE, PreviewTrailVertex.color], [1, gl.FLOAT, PreviewTrailVertex.bloom_alpha],
+      [1, gl.FLOAT, PreviewTrailVertex.intensity]];
     this.grid = createGeometry(gl, PreviewTrailVertex.size, this.trailAttributes);
     this.atlas = [];
     this.meshes = [];
@@ -274,6 +277,8 @@ export class Renderer {
       points.set(line.start, position);
       points.set(line.end, position + stride);
       colors[color] = colors[color + stride] = line.color;
+      const intensity = first + PreviewTrailVertex.intensity / word;
+      points[intensity] = points[intensity + stride] = (line.color >>> 24) / 255;
     }
     this.grid.upload({ vertices: gridVertices, indices: Uint32Array.from({ length: lines.length * 2 }, (_, i) => i) });
     for (let i = 0; i < scene.meshes; i++) {
@@ -351,10 +356,7 @@ export class Renderer {
 
     const scene = this.scene;
     const { normal, projection } = matrices(scene, width / height);
-    const setCamera = u => {
-      gl.uniformMatrix4fv(u.uViewProjection, false, projection);
-      gl.uniform1i(u.uPackedSrgb, Number(target.packed));
-    };
+    const setCamera = u => gl.uniformMatrix4fv(u.uViewProjection, false, projection);
     if (this.grid.count) {
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
@@ -367,25 +369,32 @@ export class Renderer {
     }
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
-    const u = this.surface.use();
-    setCamera(u);
-    gl.uniformMatrix3fv(u.uNormalToUnityView, false, normal);
     gl.enable(gl.CULL_FACE);
     gl.frontFace(gl.CCW);
     for (const mesh of this.meshes) {
       const m = mesh.material;
+      const features = (m.unlit ? 4 : m.normals[1] > 0 ? 2 : 0) + Number(m.noise[0] > 0);
+      const u = this.surfaces[features].use();
+      setCamera(u);
+      if (!m.unlit) {
+        gl.uniformMatrix3fv(u.uNormalToUnityView, false, normal);
+        gl.uniform3fv(u.uOptics, m.optics);
+      }
+      if (features & 3) gl.uniformMatrix4fv(u.uInversePlacement, false, m.inverse);
       gl.uniform3fv(u.uBaseColorLinear, linearRgb(mesh.color));
       gl.uniform1f(u.uEmission, m.emission);
       gl.uniform1f(u.uBloom, m.bloom);
-      gl.uniform1i(u.uUnlit, m.unlit);
-      gl.uniform3fv(u.uOptics, m.optics);
       gl.uniform2fv(u.uStripeParams, m.stripes);
       gl.uniform3fv(u.uStripeColorA, linearRgb(m.stripeA));
       gl.uniform3fv(u.uStripeColorB, linearRgb(m.stripeB));
-      gl.uniform3fv(u.uNoiseColorParams, m.noise);
-      gl.uniform1ui(u.uNoiseColorSeed, m.noiseSeed);
-      gl.uniform2fv(u.uNoiseNormalParams, m.normals);
-      gl.uniform1ui(u.uNoiseNormalSeed, m.normalSeed);
+      if (features & 1) {
+        gl.uniform3fv(u.uNoiseColorParams, m.noise);
+        gl.uniform1ui(u.uNoiseColorSeed, m.noiseSeed);
+      }
+      if (features & 2) {
+        gl.uniform2fv(u.uNoiseNormalParams, m.normals);
+        gl.uniform1ui(u.uNoiseNormalSeed, m.normalSeed);
+      }
       mesh.draw();
     }
     gl.disable(gl.CULL_FACE);
@@ -438,7 +447,6 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, target.blur[1].texture);
     gl.uniform1i(c.uBloom, 1);
     gl.uniform1i(c.uHasBloom, Number(glow));
-    gl.uniform1i(c.uPackedSrgb, Number(target.packed));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);

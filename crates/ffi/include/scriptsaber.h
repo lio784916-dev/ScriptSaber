@@ -189,7 +189,13 @@ enum {
 #define SCRIPTSABER_MAX_CATALOG_ENTRIES UINT32_C(4096)
 #define SCRIPTSABER_MAX_ID_BYTES UINT32_C(4096)
 #define SCRIPTSABER_MAX_TRAIL_AGES UINT32_C(65536)
+#define SCRIPTSABER_MAX_TRAIL_SECTIONS UINT32_C(1913)
+#define SCRIPTSABER_MAX_FRAME_STEPS UINT32_C(128)
+#define SCRIPTSABER_VIEWER_LEFT_RGBA UINT32_C(4283779050)
+#define SCRIPTSABER_VIEWER_RIGHT_RGBA UINT32_C(4294950495)
 #define SCRIPTSABER_MAX_PENDING_ACTIONS UINT32_C(128)
+#define SCRIPTSABER_MIN_CAPTURE_DIMENSION UINT32_C(256)
+#define SCRIPTSABER_MAX_CAPTURE_DIMENSION UINT32_C(2048)
 #define SCRIPTSABER_MAX_GRADIENT_STOPS UINT32_C(4)
 #define SCRIPTSABER_ATLAS_SIZE UINT32_C(1024)
 
@@ -276,6 +282,12 @@ typedef struct ScriptSaberPreviewScene {
     uint32_t hand;
 } ScriptSaberPreviewScene;
 
+typedef struct ScriptSaberPreviewRigidTransform {
+    float row_x[4];
+    float row_y[4];
+    float row_z[4];
+} ScriptSaberPreviewRigidTransform;
+
 typedef struct ScriptSaberPreviewGridLine {
     float start_m[3];
     float end_m[3];
@@ -287,6 +299,9 @@ typedef struct ScriptSaberPreviewTrailVertex {
     float position[3];
     uint32_t color;
     float bloom_alpha;
+    float intensity;
+    float direction[3];
+    float signed_half_width_m;
 } ScriptSaberPreviewTrailVertex;
 
 typedef struct ScriptSaberPreviewTrailInfo {
@@ -497,15 +512,22 @@ SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewScene, studio) == 112, "Scr
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewScene, trail_count) == 116, "ScriptSaberPreviewScene.trail_count offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewScene, grid_count) == 120, "ScriptSaberPreviewScene.grid_count offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewScene, hand) == 124, "ScriptSaberPreviewScene.hand offset");
+SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberPreviewRigidTransform) == 48, "ScriptSaberPreviewRigidTransform size");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewRigidTransform, row_x) == 0, "ScriptSaberPreviewRigidTransform.row_x offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewRigidTransform, row_y) == 16, "ScriptSaberPreviewRigidTransform.row_y offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewRigidTransform, row_z) == 32, "ScriptSaberPreviewRigidTransform.row_z offset");
 SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberPreviewGridLine) == 32, "ScriptSaberPreviewGridLine size");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewGridLine, start_m) == 0, "ScriptSaberPreviewGridLine.start_m offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewGridLine, end_m) == 12, "ScriptSaberPreviewGridLine.end_m offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewGridLine, color) == 24, "ScriptSaberPreviewGridLine.color offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewGridLine, mark) == 28, "ScriptSaberPreviewGridLine.mark offset");
-SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberPreviewTrailVertex) == 20, "ScriptSaberPreviewTrailVertex size");
+SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberPreviewTrailVertex) == 40, "ScriptSaberPreviewTrailVertex size");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewTrailVertex, position) == 0, "ScriptSaberPreviewTrailVertex.position offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewTrailVertex, color) == 12, "ScriptSaberPreviewTrailVertex.color offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewTrailVertex, bloom_alpha) == 16, "ScriptSaberPreviewTrailVertex.bloom_alpha offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewTrailVertex, intensity) == 20, "ScriptSaberPreviewTrailVertex.intensity offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewTrailVertex, direction) == 24, "ScriptSaberPreviewTrailVertex.direction offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewTrailVertex, signed_half_width_m) == 36, "ScriptSaberPreviewTrailVertex.signed_half_width_m offset");
 SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberPreviewTrailInfo) == 16, "ScriptSaberPreviewTrailInfo size");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewTrailInfo, vertex_count) == 0, "ScriptSaberPreviewTrailInfo.vertex_count offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberPreviewTrailInfo, index_count) == 4, "ScriptSaberPreviewTrailInfo.index_count offset");
@@ -636,6 +658,10 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_sync_catalog_v1(
     uint32_t handle,
     const uint8_t *json,
     uint32_t length);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_sync_adjusted_v1(
+    uint32_t handle,
+    const uint8_t *json,
+    uint32_t length);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_load_state_v1(
     uint32_t handle,
     const uint8_t *json,
@@ -690,10 +716,11 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_ui_atlas_v1(
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_scene_v1(
     uint32_t handle,
     ScriptSaberPreviewScene *out);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_grid_v1(
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_grid_lines_v1(
     uint32_t handle,
     ScriptSaberPreviewGridLine *lines,
-    uint32_t capacity);
+    uint32_t capacity,
+    uint32_t *count);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_set_preview_player_colors_v1(
     uint32_t handle,
     uint32_t left_color,
@@ -741,7 +768,11 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_material_v1(
     uint32_t handle,
     uint32_t index,
     ScriptSaberMaterialInfo *out);
-ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_trail_v1(
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_mesh_inverse_v1(
+    uint32_t handle,
+    uint32_t index,
+    ScriptSaberPreviewRigidTransform *out);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_preview_trail_vertices_v1(
     uint32_t handle,
     uint32_t index,
     ScriptSaberPreviewTrailVertex *vertices,

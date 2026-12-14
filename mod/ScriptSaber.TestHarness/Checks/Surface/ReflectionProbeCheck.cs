@@ -13,6 +13,8 @@ namespace ScriptSaber.TestHarness.Checks.Surface
 {
     internal sealed class ReflectionProbeCheck
     {
+        internal static bool ReadingCube => CubeFaceReadback.Reading;
+
         private const int MaterialLimit = 50;
         private const int GameCubeLimit = 5;
         private static readonly string[] GlobalNames =
@@ -22,13 +24,11 @@ namespace ScriptSaber.TestHarness.Checks.Surface
         };
 
         private readonly Action<string, byte[]> write;
-        private readonly List<string> images = new List<string>();
 
         internal ReflectionProbeCheck(Action<string, byte[]> write) => this.write = write;
 
         public object? Menu { get; private set; }
         public object? Gameplay { get; private set; }
-        internal IEnumerable<string> Images => images;
 
         internal void Capture(SaberManager? sabers)
         {
@@ -93,7 +93,7 @@ namespace ScriptSaber.TestHarness.Checks.Surface
                 .Select((cube, index) => new
                 {
                     texture = Describe(cube),
-                    mips = CubeFaceReadback.Measure(cube, $"reflection-{stage}-{index + 1}", WriteImage),
+                    mips = CubeFaceReadback.Measure(cube, $"reflection-{stage}-{index + 1}", write),
                 }).ToArray();
             var snapshot = new
             {
@@ -121,12 +121,6 @@ namespace ScriptSaber.TestHarness.Checks.Surface
                 Menu = snapshot;
             else
                 Gameplay = snapshot;
-        }
-
-        private void WriteImage(string name, byte[] bytes)
-        {
-            write(name, bytes);
-            images.Add(name);
         }
 
         private static IEnumerable<object> DescribeSaberRenderers(SaberManager? sabers)

@@ -7,6 +7,7 @@ using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Checks.Trails;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace ScriptSaber.TestHarness.Checks.Motion
 {
@@ -242,10 +243,15 @@ namespace ScriptSaber.TestHarness.Checks.Motion
         {
             bool alpha = trail.Blend == TrailBlend.Alpha;
             string blend = alpha ? "alpha" : "additive";
+            float destination = (float)(alpha ? BlendMode.OneMinusSrcAlpha : BlendMode.One);
+            float color = (float)(alpha ? ColorWriteMask.All & ~ColorWriteMask.Alpha : ColorWriteMask.All);
+            float bloom = alpha ? (float)ColorWriteMask.Alpha : 0f;
             return (observed.Blend == blend || fail("blend", blend, observed.Blend))
                 && (observed.ShaderName == "ScriptSaber/Trail" || fail("shaderName", "ScriptSaber/Trail", observed.ShaderName))
                 && (observed.PassCount == 2 || fail("passCount", 2, observed.PassCount))
-                && (observed.BloomPassEnabled == alpha || fail("bloomPassEnabled", alpha, observed.BloomPassEnabled));
+                && (observed.DestinationBlend == destination || fail("destinationBlend", destination, observed.DestinationBlend))
+                && (observed.ColorMask == color || fail("colorMask", color, observed.ColorMask))
+                && (observed.BloomMask == bloom || fail("bloomMask", bloom, observed.BloomMask));
         }
 
         private static bool SolidTrailMatches(
@@ -257,17 +263,12 @@ namespace ScriptSaber.TestHarness.Checks.Motion
         {
             Color? playerColor = blade.PlayerColorRgba is float[] player && player.Length >= 3
                 ? new Color(player[0], player[1], player[2]) : (Color?)null;
-            float[]? expected = expectation?.GetStoredMaterialColor(playerColor);
+            float[]? expected = expectation?.TrailTint(playerColor);
             if (expected == null)
                 return fail("solidMaterialExpectation", "available", new { colorSource = expectation?.ColorSource, blade.PlayerColorRgba });
-            bool alpha = trail.Blend == TrailBlend.Alpha;
-            float bloomAlpha = expected[3];
-            if (alpha)
-                expected[3] = 1f;
-            if (!MaterialExpectation.Matches(observed.ColorRgba, expected))
-                return fail("solidMaterialColor", expected, observed.ColorRgba);
-            if (!alpha)
-                return true;
+            float bloomAlpha = expectation!.ColorSource == "context.playerColor" ? Mathf.Clamp01(expectation.Emission) : 0f;
+            if (!MaterialExpectation.Matches(observed.TintLinear, expected))
+                return fail("solidMaterialColor", expected, observed.TintLinear);
             int expectedVertices = observed.SampleTimes.Length * 2;
             if (observed.SampleTimes.Length < 2)
                 return fail("solidSectionCount", 2, observed.SampleTimes.Length);
@@ -277,7 +278,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 return fail("solidVertexUvCount", expectedVertices, observed.VertexUvs.Length);
             for (int index = 0; index < observed.SampleTimes.Length; index++)
             {
-                float intensity = IntensityAt(trail, observed, index);
+                float intensity = observed.Newness(index, trail.Duration) * trail.Opacity;
                 for (int slot = index * 2; slot < index * 2 + 2; slot++)
                 {
                     if (!Approximately(observed.VertexColors[slot][3], intensity))
@@ -289,14 +290,6 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 }
             }
             return true;
-        }
-
-        private static float IntensityAt(TrailDefinition trail, TrailObservation observed, int index)
-        {
-            float newness = trail.Duration > 0f
-                ? Mathf.Clamp01((observed.SampleTimes[index] - (observed.Now - trail.Duration)) / trail.Duration)
-                : 1f;
-            return newness * trail.Opacity;
         }
 
         private const float FloatEpsilon = 1.1920929e-7f;
@@ -317,12 +310,11 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 ? new Color(player[0], player[1], player[2]) : (Color?)null;
             float[]? expected = new MaterialExpectation(
                 BladeColorSource.FixedSrgb, 255, 255, 255, trail.Material.Emission)
-                .GetStoredMaterialColor(playerColor);
+                .TrailTint(playerColor);
             if (expected == null)
                 return fail("gradientMaterialExpectation", "available", blade.PlayerColorRgba);
-            expected[3] = 1f;
-            return MaterialExpectation.Matches(observed.ColorRgba, expected)
-                || fail("gradientMaterialColor", expected, observed.ColorRgba);
+            return MaterialExpectation.Matches(observed.TintLinear, expected)
+                || fail("gradientMaterialColor", expected, observed.TintLinear);
         }
 
         private bool GradientTrailMatches(
@@ -345,10 +337,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 return fail("gradientAgeCount", observed.SampleTimes.Length, ages?.Length);
             for (int index = 0; index < ages.Length; index++)
             {
-                float newness = trail.Duration > 0f
-                    ? Mathf.Clamp01((observed.SampleTimes[index] - (observed.Now - trail.Duration)) / trail.Duration)
-                    : 1f;
-                float expectedAge = 1f - newness;
+                float expectedAge = 1f - observed.Newness(index, trail.Duration);
                 // Mono and Rust may round `now - duration` differently, so allow a few f32 steps of the game time.
                 float ageTolerance = trail.Duration > 0f
                     ? Math.Max(0.00001f, 4f * Math.Abs(observed.Now) * FloatEpsilon / trail.Duration)
@@ -361,7 +350,6 @@ namespace ScriptSaber.TestHarness.Checks.Motion
             uint playerColorSrgb = PlayerColorSrgb(blade.PlayerColorRgba);
             TrailColorSample[] samples = expectedSaber.TrailSamplesAt(
                 trailIndex, ages, playerColorSrgb, blade.GameBladeSpeedMetresPerSecond ?? 0f, blade.Hand);
-            bool alpha = trail.Blend == TrailBlend.Alpha;
             var expected = new float[samples.Length][];
             var expectedBloom = new float[samples.Length];
             for (int index = 0; index < samples.Length; index++)
@@ -371,13 +359,9 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                     (samples[index].Color & 0xFF) / 255f,
                     (samples[index].Color >> 8 & 0xFF) / 255f,
                     (samples[index].Color >> 16 & 0xFF) / 255f);
-                if (QualitySettings.activeColorSpace == ColorSpace.Linear) color = color.linear;
-                color.r *= intensity;
-                color.g *= intensity;
-                color.b *= intensity;
                 expectedBloom[index] = samples[index].BloomAlpha;
-                color.a = alpha ? intensity : samples[index].BloomAlpha * intensity;
-                expected[index] = new[] { color.r, color.g, color.b, color.a };
+                expected[index] = new[] { MaterialExpectation.Linear(color.r), MaterialExpectation.Linear(color.g),
+                    MaterialExpectation.Linear(color.b), intensity };
             }
             for (int index = 0; index < expected.Length; index++)
             {
@@ -387,19 +371,16 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                         return GradientVertexFailure("gradientVertexColor", index, slot, expected[index], observed.VertexColors[slot]);
                 }
             }
-            if (alpha)
+            if (observed.VertexUvs.Length != expectedVertices)
+                return fail("gradientVertexUvCount", expectedVertices, observed.VertexUvs.Length);
+            for (int index = 0; index < expectedBloom.Length; index++)
             {
-                if (observed.VertexUvs.Length != expectedVertices)
-                    return fail("gradientVertexUvCount", expectedVertices, observed.VertexUvs.Length);
-                for (int index = 0; index < expectedBloom.Length; index++)
+                for (int vertex = 0; vertex < 2; vertex++)
                 {
-                    for (int vertex = 0; vertex < 2; vertex++)
-                    {
-                        int slot = index * 2 + vertex;
-                        if (!Approximately(observed.VertexUvs[slot][0], expectedBloom[index]))
-                            return GradientVertexFailure("gradientBloomAlpha", index, slot, expectedBloom[index],
-                                observed.VertexUvs[slot][0]);
-                    }
+                    int slot = index * 2 + vertex;
+                    if (!Approximately(observed.VertexUvs[slot][0], expectedBloom[index]))
+                        return GradientVertexFailure("gradientBloomAlpha", index, slot, expectedBloom[index],
+                            observed.VertexUvs[slot][0]);
                 }
             }
             return true;

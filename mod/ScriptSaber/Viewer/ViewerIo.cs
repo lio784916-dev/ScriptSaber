@@ -12,7 +12,10 @@ namespace ScriptSaber.Viewer
             switch (kind)
             {
                 case ActionKind.ReadClipboard:
-                    return (AbiConstants.IO_SUCCESS, Encoding.UTF8.GetBytes(GUIUtility.systemCopyBuffer ?? ""));
+                    string text = GUIUtility.systemCopyBuffer ?? "";
+                    if (Encoding.UTF8.GetByteCount(text) > AbiConstants.MAX_IO_BYTES)
+                        return (AbiConstants.IO_FAILED, Encoding.UTF8.GetBytes("Clipboard text exceeds 2 MiB"));
+                    return (AbiConstants.IO_SUCCESS, Encoding.UTF8.GetBytes(text));
                 case ActionKind.WriteClipboard:
                     GUIUtility.systemCopyBuffer = Encoding.UTF8.GetString(payload);
                     return (AbiConstants.IO_SUCCESS, null);

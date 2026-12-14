@@ -1,7 +1,7 @@
 import { Runtime } from "./abi.js";
+import { MIN_CAPTURE_DIMENSION, MAX_CAPTURE_DIMENSION } from "./abi.generated.js";
 import { connectInput } from "./input.js";
 import { BrowserIo } from "./io.js";
-import { assetUrl, getLatestRelease, loadReleases } from "./releases.js";
 import { Renderer } from "./renderer.js";
 
 const canvas = document.querySelector("canvas");
@@ -14,16 +14,11 @@ const languageButton = document.querySelector('[data-action="language"]');
 const fullscreenButton = document.querySelector('[data-action="fullscreen"]');
 const [enterFullscreen, exitFullscreen] = fullscreenButton.children;
 const pageChrome = document.querySelectorAll(".site-header, .distribution-guide, .site-footer");
-const headerModDownload = document.querySelector('[data-role="header-mod-download"]');
-const versionBadge = document.querySelector('[data-role="version-badge"]');
-const inlineModDownloads = document.getElementById("inline-mod-downloads");
-const inlineDesktopDownloads = document.getElementById("inline-desktop-downloads");
 const translations = Array.from(document.querySelectorAll("[data-ja]"), element => ({
   element, en: element.textContent, ja: element.dataset.ja,
 }));
 
 const LANG_STORAGE_KEY = "scriptsaber.pageLang";
-let releaseManifest = null;
 let syncRuntimeLanguage = null;
 let userSelectedLanguage = false;
 
@@ -38,49 +33,6 @@ function readSavedSessionLanguage() {
 }
 
 const initialSessionLanguage = readSavedSessionLanguage();
-
-function renderInlineDownloads(language) {
-  const latest = getLatestRelease(releaseManifest);
-  if (!latest) return;
-  const isJa = language === "ja";
-  if (versionBadge) {
-    versionBadge.textContent = latest.status === "preview"
-      ? (isJa ? `v${latest.version} 先行公開` : `v${latest.version} Preview`)
-      : `v${latest.version}`;
-  }
-  if (headerModDownload && latest.mods.length > 0) {
-    const primaryMod = latest.mods[0];
-    headerModDownload.href = assetUrl(releaseManifest.repository, latest.tag, primaryMod.asset);
-    headerModDownload.title = primaryMod.asset;
-    headerModDownload.textContent = `PC Mod (${primaryMod.gameVersion})`;
-  }
-  if (inlineModDownloads) {
-    inlineModDownloads.replaceChildren();
-    for (const mod of latest.mods) {
-      const link = document.createElement("a");
-      link.className = "download-link primary";
-      link.href = assetUrl(releaseManifest.repository, latest.tag, mod.asset);
-      link.title = mod.asset;
-      link.setAttribute("download", "");
-      link.textContent = isJa
-        ? `PC Mod をダウンロード (BS ${mod.gameVersion})`
-        : `Download PC Mod (BS ${mod.gameVersion})`;
-      inlineModDownloads.append(link);
-    }
-  }
-  if (inlineDesktopDownloads && latest.desktop) {
-    inlineDesktopDownloads.replaceChildren();
-    const link = document.createElement("a");
-    link.className = "download-link";
-    link.href = assetUrl(releaseManifest.repository, latest.tag, latest.desktop.asset);
-    link.title = latest.desktop.asset;
-    link.setAttribute("download", "");
-    link.textContent = isJa
-      ? `Windows アプリ (v${latest.version})`
-      : `Windows App (v${latest.version})`;
-    inlineDesktopDownloads.append(link);
-  }
-}
 
 function initialLanguage() {
   return initialSessionLanguage ?? (/^ja(?:-|$)/i.test(navigator.language) ? "ja" : "en");
@@ -101,7 +53,6 @@ function setLanguage(language, persist = false) {
     }
     syncRuntimeLanguage?.(language, true);
   }
-  renderInlineDownloads(language);
 }
 
 function setFullscreen(active) {
@@ -113,10 +64,6 @@ function setFullscreen(active) {
 }
 
 setLanguage(initialLanguage());
-loadReleases().then(data => {
-  releaseManifest = data;
-  renderInlineDownloads(document.documentElement.lang);
-}).catch(() => {});
 languageButton.addEventListener("click", () => {
   setLanguage(document.documentElement.lang === "ja" ? "en" : "ja", true);
 });
@@ -148,7 +95,7 @@ async function main() {
   try {
     restoredLanguage = await io.restore();
   } catch (error) {
-    restoreMessage = `Unable to restore browser data (${error.message || String(error)})`;
+    restoreMessage = `Unable to restore browser data. Saving and import are disabled (${error.message || String(error)})`;
   }
 
   let width, height, dpi, step;
@@ -174,7 +121,7 @@ async function main() {
     invalidated = true;
   }
 
-  const focus = connectInput(canvas, textarea, runtime, io, advance, report);
+  const input = connectInput(canvas, textarea, runtime, io, advance, report);
 
   function capturePreview(rect, size) {
     if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) {
@@ -190,7 +137,7 @@ async function main() {
       sh = clamp(Math.ceil(bottom), sy + 1, canvas.height) - sy;
     } else {
       if (!Array.isArray(size) || size.length !== 2
-          || !size.every(n => Number.isInteger(n) && n >= 256 && n <= 2048)) {
+          || !size.every(n => Number.isInteger(n) && n >= MIN_CAPTURE_DIMENSION && n <= MAX_CAPTURE_DIMENSION)) {
         throw new Error("Invalid capture dimensions");
       }
       [sw, sh] = size;
@@ -244,7 +191,7 @@ async function main() {
     const dt = Math.max(0, (now - lastStep) / 1000);
     lastStep = now;
     step = runtime.step(dt);
-    focus(step.focused);
+    input.focus(step.focused);
     if (step.pending) io.drain(clipboard, () => advance()).catch(error => report(error.message));
   }
 
@@ -272,24 +219,35 @@ async function main() {
       invalidated = false;
       request = requestAnimationFrame(draw);
     } catch (error) {
-      stopped = true;
-      report(error.message || String(error), 0);
-      console.error(error);
+      stopWithError(error);
     }
+  }
+
+  function stopWithError(error) {
+    stopped = true;
+    input.suspend();
+    report(error.message || String(error), 0);
+    console.error(error);
   }
 
   canvas.addEventListener("webglcontextlost", event => {
     event.preventDefault();
     stopped = true;
     cancelAnimationFrame(request);
+    input.suspend();
     report("WebGL context lost. Waiting for the browser to restore it…", 0);
   });
   canvas.addEventListener("webglcontextrestored", () => {
-    renderer = new Renderer(canvas);
-    stopped = false;
-    invalidated = true;
-    report("");
-    request = requestAnimationFrame(draw);
+    try {
+      renderer = new Renderer(canvas);
+      lastStep = performance.now();
+      stopped = false;
+      invalidated = true;
+      report("");
+      request = requestAnimationFrame(draw);
+    } catch (error) {
+      stopWithError(error);
+    }
   });
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(viewport);

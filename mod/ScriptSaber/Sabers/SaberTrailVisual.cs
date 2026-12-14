@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
 using UnityEngine;
@@ -16,26 +15,34 @@ namespace ScriptSaber.Sabers
         private readonly ContentKind content;
         private readonly uint hand;
         private uint playerColor;
-        private readonly bool alphaBlend;
-        private float[] ages = new float[96];
-        private TrailColorSample[] samples = new TrailColorSample[96];
-        private TrailSection[] sections = new TrailSection[96];
+        private const int Capacity = (int)AbiConstants.MAX_TRAIL_SECTIONS;
+        private static readonly int ColorId = Shader.PropertyToID("_TintLinear");
+        private static readonly int SectionsId = Shader.PropertyToID("_Sections");
+
+        // One hand evaluates its trails serially. Only the finished section data is per trail.
+        internal sealed class Scratch
+        {
+            internal readonly float[] Ages = new float[Capacity];
+            internal readonly TrailColorSample[] Samples = new TrailColorSample[Capacity];
+        }
+
+        private readonly Scratch scratch;
+        private readonly TrailSection[] sections = new TrailSection[Capacity];
+        private readonly Texture2D shortStrip;
+        private readonly Texture2D fullStrip;
+        private Texture2D texture;
         private PaintInfo paint;
         private int sectionCount;
-        private readonly List<Vector3> positions = new List<Vector3>();
-        private readonly List<Vector4> tangents = new List<Vector4>();
-        private readonly List<Color> colors = new List<Color>();
-        private readonly List<Vector2> uvs = new List<Vector2>();
-        private readonly List<int> triangles = new List<int>();
         private readonly GameObject root;
         private readonly Mesh mesh;
         private readonly MeshRenderer renderer;
         private readonly Material material;
 
         internal SaberTrailVisual(RuntimeSession runtime, ContentKind content, uint hand, uint index, string name, TrailInfo trail,
-            Color playerColor, int layer, SaberShaders shaders)
+            Color playerColor, int layer, SaberShaders shaders, Scratch scratch)
         {
             this.runtime = runtime;
+            this.scratch = scratch;
             this.content = content;
             this.hand = hand;
             this.playerColor = SaberShaders.Rgba(playerColor);
@@ -43,19 +50,44 @@ namespace ScriptSaber.Sabers
             Name = name;
             Index = index;
             paint = trail.Paint;
-            alphaBlend = trail.Blend == TrailBlend.Alpha;
 
-            material = shaders.CreateTrailMaterial(name, alphaBlend);
-
-            mesh = new Mesh { name = $"ScriptSaber trail {name}" };
-            mesh.MarkDynamic();
-            root = new GameObject($"{ObjectName} {name}") { layer = layer };
-            root.SetActive(false);
             try
             {
+                material = shaders.CreateTrailMaterial(name, trail.Blend == TrailBlend.Alpha);
+                mesh = new Mesh();
+                mesh.name = $"ScriptSaber trail {name}";
+                root = new GameObject($"{ObjectName} {name}");
+                root.layer = layer;
+                root.SetActive(false);
+                void ConfigureStrip(Texture2D strip)
+                {
+                    strip.name = mesh.name;
+                    strip.filterMode = FilterMode.Point;
+                    strip.wrapMode = TextureWrapMode.Clamp;
+                }
+                // Apply uploads the entire texture. Keep the common case within 16 KiB.
+                shortStrip = new Texture2D(4, 256, TextureFormat.RGBAFloat, false, true);
+                ConfigureStrip(shortStrip);
+                fullStrip = new Texture2D(4, Capacity, TextureFormat.RGBAFloat, false, true);
+                ConfigureStrip(fullStrip);
+                texture = shortStrip;
+                material.SetTexture(SectionsId, texture);
+                // Each interval has its own four IDs so the shader can collapse just a broken join.
+                mesh.vertices = new Vector3[(Capacity - 1) * 4];
+                var indices = new ushort[(Capacity - 1) * 6];
+                for (int i = 0; i < Capacity - 1; i++)
+                {
+                    int offset = i * 6;
+                    indices[offset] = (ushort)(i * 4);
+                    indices[offset + 1] = indices[offset + 4] = (ushort)(i * 4 + 1);
+                    indices[offset + 2] = indices[offset + 3] = (ushort)(i * 4 + 2);
+                    indices[offset + 5] = (ushort)(i * 4 + 3);
+                }
+                mesh.SetIndices(indices, MeshTopology.Triangles, 0, false);
                 var filter = root.AddComponent<MeshFilter>();
                 filter.sharedMesh = mesh;
                 renderer = root.AddComponent<MeshRenderer>();
+                renderer.enabled = false;
                 renderer.sharedMaterial = material;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
@@ -88,7 +120,7 @@ namespace ScriptSaber.Sabers
 
         internal float DistanceSquaredTo(Vector3 point)
         {
-            if (renderer == null || mesh == null || mesh.vertexCount == 0)
+            if (renderer == null || mesh == null || sectionCount < 2)
                 return float.PositiveInfinity;
             return (mesh.bounds.center - point).sqrMagnitude;
         }
@@ -105,7 +137,7 @@ namespace ScriptSaber.Sabers
         internal void Clear()
         {
             sectionCount = 0;
-            mesh.Clear();
+            renderer.enabled = false;
         }
 
         internal unsafe void Update(Vector3 bottom, Vector3 tip, float time, Camera? camera, FrameSample? sample)
@@ -131,13 +163,10 @@ namespace ScriptSaber.Sabers
                 projection.Height = camera.pixelHeight;
             }
 
-            sectionCount = runtime.Geometry(content, hand, Index, pose, &projection, ref sections);
+            sectionCount = runtime.Geometry(content, hand, Index, pose, &projection, sections);
             Now = time;
-            if (ages.Length < sections.Length)
-            {
-                Array.Resize(ref ages, sections.Length);
-                Array.Resize(ref samples, sections.Length);
-            }
+            var ages = scratch.Ages;
+            var samples = scratch.Samples;
             bool solid = GradientStopCount == 0;
             int colorCount = solid ? 1 : sectionCount;
             if (solid)
@@ -148,103 +177,61 @@ namespace ScriptSaber.Sabers
             if (colorCount > 0)
                 runtime.TrailColors(Index, sample, playerColor, ages, samples, colorCount, content);
 
-            Color color = solid ? SaberShaders.ColorFromSrgb(samples[0].Color) : Color.white;
-            float emission = Definition.Emission;
-            if (emission != 1f)
-                color = QualitySettings.activeColorSpace == ColorSpace.Linear
-                    ? (color.linear * emission).gamma : color * emission;
-            color.a = alphaBlend || !solid ? 1f : samples[0].BloomAlpha;
-            material.SetColor("_Color", color);
-            Rebuild();
-        }
-
-        private void Rebuild()
-        {
-            positions.Clear();
-            tangents.Clear();
-            colors.Clear();
-            uvs.Clear();
-            triangles.Clear();
-            mesh.Clear();
-            if (sectionCount == 0)
+            Vector4 tint = solid ? SaberShaders.LinearRgb(SaberShaders.ColorFromSrgb(samples[0].Color)) : Vector4.one;
+            tint.w = Definition.Emission;
+            material.SetVector(ColorId, tint);
+            if (sectionCount < 2)
+            {
+                renderer.enabled = false;
                 return;
-
-            for (int index = 0; index < sectionCount; index++)
-            {
-                AddSection(sections[index]);
-                AddSampleColor(index);
-                AddSampleColor(index);
             }
-
-            IndexFormat indexFormat = positions.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-            if (mesh.indexFormat != indexFormat)
-                mesh.indexFormat = indexFormat;
-            mesh.SetVertices(positions);
-            mesh.SetTangents(tangents);
-            mesh.SetColors(colors);
-            if (alphaBlend)
-                mesh.SetUVs(0, uvs);
-            mesh.SetTriangles(triangles, 0, true);
-            if (Definition.Kind == TrailKind.Line)
-            {
-                // The vertices sit on the center line; the shader moves them up to half the width away.
-                Bounds bounds = mesh.bounds;
-                bounds.Expand(Definition.Width);
-                mesh.bounds = bounds;
-            }
+            UploadSections(solid);
         }
 
-        private void AddSection(TrailSection section)
+        private void UploadSections(bool solid)
         {
-            int next = positions.Count;
+            var target = sectionCount <= shortStrip.height ? shortStrip : fullStrip;
+            if (texture != target)
+            {
+                texture = target;
+                material.SetTexture(SectionsId, texture);
+            }
+            var pixels = texture.GetRawTextureData<Color>();
             float halfWidth = Definition.Kind == TrailKind.Line ? Definition.Width * 0.5f : 0f;
-            positions.Add(new Vector3(section.FirstX, section.FirstY, section.FirstZ));
-            positions.Add(new Vector3(section.SecondX, section.SecondY, section.SecondZ));
-            tangents.Add(new Vector4(section.DirectionX, section.DirectionY, section.DirectionZ, -halfWidth));
-            tangents.Add(new Vector4(section.DirectionX, section.DirectionY, section.DirectionZ, halfWidth));
-            if (section.JoinsPrevious != 0)
+            Bounds bounds = default;
+            for (int i = 0; i < sectionCount; i++)
             {
-                triangles.Add(next - 2);
-                triangles.Add(next - 1);
-                triangles.Add(next);
-                triangles.Add(next);
-                triangles.Add(next - 1);
-                triangles.Add(next + 1);
-            }
-        }
+                ref readonly var section = ref sections[i];
+                var first = new Vector3(section.FirstX, section.FirstY, section.FirstZ);
+                var second = new Vector3(section.SecondX, section.SecondY, section.SecondZ);
+                if (i == 0) bounds = new Bounds(first, Vector3.zero);
+                else bounds.Encapsulate(first);
+                bounds.Encapsulate(second);
 
-        private void AddSampleColor(int index)
-        {
-            float intensity = sections[index].Intensity;
-            if (GradientStopCount == 0)
-            {
-                colors.Add(new Color(intensity, intensity, intensity, intensity));
-                if (alphaBlend)
-                    uvs.Add(new Vector2(samples[0].BloomAlpha, 0f));
-                return;
+                var sampled = scratch.Samples[solid ? 0 : i];
+                Color tint = solid ? Color.white : (Color)SaberShaders.LinearRgb(SaberShaders.ColorFromSrgb(sampled.Color));
+                tint.a = section.Intensity;
+                pixels[i * 4] = new Color(first.x, first.y, first.z, section.JoinsPrevious);
+                pixels[i * 4 + 1] = new Color(second.x, second.y, second.z, sampled.BloomAlpha);
+                pixels[i * 4 + 2] = new Color(section.DirectionX, section.DirectionY, section.DirectionZ, halfWidth);
+                pixels[i * 4 + 3] = tint;
             }
-            TrailColorSample sampled = samples[index];
-            Color value = SaberShaders.ColorFromSrgb(sampled.Color);
-            if (QualitySettings.activeColorSpace == ColorSpace.Linear) value = value.linear;
-            value.r *= intensity;
-            value.g *= intensity;
-            value.b *= intensity;
-            if (alphaBlend)
+            texture.Apply(false, false);
+            if (halfWidth > 0f) bounds.Expand(Definition.Width);
+            mesh.SetSubMesh(0, new SubMeshDescriptor(0, (sectionCount - 1) * 6)
             {
-                value.a = intensity;
-                uvs.Add(new Vector2(sampled.BloomAlpha, 0f));
-            }
-            else
-            {
-                value.a = sampled.BloomAlpha * intensity;
-            }
-            colors.Add(value);
+                bounds = bounds, vertexCount = (sectionCount - 1) * 4,
+            }, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
+            mesh.bounds = bounds;
+            renderer.enabled = true;
         }
 
         public void Dispose()
         {
             Object.Destroy(root);
             Object.Destroy(mesh);
+            Object.Destroy(shortStrip);
+            Object.Destroy(fullStrip);
             Object.Destroy(material);
         }
     }

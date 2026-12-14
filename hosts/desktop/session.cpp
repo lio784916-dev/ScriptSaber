@@ -208,7 +208,7 @@ std::optional<std::array<uint32_t, 2>> capture_size(const JsonObject& reply, std
     std::array<uint32_t, 2> dimensions{};
     for (uint32_t i = 0; i < dimensions.size(); ++i) {
         const auto value = size.GetNumberAt(i);
-        if (!std::isfinite(value) || value < 256 || value > 2048 || std::floor(value) != value) {
+        if (!std::isfinite(value) || value < SCRIPTSABER_MIN_CAPTURE_DIMENSION || value > SCRIPTSABER_MAX_CAPTURE_DIMENSION || std::floor(value) != value) {
             throw std::runtime_error("Invalid capture dimensions");
         }
         dimensions[i] = static_cast<uint32_t>(value);
@@ -241,15 +241,48 @@ void count(const JsonArray& args, uint32_t expected) {
     if (args.Size() != expected) throw std::runtime_error("Invalid argument count for " + utf8(arg(args, 0)));
 }
 
+struct Key { std::wstring_view name; uint32_t code; };
+constexpr Key keys[]{
+    {L"backspace", SCRIPTSABER_KEY_BACKSPACE},
+    {L"delete", SCRIPTSABER_KEY_DELETE},
+    {L"left", SCRIPTSABER_KEY_LEFT},
+    {L"right", SCRIPTSABER_KEY_RIGHT},
+    {L"home", SCRIPTSABER_KEY_HOME},
+    {L"end", SCRIPTSABER_KEY_END},
+    {L"enter", SCRIPTSABER_KEY_ENTER},
+    {L"escape", SCRIPTSABER_KEY_ESCAPE},
+    {L"copy", SCRIPTSABER_KEY_COPY},
+    {L"paste", SCRIPTSABER_KEY_PASTE},
+    {L"up", SCRIPTSABER_KEY_UP},
+    {L"down", SCRIPTSABER_KEY_DOWN},
+    {L"select-all", SCRIPTSABER_KEY_SELECT_ALL},
+    {L"undo", SCRIPTSABER_KEY_UNDO},
+    {L"redo", SCRIPTSABER_KEY_REDO},
+    {L"complete", SCRIPTSABER_KEY_COMPLETE},
+    {L"tab", SCRIPTSABER_KEY_TAB},
+    {L"cut", SCRIPTSABER_KEY_CUT},
+    {L"select-left", SCRIPTSABER_KEY_SELECT_LEFT},
+    {L"select-right", SCRIPTSABER_KEY_SELECT_RIGHT},
+    {L"select-up", SCRIPTSABER_KEY_SELECT_UP},
+    {L"select-down", SCRIPTSABER_KEY_SELECT_DOWN},
+    {L"select-home", SCRIPTSABER_KEY_SELECT_HOME},
+    {L"select-end", SCRIPTSABER_KEY_SELECT_END},
+};
+
 uint32_t key(std::wstring_view name) {
-    constexpr std::wstring_view keys[]{L"backspace", L"delete", L"left", L"right", L"home", L"end", L"enter",
-                                       L"escape", L"copy", L"paste", L"up", L"down", L"select-all", L"undo",
-                                       L"redo", L"complete", L"tab", L"cut", L"select-left", L"select-right",
-                                       L"select-up", L"select-down", L"select-home", L"select-end"};
-    const auto match = std::ranges::find(keys, name);
+    const auto match = std::ranges::find(keys, name, &Key::name);
     if (match == std::end(keys)) throw std::runtime_error("Unknown key name");
-    return static_cast<uint32_t>(match - std::begin(keys)) + SCRIPTSABER_KEY_BACKSPACE;
+    return match->code;
 }
+}
+
+std::wstring key_names() {
+    std::wstring names;
+    for (const auto& key : keys) {
+        if (!names.empty()) names += L", ";
+        names += key.name;
+    }
+    return names;
 }
 
 SourceDirectory::SourceDirectory(const fs::path& source, bool follow_links) {
@@ -336,7 +369,7 @@ void Desktop::activate(std::unique_ptr<SourceDirectory> selected, const Action* 
         configure_ai_host(runtime, pipe_);
     };
     if (directory_ && directory_->path != selected->path) {
-        // The ABI owns registered derivatives for the lifetime of the session.
+        // A different folder owns a separate workspace and settings.
         Runtime next;
         next.viewport(width_ / dpi_, height_ / dpi_, dpi_);
         prepare(next);
@@ -397,11 +430,13 @@ void Desktop::sync(Runtime& runtime, const SourceDirectory& directory) const {
         }
         runtime.register_source(utf8(id), source);
     }
+    JsonArray parents;
     if (const auto adjusted = adjusted_directory(directory.path)) {
         for (const auto& entry : fs::directory_iterator(adjusted->path)) {
             const auto& path = entry.path();
             const auto parent = path.stem().native();
             if (!source_name(path) || !valid_parent(parent)) continue;
+            parents.Append(JsonValue::CreateStringValue(parent));
             std::string source;
             try {
                 source = read_bytes(path, source_limit);
@@ -411,6 +446,7 @@ void Desktop::sync(Runtime& runtime, const SourceDirectory& directory) const {
             runtime.register_adjusted(utf8(parent), source);
         }
     }
+    runtime.sync_adjusted(utf8(parents.Stringify()));
 }
 
 std::string Desktop::process(const Action& action, uint32_t& result, bool& acknowledged) {

@@ -20,8 +20,6 @@ namespace ScriptSaber.TestHarness.Checks.Handheld
 {
     internal sealed class MenuHandheldProbe
     {
-        internal static readonly string[] HandheldImages =
-            { "menu-handheld.png", "menu-handheld-blades.png", "menu-handheld-trails.png", "menu-pointer.png" };
         private static readonly Color IdleBlade = new Color32(255, 24, 24, 255);
         private static readonly Color TrialBlade = new Color32(24, 255, 24, 255);
         private float? handheldLaserError;
@@ -34,6 +32,8 @@ namespace ScriptSaber.TestHarness.Checks.Handheld
             public bool StockTrails { get; set; }
             public bool PointerRestored { get; set; }
             public bool StudioStepChangedParts { get; set; }
+            public int? FinalStop { get; set; }
+            public int? FirstStop { get; set; }
             public bool ReopenedHandheld { get; set; }
             public bool ControllersRestoredOnClose { get; set; }
             public bool SoloUsesPointer { get; set; }
@@ -49,7 +49,8 @@ namespace ScriptSaber.TestHarness.Checks.Handheld
         internal IEnumerable Run(ViewerFlow flow, ViewerPanel[] panes, ViewerPanel main, float switchY,
             float deadline, HandheldMeasurements result, Action<string, byte[]> write, SurfaceReflectionProbe? reflections,
             Func<float, float, IEnumerable> clickMain, Func<IEnumerable> triggerTrial, Func<IEnumerable> selectSource,
-            Func<IEnumerable> captureExhibit, Action close, Func<IEnumerable> reopen, Func<IEnumerable> openSolo,
+            Func<(int? Stop, int? Steps)> sourcePosition, Func<IEnumerable> captureExhibit,
+            Action close, Func<IEnumerable> reopen, Func<IEnumerable> openSolo,
             Func<IEnumerable> exitSolo, Action complete)
         {
             var player = Object.FindObjectOfType<MenuPlayerController>()
@@ -92,7 +93,7 @@ namespace ScriptSaber.TestHarness.Checks.Handheld
             foreach (object? step in SweepHands(motion, deadline)) yield return step;
             foreach (object step in CaptureHands("menu-handheld-trails.png", write, ribbons, result.TrailPixels)) yield return step;
             motion.RestorePose();
-            reflections?.Capture("menu-handheld", visuals.SelectMany(visual => visual.Parts.Select(part => part.Renderer)));
+            reflections?.Capture(SurfaceReflectionProbe.MenuHandheld, visuals.SelectMany(visual => visual.Parts.Select(part => part.Renderer)));
 
             var trails = visuals.SelectMany(visual => visual.Trails).Select(trail => trail.Renderer).ToArray();
             foreach (object? step in clickMain(pointerX, switchY)) yield return step;
@@ -108,9 +109,12 @@ namespace ScriptSaber.TestHarness.Checks.Handheld
             foreach (object? step in clickMain(handheldX, switchY)) yield return step;
             const float stepY = 12f + 6f + 4f + 18f + 4f + 14f;
             foreach (object? step in clickMain(820.5f, stepY)) yield return step;
-            var atEnd = HandVisuals(main);
+            var end = sourcePosition();
+            result.FinalStop = end.Stop;
+            bool atEnd = end.Steps > 0 && end.Stop == end.Steps && HandVisuals(main).All(visual => visual.Parts.Count == 2);
             foreach (object? step in clickMain(139.5f, stepY)) yield return step;
-            result.StudioStepChangedParts = atEnd.All(visual => visual.Parts.Count == 2)
+            result.FirstStop = sourcePosition().Stop;
+            result.StudioStepChangedParts = atEnd && result.FirstStop == 0
                 && HandVisuals(main).All(visual => visual.Parts.Count == 0) && !motion.HasParts;
 
             foreach (object? step in clickMain(pointerX, switchY)) yield return step;
@@ -227,9 +231,7 @@ namespace ScriptSaber.TestHarness.Checks.Handheld
                 yield return new WaitForEndOfFrame();
                 if (cameraFrame != Time.frameCount)
                     throw new InvalidDataException($"The FPFC camera did not render {image}.");
-                using var shot = Screenshot.Capture();
-                if (!shot.HasImage)
-                    throw new InvalidDataException($"Unity did not return {image}.");
+                using var shot = Screenshot.Capture(image);
                 Color32[] pixels = shot.GetPixels32();
                 write(image, shot.EncodePng(pixels));
                 if (regions != null && measurements != null)
@@ -250,6 +252,12 @@ namespace ScriptSaber.TestHarness.Checks.Handheld
             if (!renderer.enabled || !renderer.gameObject.activeInHierarchy || renderer.forceRenderingOff
                 || (camera.cullingMask & (1 << renderer.gameObject.layer)) == 0)
                 return null;
+            if (renderer.sharedMaterial.HasProperty("_Sections"))
+            {
+                var buffer = new TrailBuffer(renderer);
+                return PixelRegion.ProjectTriangles(camera,
+                    buffer.Vertices.Select(renderer.transform.TransformPoint).ToArray(), buffer.Triangles);
+            }
             Mesh mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
             return PixelRegion.ProjectTriangles(camera, mesh.vertices.Select(renderer.transform.TransformPoint).ToArray(), mesh.triangles);
         }

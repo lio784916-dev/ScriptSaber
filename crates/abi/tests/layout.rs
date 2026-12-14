@@ -55,7 +55,9 @@ fn c_layout_uses_documented_widths() {
     assert_eq!(size_of::<PreviewGridLine>(), 32);
     assert_eq!(offset_of!(PreviewGridLine, mark), 28);
     assert_eq!(size_of::<PreviewTrailInfo>(), 16);
-    assert_eq!(size_of::<PreviewTrailVertex>(), 20);
+    assert_eq!(size_of::<PreviewRigidTransform>(), 48);
+    assert_eq!(offset_of!(PreviewRigidTransform, row_z), 32);
+    assert_eq!(size_of::<PreviewTrailVertex>(), 40);
     assert_eq!(size_of::<MeshVertex>(), 32);
     assert_eq!(size_of::<MeshInfo>(), 16);
 }
@@ -70,4 +72,17 @@ fn song_context_uses_documented_widths() {
     assert_eq!(offset_of!(SongContext, combo), 8);
     assert_eq!(offset_of!(SongContext, reserved), 12);
     assert_eq!(offset_of!(SongContext, events), 16);
+}
+
+#[test]
+fn gameplay_uses_documented_widths() {
+    assert_eq!(size_of::<GameNotification>(), 24);
+    assert_eq!(size_of::<FrameSample>(), 16);
+    assert_eq!(size_of::<MaterialInfo>(), 84);
+    assert_eq!(size_of::<EvaluatedPaint>(), 60);
+    assert_eq!(size_of::<TrailInfo>(), 108);
+    assert_eq!(size_of::<TrailFrame>(), 28);
+    assert_eq!(size_of::<TrailProjection>(), 72);
+    assert_eq!(size_of::<TrailSection>(), 52);
+    assert_eq!(size_of::<TrailColorSample>(), 8);
 }

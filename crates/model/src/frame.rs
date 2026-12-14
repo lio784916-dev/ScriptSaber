@@ -93,7 +93,9 @@ impl FrameProgram {
         self.input_mask
     }
 
-    /// Event inputs referenced by this part's handlers and event conditions.
+    /// Explicit event kinds for this part's controls. A latest-event comparison
+    /// against only `none` or a wildcard can yield zero even when events are read.
+    /// Use `input_mask() & FRAME_INPUT_EVENTS` to test for event input.
     /// Bit `i` corresponds to `FrameEvent::KINDS[i]`, with `FRAME_EVENT_COMBO`
     /// reserved for `events.combo`.
     pub fn event_kinds(&self, part: FramePart) -> u32 {
@@ -211,6 +213,9 @@ impl FrameEvent {
         Self::FullCombo,
     ];
 
+    /// ABI order places the shared FullCombo immediately after all hand events.
+    pub const HAND_COUNT: usize = Self::FullCombo as usize - 1;
+
     pub fn kind_mask(self) -> u32 {
         if self == Self::None {
             0
@@ -220,15 +225,9 @@ impl FrameEvent {
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "none" => Some(Self::None),
-            "noteCut" => Some(Self::NoteCut),
-            "wrongDirection" => Some(Self::WrongDirection),
-            "wrongHand" => Some(Self::WrongHand),
-            "bombCut" => Some(Self::BombCut),
-            "fullCombo" => Some(Self::FullCombo),
-            _ => None,
-        }
+        std::iter::once(Self::None)
+            .chain(Self::KINDS)
+            .find(|kind| kind.name() == name)
     }
 
     pub fn name(self) -> &'static str {
@@ -249,6 +248,15 @@ impl FrameEvent {
         Self::KINDS.get(usize::try_from(code - 1).ok()?).copied()
     }
 }
+
+const _: () = {
+    assert!(FrameEvent::HAND_COUNT + 1 == FrameEvent::KINDS.len());
+    let mut i = 0;
+    while i < FrameEvent::KINDS.len() {
+        assert!(FrameEvent::KINDS[i] as usize == i + 1);
+        i += 1;
+    }
+};
 
 /// Time since the last event and the total number of such events in the song.
 #[derive(Clone, Copy, Debug, PartialEq)]

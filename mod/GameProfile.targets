@@ -161,10 +161,7 @@
            Text="Beat Saber $(ScriptSaberGameVersion) is unsupported. Supported versions: @(ScriptSaberGameProfile, ', ')." />
     <PropertyGroup>
       <ScriptSaberUnityVersion>@(_ScriptSaberSelectedProfile->'%(UnityVersion)')</ScriptSaberUnityVersion>
-      <ScriptSaberHarnessStage Condition="'$(ScriptSaberHarnessStage)' == ''">@(_ScriptSaberSelectedProfile->'%(HarnessStage)')</ScriptSaberHarnessStage>
     </PropertyGroup>
-    <Error Condition="'$(ScriptSaberHarnessStage)' != 'full' and '$(ScriptSaberHarnessStage)' != 'smoke'"
-           Text="Unknown HarnessStage '$(ScriptSaberHarnessStage)' for Beat Saber $(ScriptSaberGameVersion). Expected full or smoke." />
   </Target>
 
   <Target Name="GenerateScriptSaberManifest" BeforeTargets="PrepareForBuild"

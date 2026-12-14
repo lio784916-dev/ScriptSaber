@@ -14,10 +14,13 @@ pub(crate) struct Actions {
     pending: VecDeque<Action>,
     in_flight: HashMap<u32, ActionKind>,
     sequence: u32,
+    // Keep room for a clipboard reply even if applying the save queues SaveState.
+    pub chat_save: Option<u32>,
 }
 
 impl Actions {
     pub fn reserve(&self, count: u32) -> Result<(), AppError> {
+        let count = count + u32::from(self.chat_save.is_some());
         if self.pending.len() + self.in_flight.len() + count as usize > MAX_PENDING_ACTIONS
             || self.sequence.checked_add(count).is_none()
         {

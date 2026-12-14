@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Rendering;
@@ -11,37 +12,27 @@ internal static class ShaderBundleBuild
 {
     internal sealed class ShaderSpec
     {
-        internal string ShaderName;
-        internal string ShaderPath;
-        internal string ShaderAddress;
-        internal int PassCount;
+        internal readonly string ShaderName, ShaderPath, ShaderAddress;
+        internal readonly string[] Passes;
+        internal readonly string[][] Features;
+
+        internal ShaderSpec(string name, string[] passes, params string[][] features)
+        {
+            ShaderName = "ScriptSaber/" + name;
+            ShaderPath = "Assets/" + name + ".shader";
+            ShaderAddress = "scriptsaber/" + name.ToLowerInvariant() + ".shader";
+            Passes = passes;
+            Features = features;
+        }
     }
 
-    internal static readonly ShaderSpec Surface = new ShaderSpec
+    internal static readonly ShaderSpec[] Shaders =
     {
-        ShaderName = "ScriptSaber/Surface",
-        ShaderPath = "Assets/Surface.shader",
-        ShaderAddress = "scriptsaber/surface.shader",
-        PassCount = 1,
+        new ShaderSpec("Surface", new[] { "Surface" },
+            new[] { "SS_COLOR_NOISE" }, new[] { "SS_NORMAL_NOISE", "SS_UNLIT" }),
+        new ShaderSpec("Trail", new[] { "Color", "Bloom" }, new[] { "EXHIBIT_RIBBON" }),
+        new ShaderSpec("Ui", new[] { "UI" }),
     };
-
-    internal static readonly ShaderSpec Trail = new ShaderSpec
-    {
-        ShaderName = "ScriptSaber/Trail",
-        ShaderPath = "Assets/Trail.shader",
-        ShaderAddress = "scriptsaber/trail.shader",
-        PassCount = 2,
-    };
-
-    internal static readonly ShaderSpec Ui = new ShaderSpec
-    {
-        ShaderName = "ScriptSaber/Ui",
-        ShaderPath = "Assets/Ui.shader",
-        ShaderAddress = "scriptsaber/ui.shader",
-        PassCount = 1,
-    };
-
-    private static readonly ShaderSpec[] Shaders = { Surface, Trail, Ui };
     internal const string BundleName = "scriptsaber-shaders.bundle";
 
     public static void BuildWindows()
@@ -51,6 +42,10 @@ internal static class ShaderBundleBuild
         if (outputArg < 0 || outputArg + 1 >= args.Length || !Directory.Exists(args[outputArg + 1]))
             throw new ArgumentException("Pass the existing bundle output directory using -scriptsaberOutput.");
         string output = args[outputArg + 1];
+        int sourcesArg = Array.IndexOf(args, "-scriptsaberSources");
+        if (sourcesArg < 0 || sourcesArg + 1 >= args.Length ||
+            !new HashSet<string>(args[sourcesArg + 1].Split(',')).SetEquals(Shaders.Select(s => Path.GetFileName(s.ShaderPath))))
+            throw new InvalidOperationException("Shader sources and bundle registry differ.");
 
         const BuildTarget target = BuildTarget.StandaloneWindows64;
         if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, target))
@@ -111,7 +106,7 @@ internal static class ShaderBundleBuild
                 Shader bundled = built.LoadAsset<Shader>(spec.ShaderAddress);
                 if (!assets.Contains(spec.ShaderAddress) || !bundled
                     || bundled.name != spec.ShaderName || !bundled.isSupported
-                    || bundled.passCount != spec.PassCount)
+                    || bundled.passCount != spec.Passes.Length)
                 {
                     throw new InvalidOperationException(
                         "The bundle did not expose the expected Direct3D 11 shader at " + spec.ShaderAddress + ".");
@@ -141,46 +136,46 @@ internal static class ShaderBundleBuild
 
 internal sealed class ShaderVariants : IPreprocessShaders
 {
-    private static readonly Dictionary<string, ShaderStages> Stages = new Dictionary<string, ShaderStages>
-    {
-        [ShaderBundleBuild.Surface.ShaderName] = new ShaderStages(),
-        [ShaderBundleBuild.Trail.ShaderName] = new ShaderStages(),
-        [ShaderBundleBuild.Ui.ShaderName] = new ShaderStages(),
-    };
+    private static readonly HashSet<string> Found = new HashSet<string>();
 
-    public int callbackOrder => 0;
+    public int callbackOrder => int.MaxValue;
 
     public void OnProcessShader(Shader shader, ShaderSnippetData snippet, IList<ShaderCompilerData> variants)
     {
-        if (!Stages.TryGetValue(shader.name, out ShaderStages stages))
-            return;
-
-        var stereoKeyword = new ShaderKeyword("STEREO_INSTANCING_ON");
+        var spec = Array.Find(ShaderBundleBuild.Shaders, s => s.ShaderName == shader.name);
+        if (spec == null) return;
         foreach (ShaderCompilerData variant in variants)
         {
-            if (variant.shaderCompilerPlatform != ShaderCompilerPlatform.D3D)
-                continue;
-            HashSet<ShaderType> found = variant.shaderKeywordSet.IsEnabled(stereoKeyword) ? stages.Stereo : stages.Regular;
-            found.Add(snippet.shaderType);
+            if (variant.shaderCompilerPlatform != ShaderCompilerPlatform.D3D) continue;
+            var keywords = variant.shaderKeywordSet;
+            var active = spec.Features.SelectMany(group => group)
+                .Where(name => keywords.IsEnabled(new ShaderKeyword(name)));
+            bool stereo = keywords.IsEnabled(new ShaderKeyword("STEREO_INSTANCING_ON"));
+            Found.Add(Key(spec, snippet.passName, snippet.shaderType, stereo, string.Join(" ", active)));
         }
     }
+
+    private static string Key(ShaderBundleBuild.ShaderSpec spec, string pass, ShaderType stage, bool stereo, string features)
+        => $"{spec.ShaderName} {pass} {stage} {(stereo ? "stereo" : "regular")} {features}";
 
     internal static void AssertWindowsVariants()
     {
-        foreach (KeyValuePair<string, ShaderStages> entry in Stages)
+        foreach (var spec in ShaderBundleBuild.Shaders)
         {
-            ShaderStages stages = entry.Value;
-            if (!stages.Regular.Contains(ShaderType.Vertex) || !stages.Regular.Contains(ShaderType.Fragment)
-                || !stages.Stereo.Contains(ShaderType.Vertex) || !stages.Stereo.Contains(ShaderType.Fragment))
+            IEnumerable<string> combinations = new[] { "" };
+            foreach (var group in spec.Features)
+                combinations = combinations.SelectMany(prefix => new[] { "" }.Concat(group)
+                    .Select(name => (prefix + " " + name).Trim())).ToArray();
+
+            foreach (var pass in spec.Passes)
+            foreach (var stage in new[] { ShaderType.Vertex, ShaderType.Fragment })
+            foreach (var stereo in new[] { false, true })
+            foreach (var features in combinations)
             {
-                throw new InvalidOperationException("The " + entry.Key + " shader is missing regular or stereo-instanced Direct3D stages.");
+                var key = Key(spec, pass, stage, stereo, features);
+                if (!Found.Contains(key))
+                    throw new InvalidOperationException("Missing D3D11 shader variant: " + key);
             }
         }
-    }
-
-    private sealed class ShaderStages
-    {
-        internal readonly HashSet<ShaderType> Regular = new HashSet<ShaderType>();
-        internal readonly HashSet<ShaderType> Stereo = new HashSet<ShaderType>();
     }
 }

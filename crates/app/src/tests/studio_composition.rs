@@ -27,13 +27,13 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
     let viewer = app.step(0.0).unwrap().preview_content_generation;
     assert!(viewer > initial);
 
-    let verify_content = |app: &App| {
+    let verify_content = |app: &mut App| {
         let counts =
             [FrameHand::Left, FrameHand::Right].map(|hand| app.saber(Preview, hand).mesh_count);
         assert_eq!(app.preview_scene().mesh_count, counts.iter().sum::<u32>());
         for hand in [FrameHand::Left, FrameHand::Right] {
             let hand_index = hand as usize;
-            let paints = app.evaluate(Preview, hand, 0.0, 0.0).unwrap();
+            let paints: Vec<_> = app.evaluate(Preview, hand, 0.0, 0.0).unwrap().collect();
             for index in 0..counts[hand_index] {
                 let local = app.saber_mesh(Preview, hand, index).unwrap();
                 let placed_index = if hand == FrameHand::Right {
@@ -63,19 +63,25 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
             }
         }
     };
-    verify_content(&app);
+    verify_content(&mut app);
     assert_eq!(app.saber_trail_name(Preview, 0), Some("ribbon"));
     assert_eq!(app.saber_trail(Preview, 0), app.saber_trail(Active, 0));
     app.notify(0.0, FrameNotification::Combo(10)).unwrap();
     assert_eq!(
-        app.evaluate(Active, FrameHand::Right, 0.0, 0.0).unwrap()[0]
+        app.evaluate(Active, FrameHand::Right, 0.0, 0.0)
+            .unwrap()
+            .next()
+            .unwrap()
             .paint
             .stops[0]
             .color,
         0xff0000ff
     );
     assert_eq!(
-        app.evaluate(Preview, FrameHand::Right, 0.0, 0.0).unwrap()[0]
+        app.evaluate(Preview, FrameHand::Right, 0.0, 0.0)
+            .unwrap()
+            .next()
+            .unwrap()
             .paint
             .stops[0]
             .color,
@@ -92,10 +98,10 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
     };
     let studio = command(&mut app, "ai write", source);
     assert!(studio > viewer);
-    verify_content(&app);
+    verify_content(&mut app);
     assert_eq!(app.saber_trail_name(Preview, 0), Some("ribbon"));
     assert_eq!(command(&mut app, "ai combo 10", ""), studio);
-    verify_content(&app);
+    verify_content(&mut app);
     assert_eq!(app.preview_mesh(0).unwrap().material.color, 0xff0000ff);
     assert_eq!(command(&mut app, "ai rotate 15", ""), studio);
     assert_eq!(command(&mut app, "ai rotate 0", ""), studio);
@@ -108,7 +114,7 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
         command(&mut app, "ai capture mode 3d step blade.body", ""),
         stepped
     );
-    verify_content(&app);
+    verify_content(&mut app);
     assert_eq!(command(&mut app, "ai step blade.body", ""), stepped);
 }
 

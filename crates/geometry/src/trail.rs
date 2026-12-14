@@ -1,15 +1,16 @@
 //! Caller-owned geometry for plane and line trails, in meters and seconds.
 
 use scriptsaber_abi::{TRAIL_LINE, TRAIL_PLANE, TrailFrame, TrailProjection, TrailSection};
-use scriptsaber_model::{BladeColor, GradientStop, TrailColor, TrailDefinition, TrailSample};
+use scriptsaber_model::{
+    BladeColor, FramePaint, GradientStop, TrailColor, TrailDefinition, TrailSample,
+};
 
 mod curve;
 
 use curve::{Curve, Pose, Vec3};
 
-pub const MAX_TRAIL_SAMPLES: usize = 240;
-const MAX_DEPTH: u32 = 3;
-pub const MAX_TRAIL_SECTIONS: usize = 1 + (MAX_TRAIL_SAMPLES - 1) * (1 << MAX_DEPTH);
+use scriptsaber_abi::MAX_TRAIL_DEPTH as MAX_DEPTH;
+pub use scriptsaber_abi::{MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS};
 
 /// Zero-initialize at creation. Set `break_before_next` to 1 after hiding the trail.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -350,6 +351,23 @@ pub fn sample_trail_color(
     }
 }
 
+/// Samples a compiled frame's fixed-capacity stops without constructing a trail definition.
+pub fn sample_frame_color(
+    paint: &FramePaint,
+    age: f32,
+    player_color_srgb: [u8; 3],
+    emission: f32,
+) -> TrailSample {
+    match paint {
+        FramePaint::Solid(rgb) => {
+            resolved_color(BladeColor::FixedSrgb(*rgb), player_color_srgb, emission)
+        }
+        FramePaint::Gradient(stops) => {
+            sample_gradient(stops.stops(), age, player_color_srgb, emission)
+        }
+    }
+}
+
 fn resolved_color(color: BladeColor, player_color_srgb: [u8; 3], emission: f32) -> TrailSample {
     let (color_srgb, bloom_alpha) = match color {
         BladeColor::PlayerColor => (player_color_srgb, emission.clamp(0.0, 1.0)),
@@ -370,7 +388,7 @@ fn sample_gradient(
     let age = age.clamp(0.0, 1.0);
     let first = stops.first().expect("validated gradients have stops");
     let last = stops.last().expect("validated gradients have stops");
-    if age <= first.position {
+    if age < first.position {
         return resolved_color(first.color, player_color_srgb, emission);
     }
     if age >= last.position {

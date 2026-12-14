@@ -2,6 +2,17 @@ use super::*;
 use scriptsaber_lang::{CoordinateReference, EditableCoordinate};
 
 #[test]
+fn coordinate_edits_preserve_unit_sign_and_decimal_places() {
+    for (suffix, expected) in [("mm", "+012.5000"), ("cm", "+001.2500"), ("m", "+000.0125")] {
+        let unit = Unit::from_suffix(suffix).unwrap();
+        assert_eq!(
+            format_number("+000.0000", unit, 0.0125 * unit.per_base, 0.0125),
+            expected
+        );
+    }
+}
+
+#[test]
 fn ranges_use_original_utf8_coordinates_across_boundary_insertions() {
     let source = "\u{feff}猫\r\nab";
     let edits = [

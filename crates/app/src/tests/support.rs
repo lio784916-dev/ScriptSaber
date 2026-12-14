@@ -156,6 +156,13 @@ pub(crate) fn assert_resolved_ui(app: &App, layout: &Layout) {
 }
 
 pub(super) fn assert_folder_tabs(layout: &Layout, pages: &[Page]) {
+    for page in Page::ALL {
+        assert_eq!(
+            layout.action_rect(UiAction::Page(page)).is_some(),
+            pages.contains(&page),
+            "{page:?}"
+        );
+    }
     let panel = layout.slot(SlotId::TabsPanel);
     let mut right = panel.left();
     for &page in pages {

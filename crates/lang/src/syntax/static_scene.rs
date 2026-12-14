@@ -7,11 +7,11 @@ use scriptsaber_geometry::{
 };
 use scriptsaber_model::{
     BladeColor, Dimension, FramePart, MAX_MESHES, MAX_VERTICES, MeshDefinition, MeshKind,
-    TextureValue,
+    TextureValue, ValueType,
     catalog::{
         AXIAL_SEGMENTS, DEFAULT_ROUND_ROWS, DEFAULT_ROUND_SEGMENTS, MAX_BEND_DEGREES,
         MAX_TWIST_DEGREES, Operation, PATTERN_COUNT, ParameterForm, ParameterHint, REMOVED_MATCAP,
-        ROUND_SEGMENTS, mesh_constructor,
+        ROUND_SEGMENTS, check_move_axes, mesh_constructor,
     },
 };
 
@@ -21,6 +21,13 @@ use super::{
     subdivision_error,
     surface::{MaterialBinding, SurfaceBinding, UNLIT_CONFLICT},
 };
+
+enum MeshEffect<'a> {
+    Transform,
+    // Expansion checks need the complete call before allocating vertices.
+    Expansion,
+    Material(Option<&'a str>),
+}
 
 pub(super) enum GlobalValue {
     Material(MaterialBinding),
@@ -226,8 +233,8 @@ impl<'a> Parser<'a> {
                                 name,
                                 &mesh,
                                 end_scale,
+                                meshes,
                             );
-                            self.record_scene_meshes(meshes, Some(&mesh));
                             if operation == "lathe"
                                 && let Some(LocalValue::OpenPath { points, handles }) =
                                     locals.get(head)
@@ -266,8 +273,14 @@ impl<'a> Parser<'a> {
                     budget.release(&meshes.remove(block_start + index));
                     self.frames.delete_handler(part, name);
                     self.forget_mesh(kind, name);
-                    self.record_geometry(start, "delete", (kind, name), GeometryChange::Delete);
-                    self.record_scene_meshes(meshes, None);
+                    self.record_mesh_step(
+                        start,
+                        "delete",
+                        (kind, name),
+                        Some(&GeometryChange::Delete),
+                        meshes,
+                        None,
+                    );
                 }
                 _ => return Err(self.error(start, "expected `event`, `let`, `delete`, or `}`")),
             }
@@ -344,8 +357,7 @@ impl<'a> Parser<'a> {
         });
         let mut merged = inputs.next().expect("merge has at least two inputs");
         for input in inputs {
-            merged.mesh.append(&input.mesh);
-            merged.sources.extend(input.sources);
+            merged.append_source(input);
         }
         merged.name = name.into();
         self.reserve_mesh(budget, start, merged.mesh.vertex_count())?;
@@ -739,20 +751,24 @@ impl<'a> Parser<'a> {
                 return Ok((self.offset, true));
             }
             self.punctuation('(')?;
-            let mut material_name = None;
             let mut path_dependent = true;
-            match method {
-                "scale" => mesh.mesh.scale(self.scale_factors(&resolve)?),
+            let effect = match method {
+                "scale" => {
+                    mesh.mesh.scale(self.scale_factors(&resolve)?);
+                    MeshEffect::Transform
+                }
                 "move" => {
                     let offset = self.move_offset(&resolve)?;
                     // After a rotation the source XY outline can contribute to depth.
                     path_dependent = outline_affects_depth || offset[0] != 0.0 || offset[1] != 0.0;
                     mesh.mesh.translate(offset);
+                    MeshEffect::Transform
                 }
                 "rotate" => {
                     let (degrees, center) = self.rotation_angles(&resolve)?;
                     outline_affects_depth |= degrees[..2].iter().any(|angle| angle % 180.0 != 0.0);
                     mesh.mesh.rotate(degrees, center);
+                    MeshEffect::Transform
                 }
                 "bend" => {
                     let degrees = self.deformation_angle(&resolve, "bend", MAX_BEND_DEGREES)?;
@@ -761,11 +777,11 @@ impl<'a> Parser<'a> {
                         self.word("axis")?;
                         self.punctuation('=')?;
                         let (axis, start) = self.identifier()?;
-                        match axis {
-                            "x" => 0,
-                            "y" => 1,
-                            _ => return Err(self.error(start, "expected bend axis x or y")),
-                        }
+                        ValueType::BendAxis
+                            .transform_axes()
+                            .iter()
+                            .position(|&name| name == axis)
+                            .ok_or_else(|| self.error(start, "expected bend axis x or y"))?
                     } else {
                         0
                     };
@@ -776,10 +792,12 @@ impl<'a> Parser<'a> {
                         );
                     }
                     outline_affects_depth |= degrees != 0.0;
+                    MeshEffect::Transform
                 }
                 "twist" => {
                     let degrees = self.deformation_angle(&resolve, "twist", MAX_TWIST_DEGREES)?;
                     mesh.mesh.twist(degrees);
+                    MeshEffect::Transform
                 }
                 "radial" | "linear" => {
                     let count = self.subdivision(PATTERN_COUNT, &resolve)?;
@@ -802,9 +820,7 @@ impl<'a> Parser<'a> {
                         )?;
                         let step = step.unwrap_or(360.0 / count as f64) % 360.0;
                         let start_angle = start_angle.unwrap_or_default() % 360.0;
-                        mesh.mesh.repeat(count, |copy, i| {
-                            copy.rotate([0.0, 0.0, start_angle + i as f64 * step], false);
-                        });
+                        mesh.radial(count, start_angle, step);
                     } else {
                         if !self.consume(',') {
                             return Err(
@@ -831,17 +847,14 @@ impl<'a> Parser<'a> {
                             format_args!(".linear({count})"),
                             Some(count),
                         )?;
-                        mesh.mesh.repeat(count, |copy, i| {
-                            copy.translate(
-                                offset.map(|value| i as f64 * value.unwrap_or_default()),
-                            );
-                        });
+                        mesh.linear(count, offset.map(Option::unwrap_or_default));
                     }
-                    mesh.repeat_sources(count);
+                    MeshEffect::Expansion
                 }
                 "mirror" => {
                     let (axis, at) = self.identifier()?;
-                    let index = ["x", "y", "z"]
+                    let index = ValueType::MirrorAxis
+                        .transform_axes()
                         .iter()
                         .position(|&name| name == axis)
                         .ok_or_else(|| self.error(at, "expected mirror axis x, y, or z"))?;
@@ -853,9 +866,9 @@ impl<'a> Parser<'a> {
                         format_args!(".mirror({axis})"),
                         Some(2),
                     )?;
-                    mesh.mesh.mirror(index);
-                    mesh.repeat_sources(2);
+                    mesh.mirror(index);
                     outline_affects_depth |= index == 2;
+                    MeshEffect::Expansion
                 }
                 "flat" => {
                     self.skip_trivia();
@@ -865,6 +878,7 @@ impl<'a> Parser<'a> {
                     self.punctuation(')')?;
                     self.check_expansion(mesh, meshes, start, format_args!(".flat()"), None)?;
                     mesh.flatten_normals();
+                    MeshEffect::Expansion
                 }
                 "material" => {
                     let (name, start) = self.identifier()?;
@@ -875,18 +889,23 @@ impl<'a> Parser<'a> {
                     };
                     mesh.material = material.value;
                     mesh.material_has_explicit_optics = material.has_explicit_optics;
-                    material_name = Some(name);
+                    MeshEffect::Material(Some(name))
                 }
                 "color" => {
                     mesh.material.color =
                         self.named_color(globals, |name| locals.contains_key(name))?;
+                    MeshEffect::Material(None)
                 }
-                "emission" => mesh.material.emission = self.emission()?,
+                "emission" => {
+                    mesh.material.emission = self.emission()?;
+                    MeshEffect::Material(None)
+                }
                 "unlit" => {
                     if mesh.material_has_explicit_optics {
                         return Err(self.error(start, UNLIT_CONFLICT));
                     }
                     mesh.material.unlit = true;
+                    MeshEffect::Material(None)
                 }
                 _ => {
                     return Err(self.error(
@@ -894,22 +913,11 @@ impl<'a> Parser<'a> {
                         "expected `scale`, `move`, `rotate`, `bend`, `twist`, `flat`, `radial`, `linear`, `mirror`, `material`, `color`, `emission`, or `unlit`",
                     ));
                 }
-            }
-            if !matches!(method, "radial" | "linear" | "mirror" | "flat") {
+            };
+            if !matches!(effect, MeshEffect::Expansion) {
                 self.punctuation(')')?;
             }
-            if matches!(
-                method,
-                "scale"
-                    | "move"
-                    | "rotate"
-                    | "bend"
-                    | "twist"
-                    | "flat"
-                    | "radial"
-                    | "linear"
-                    | "mirror"
-            ) {
+            if !matches!(effect, MeshEffect::Material(_)) {
                 if !mesh.mesh.valid_transform([1.0; 3]) {
                     if path_dependent {
                         self.mark_mesh_geometry_failure();
@@ -927,16 +935,13 @@ impl<'a> Parser<'a> {
                 }
             }
             end = self.offset;
-            if let Some(name) = material_name {
+            if let MeshEffect::Material(Some(name)) = effect {
                 self.record_material_texture(name, start..end);
             }
-            if let Some(change) = &change {
-                self.record_geometry(start, method, (mesh.kind(), name), change.clone());
-                if matches!(method, "material" | "color" | "emission" | "unlit") {
-                    self.record_mesh_material(material_name, mesh.material);
-                }
+            self.record_mesh_step(start, method, target, change.as_ref(), meshes, Some(mesh));
+            if let MeshEffect::Material(material_name) = effect {
+                self.record_mesh_material(material_name, mesh.material);
             }
-            self.record_scene_meshes(meshes, Some(mesh));
             self.skip_trivia();
         }
         Ok((end, false))
@@ -1003,37 +1008,40 @@ impl<'a> Parser<'a> {
     }
 
     fn move_offset(&mut self, resolve: &ResolveNumber<'_>) -> Result<[f64; 3], Diagnostic> {
-        let [x, y, z, radius, angle] = self.mesh_axes(
-            "move",
-            ["x", "y", "z", "radius", "angle"],
-            |parser, name| {
-                let start = parser.offset;
-                match name {
-                    "angle" => parser.transform_angle(resolve, "move angle"),
-                    "radius" => {
-                        let number = parser.number_expression(resolve)?.number;
-                        if number.dimension != Dimension::Length || !number.value.is_finite() {
-                            return Err(parser.error(start, "move radius requires a finite length"));
-                        }
-                        Ok(number.value)
+        let names = ["x", "y", "z", "radius", "angle"];
+        let values = self.mesh_axes("move", names, |parser, name| {
+            let start = parser.offset;
+            match name {
+                "angle" => parser.transform_angle(resolve, "move angle"),
+                "radius" => {
+                    let number = parser.number_expression(resolve)?.number;
+                    if number.dimension != Dimension::Length || !number.value.is_finite() {
+                        return Err(parser.error(start, "move radius requires a finite length"));
                     }
-                    _ => parser
-                        .signed_length(start, "move distance must be representable in meters")
-                        .map(f64::from),
+                    Ok(number.value)
                 }
+                _ => parser
+                    .signed_length(start, "move distance must be representable in meters")
+                    .map(f64::from),
+            }
+        })?;
+        check_move_axes(
+            |key| {
+                names
+                    .iter()
+                    .zip(values)
+                    .any(|(&name, value)| name == key && value.is_some())
             },
-        )?;
+            true,
+        )
+        .map_err(|message| self.error(self.offset, message))?;
+        let [x, y, z, radius, angle] = values;
         let z = z.unwrap_or_default();
-        match (radius, angle) {
-            (Some(radius), Some(angle)) if x.is_none() && y.is_none() => {
-                let (sin, cos) = sin_cos_degrees(angle);
-                Ok([radius * cos, radius * sin, z])
-            }
-            (None, None) => Ok([x.unwrap_or_default(), y.unwrap_or_default(), z]),
-            _ if x.is_some() || y.is_some() => {
-                Err(self.error(self.offset, "move cannot mix radius or angle with x or y"))
-            }
-            _ => Err(self.error(self.offset, "move requires radius and angle together")),
+        if let (Some(radius), Some(angle)) = (radius, angle) {
+            let (sin, cos) = sin_cos_degrees(angle);
+            Ok([radius * cos, radius * sin, z])
+        } else {
+            Ok([x.unwrap_or_default(), y.unwrap_or_default(), z])
         }
     }
 

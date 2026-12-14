@@ -46,18 +46,14 @@ impl<'a> Parser<'a> {
         self.punctuation(')')?;
         let mut material = MeshMaterial::default();
         let mut has_explicit_optics = false;
-        if let Some(name) = &name {
-            self.record_material_step(
-                location,
-                start,
-                "material",
-                SceneMaterial {
-                    name: Arc::clone(name),
-                    value: material,
-                },
-            );
-        }
-        self.record_scene_meshes(binding.meshes, None);
+        self.record_material_step(
+            location,
+            start,
+            "material",
+            name.as_ref(),
+            material,
+            binding.meshes,
+        );
         let mut seen = HashSet::new();
         let references = self.texture_reference_count();
         let mut end = self.offset;
@@ -125,18 +121,14 @@ impl<'a> Parser<'a> {
             }
             self.punctuation(')')?;
             end = self.offset;
-            if let Some(name) = &name {
-                self.record_material_step(
-                    location,
-                    start,
-                    method,
-                    SceneMaterial {
-                        name: Arc::clone(name),
-                        value: material,
-                    },
-                );
-            }
-            self.record_scene_meshes(binding.meshes, None);
+            self.record_material_step(
+                location,
+                start,
+                method,
+                name.as_ref(),
+                material,
+                binding.meshes,
+            );
             if let Some(trace) = &mut self.geometry_trace
                 && let Some(texture) = trace.texture_references.get_mut(reference)
             {
@@ -183,8 +175,7 @@ impl<'a> Parser<'a> {
         };
         self.skip_trivia();
         let mut pattern = if name == "texture" && self.consume('.') {
-            let (member, start) = self.identifier()?;
-            let previous = self.begin_suboperation(start, member);
+            let (member, start, previous) = self.nested_method()?;
             let result = match (member, named) {
                 ("noise", _) => TextureValue::Noise(self.noise_expression()?),
                 ("stripes", _) => {
@@ -208,8 +199,9 @@ impl<'a> Parser<'a> {
         };
         self.skip_trivia();
         if self.consume('.') {
-            let (method, start) = self.identifier()?;
+            let (method, start, previous) = self.nested_method()?;
             pattern = self.pattern_method(pattern, method, start)?;
+            self.restore_operation(previous);
             target = binding.name;
             end = self.offset;
             self.record_texture(start, method, target, pattern, binding.meshes);
@@ -234,7 +226,6 @@ impl<'a> Parser<'a> {
         method: &'a str,
         start: usize,
     ) -> Result<TextureValue, Diagnostic> {
-        let previous = self.begin_suboperation(start, method);
         let TextureValue::Noise(noise) = pattern else {
             return Err(self.error(start, "only noise supports `range` and `toNormal`"));
         };
@@ -281,7 +272,6 @@ impl<'a> Parser<'a> {
             }
             _ => return Err(self.error(start, "expected noise `range` or `toNormal`")),
         };
-        self.restore_operation(previous);
         Ok(result)
     }
 

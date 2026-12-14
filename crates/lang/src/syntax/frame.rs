@@ -1,3 +1,4 @@
+use scriptsaber_abi::MAX_GRADIENT_STOPS;
 use std::collections::HashMap;
 
 use scriptsaber_frame::ops::{FrameValue, binary_arithmetic, binary_compare, boolean_not, clamp};
@@ -7,7 +8,7 @@ use scriptsaber_model::{
 };
 
 use self::bytecode::{
-    Branch, EventCondition, GradientStopOperand, Instruction, MatchArm, Operand, Target,
+    Branch, EventCondition, GradientStopOperand, Instruction, MatchArm, Operand, Paint, Target,
     compile_frame_program,
 };
 
@@ -135,16 +136,12 @@ impl<'a> FrameSource<'a> {
                 )
             };
             for instruction in &mut instructions {
-                match instruction {
-                    Instruction::Color {
-                        target: destination,
-                        ..
-                    }
-                    | Instruction::Gradient {
-                        target: destination,
-                        ..
-                    } => *destination = target,
-                    _ => {}
+                if let Instruction::Update {
+                    target: destination,
+                    ..
+                } = instruction
+                {
+                    *destination = target;
                 }
             }
             combined.push(Instruction::Handler(part));
@@ -254,7 +251,7 @@ impl<'a> Parser<'a> {
         self.offset = handler_end;
         if instructions
             .iter()
-            .any(|op| matches!(op, Instruction::Color { .. } | Instruction::Gradient { .. }))
+            .any(|op| matches!(op, Instruction::Update { .. }))
         {
             self.frames.handlers.push(Handler {
                 part,
@@ -308,9 +305,10 @@ impl<'a> FrameCompiler<'_, 'a> {
 
     fn color_update(&mut self) -> Result<(), Diagnostic> {
         self.parser.punctuation('.')?;
-        let color_start = self.parser.offset;
-        let previous = self.parser.begin_suboperation(color_start, "color");
-        self.parser.word("color")?;
+        let (method, start, previous) = self.parser.nested_method()?;
+        if method != "color" {
+            return Err(self.parser.error(start, "expected `color`"));
+        }
         // The owner is resolved against the final scene after all deletes.
         let target = if self.part == FramePart::Trail {
             Target::Trail(0)
@@ -322,43 +320,38 @@ impl<'a> FrameCompiler<'_, 'a> {
         let start = self.parser.offset;
         let head = self.parser.take_word();
         self.parser.skip_trivia();
-        if head == "gradient" {
+        let paint = if head == "gradient" {
             if self.part != FramePart::Trail {
                 return Err(self
                     .parser
                     .error(start, "gradients are only supported on trail color updates"));
             }
             let (stops, count) = self.gradient_operands()?;
-            self.parser.punctuation(')')?;
-            self.parser.restore_operation(previous);
-            self.instructions.push(Instruction::Gradient {
-                target,
-                stops,
-                count,
-            });
-            return Ok(());
-        }
-        self.parser.offset = start;
-        let color = self.expression(0)?;
-        if color.kind != ValueType::Color {
-            return Err(self.parser.error(start, "frame updates require a color"));
-        }
+            Paint::Gradient { stops, count }
+        } else {
+            self.parser.offset = start;
+            let color = self.expression(0)?;
+            if color.kind != ValueType::Color {
+                return Err(self.parser.error(start, "frame updates require a color"));
+            }
+            Paint::Color(color.operand)
+        };
         self.parser.punctuation(')')?;
         self.parser.restore_operation(previous);
-        self.instructions.push(Instruction::Color {
-            target,
-            value: color.operand,
-        });
+        self.instructions
+            .push(Instruction::Update { target, paint });
         Ok(())
     }
 
-    fn gradient_operands(&mut self) -> Result<([GradientStopOperand; 4], u8), Diagnostic> {
+    fn gradient_operands(
+        &mut self,
+    ) -> Result<([GradientStopOperand; MAX_GRADIENT_STOPS], u8), Diagnostic> {
         self.parser.punctuation('(')?;
         let empty = GradientStopOperand {
             position: Operand::Constant(FrameValue::Number(0.0)),
             color: BladeColor::FixedSrgb([0, 0, 0]),
         };
-        let mut stops = [empty; 4];
+        let mut stops = [empty; MAX_GRADIENT_STOPS];
         let mut count = 0usize;
         let mut previous_constant = None;
         loop {
@@ -366,10 +359,11 @@ impl<'a> FrameCompiler<'_, 'a> {
             if self.parser.consume(')') {
                 break;
             }
-            if count == 4 {
-                return Err(self
-                    .parser
-                    .error(self.parser.offset, "`gradient` supports at most 4 stops"));
+            if count == MAX_GRADIENT_STOPS {
+                return Err(self.parser.error(
+                    self.parser.offset,
+                    format!("`gradient` supports at most {MAX_GRADIENT_STOPS} stops"),
+                ));
             }
             let position_start = self.parser.offset;
             let position = self.expression(0)?;
@@ -380,22 +374,10 @@ impl<'a> FrameCompiler<'_, 'a> {
                 ));
             }
             if let Some(value) = position.constant() {
-                if !value.is_finite() || !(0.0..=1.0).contains(&value) {
-                    return Err(self
-                        .parser
-                        .error(position_start, "gradient positions must be between 0 and 1"));
-                }
-                if let Some(previous) = previous_constant
-                    && value < previous
-                {
-                    return Err(self
-                        .parser
-                        .error(position_start, "gradient positions must not decrease"));
-                }
-                previous_constant = Some(value);
-            } else {
-                previous_constant = None;
+                super::check_gradient_position(previous_constant, value)
+                    .map_err(|message| self.parser.error(position_start, message))?;
             }
+            previous_constant = position.constant();
             let color = self.gradient_color()?;
             stops[count] = GradientStopOperand {
                 position: position.operand,
@@ -410,9 +392,10 @@ impl<'a> FrameCompiler<'_, 'a> {
             break;
         }
         if count < 2 {
-            return Err(self
-                .parser
-                .error(self.parser.offset, "`gradient` requires 2 to 4 stops"));
+            return Err(self.parser.error(
+                self.parser.offset,
+                format!("`gradient` requires 2 to {MAX_GRADIENT_STOPS} stops"),
+            ));
         }
         Ok((stops, count as u8))
     }
@@ -634,8 +617,7 @@ impl<'a> FrameCompiler<'_, 'a> {
             if !self.parser.consume('.') {
                 return Ok(value);
             }
-            let (method, start) = self.parser.identifier()?;
-            let previous = self.parser.begin_suboperation(start, method);
+            let (method, start, previous) = self.parser.nested_method()?;
             if method != "clamp" {
                 return Err(self
                     .parser
@@ -934,10 +916,8 @@ impl<'a> FrameCompiler<'_, 'a> {
             events = events.union(value.events);
             arms.push(MatchArm {
                 pattern,
-                instructions: self.instructions.split_off(base_instructions),
-                value: value.operand,
+                branch: self.take_branch(base_slots, base_instructions, value),
             });
-            self.slots = base_slots;
             self.parser.skip_trivia();
             if !self.parser.consume(',') {
                 self.parser.punctuation('}')?;
@@ -979,33 +959,20 @@ impl<'a> FrameCompiler<'_, 'a> {
             self.parser.take_while(|ch| ch.is_ascii_digit());
         }
         let unit_start = self.parser.offset;
-        let (dimension, units_per_base_unit) =
-            match self.parser.take_while(|ch| ch.is_ascii_alphabetic()) {
-                "" => (Dimension::Scalar, 1.0),
-                "m" => (Dimension::Length, 1.0),
-                "cm" => (Dimension::Length, 100.0),
-                "mm" => (Dimension::Length, 1000.0),
-                "s" => (Dimension::Time, 1.0),
-                "ms" => (Dimension::Time, 1000.0),
-                _ => {
-                    return Err(self.parser.error(
-                        unit_start,
-                        "expected frame number unit `mm`, `cm`, `m`, `ms`, or `s`",
-                    ));
-                }
-            };
-        let digits = &self.parser.source[start..unit_start];
-        let value = digits
-            .parse::<f64>()
-            .map_err(|_| self.parser.error(start, "invalid frame number"))?
-            / units_per_base_unit;
-        if !value.is_finite()
-            || (value == 0.0 && digits.bytes().any(|byte| matches!(byte, b'1'..=b'9')))
-        {
-            return Err(self.parser.error(start, "frame number is unrepresentable"));
-        }
+        let suffix = self.parser.take_while(|ch| ch.is_ascii_alphabetic());
+        let unit = scriptsaber_model::catalog::Unit::from_suffix(suffix)
+            .filter(|unit| unit.dimension.usable_in_frame())
+            .ok_or_else(|| {
+                self.parser.error(
+                    unit_start,
+                    "expected frame number unit `mm`, `cm`, `m`, `ms`, or `s`",
+                )
+            })?;
+        let value = unit
+            .convert(&self.parser.source[start..unit_start])
+            .ok_or_else(|| self.parser.error(start, "frame number is unrepresentable"))?;
         Ok(Expression::number(
-            dimension,
+            unit.dimension,
             Operand::Constant(FrameValue::Number(value)),
         ))
     }

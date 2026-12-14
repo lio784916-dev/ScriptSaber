@@ -34,9 +34,10 @@ namespace ScriptSaber.TestHarness.Checks.Motion
 
         internal static IEnumerator RunCase(SoloGameplay solo, CaseContext context, string expectedInputSha256,
             SaberExpectation? expectedSaber, RequiredPartPixels[] requirePixels, bool measureSurface,
-            PlayerColorOverride? playerOverride, string? menuProbeMode, object? menuMeasurements, object? modOff,
+            PlayerColorOverride? playerOverride, object? menuMeasurements, object? modOff,
             Func<SaberObservation, SaberObservation, Dictionary<string, bool>, bool?>? compareMenuGameplay,
-            SurfaceReflectionProbe? surfaceReflectionCheck, Action? observeFinalFrame)
+            SurfaceReflectionProbe? surfaceReflectionCheck, Action? observeFinalFrame,
+            Action<Func<object>> reportDiagnostics)
         {
             var gameplay = solo.Scene;
             var loadedKey = solo.Setup.beatmapKey;
@@ -44,6 +45,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
             SaberManager sabers = solo.Sabers;
             IReadOnlyList<TrailDefinition>? expectedTrails = expectedSaber?.Trails;
             using var capture = new MotionCapture(sabers, camera, solo.Effect, context.WriteImage, expectedSaber, measureSurface);
+            reportDiagnostics(() => new { capture.Frames, capture.Warnings });
             var captureSteps = capture.Run(context.Deadline, observeFinalFrame);
             try
             {
@@ -54,7 +56,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
             {
                 (captureSteps as IDisposable)?.Dispose();
             }
-            surfaceReflectionCheck?.Capture("gameplay", SurfaceReflectionProbe.GameplayRenderers(sabers));
+            surfaceReflectionCheck?.Capture(SurfaceReflectionProbe.Gameplay, SurfaceReflectionProbe.GameplayRenderers(sabers));
 
             var reference = capture.Reference;
             object? colorOverrideObserved = null;
@@ -77,7 +79,9 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                     }))
                     yield return step;
             }
-            var (sourceReads, inputSha256) = context.FinishSourceRead();
+            var sourceHashes = context.FinishSourceRead();
+            int sourceReads = sourceHashes.Count;
+            string? inputSha256 = sourceHashes.LastOrDefault();
             var assertions = new Dictionary<string, bool>
             {
                 ["inputMatchesRequest"] = sourceReads == 1 && inputSha256 == expectedInputSha256,
@@ -86,16 +90,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
             int replacementRendererCount = GameplaySaberChecks.CountReplacementRenderers();
             foreach (var assertion in capture.BuildAssertions(replacementRendererCount))
                 assertions.Add(assertion.Key, assertion.Value);
-            if (surfaceReflectionCheck != null)
-            {
-                var stages = surfaceReflectionCheck.Stages;
-                string[] expectedStages = menuProbeMode == "handheld"
-                    ? new[] { "menu-model", "menu-handheld", "gameplay" } : new[] { "gameplay" };
-                assertions["surfaceNotesReflectionBound"] = expectedStages.All(stage =>
-                    stages.TryGetValue(stage, out var sample) && sample.NotesReflectionBound);
-                assertions["surfaceReflectionPattern"] = QualitySettings.activeColorSpace == ColorSpace.Linear
-                    && expectedStages.All(stage => stages.TryGetValue(stage, out var sample) && sample.PatternVisible);
-            }
+            surfaceReflectionCheck?.AddAssertions(assertions);
             if (playerOverride != null)
             {
                 assertions["colorOverrideApplied"] = colorOverrideApplied;
@@ -127,6 +122,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                 modOnEventsApplied = enabledEvents,
                 appliedInputSha256,
                 sourceReads,
+                sourceHashes,
                 expectedParts = expectedSaber?.Parts.Select((part, index) => part.ToJson(capture.rightSurfaces[index])).ToArray(),
                 requirePixels = requirePixels.Select(part => part.ToString()).ToArray(),
                 expectedTrails = expectedTrails?.Select(trail => new
@@ -295,15 +291,14 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                             }
 
                             var stopwatch = Stopwatch.StartNew();
-                            var screenshot = Screenshot.Capture();
-                            if (!screenshot.HasImage)
-                                throw new InvalidOperationException("Unity did not return the composed gameplay frame.");
+                            string image = ImageNames[frames.Count];
+                            var screenshot = Screenshot.Capture(image);
                             screenshots.Add(screenshot);
                             var cameraSnapshot = new CameraSnapshot(camera);
                             var leftObservation = Observe(left, frame);
                             var rightObservation = Observe(right, frame);
                             stopwatch.Stop();
-                            frames.Add(new MotionFrame(ImageNames[frames.Count], Views[viewIndex], sampleIndex + 1,
+                            frames.Add(new MotionFrame(image, Views[viewIndex], sampleIndex + 1,
                                 phase, frame, unscaledFrameMilliseconds, elapsedMilliseconds,
                                 stopwatch.Elapsed.TotalMilliseconds, screenshot.Width, screenshot.Height,
                                 cameraSnapshot, leftObservation, rightObservation));
@@ -615,13 +610,13 @@ namespace ScriptSaber.TestHarness.Checks.Motion
         private MotionSaberObservation Observe(ControlledSaber controlled, int frame)
         {
             var expectedSurfaces = controlled.Saber.saberType == SaberType.SaberA ? leftSurfaces : rightSurfaces;
-            var surfaces = new List<PartSurfaceObservation>();
             var trails = SaberTrailObservation.Inspect(controlled.Saber, controlled.StockModel, camera, expectedSaber,
                 measuredFrame == frame && Vector3.Distance(controlled.Saber.transform.position, controlled.Target.position) < 0.001f
                     && Quaternion.Angle(controlled.Saber.transform.rotation, controlled.Target.rotation) < 0.1f,
-                controlled.Controller != null, StockTrailObservation.Inspect, (part, material) =>
-                    surfaces.Add(new PartSurfaceObservation(part, material, expectedSurfaces.ElementAtOrDefault(surfaces.Count))));
-            return new MotionSaberObservation(trails, surfaces.ToArray());
+                controlled.Controller != null, StockTrailObservation.Inspect);
+            var surfaces = trails.Saber.Parts.Select((part, index) =>
+                new PartSurfaceObservation(part, expectedSurfaces.ElementAtOrDefault(index))).ToArray();
+            return new MotionSaberObservation(trails, surfaces);
         }
 
         private void DiscardViewFrames(List<Screenshot> screenshots)

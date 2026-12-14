@@ -70,6 +70,7 @@ struct Draft {
     sequence: u64,
     preview: Preview,
     replacements: Vec<Replacement>,
+    inverse: Vec<Replacement>,
     can_commit: bool,
 }
 
@@ -240,10 +241,11 @@ impl Session {
 
     pub(super) fn apply_ranges(&mut self, base: u64, edits: Vec<Replacement>) -> Result<Json> {
         self.require_revision(base)?;
-        let candidate = editing::apply(&self.current, &edits).0;
+        let (candidate, inverse) = editing::apply(&self.current, &edits);
         validate_source(&candidate)?;
         if candidate != *self.current {
-            self.record_edit(HistoryEdit::Ranges(edits))?;
+            let revision = self.allocate_revision()?;
+            self.record_ranges(candidate.into(), revision, &edits, inverse);
         }
         Ok(self.active_preview().displayed_stop(self.revision))
     }
@@ -278,6 +280,10 @@ impl Session {
 
     pub fn editor_cursor(&self) -> usize {
         self.editing_cursor_offset()
+    }
+
+    pub fn displayed_revision(&self) -> u64 {
+        self.active_preview().displayed.revision
     }
 
     pub fn selected_step(&self) -> (usize, usize, bool) {
@@ -349,11 +355,18 @@ impl Session {
         &self.active_preview().current.geometry.steps
     }
 
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     pub fn step_current_with(
         &mut self,
         stop: usize,
         publish: impl FnOnce(&PartialGeometry) -> Result<()>,
     ) -> Result<()> {
+        if self.is_dragging() {
+            return Err("Finish the section edit before selecting a committed step".into());
+        }
         let count = self.current_steps().len();
         if stop > count {
             return Err(format!("geometry stop must be from 0 through {count}").into());
@@ -528,6 +541,7 @@ impl Session {
             sequence,
             preview,
             replacements,
+            inverse,
             can_commit,
         });
         Ok(result)
@@ -564,7 +578,12 @@ impl Session {
             self.preview = selection;
         }
         if !draft.replacements.is_empty() {
-            self.record_edit_at(HistoryEdit::Ranges(draft.replacements), revision);
+            self.record_ranges(
+                draft.preview.current.text.clone(),
+                revision,
+                &draft.replacements,
+                draft.inverse,
+            );
         }
         Ok(self.preview.displayed_stop(self.revision))
     }
@@ -605,31 +624,29 @@ impl Session {
         Ok(self.preview.displayed_stop(self.revision))
     }
 
-    fn record_edit(&mut self, edit: HistoryEdit) -> Result<()> {
-        let revision = self.allocate_revision()?;
-        self.record_edit_at(edit, revision);
-        Ok(())
-    }
-
-    fn record_edit_at(&mut self, edit: HistoryEdit, revision: u64) {
-        let reverse = self.apply_edit(edit, revision);
-        self.undo.push(reverse);
+    fn record_ranges(
+        &mut self,
+        text: Arc<str>,
+        revision: u64,
+        edits: &[Replacement],
+        inverse: Vec<Replacement>,
+    ) {
+        self.cancel_drag();
+        self.replace_current(text, revision, edits, &inverse);
+        self.undo.push(HistoryEdit::Ranges(inverse));
         self.redo.clear();
     }
 
     fn apply_edit(&mut self, edit: HistoryEdit, revision: u64) -> HistoryEdit {
         self.cancel_drag();
-        self.revision = revision;
         match edit {
             HistoryEdit::Whole { text, line, column } => {
+                self.revision = revision;
                 let preview = self.whole_preview(&self.preview, &text, revision);
                 self.apply_whole(text, line, column, preview)
             }
             HistoryEdit::Ranges(edits) => {
-                let cursor = cursor_offset(&self.current, self.line, self.column);
                 let (text, reverse) = editing::apply(&self.current, &edits);
-                let cursor = editing::move_offset(cursor, &edits, &reverse);
-                (self.line, self.column) = cursor_position(&text, cursor);
                 self.replace_current(text.into(), revision, &edits, &reverse);
                 HistoryEdit::Ranges(reverse)
             }
@@ -671,6 +688,9 @@ impl Session {
         forward: &[Replacement],
         inverse: &[Replacement],
     ) {
+        let cursor = editing::move_offset(self.cursor_byte(), forward, inverse);
+        (self.line, self.column) = cursor_position(&text, cursor);
+        self.revision = revision;
         self.preview = self.preview.changed(
             text.clone(),
             revision,
@@ -746,8 +766,7 @@ impl Session {
     fn editing_cursor_offset(&self) -> usize {
         let offset = cursor_offset(&self.current, self.line, self.column);
         self.draft().map_or(offset, |draft| {
-            let (_, inverse) = editing::apply(&self.current, &draft.replacements);
-            editing::move_offset(offset, &draft.replacements, &inverse)
+            editing::move_offset(offset, &draft.replacements, &draft.inverse)
         })
     }
 

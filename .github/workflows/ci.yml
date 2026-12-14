@@ -39,33 +39,34 @@ jobs:
       - name: Check reading budgets
         run: pwsh -NoProfile -File tools/ReadBudget.ps1 -Strict
 
-  web:
-    runs-on: ubuntu-latest
+      - name: Check game sources for all supported versions
+        run: dotnet msbuild tools/CheckGameSources.proj
+
+  windows:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Install pinned Rust toolchain
         run: rustup toolchain install --no-self-update
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: hosts/web/tests/package-lock.json
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
 
-      - name: Build the static Web app
-        run: node hosts/web/build.mjs
+      - name: Build Desktop and native DLL
+        shell: powershell
+        run: ./hosts/desktop/Build.ps1
 
-      - name: Install Web test dependencies
-        run: npm ci --prefix hosts/web/tests
+      - name: Verify native bindings without the game
+        run: dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release --disable-build-servers
 
-      - name: Install Chromium for Playwright
-        run: npm exec --prefix hosts/web/tests -- playwright install --with-deps chromium
-
-      - name: Verify the static app in Chromium
-        run: node hosts/web/tests/run.mjs
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/verify-web
 
       - name: Report Web test failures as annotations
         if: failure()

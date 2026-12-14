@@ -1,4 +1,63 @@
 const referenceBase = [0.19, 0.12, 0.08];
+
+// Black and white meet in the center pixel. Reversing the intensity ramp catches
+// early premultiplication, and the bright case catches saturation before blending.
+export async function measureTrailBlend(page) {
+  return page.evaluate(async () => {
+    const { trailVertex, trailFragment } = await import(new URL("src/shaders.js", location.href));
+    const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
+    if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("Float readback unavailable");
+    const program = gl.createProgram();
+    for (const [kind, source] of [[gl.VERTEX_SHADER, trailVertex], [gl.FRAGMENT_SHADER, trailFragment]]) {
+      const shader = gl.createShader(kind);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const uniform = name => gl.getUniformLocation(program, name);
+    gl.uniformMatrix4fv(uniform("uViewProjection"), false, [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    for (const [index, width, offset] of [[0, 3, 0], [1, 3, 3], [3, 1, 6]]) {
+      gl.enableVertexAttribArray(index);
+      gl.vertexAttribPointer(index, width, gl.FLOAT, false, 28, offset * 4);
+    }
+    gl.enable(gl.BLEND);
+    const result = [];
+    for (const packed of [false, true]) {
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, packed ? gl.SRGB8_ALPHA8 : gl.RGBA16F, 1, 1);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      for (const alpha of [true, false]) for (const emission of [1, 4]) {
+        const intensity = emission === 1 ? 1 : 0.125;
+        const points = [-1, 1].flatMap(y => [-1, 1].flatMap(x => {
+          const v = (x + 1) / 2;
+          return [x, y, 0, v, v, v, emission === 1 ? 1 : (1 - v) * 0.25];
+        }));
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
+        gl.uniform1i(uniform("uAlpha"), Number(alpha));
+        gl.uniform1f(uniform("uEmission"), emission);
+        gl.blendFunc(gl.ONE, alpha ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
+        gl.clearColor(0.1, 0.1, 0.1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        const pixels = packed ? new Uint8Array(4) : new Float32Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, packed ? gl.UNSIGNED_BYTE : gl.FLOAT, pixels);
+        if (gl.getError() !== gl.NO_ERROR) throw new Error("Trail test readback failed");
+        const reference = 0.5 * emission * intensity + 0.1 * (alpha ? 1 - intensity : 1);
+        const expected = packed ? 1.055 * reference ** (1 / 2.4) - 0.055 : reference;
+        const actual = packed ? pixels[0] / 255 : pixels[0];
+        result.push({ packed, alpha, emission, actual, expected, error: Math.abs(actual - expected) });
+      }
+    }
+    return result;
+  });
+}
 const unit = vector => vector.map(component => component / Math.hypot(...vector));
 const dot = (a, b) => a.reduce((sum, component, index) => sum + component * b[index], 0);
 const lights = [
@@ -75,19 +134,19 @@ export async function measureOptics(page, inputs = referenceCases()) {
     const { surfaceFragment } = await import(new URL("src/shaders.js", window.location.href));
     const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
     if (!gl?.getExtension("EXT_color_buffer_float")) throw new Error("Float readback unavailable");
-    const program = gl.createProgram();
-    for (const [kind, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, surfaceFragment]]) {
-      const shader = gl.createShader(kind);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-    gl.useProgram(program);
-    const location = name => gl.getUniformLocation(program, name);
-    gl.uniformMatrix3fv(location("uNormalToUnityView"), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    const programs = [0, 4].map(features => {
+      const program = gl.createProgram();
+      for (const [kind, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, surfaceFragment(features)]]) {
+        const shader = gl.createShader(kind);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+        gl.attachShader(program, shader);
+      }
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+      return program;
+    });
     gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
     const attachments = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1];
     for (const attachment of attachments) {
@@ -101,13 +160,19 @@ export async function measureOptics(page, inputs = referenceCases()) {
       throw new Error("Float framebuffer incomplete");
     }
 
+    const packed = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, packed);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.SRGB8_ALPHA8, 1, 1);
+    const sceneTexture = gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, attachments[0], gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
     let maxError = 0;
     const cases = samples.map(sample => {
-      gl.uniform1i(location("uPackedSrgb"), 0);
+      const program = programs[Number(sample.unlit)];
+      gl.useProgram(program);
+      const location = name => gl.getUniformLocation(program, name);
+      gl.uniformMatrix3fv(location("uNormalToUnityView"), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
       gl.uniform3fv(location("uBaseColorLinear"), sample.baseColor);
       gl.uniform3fv(location("normal"), sample.normal);
       gl.uniform3fv(location("uOptics"), sample.optics);
-      gl.uniform1i(location("uUnlit"), Number(sample.unlit));
       gl.uniform1f(location("uEmission"), sample.emission);
       gl.uniform1f(location("uBloom"), sample.bloom);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -121,9 +186,13 @@ export async function measureOptics(page, inputs = referenceCases()) {
       };
       const scene = read(attachments[0]);
       const bloomScene = read(attachments[1]);
-      gl.uniform1i(location("uPackedSrgb"), 1);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, attachments[0], gl.TEXTURE_2D, packed, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      const packedSrgb = read(attachments[0]).slice(0, 3);
+      gl.readBuffer(attachments[0]);
+      const bytes = new Uint8Array(4);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      const packedSrgb = Array.from(bytes.slice(0, 3), value => value / 255);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, attachments[0], gl.TEXTURE_2D, sceneTexture, 0);
       const sceneDelta = Math.max(...sample.rgb.map((channel, index) => Math.abs(channel - scene[index])));
       const bloomDelta = Math.max(...sample.rgb.map((channel, index) =>
         Math.abs(channel * sample.bloom - bloomScene[index])));

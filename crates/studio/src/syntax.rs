@@ -20,10 +20,12 @@ pub(super) fn tokens(source: &str) -> impl Iterator<Item = (Range<usize>, u32)> 
                 .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
         {
             (7, p.syntax_color)
-        } else if first.is_ascii_digit()
-            || (first == '.' && tail.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
-        {
-            (number_end(tail), p.syntax_number)
+        } else if first.is_ascii_digit() {
+            let end = scriptsaber_lang::editor::token_span(tail, 0).end;
+            let token = &tail[..end];
+            let digits = token.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(end);
+            let valid = scriptsaber_model::catalog::Unit::from_suffix(&token[digits..]).is_some();
+            (if valid { end } else { digits }, p.syntax_number)
         } else if first.is_alphabetic() || first == '_' {
             let end = tail
                 .find(|c: char| !c.is_alphanumeric() && c != '_')
@@ -56,31 +58,4 @@ fn string_end(text: &str) -> usize {
         escaped = ch == '\\' && !escaped;
     }
     text.len()
-}
-
-fn number_end(text: &str) -> usize {
-    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
-    let mut end = digits(text);
-    if let Some(fraction) = text[end..].strip_prefix('.') {
-        end += 1 + digits(fraction);
-    }
-    if let Some(exponent) = text[end..].strip_prefix(['e', 'E']) {
-        let unsigned = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-        let count = digits(unsigned);
-        if count > 0 {
-            end += 1 + exponent.len() - unsigned.len() + count;
-        }
-    }
-    let suffix = &text[end..];
-    if let Some(unit) = ["deg", "rad", "mps", "mm", "cm", "ms", "m", "s"]
-        .into_iter()
-        .find(|unit| {
-            suffix
-                .strip_prefix(unit)
-                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
-        })
-    {
-        end += unit.len();
-    }
-    end
 }

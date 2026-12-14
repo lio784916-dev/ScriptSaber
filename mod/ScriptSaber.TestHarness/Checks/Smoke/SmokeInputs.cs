@@ -25,9 +25,10 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
         private int beforeSeek;
         private bool seeking, restarting, playing;
         private float startedAt, played;
-        private bool resetsMatch = true, clocksMatch = true, colorsMatch = true;
+        private bool resetsMatch = true;
         private readonly List<Renderer> hidden = new List<Renderer>();
         private readonly Sample[] latest = { new Sample(), new Sample() };
+        public object? FirstColorMismatch { get; private set; }
         public object? FirstClockMismatch { get; private set; }
         public List<Notice> Expected { get; } = new List<Notice>();
         public List<Notice> Actual { get; } = new List<Notice>();
@@ -35,6 +36,8 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
         public List<object> Resets { get; } = new List<object>();
         public List<object> Samples { get; } = new List<object>();
         public List<Sweep> Sweeps { get; } = new List<Sweep>();
+        public TrailTiming TrailTiming { get; } = new TrailTiming();
+        public TrailCapacity TrailCapacity { get; } = new TrailCapacity();
 
         internal SmokeInputs()
         {
@@ -44,6 +47,9 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
                 void Prefix(MethodBase target, string method) =>
                     patches.Patch(target, prefix: new HarmonyMethod(typeof(SmokeInputs), method));
                 var runtime = typeof(RuntimeSession);
+                patches.Patch(AccessTools.DeclaredMethod(typeof(SaberTrailVisual), nameof(SaberTrailVisual.Update)),
+                    prefix: new HarmonyMethod(typeof(SmokeInputs), nameof(BeforeTrail)),
+                    postfix: new HarmonyMethod(typeof(SmokeInputs), nameof(AfterTrail)));
                 patches.Patch(AccessTools.GetDeclaredConstructors(typeof(GameplayEvents)).Single(),
                     prefix: new HarmonyMethod(typeof(SmokeInputs), nameof(Begin)),
                     postfix: new HarmonyMethod(typeof(SmokeInputs), nameof(EndConstruction)));
@@ -70,6 +76,12 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
             if (audio != null) audio.stateChangedEvent -= ClockChanged;
             active = null;
             patches.UnpatchSelf();
+        }
+
+        private static void BeforeTrail(out TrailTiming.Start __state) => __state = TrailTiming.Begin();
+        private static void AfterTrail(SaberTrailVisual __instance, TrailTiming.Start __state)
+        {
+            if (active!.playing) active.TrailTiming.End(__instance, __state);
         }
 
         // Bind before the constructor's first ResetSong. Menu and expectation runtimes are unrelated.
@@ -233,7 +245,9 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
             sample.GeometryFrame = Time.frameCount;
             sample.Trail = frame.Time;
             run.CompareClock("Geometry", hand, frame.Time, run.TrailTime);
-            run.clocksMatch &= run.playing;
+            if (!run.playing)
+                run.FirstClockMismatch ??= new { method = "Geometry", condition = "playing", run.scene, hand,
+                    frame = Time.frameCount, actual = false, expected = true };
         }
 
         private static void TrailColors(RuntimeSession __instance, FrameSample? frame, uint player)
@@ -242,23 +256,28 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
             if (run.session != __instance) return;
             if (!frame.HasValue)
             {
-                run.colorsMatch = false;
+                run.FirstColorMismatch ??= new { method = "TrailColors", condition = "missingFrame", run.scene,
+                    hand = (uint?)null, frame = Time.frameCount };
                 return;
             }
             var sample = run.latest[frame.Value.Hand];
             sample.ColorFrame = Time.frameCount;
             sample.FirstPlayer ??= player;
-            run.colorsMatch &= sample.FirstPlayer == player;
+            if (sample.FirstPlayer != player)
+                run.FirstColorMismatch ??= new { method = "TrailColors", condition = "player", run.scene,
+                    hand = frame.Value.Hand, frame = Time.frameCount, actual = player, expected = sample.FirstPlayer };
             sample.Player = player;
             sample.ColorTime = frame.Value.Time;
-            run.clocksMatch &= sample.Frame == Time.frameCount && sample.Time == sample.ColorTime;
+            if (sample.Frame != Time.frameCount || sample.Time != sample.ColorTime)
+                run.FirstClockMismatch ??= new { method = "TrailColors", condition = "evaluation", run.scene,
+                    hand = frame.Value.Hand, frame = Time.frameCount, evaluatedFrame = sample.Frame,
+                    actual = sample.ColorTime, expected = sample.Time };
         }
 
         private void CompareClock(string method, uint hand, double actual, double expected)
         {
             if (Math.Abs(actual - expected) <= TimeTolerance) return;
-            clocksMatch = false;
-            FirstClockMismatch ??= new { method, scene, hand, frame = Time.frameCount, actual, expected };
+            FirstClockMismatch ??= new { method, condition = "time", scene, hand, frame = Time.frameCount, actual, expected };
         }
 
         internal void Capture(string name, Saber saber, SaberTrailObservation observation, Camera camera,
@@ -285,7 +304,8 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
                 clock &= Math.Abs(sample.Time - sample.PausedTime) <= TimeTolerance && sample.Trail == sample.PausedTrail;
             if (name == "resumed")
                 clock &= sample.Time > sample.PausedTime + TimeTolerance && sample.Trail > sample.PausedTrail;
-            clocksMatch &= clock;
+            if (!clock)
+                FirstClockMismatch ??= new { method = "Capture", condition = name, scene, hand, frame = Time.frameCount };
             uint? expectedPlayer = null;
             if (game != null)
             {
@@ -294,7 +314,8 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
             }
             bool color = MaterialExpectation.Matches(stored, game) && sample.Player == expectedPlayer
                 && sample.ColorFrame >= 0;
-            colorsMatch &= color;
+            if (!color)
+                FirstColorMismatch ??= new { method = "Capture", condition = name, scene, hand, frame = Time.frameCount };
             Samples.Add(new { name, scene, hand, sample.Frame, sample.Time, audio.songTime, sample.Trail,
                 expectedTrail = TrailTime, sample.GeometryFrame, sample.ColorFrame, sample.ColorTime, game, stored,
                 sample.FirstPlayer, sample.Player, expectedPlayer, clock, color });
@@ -308,8 +329,11 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
                 && Expected.Zip(Actual, (expected, actual) => expected.Matches(actual)).All(match => match);
             assertions["runtimeResets"] = resetsMatch && starts == 2 && pendingReset == null
                 && Resets.Count == ExpectedResets.Count;
-            assertions["runtimeClocks"] = clocksMatch;
-            assertions["runtimeColors"] = colorsMatch;
+            assertions["runtimeClocks"] = FirstClockMismatch == null;
+            assertions["runtimeColors"] = FirstColorMismatch == null;
+            assertions["smokeTrailCapacity"] = TrailCapacity.Matches;
+            assertions["smokeTrailAllocations"] = TrailTiming.Small.Calls + TrailTiming.Large.Calls > 0
+                && (TrailTiming.Small.ManagedBytes ?? 0) == 0 && (TrailTiming.Large.ManagedBytes ?? 0) == 0;
             assertions["smokeTrailMesh"] = Sweeps.Count == 2 && Sweeps.All(s => s.MeshMatches);
             assertions["smokeTrailPixels"] = Sweeps.Count == 2 && Sweeps.All(s => s.PixelsMatch);
         }

@@ -58,10 +58,17 @@ namespace ScriptSaber.Viewer
             menuGroup = group;
             TargetPane = pane;
             IsSoloTab = isSoloTab;
+        }
 
-            drawRoot = new GameObject("ScriptSaber vector UI") { layer = gameObject.layer };
+        // Unity does not call OnDestroy for a panel that was never active.
+        private void CreateVisuals()
+        {
+            drawRoot = new GameObject("ScriptSaber vector UI");
             drawRoot.transform.SetParent(transform, false);
-            mesh = new Mesh { name = "ScriptSaber vector UI", indexFormat = IndexFormat.UInt32 };
+            drawRoot.layer = gameObject.layer;
+            mesh = new Mesh();
+            mesh.name = "ScriptSaber vector UI";
+            mesh.indexFormat = IndexFormat.UInt32;
             mesh.MarkDynamic();
             drawRoot.AddComponent<MeshFilter>().sharedMesh = mesh;
             renderer = drawRoot.AddComponent<MeshRenderer>();
@@ -69,9 +76,10 @@ namespace ScriptSaber.Viewer
             renderer.receiveShadows = false;
             drawRoot.SetActive(false);
 
-            if (pane == Pane.Main)
+            if (TargetPane == Pane.Main)
             {
-                exhibit = new GameObject("ScriptSaber world exhibit") { layer = gameObject.layer };
+                exhibit = new GameObject("ScriptSaber world exhibit");
+                exhibit.layer = gameObject.layer;
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(exhibit, gameObject.scene);
                 exhibit.SetActive(false);
             }
@@ -110,6 +118,7 @@ namespace ScriptSaber.Viewer
         {
             layoutReady = false;
             if (!IsVisible) return false;
+            if (drawRoot == null) CreateVisuals();
             Canvas canvas = GetComponentInParent<Canvas>();
             if (canvas == null) return false;
             var mount = (RectTransform)bounds.parent;
@@ -271,6 +280,12 @@ namespace ScriptSaber.Viewer
                     SaberShaders.SetBaseColor(visual.Material, color);
                     exhibitParts[index] = (visual, source, writer);
                 }
+                var inverse = runtime.PreviewMeshInverse((uint)index);
+                var matrix = Matrix4x4.identity;
+                matrix.SetRow(0, new Vector4(inverse.M00, inverse.M01, inverse.M02, inverse.M03));
+                matrix.SetRow(1, new Vector4(inverse.M10, inverse.M11, inverse.M12, inverse.M13));
+                matrix.SetRow(2, new Vector4(inverse.M20, inverse.M21, inverse.M22, inverse.M23));
+                exhibitParts[index].visual.Material.SetMatrix("_InversePlacement", matrix);
             }
             for (int index = 0; index < scene.TrailCount; index++)
             {
@@ -290,6 +305,21 @@ namespace ScriptSaber.Viewer
             Quaternion rotation = Quaternion.LookRotation(forward, Vector3.up) * UprightModel;
             Vector3 anchor = origin + forward * 0.55f + Vector3.up;
             exhibit.transform.SetPositionAndRotation(anchor - rotation * Vector3.Scale(modelBottom, exhibit.transform.localScale), rotation);
+            if (exhibitTrails.Count == 0) return;
+            var camera = Camera.main;
+            var eye = camera != null ? camera.transform.position : origin;
+            foreach (var ribbon in exhibitTrails) ribbon.MeasureDistance(eye);
+            // Keep definition indices stable when the camera moves or two centers tie.
+            for (int i = 0; i < exhibitTrails.Count; i++)
+            {
+                int rank = 0;
+                for (int j = 0; j < exhibitTrails.Count; j++)
+                {
+                    int order = exhibitTrails[j].Distance.CompareTo(exhibitTrails[i].Distance);
+                    if (order > 0 || (order == 0 && j < i)) rank++;
+                }
+                exhibitTrails[i].SetOrder(rank);
+            }
         }
 
         private sealed class PreviewRibbon : IDisposable
@@ -307,17 +337,33 @@ namespace ScriptSaber.Viewer
             private int[] triangles = Array.Empty<int>();
             private Vector3[] positions = Array.Empty<Vector3>();
 
+            internal float Distance { get; private set; }
+            internal void MeasureDistance(Vector3 eye) =>
+                Distance = (root.transform.TransformPoint(mesh.bounds.center) - eye).sqrMagnitude;
+            internal void SetOrder(int rank) => target.sortingOrder = rank;
+
             internal PreviewRibbon(GameObject exhibit, int index)
             {
-                root = new GameObject("ScriptSaber preview trail") { layer = exhibit.layer };
-                root.transform.SetParent(exhibit.transform, false);
-                mesh = new Mesh { name = root.name, indexFormat = IndexFormat.UInt32 };
-                mesh.MarkDynamic();
-                root.AddComponent<MeshFilter>().sharedMesh = mesh;
-                target = root.AddComponent<MeshRenderer>();
-                target.sortingOrder = index;
-                target.shadowCastingMode = ShadowCastingMode.Off;
-                target.receiveShadows = false;
+                try
+                {
+                    root = new GameObject("ScriptSaber preview trail");
+                    root.layer = exhibit.layer;
+                    root.transform.SetParent(exhibit.transform, false);
+                    mesh = new Mesh();
+                    mesh.name = root.name;
+                    mesh.indexFormat = IndexFormat.UInt32;
+                    mesh.MarkDynamic();
+                    root.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    target = root.AddComponent<MeshRenderer>();
+                    target.sortingOrder = index;
+                    target.shadowCastingMode = ShadowCastingMode.Off;
+                    target.receiveShadows = false;
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
             }
 
             internal void Update(RuntimeSession runtime, SaberShaders shaders, uint index)
@@ -330,7 +376,7 @@ namespace ScriptSaber.Viewer
                     if (material != null) Destroy(material);
                     alpha = info.Blend == TrailBlend.Alpha;
                     material = shaders.CreateTrailMaterial("Preview", alpha);
-                    material.SetColor("_Color", Color.white);
+                    material.EnableKeyword("EXHIBIT_RIBBON");
                     target.sharedMaterial = material;
                 }
                 if (positions.Length != vertices.Length)
@@ -342,16 +388,14 @@ namespace ScriptSaber.Viewer
                 }
                 if (triangles.Length != indices.Length) triangles = new int[indices.Length];
                 for (int i = 0; i < indices.Length; i++) triangles[i] = checked((int)indices[i]);
-                bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+                material.SetVector("_TintLinear", new Vector4(1f, 1f, 1f, info.Emission));
                 for (int i = 0; i < vertices.Length; i++)
                 {
                     var value = vertices[i];
                     positions[i] = new Vector3(value.X, value.Y, value.Z);
-                    Color rgb = SaberShaders.ColorFromSrgb(value.Color);
-                    if (linear) rgb = rgb.linear;
-                    float intensity = (value.Color >> 24) / 255f;
-                    rgb *= intensity * info.Emission;
-                    rgb.a = alpha ? intensity : intensity * value.BloomAlpha;
+                    Color rgb = SaberShaders.LinearRgb(SaberShaders.ColorFromSrgb(value.Color));
+                    tangents[i] = new Vector4(value.DirectionX, value.DirectionY, value.DirectionZ, value.SignedHalfWidthM);
+                    rgb.a = value.Intensity;
                     colors[i] = rgb;
                     bloom[i] = new Vector2(value.BloomAlpha, 0f);
                 }
@@ -361,6 +405,12 @@ namespace ScriptSaber.Viewer
                 mesh.uv = bloom;
                 mesh.tangents = tangents;
                 mesh.triangles = triangles;
+                if (vertices.Length != 0 && vertices[0].SignedHalfWidthM != 0f)
+                {
+                    var bounds = mesh.bounds;
+                    bounds.Expand(2f * Mathf.Abs(vertices[0].SignedHalfWidthM));
+                    mesh.bounds = bounds;
+                }
             }
 
             public void Dispose()

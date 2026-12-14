@@ -1,3 +1,6 @@
+#[path = "../../lang/tests/support/allocations.rs"]
+mod allocations;
+mod frame_sampling;
 mod host_actions;
 
 use super::{
@@ -41,6 +44,29 @@ fn native_exports_match_abi() {
         };
     }
     scriptsaber_abi::abi_functions!(check_signatures);
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn panic_discards_only_the_faulting_session() {
+    let (mut fault, mut other) = (0, 0);
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(HOST_DESKTOP, &mut fault), Status::Ok);
+        assert_eq!(scriptsaber_create_v1(HOST_VR, &mut other), Status::Ok);
+    }
+    assert_eq!(
+        session(fault, |_| Err(Status::InvalidArgument)),
+        Status::InvalidArgument
+    );
+    assert_eq!(
+        session(fault, |_| panic!("session isolation test")),
+        Status::InternalError
+    );
+    let step = |handle| unsafe { scriptsaber_step_v1(handle, 0.0, &mut StepInfo::default()) };
+    assert_eq!(step(fault), Status::InvalidState);
+    assert_eq!(scriptsaber_destroy_v1(fault), Status::InvalidState);
+    assert_eq!(step(other), Status::Ok);
+    assert_eq!(scriptsaber_destroy_v1(other), Status::Ok);
 }
 
 #[test]
@@ -458,25 +484,29 @@ fn viewer_state_reports_stopped_or_playing_through_pointer_input() {
         }
         step(0.0);
         assert_eq!(preview(), upright);
-        click(653.0, 36.0);
+        let targets: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tools/TestHarness/fixtures/workspace-targets.json"
+        ))
+        .unwrap();
+        let offset = |row: &str, name: &str| targets[row][name].as_f64().unwrap() as f32;
+        let tab = |name| click(right + (960.0 - right) * offset("tabs", name), 36.0);
+        let swing = |name| click(left + (right - left) * offset("swing", name), 561.0);
+        tab("adjustments");
         assert!(state().contains(r#""page":"adjustments""#));
-        let unit = (right - left - 20.0) / 5.85;
-        let faster = left + 8.0 + (0.85 + 0.95 + 0.85 * 0.5) * unit;
-        let playback = left + 4.0 + (0.85 + 0.95 * 0.5) * unit;
-        click(faster, 561.0);
+        swing("faster");
         assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.25}"#));
         step(0.25);
         assert!(state().contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
 
-        click(819.0, 36.0);
+        tab("source");
         let source = state();
         assert!(source.contains(r#""source":{"#));
         assert!(source.contains(r#""swingPlayback":{"bpm":15.0,"phase":0.3125}"#));
         assert!(source.contains(r#""page":"source""#));
 
-        click(playback, 561.0);
+        swing("play");
         assert!(state().contains(r#""swingPlayback":null"#));
-        click(526.0, 36.0);
+        tab("sabers");
         let stopped = state();
         assert!(
             stopped.contains(r#""page":"sabers""#) && stopped.contains(r#""swingPlayback":null"#)

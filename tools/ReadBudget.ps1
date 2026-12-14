@@ -144,10 +144,22 @@ function Find-DependencyViolations($files, $project, $namespace, $dependencies, 
     $literal = @'
 //[^\r\n]*|/\*[\s\S]*?\*/|@"(?:""|[^"])*"|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'
 '@
-    $hole = '\{(?>(?:' + $literal.Trim() + '|[^{}""''/]+|/(?![/*])|\{(?<braces>)|\}(?<-braces>))*)(?(braces)(?!))\}'
+    $hole = '\{(?<expression>(?>(?:' + $literal.Trim() + '|[^{}""''/]+|/(?![/*])|\{(?<braces>)|\}(?<-braces>))*)(?(braces)(?!)))\}'
     $regular = '\$"(?:\\.|[^"\\{}\r\n]|\{\{|\}\}|' + $hole + ')*"'
     $verbatim = '(?:\$@|@\$)"(?:""|[^"{}]|\{\{|\}\}|' + $hole + ')*"'
     $nonCode = "$regular|$verbatim|$($literal.Trim())"
+    function Get-CSharpCode([string]$text) {
+        [regex]::Replace($text, $nonCode, {
+            param($token)
+            $masked = $token.Value -replace '[^\r\n]', ' '
+            # 補間式だけを同じ位置へ戻す。式内にも文字列・コメントが現れる。
+            foreach ($part in $token.Groups['expression'].Captures) {
+                $start = $part.Index - $token.Index
+                $masked = $masked.Remove($start, $part.Length).Insert($start, (Get-CSharpCode $part.Value))
+            }
+            $masked
+        })
+    }
     $prefix = [regex]::Escape($namespace).Replace('\.', '\s*\.\s*')
     $names = @{}
     $shortNames = @{}
@@ -178,7 +190,7 @@ function Find-DependencyViolations($files, $project, $namespace, $dependencies, 
         [pscustomobject]@{
             Path = $file.Path
             Folder = $folder
-            Code = [regex]::Replace($source, $nonCode, { param($match) $match.Value -replace '[^\r\n]', ' ' })
+            Code = Get-CSharpCode $source
         }
     })
     $rootReference = $null

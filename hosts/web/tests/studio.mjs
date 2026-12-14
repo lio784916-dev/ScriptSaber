@@ -2,6 +2,62 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
+async function checkContextLoss(page, cdp, check, source) {
+  await cdp.send("Input.imeSetComposition", { text: "未確定", selectionStart: 3, selectionEnd: 3 });
+  const observed = await page.evaluate(async () => {
+    const canvas = document.querySelector("canvas");
+    const textarea = document.querySelector("textarea");
+    const loss = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+    const once = name => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${name}`)), 6000);
+      canvas.addEventListener(name, () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+    const lost = once("webglcontextlost");
+    loss.loseContext();
+    await lost;
+    const calls = scriptSaberTest.calls.push_input;
+    for (let i = 0; i < 1100; i++) {
+      canvas.dispatchEvent(new PointerEvent("pointermove", { isPrimary: true, clientX: i, clientY: 42 }));
+      canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, cancelable: true }));
+    }
+    textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "未確定" }));
+    textarea.dispatchEvent(new InputEvent("beforeinput", { data: "blocked", inputType: "insertText", cancelable: true }));
+    const queued = scriptSaberTest.calls.push_input - calls;
+    const restored = once("webglcontextrestored");
+    setTimeout(() => loss.restoreContext(), 0);
+    await restored;
+    await new Promise(requestAnimationFrame);
+    return { queued, recovered: document.querySelector('[role="status"]').hidden };
+  });
+  const after = await page.evaluate(() => scriptSaberTest.read().viewer.source);
+  check("context-loss-suspends-input", observed,
+    observed.queued === 0 && observed.recovered && after.dirty && after.source === source);
+
+  // Keep the deliberately failed renderer separate from the editable workspace.
+  const isolated = await page.context().browser().newPage();
+  const errors = [];
+  isolated.on("pageerror", error => errors.push(error.message));
+  try {
+    await isolated.goto(page.url());
+    await isolated.waitForFunction(() => document.querySelector("canvas").width > 300);
+    await isolated.evaluate(() => {
+      const canvas = document.querySelector("canvas");
+      const loss = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+      canvas.addEventListener("webglcontextlost", () => {
+        canvas.getContext = () => null;
+        setTimeout(() => loss.restoreContext(), 0);
+      }, { once: true });
+      loss.loseContext();
+    });
+    const status = isolated.locator('[role="status"]');
+    await isolated.waitForFunction(() => document.querySelector('[role="status"]').textContent.includes("needs WebGL2"));
+    check("context-restore-failure", { errors, message: await status.textContent() },
+      await status.isVisible() && !errors.length);
+  } finally {
+    await isolated.close();
+  }
+}
+
 export const fixtureName = "日本語の剣.scriptsaber";
 const fixture = [
   '\uFEFFmeta { "title": "日本語の剣" }',
@@ -20,6 +76,62 @@ const fixture = [
   '}',
   '',
 ].join("\r\n");
+
+export async function checkImports({ page, context, drop, check, selected, stored, waitForStorage, reload, state, wait }) {
+  const expected = new Map();
+  const add = async (name, id, target = page) => {
+    const source = `// ${expected.size}\n${fixture.slice(1)}`;
+    await drop(name, Buffer.from(source), target);
+    if (target === page) await selected(id);
+    await waitForStorage("", value => value && JSON.parse(value).selected === id);
+    expected.set(id, source);
+  };
+  const upper = "É.scriptsaber", lower = "é.scriptsaber";
+  await add(upper, upper);
+  await add(lower, lower);
+  await add(upper, "É (1).scriptsaber");
+  await add(lower, "é (1).scriptsaber");
+  const other = await context.newPage();
+  try {
+    await other.goto(page.url());
+    await other.locator('[role="status"]').waitFor({ state: "hidden", timeout: 10000 });
+    await add("Blue.scriptsaber", "Blue.scriptsaber", other);
+  } finally {
+    await other.close();
+  }
+  await add("Blue.scriptsaber", "Blue (1).scriptsaber");
+  await add("Blue.scriptsaber", "Blue (2).scriptsaber");
+  await add("blue.scriptsaber", "blue.scriptsaber");
+  const stem = "a".repeat(238);
+  const long = stem + "🟦xyz.scriptsaber";
+  await add(long, long);
+  const last = stem + " (1).scriptsaber";
+  await add(long, last);
+  await reload();
+  await selected(last);
+  const ids = new Set((await state()).catalog.map(row => row.id));
+  for (const [id, source] of expected) {
+    assert(ids.has(id), id);
+    assert.equal(await stored(id), source, id);
+  }
+  check("imports-preserve-exact-keys-across-tabs", { count: expected.size, lastLength: last.length }, ids.has(last));
+
+  const rejected = "Blue (3).scriptsaber";
+  await page.evaluate(key => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.transaction.db.name !== `ScriptSaber ${location.pathname}` || this.name !== "files" || args[1] !== key)
+        return add.apply(this, args);
+      IDBObjectStore.prototype.add = add;
+      throw new DOMException("Import blocked during this test", "QuotaExceededError");
+    };
+  }, rejected);
+  await drop("Blue.scriptsaber", Buffer.from(fixture));
+  await wait(() => document.querySelector('[role="status"]').textContent.includes("Import blocked"));
+  check("failed-import-keeps-selection-and-source", { rejected },
+    await stored(rejected) === null && (await state()).viewer.settings.selected === last
+    && await stored("Blue.scriptsaber") === expected.get("Blue.scriptsaber"));
+}
 
 export async function checkStudio({
   page, context, output, result, downloads, builtinCount, defaultBuiltinId,
@@ -173,7 +285,7 @@ export async function checkStudio({
   await page.keyboard.press("End");
   const cdp = await context.newCDPSession(page);
   await cdp.send("Input.imeSetComposition", { text: "// にほん", selectionStart: 6, selectionEnd: 6 });
-  await wait(() => scriptSaberTest.text.some(event => event.kind === 6 && event.size > 0));
+  await wait(() => scriptSaberTest.text.some(event => event.preedit && event.size > 0));
   check("ime-preedit-leaves-source-intact", (await state()).text, (await state()).viewer.source.source === fixture);
   await cdp.send("Input.insertText", { text: suffix });
   await wait(text => scriptSaberTest.read().viewer.source?.source.includes(text), suffix);
@@ -181,25 +293,42 @@ export async function checkStudio({
   check("ime-commits-once", { dirty: edited.dirty, diagnostics: edited.diagnostics },
     edited.dirty && edited.diagnostics === 0 && edited.source.split(suffix).length === 2);
 
-  // Force the first explicit Save to fail. Its draft and download must survive a retry.
-  await page.evaluate(() => {
+  setStage("webgl-context-loss");
+  await checkContextLoss(page, cdp, check, edited.source);
+  await page.bringToFront();
+  setStage("source-save");
+
+  // An unrelated write must not consume the failure intended for the first explicit Save.
+  await page.evaluate(target => {
+    const database = `ScriptSaber ${location.pathname}`;
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) {
+      if (this.transaction.db.name !== database || this.name !== "files" || args[1] !== target)
+        return put.apply(this, args);
       IDBObjectStore.prototype.put = put;
       throw new DOMException("Storage blocked during this test", "QuotaExceededError");
     };
-  });
+  }, fixtureName);
+  const controlKey = "unrelated-write";
+  await stored(controlKey, { ok: true });
+  const control = await stored(controlKey);
+  assert.equal(control, JSON.stringify({ ok: true }));
   await sourceButton(1);
   await wait(() => scriptSaberTest.read().viewer.source?.status.includes("Storage blocked"));
-  assert.equal((await state()).viewer.source.source, edited.source);
-  assert.equal(downloads.length, 0);
+  const failed = (await state()).viewer.source;
+  const unchanged = await stored(fixtureName) === fixture;
+  check("explicit-save-failure-preserves-draft", {
+    control, dirty: failed.dirty, unchanged, downloads: downloads.length,
+  }, failed.dirty && failed.source === edited.source && unchanged && downloads.length === 0);
   const downloaded = page.waitForEvent("download", { timeout: 6000 });
   await sourceButton(1);
   const file = await downloaded;
   const exported = await readFile(await file.path());
   await file.saveAs(fileURLToPath(new URL("downloaded.scriptsaber", output)));
   await wait(() => scriptSaberTest.read().viewer.source?.dirty === false);
-  check("explicit-save-downloads-identical-source", { filename: file.suggestedFilename(), bytes: exported.length },
+  check("explicit-save-downloads-identical-source", {
+    filename: file.suggestedFilename(), bytes: exported.length, downloads: downloads.length,
+  },
     file.suggestedFilename() === fixtureName && exported.equals(Buffer.from(edited.source))
     && await stored(fixtureName) === edited.source && downloads.length === 1);
   await reload();
@@ -215,7 +344,7 @@ export async function checkStudio({
     if ((await state()).viewer.source.displayMode === "section") break;
   }
   await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "section");
-  check("source-section-hides-3d", (await state()).scene, !(await state()).scene[1]);
+  check("source-section-hides-3d", (await state()).scene, !(await state()).scene.visible);
   const section = await state();
   const clickMode = x => page.mouse.click(section.clip[0] + x, section.clip[1] - 12);
   await clickMode(42);
@@ -233,9 +362,9 @@ export async function checkStudio({
   await wait(n => scriptSaberTest.read().viewer.source?.stop === n, nextStop);
   const afterStep = await state();
   check("source-display-mode-clicks", { stop: section.viewer.source.stop, nextStop },
-    manual3D.scene[1] && manual3D.viewer.source.stop === section.viewer.source.stop
+    manual3D.scene.visible && manual3D.viewer.source.stop === section.viewer.source.stop
     && afterDisabled.viewer.source.displayMode === "section"
-    && afterStep.viewer.source.displayMode === "section" && !afterStep.scene[1]);
+    && afterStep.viewer.source.displayMode === "section" && !afterStep.scene.visible);
 
   setStage("chat-ai");
   await tab("ai");

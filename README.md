@@ -42,7 +42,8 @@ crates/
 ├── authoring/              作品カタログと編集・評価セッション
 ├── preview/                シーン配置とプレビューの描画データ
 ├── views/                  表示データとペインレイアウト
-├── app/                    共通ランタイムと Studio
+├── studio/                 ソース編集・形状ステップ・プレビューと AI コマンド
+├── app/                    ホスト入出力と Viewer・Studio の統合
 └── ffi/                    C ABI
 hosts/
 ├── desktop/                Windows ホスト
@@ -51,16 +52,16 @@ mod/
 ├── ScriptSaber/             PC Mod
 ├── ScriptSaber.TestHarness/ 実機検証用 Mod
 └── InteropSmoke/            DLL と C# の接続検証
-examples/                    内蔵作例 5 本
+examples/                    内蔵作例
 docs/                        ビジョン・タスク・仕様・開発手順
 tools/                       ビルド・梱包・検証用スクリプト
 ```
 
-内蔵作例は [Pro](examples/pro.scriptsaber)、[Astral Hilt](examples/astral-hilt.scriptsaber)、[Crimson Katana](examples/crimson-katana.scriptsaber)、[Moonflower](examples/moonflower.scriptsaber)、[Pulse Reactor](examples/pulse-reactor.scriptsaber) です。
+内蔵作例の本文は [examples/](examples/) で読めます。
 
 ## ビルド・テスト・配布
 
-リポジトリのルートから実行します。Web のビルドと検証は、Node.js と必要な開発ツールを用意した環境で実行します。
+初回と依存更新時は [Rust の準備](docs/guides/commands.md#rust-ワークスペース) を済ませ、リポジトリのルートから実行します。Web のビルドと検証は、Node.js と必要な開発ツールを用意した環境で実行します。
 
 | 対象 | コマンド |
 | --- | --- |

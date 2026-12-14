@@ -34,7 +34,9 @@ namespace ScriptSaber.TestHarness.Checks.Surface
         }
 
         private static bool MatchesExpected(SurfaceObservation actual, SurfaceExpectation expected) =>
-            Near(actual.StripeParams, expected.StripeParams)
+            actual.ColorNoise == (expected.ColorNoiseParams[0] > 0f)
+            && actual.NormalNoise == (expected.Unlit == 0f && expected.NormalNoiseParams[0] > 0f && expected.NormalNoiseParams[1] > 0f)
+            && Near(actual.StripeParams, expected.StripeParams)
             && Near(actual.StripeColorA, expected.StripeColorA)
             && Near(actual.StripeColorB, expected.StripeColorB)
             && Near(actual.ColorNoiseParams, expected.ColorNoiseParams)
@@ -64,101 +66,96 @@ namespace ScriptSaber.TestHarness.Checks.Surface
         }
     }
 
-    /// <summary>The static surface properties the product mod sets on the ScriptSaber surface shader.</summary>
-    internal sealed class SurfaceObservation
+    internal abstract class SurfaceValues
+    {
+        protected SurfaceValues(float[] stripeParams, float[] stripeColorA, float[] stripeColorB,
+            float[] colorNoiseParams, float[] colorNoiseSeed, float[] normalNoiseParams, float[] normalNoiseSeed,
+            float unlit, float emission, float bloom, float[] optics)
+        {
+            StripeParams = stripeParams;
+            StripeColorA = stripeColorA;
+            StripeColorB = stripeColorB;
+            ColorNoiseParams = colorNoiseParams;
+            ColorNoiseSeed = colorNoiseSeed;
+            NormalNoiseParams = normalNoiseParams;
+            NormalNoiseSeed = normalNoiseSeed;
+            Unlit = unlit;
+            Emission = emission;
+            Bloom = bloom;
+            Optics = optics;
+        }
+
+        public float[] StripeParams { get; }
+        public float[] StripeColorA { get; }
+        public float[] StripeColorB { get; }
+        public float[] ColorNoiseParams { get; }
+        public float[] ColorNoiseSeed { get; }
+        public float[] NormalNoiseParams { get; }
+        public float[] NormalNoiseSeed { get; }
+        public float Unlit { get; }
+        public float Emission { get; }
+        public float Bloom { get; }
+        public float[] Optics { get; }
+    }
+
+    internal sealed class SurfaceObservation : SurfaceValues
     {
         internal const string ShaderName = "ScriptSaber/Surface";
         internal static readonly string[] PropertyNames =
         {
             "_StripeParams", "_StripeColorA", "_StripeColorB", "_NoiseColorParams", "_NoiseColorSeed",
-            "_NoiseNormalParams", "_NoiseNormalSeed", "_Unlit", "_Optics", "_Emission", "_Bloom",
+            "_NoiseNormalParams", "_NoiseNormalSeed", "_Optics", "_Emission", "_Bloom",
         };
 
-        internal SurfaceObservation(Material material)
+        internal SurfaceObservation(Material material) : base(
+            stripeParams: Values(material.GetVector("_StripeParams")),
+            stripeColorA: Values(material.GetVector("_StripeColorA")),
+            stripeColorB: Values(material.GetVector("_StripeColorB")),
+            colorNoiseParams: Values(material.GetVector("_NoiseColorParams")),
+            colorNoiseSeed: Values(material.GetVector("_NoiseColorSeed")),
+            normalNoiseParams: Values(material.GetVector("_NoiseNormalParams")),
+            normalNoiseSeed: Values(material.GetVector("_NoiseNormalSeed")),
+            unlit: material.IsKeywordEnabled("SS_UNLIT") ? 1f : 0f,
+            emission: material.GetFloat("_Emission"),
+            bloom: material.GetFloat("_Bloom"),
+            optics: Values(material.GetVector("_Optics")))
         {
-            StripeParams = Values(material.GetVector("_StripeParams"));
-            StripeColorA = Values(material.GetVector("_StripeColorA"));
-            StripeColorB = Values(material.GetVector("_StripeColorB"));
-            ColorNoiseParams = Values(material.GetVector("_NoiseColorParams"));
-            ColorNoiseSeed = Values(material.GetVector("_NoiseColorSeed"));
-            NormalNoiseParams = Values(material.GetVector("_NoiseNormalParams"));
-            NormalNoiseSeed = Values(material.GetVector("_NoiseNormalSeed"));
-            Unlit = material.GetFloat("_Unlit");
-            Emission = material.GetFloat("_Emission");
-            Bloom = material.GetFloat("_Bloom");
-            Optics = Values(material.GetVector("_Optics"));
+            ColorNoise = material.IsKeywordEnabled("SS_COLOR_NOISE");
+            NormalNoise = material.IsKeywordEnabled("SS_NORMAL_NOISE");
         }
 
-        public float[] StripeParams { get; }
-        public float[] StripeColorA { get; }
-        public float[] StripeColorB { get; }
-        public float[] ColorNoiseParams { get; }
-        public float[] ColorNoiseSeed { get; }
-        public float[] NormalNoiseParams { get; }
-        public float[] NormalNoiseSeed { get; }
-        public float Unlit { get; }
-        public float Emission { get; }
-        public float Bloom { get; }
-        public float[] Optics { get; }
+        public bool ColorNoise { get; }
+        public bool NormalNoise { get; }
 
         private static float[] Values(Vector4 value) => new[] { value.x, value.y, value.z, value.w };
     }
 
-    /// <summary>
-    /// The surface properties the product mod should set for one part, derived from the core's
-    /// <see cref="Interop.MeshMaterial"/>. Effects that are off keep the shader's default values.
-    /// </summary>
-    internal sealed class SurfaceExpectation
+    /// <summary>Effects that are off keep the shader's default values.</summary>
+    internal sealed class SurfaceExpectation : SurfaceValues
     {
-        public float[] StripeParams { get; }
-        public float[] StripeColorA { get; }
-        public float[] StripeColorB { get; }
-        public float[] ColorNoiseParams { get; }
-        public float[] ColorNoiseSeed { get; }
-        public float[] NormalNoiseParams { get; }
-        public float[] NormalNoiseSeed { get; }
-        public float Unlit { get; }
-        public float Emission { get; }
-        public float Bloom { get; }
-        public float[] Optics { get; }
-
-        internal SurfaceExpectation(Interop.MeshMaterial material)
+        internal SurfaceExpectation(Interop.MeshMaterial material) : base(
+            stripeParams: material.TextureKind == Interop.ColorTextureKind.Stripes
+                ? new[] { (float)material.StripeRepeat, (float)material.StripeAxis, 0f, 0f } : new float[4],
+            stripeColorA: Color(material.TextureKind == Interop.ColorTextureKind.Stripes ? material.StripeColorA : 0xFFFFFFu),
+            stripeColorB: Color(material.TextureKind == Interop.ColorTextureKind.Stripes ? material.StripeColorB : 0xFFFFFFu),
+            colorNoiseParams: material.TextureKind == Interop.ColorTextureKind.Noise
+                ? new[] { material.ColorNoiseScale, material.NoiseRangeMin, material.NoiseRangeMax, 0f } : new[] { 0f, 1f, 1f, 0f },
+            colorNoiseSeed: material.TextureKind == Interop.ColorTextureKind.Noise ? Seed(material.ColorNoiseSeed) : new float[4],
+            normalNoiseParams: material.NormalKind != 0
+                ? new[] { material.NormalNoiseScale, material.NormalHeight, 0f, 0f } : new float[4],
+            normalNoiseSeed: material.NormalKind != 0 ? Seed(material.NormalNoiseSeed) : new float[4],
+            unlit: material.Unlit,
+            emission: material.Emission,
+            bloom: material.Bloom,
+            optics: new[] { material.Metallic, material.Roughness, material.Fresnel, 0f })
         {
-            StripeParams = new[] { 0f, 0f, 0f, 0f };
-            StripeColorA = Color(0xFFFFFFu);
-            StripeColorB = Color(0xFFFFFFu);
-            ColorNoiseParams = new[] { 0f, 1f, 1f, 0f };
-            ColorNoiseSeed = new[] { 0f, 0f, 0f, 0f };
-            NormalNoiseParams = new[] { 0f, 0f, 0f, 0f };
-            NormalNoiseSeed = new[] { 0f, 0f, 0f, 0f };
-            Unlit = material.Unlit;
-            Emission = material.Emission;
-            Bloom = material.Bloom;
-            Optics = new[] { material.Metallic, material.Roughness, material.Fresnel, 0f };
-
-            if (material.TextureKind == Interop.ColorTextureKind.Stripes)
-            {
-                StripeParams = new[] { (float)material.StripeRepeat, (float)material.StripeAxis, 0f, 0f };
-                StripeColorA = Color(material.StripeColorA);
-                StripeColorB = Color(material.StripeColorB);
-            }
-            if (material.TextureKind == Interop.ColorTextureKind.Noise)
-            {
-                ColorNoiseParams = new[] { material.ColorNoiseScale, material.NoiseRangeMin, material.NoiseRangeMax, 0f };
-                ColorNoiseSeed = Seed(material.ColorNoiseSeed);
-            }
-            if (material.NormalKind != 0)
-            {
-                NormalNoiseParams = new[] { material.NormalNoiseScale, material.NormalHeight, 0f, 0f };
-                NormalNoiseSeed = Seed(material.NormalNoiseSeed);
-            }
         }
 
         private static float[] Color(uint srgb) => new[]
         {
-            MaterialExpectation.Linear(((srgb >> 16) & 0xFF) / 255f),
-            MaterialExpectation.Linear(((srgb >> 8) & 0xFF) / 255f),
             MaterialExpectation.Linear((srgb & 0xFF) / 255f),
+            MaterialExpectation.Linear(((srgb >> 8) & 0xFF) / 255f),
+            MaterialExpectation.Linear(((srgb >> 16) & 0xFF) / 255f),
             0f,
         };
 

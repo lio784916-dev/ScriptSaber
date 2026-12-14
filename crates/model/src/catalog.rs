@@ -12,6 +12,45 @@ pub enum Dimension {
     Speed,
 }
 
+/// 十進リテラルの接尾辞と基準量あたりの倍率。許可する次元は各文脈で絞る。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unit {
+    pub suffix: &'static str,
+    pub dimension: Dimension,
+    pub per_base: f64,
+}
+
+impl Unit {
+    const fn new(suffix: &'static str, dimension: Dimension, per_base: f64) -> Self {
+        Self {
+            suffix,
+            dimension,
+            per_base,
+        }
+    }
+
+    pub const ALL: &[Self] = &[
+        Self::new("", Dimension::Scalar, 1.0),
+        Self::new("mm", Dimension::Length, 1000.0),
+        Self::new("cm", Dimension::Length, 100.0),
+        Self::new("m", Dimension::Length, 1.0),
+        Self::new("deg", Dimension::Angle, 1.0),
+        Self::new("ms", Dimension::Time, 1000.0),
+        Self::new("s", Dimension::Time, 1.0),
+    ];
+
+    pub fn from_suffix(suffix: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|unit| unit.suffix == suffix)
+    }
+
+    /// 字句検査済みの十進表記を換算し、非有限値と非ゼロからの桁落ちを除く。
+    pub fn convert(self, digits: &str) -> Option<f64> {
+        let value = digits.parse::<f64>().ok()? / self.per_base;
+        (value.is_finite() && (value != 0.0 || !digits.bytes().any(|b| matches!(b, b'1'..=b'9'))))
+            .then_some(value)
+    }
+}
+
 impl Dimension {
     pub fn usable_in_frame(self) -> bool {
         self != Self::Angle
@@ -76,6 +115,15 @@ pub enum ValueType {
 }
 
 impl ValueType {
+    /// 変形で選べる軸。添字は座標成分と同じ順序。
+    pub fn transform_axes(self) -> &'static [&'static str] {
+        match self {
+            Self::BendAxis => &["x", "y"],
+            Self::MirrorAxis => &["x", "y", "z"],
+            _ => &[],
+        }
+    }
+
     /// A short English description used in diagnostics and argument hints.
     pub fn label(self) -> &'static str {
         match self {
@@ -213,7 +261,7 @@ const fn named(name: &'static str, value_type: ValueType) -> ParameterHint {
     }
 }
 
-const fn axis(name: &'static str, value_type: ValueType) -> ParameterHint {
+const fn optional_named(name: &'static str, value_type: ValueType) -> ParameterHint {
     ParameterHint {
         form: ParameterForm::NamedInAnyOrder,
         optional: true,
@@ -275,6 +323,18 @@ pub const PATTERN_COUNT: ParameterHint = between(positional("count", SCALAR), 2.
 pub const MAX_BEND_DEGREES: f64 = 180.0;
 pub const MAX_TWIST_DEGREES: f64 = 3600.0;
 
+/// 補完中だけ極座標の片方が未入力でもよい。
+pub fn check_move_axes(has: impl Fn(&str) -> bool, complete: bool) -> Result<(), &'static str> {
+    let polar = (has("radius"), has("angle"));
+    if (polar.0 || polar.1) && (has("x") || has("y")) {
+        Err("move cannot mix radius or angle with x or y")
+    } else if complete && polar.0 != polar.1 {
+        Err("move requires radius and angle together")
+    } else {
+        Ok(())
+    }
+}
+
 const fn divisions(name: &'static str, min: f64, max: f64) -> ParameterHint {
     ParameterHint {
         optional: true,
@@ -300,85 +360,34 @@ const EMISSION: &[ParameterHint] = &[between(
     MAX_EMISSION as f64,
 )];
 const COLOR: &[ParameterHint] = &[positional("color", Color)];
-const DURATION: ParameterHint = ParameterHint {
-    range: Some(ValueRange {
-        min: Some(0.0),
-        max: Some(2.0),
-        min_inclusive: false,
-        max_inclusive: true,
-    }),
-    ..named("duration", TIME)
-};
-const TRAIL_PLANE: &[ParameterHint] = &[
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        ..non_negative(named("bottom", LENGTH))
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        ..non_negative(named("top", LENGTH))
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..DURATION
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..between(named("opacity", SCALAR), 0.0, 1.0)
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..named("color", Color)
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..between(named("emission", SCALAR), 0.0, MAX_EMISSION as f64)
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..named("blend", ValueType::Unknown)
-    },
-];
-const TRAIL_LINE: &[ParameterHint] = &[
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        ..non_negative(named("z", LENGTH))
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        ..positive(named("width", LENGTH), Some(0.1))
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..DURATION
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..between(named("opacity", SCALAR), 0.0, 1.0)
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..named("color", Color)
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..between(named("emission", SCALAR), 0.0, MAX_EMISSION as f64)
-    },
-    ParameterHint {
-        form: ParameterForm::NamedInAnyOrder,
-        optional: true,
-        ..named("blend", ValueType::Unknown)
-    },
-];
+pub const MAX_TRAIL_WIDTH_M: f64 = 0.1;
+pub const MAX_TRAIL_DURATION_S: f64 = 2.0;
+
+const fn trail_parameters(first: ParameterHint, second: ParameterHint) -> [ParameterHint; 7] {
+    [
+        ParameterHint {
+            form: ParameterForm::NamedInAnyOrder,
+            ..first
+        },
+        ParameterHint {
+            form: ParameterForm::NamedInAnyOrder,
+            ..second
+        },
+        positive(optional_named("duration", TIME), Some(MAX_TRAIL_DURATION_S)),
+        between(optional_named("opacity", SCALAR), 0.0, 1.0),
+        optional_named("color", Color),
+        between(optional_named("emission", SCALAR), 0.0, MAX_EMISSION as f64),
+        optional_named("blend", ValueType::Unknown),
+    ]
+}
+const TRAIL_PLANE: &[ParameterHint] = &trail_parameters(
+    non_negative(named("bottom", LENGTH)),
+    non_negative(named("top", LENGTH)),
+);
+const TRAIL_LINE: &[ParameterHint] = &trail_parameters(
+    non_negative(named("z", LENGTH)),
+    positive(named("width", LENGTH), Some(MAX_TRAIL_WIDTH_M)),
+);
 
 use ValueType::{
     Axis, BendAxis, ClosedPath2, Color, ColorPair, ColorTexture, Context, Event, EventHistory,
@@ -505,11 +514,11 @@ pub const OPERATIONS: &[Operation] = &[
         "move",
         Mesh,
         &[
-            axis("x", LENGTH),
-            axis("y", LENGTH),
-            axis("z", LENGTH),
-            axis("radius", LENGTH),
-            axis("angle", ANGLE),
+            optional_named("x", LENGTH),
+            optional_named("y", LENGTH),
+            optional_named("z", LENGTH),
+            optional_named("radius", LENGTH),
+            optional_named("angle", ANGLE),
         ],
     ),
     call(
@@ -517,10 +526,10 @@ pub const OPERATIONS: &[Operation] = &[
         "rotate",
         Mesh,
         &[
-            axis("x", ANGLE),
-            axis("y", ANGLE),
-            axis("z", ANGLE),
-            axis("pivot", Pivot),
+            optional_named("x", ANGLE),
+            optional_named("y", ANGLE),
+            optional_named("z", ANGLE),
+            optional_named("pivot", Pivot),
         ],
     ),
     call(
@@ -554,7 +563,11 @@ pub const OPERATIONS: &[Operation] = &[
         Some(Mesh),
         "radial",
         Mesh,
-        &[PATTERN_COUNT, axis("step", ANGLE), axis("start", ANGLE)],
+        &[
+            PATTERN_COUNT,
+            optional_named("step", ANGLE),
+            optional_named("start", ANGLE),
+        ],
     ),
     call(
         Some(Mesh),
@@ -562,9 +575,9 @@ pub const OPERATIONS: &[Operation] = &[
         Mesh,
         &[
             PATTERN_COUNT,
-            axis("x", LENGTH),
-            axis("y", LENGTH),
-            axis("z", LENGTH),
+            optional_named("x", LENGTH),
+            optional_named("y", LENGTH),
+            optional_named("z", LENGTH),
         ],
     ),
     call(
@@ -588,9 +601,9 @@ pub const OPERATIONS: &[Operation] = &[
                 optional: true,
                 ..positive(positional("factor", SCALAR), None)
             },
-            positive(axis("x", SCALAR), None),
-            positive(axis("y", SCALAR), None),
-            positive(axis("z", SCALAR), None),
+            positive(optional_named("x", SCALAR), None),
+            positive(optional_named("y", SCALAR), None),
+            positive(optional_named("z", SCALAR), None),
         ],
     ),
     call(Some(Mesh), "color", Mesh, COLOR),
@@ -779,21 +792,57 @@ impl Binary {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AdjustmentKey<'a> {
+pub enum AdjustmentScale {
     Thickness,
     Length,
     TrailLength,
     TrailOpacity,
+}
+
+impl AdjustmentScale {
+    pub fn range(self) -> [f64; 2] {
+        match self {
+            Self::Thickness | Self::Length | Self::TrailLength => [0.5, 2.0],
+            Self::TrailOpacity => [0.0, 2.0],
+        }
+    }
+
+    pub fn field(self, values: &mut crate::SaberAdjustments) -> &mut f32 {
+        match self {
+            Self::Thickness => &mut values.thickness,
+            Self::Length => &mut values.length,
+            Self::TrailLength => &mut values.trail_length,
+            Self::TrailOpacity => &mut values.trail_opacity,
+        }
+    }
+
+    pub fn value(self, mut values: crate::SaberAdjustments) -> f32 {
+        *self.field(&mut values)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AdjustmentKey<'a> {
+    Scale(AdjustmentScale),
     TrailColor,
     ShowTrail,
     Parameter(&'a str),
 }
 
 pub const ADJUSTMENT_FIELDS: &[(&str, AdjustmentKey<'static>)] = &[
-    ("thickness", AdjustmentKey::Thickness),
-    ("length", AdjustmentKey::Length),
-    ("trailLength", AdjustmentKey::TrailLength),
-    ("trailOpacity", AdjustmentKey::TrailOpacity),
+    (
+        "thickness",
+        AdjustmentKey::Scale(AdjustmentScale::Thickness),
+    ),
+    ("length", AdjustmentKey::Scale(AdjustmentScale::Length)),
+    (
+        "trailLength",
+        AdjustmentKey::Scale(AdjustmentScale::TrailLength),
+    ),
+    (
+        "trailOpacity",
+        AdjustmentKey::Scale(AdjustmentScale::TrailOpacity),
+    ),
     ("trailColor", AdjustmentKey::TrailColor),
     ("showTrail", AdjustmentKey::ShowTrail),
 ];
@@ -804,7 +853,7 @@ impl AdjustmentKey<'_> {
             Self::TrailColor => ValueType::Color,
             Self::ShowTrail => ValueType::Bool,
             Self::Parameter(_) => ValueType::Unknown,
-            _ => ValueType::Number(Dimension::Scalar),
+            Self::Scale(_) => ValueType::Number(Dimension::Scalar),
         }
     }
 }

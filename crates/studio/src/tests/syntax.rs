@@ -3,7 +3,7 @@ use super::super::syntax;
 #[test]
 fn source_highlighting_keeps_utf8_ranges_and_ignores_comment_markers_in_strings() {
     use scriptsaber_ui::theme::THEME;
-    let source = "let 日本語 = tint(#80fFa0, 0.25mps, 1e-3s, \"\\\"//\") // 色\nstock";
+    let source = "let 日本語 = tint(#80fFa0, 0.25mps, 1e-3s, 20rad, 4mm, 5ms, 90deg, \"\\\"//\") // 色\nstock";
     let tokens: Vec<_> = syntax::tokens(source)
         .map(|(range, color)| (&source[range], color))
         .collect();
@@ -17,8 +17,13 @@ fn source_highlighting_keeps_utf8_ranges_and_ignores_comment_markers_in_strings(
         ("日本語", p.text),
         ("tint", p.syntax_call),
         ("#80fFa0", p.syntax_color),
-        ("0.25mps", p.syntax_number),
-        ("1e-3s", p.syntax_number),
+        ("0.25", p.syntax_number),
+        ("mps", p.text),
+        ("e", p.text),
+        ("rad", p.text),
+        ("4mm", p.syntax_number),
+        ("5ms", p.syntax_number),
+        ("90deg", p.syntax_number),
         ("\"\\\"//\"", p.syntax_string),
         ("// 色", p.syntax_comment),
         ("stock", p.syntax_keyword),

@@ -13,7 +13,7 @@ use crate::{
     PreviewMesh, PreviewTrail,
     render_data::SaberContent,
     render_data::rgb,
-    scene::{AxialDrag, Bounds, OrbitFit, PreviewCamera, PreviewFit, grid_lines},
+    scene::{AxialDrag, Bounds, OrbitFit, PreviewFit, grid_lines},
 };
 
 #[derive(Default)]
@@ -168,6 +168,17 @@ impl PlacedPreview {
                 Vec::new()
             });
             let rotation = axial_drag.rotation(pose);
+            // Rows of Rᵀ and -Rᵀt undo only placement, preserving the left-hand mirror.
+            let inverse_row = |basis| {
+                let [x, y, z] = rotation.apply(basis);
+                let [a, b, c] = pose.position_m;
+                [x, y, z, -(x * a + y * b + z * c)].map(|v| v as f32)
+            };
+            let inverse = scriptsaber_abi::PreviewRigidTransform {
+                row_x: inverse_row([1.0, 0.0, 0.0]),
+                row_y: inverse_row([0.0, 1.0, 0.0]),
+                row_z: inverse_row([0.0, 0.0, 1.0]),
+            };
             let place = |point: [f64; 3]| {
                 let point = rotation.apply(point);
                 std::array::from_fn(|axis| point[axis] + pose.position_m[axis])
@@ -198,13 +209,14 @@ impl PlacedPreview {
                     }
                 }
                 let mut mesh = source.clone();
+                mesh.inverse = inverse;
                 for vertex in &mut mesh.vertices {
                     vertex.position = place(vertex.position.map(f64::from)).map(|v| v as f32);
                     vertex.normal = rotation
                         .apply(vertex.normal.map(f64::from))
                         .map(|v| v as f32);
                 }
-                let mut color = if mesh.material.color_source == 0 {
+                let mut color = if mesh.material.color_source == scriptsaber_abi::COLOR_FIXED {
                     mesh.material.color
                 } else {
                     rgb(player_colors[index])
@@ -225,7 +237,7 @@ impl PlacedPreview {
                 }
                 mesh.info.color = color;
                 mesh.material.color = color;
-                mesh.material.color_source = 0;
+                mesh.material.color_source = scriptsaber_abi::COLOR_FIXED;
                 self.meshes.push(mesh);
             }
             if let Swing::Playing(cycle) = swing
@@ -246,17 +258,24 @@ impl PlacedPreview {
                 ));
             }
         }
-        let (eye, up) = if model {
-            PreviewCamera::default()
-        } else {
-            axial_drag.camera()
+        let (mut scene, depth) = self.fit.update(bounds, clip).view(axial_drag, model);
+        let eye = depth.eye;
+        // The VR exhibit is positioned in the menu after this call and sorts against its own camera.
+        if !model {
+            let distance = |ribbon: &scriptsaber_authoring::RenderTrail| {
+                ribbon
+                    .center()
+                    .into_iter()
+                    .zip(eye)
+                    .map(|(x, y)| (x - y).powi(2))
+                    .sum::<f64>()
+            };
+            ribbons.sort_by_cached_key(|r| std::cmp::Reverse(distance(r).to_bits()));
         }
-        .basis();
-        ribbons.sort_by(|a, b| b.depth().total_cmp(&a.depth()));
         self.trails.extend(
             ribbons
                 .iter()
-                .map(|ribbon| PreviewTrail::from_ribbon(ribbon, eye, up)),
+                .map(|ribbon| PreviewTrail::from_ribbon(ribbon, eye, model)),
         );
         let points = self
             .meshes
@@ -268,10 +287,7 @@ impl PlacedPreview {
                     .flat_map(|trail| trail.vertices.iter().map(|vertex| vertex.position)),
             )
             .chain(self.grid.iter().flat_map(|line| [line.start_m, line.end_m]));
-        let mut scene = self
-            .fit
-            .update(bounds, clip)
-            .view(axial_drag, points, model);
+        depth.clip(&mut scene, points);
         scene.visible = u32::from(visible);
         scene.studio = u32::from(!matches!(display, Display::Viewer));
         scene.speed_mps = poses[focus_hand as usize].speed_mps;

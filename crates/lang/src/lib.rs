@@ -10,7 +10,7 @@
 //!   UTF-8 入力のバイト位置であり、BOM も含む。
 //! - 形状の部分評価は成功した先行ステップを保持する。フレームプログラムは
 //!   実行時と同じデコーダーで検証してから定義に格納する。
-//! - 依存は model、geometry、frame と Rust 標準ライブラリに限る。
+//! - ワークスペース外のクレートに依存せず、入力上限は ABI と共有する。
 
 mod lexical;
 mod metadata;
@@ -29,7 +29,7 @@ pub mod editor {
     pub use crate::lexical::{Token, TokenKind, token_span, tokens};
     pub use crate::metadata::{JsonError, object_prefix};
     pub use crate::syntax::{
-        ParameterAdjustment, adjusted_parameter_values, parameter_at, recover_adjustment_entry,
-        subdivision_error, without_trivia,
+        ParameterAdjustment, adjusted_parameter_values, check_gradient_position, decimal_at_most,
+        parameter_at, recover_adjustment_entry, subdivision_error, without_trivia,
     };
 }

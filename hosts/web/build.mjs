@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdirSync, rmSync } from "node:fs";
+import { renderDownloads } from "./release-html.mjs";
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +27,12 @@ execFileSync(cargo, args, {
 
 rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
-for (const name of ["index.html", "guide.html", "releases.json", "style.css"]) {
+const manifest = JSON.parse(readFileSync(new URL("releases.json", import.meta.url), "utf8"));
+for (const name of ["index.html", "guide.html"]) {
+  const template = readFileSync(new URL(name, import.meta.url), "utf8");
+  writeFileSync(new URL(name, output), renderDownloads(template, manifest));
+}
+for (const name of ["releases.json", "style.css"]) {
   copyFileSync(new URL(name, import.meta.url), new URL(name, output));
 }
 cpSync(new URL("src/", import.meta.url), new URL("src/", output), { recursive: true });

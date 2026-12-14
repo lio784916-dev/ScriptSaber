@@ -29,7 +29,7 @@ pub(crate) struct State {
     prompt: TextArea,
     activity: TextArea,
     log: Activity,
-    pending_read: Option<(u32, bool)>,
+    pending_read: Option<(u32, bool, Option<scriptsaber_studio::PasteTarget>)>,
     pending_capture: Option<u32>,
     capture_size: Option<[u32; 2]>,
     pending_copy: Option<u32>,
@@ -42,6 +42,7 @@ enum ResultKind {
     Text,
     Error,
     Capturing,
+    Saving,
     Image,
 }
 
@@ -75,9 +76,11 @@ impl State {
         self.focus = None;
         self.command.preedit.clear();
         self.request.preedit.clear();
-        if self.pending_read.is_some_and(|(_, run)| !run) {
-            self.pending_read = None;
-        }
+        self.cancel_paste();
+    }
+
+    pub(crate) fn cancel_paste(&mut self) {
+        self.pending_read = None;
     }
 
     #[cfg(test)]
@@ -154,6 +157,12 @@ impl State {
 impl App {
     pub(crate) fn ai_input(&mut self, input: &Input, layout: &Layout) {
         let state = &mut self.ai;
+        if matches!(
+            input,
+            Input::Text(_) | Input::Preedit(_) | Input::Key(_) | Input::Select(_)
+        ) {
+            state.cancel_paste();
+        }
         let rect = layout.slot(SlotId::AiCommand);
         let mut copy = None;
         let mut paste = false;
@@ -268,7 +277,7 @@ impl App {
                     capture_rect,
                 );
                 if rect.has_area() {
-                    self.copy_ai_preview(json!(rect.0), self.ai.capture_size);
+                    self.copy_ai_preview(rect.0, self.ai.capture_size);
                 }
             }
             CopyResult if self.ai.has_result() => self.copy_ai_text(self.ai.result.text.clone()),
@@ -280,7 +289,13 @@ impl App {
     fn read_ai_clipboard(&mut self, run: bool) {
         self.ai.pending_read = self
             .request(ActionKind::ReadClipboard, Vec::new())
-            .map(|id| (id, run));
+            .map(|id| {
+                (
+                    id,
+                    run,
+                    self.studio.as_ref().map(|studio| studio.paste_target()),
+                )
+            });
     }
 
     fn copy_ai_text(&mut self, text: String) {
@@ -304,18 +319,19 @@ impl App {
             Err("Too many pending requests".into())
         };
         match outcome {
-            Ok(()) => {
-                let reply = response.expect("AI command returned a result");
-                if let Some(rect) = reply.get("capturePreviewRect") {
-                    let size = reply.get("captureSize").map(|size| {
-                        serde_json::from_value(size.clone()).expect("capture size is valid")
-                    });
-                    self.copy_ai_preview(rect.clone(), size);
-                } else {
-                    let text = serde_json::to_string_pretty(&reply).expect("AI result serializes");
-                    self.ai.result(text.clone(), ResultKind::Text);
-                    self.copy_ai_text(text);
-                }
+            Ok(Some(capture)) => self.copy_ai_preview(capture.rect, capture.size),
+            Ok(None) => {
+                let Some(reply) = response else {
+                    debug_assert!(self.actions.chat_save.is_some());
+                    self.ai.result(
+                        self.settings.language.text("Saving…", "保存中…").to_owned(),
+                        ResultKind::Saving,
+                    );
+                    return;
+                };
+                let text = serde_json::to_string_pretty(&reply).expect("AI result serializes");
+                self.ai.result(text.clone(), ResultKind::Text);
+                self.copy_ai_text(text);
             }
             Err(error) => {
                 let text = serde_json::to_string_pretty(&json!({"error": error.to_string()}))
@@ -327,7 +343,25 @@ impl App {
         self.ui_dirty = true;
     }
 
-    fn copy_ai_preview(&mut self, rect: serde_json::Value, size: Option<[u32; 2]>) {
+    pub(crate) fn finish_chat_save(
+        &mut self,
+        file: String,
+        outcome: scriptsaber_authoring::Result<()>,
+    ) {
+        // A newer command owns the result area and the clipboard.
+        if self.ai.result_kind != ResultKind::Saving {
+            return;
+        }
+        let (reply, kind) = match outcome {
+            Ok(()) => (json!({"file": file, "saved": true}), ResultKind::Text),
+            Err(error) => (json!({"error": error.to_string()}), ResultKind::Error),
+        };
+        let text = serde_json::to_string_pretty(&reply).expect("AI result serializes");
+        self.ai.result(text.clone(), kind);
+        self.copy_ai_text(text);
+    }
+
+    fn copy_ai_preview(&mut self, rect: [f32; 4], size: Option<[u32; 2]>) {
         let mut payload = json!({"rect": rect});
         if let Some(size) = size {
             payload["size"] = json!(size);
@@ -390,9 +424,13 @@ impl App {
             }
             return true;
         }
-        let Some((_, run)) = self.ai.pending_read.take_if(|(action, _)| *action == id) else {
+        let Some((_, run, target)) = self.ai.pending_read.take_if(|(action, _, _)| *action == id)
+        else {
             return false;
         };
+        if target != self.studio.as_ref().map(|studio| studio.paste_target()) {
+            return true;
+        }
         if result == IoResult::Success
             && let Ok(text) = std::str::from_utf8(bytes)
         {

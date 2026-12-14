@@ -16,12 +16,25 @@ namespace ScriptSaber.TestHarness.Checks.Surface
         private const int Size = 256;
         private const string SurfaceShader = "ScriptSaber/Surface";
         private readonly Action<string, byte[]> write;
-        private readonly List<string> images = new List<string>();
 
-        internal SurfaceReflectionProbe(Action<string, byte[]> write) => this.write = write;
+        internal const string MenuModel = "menu-model", MenuHandheld = "menu-handheld", Gameplay = "gameplay";
+        private readonly string[] required;
 
-        internal IReadOnlyList<string> Images => images;
+        internal SurfaceReflectionProbe(Action<string, byte[]> write, bool includeMenu)
+        {
+            this.write = write;
+            required = includeMenu ? new[] { MenuModel, MenuHandheld, Gameplay } : new[] { Gameplay };
+        }
+
         internal Dictionary<string, Observation> Stages { get; } = new Dictionary<string, Observation>();
+
+        internal void AddAssertions(Dictionary<string, bool> assertions)
+        {
+            assertions.Add("surfaceNotesReflectionBound", required.All(stage =>
+                Stages.TryGetValue(stage, out var sample) && sample.NotesReflectionBound));
+            assertions.Add("surfaceReflectionPattern", QualitySettings.activeColorSpace == ColorSpace.Linear
+                && required.All(stage => Stages.TryGetValue(stage, out var sample) && sample.PatternVisible));
+        }
 
         internal sealed class Observation
         {
@@ -90,7 +103,7 @@ namespace ScriptSaber.TestHarness.Checks.Surface
             Stages.Add(stage, result);
             foreach (var part in parts)
             {
-                if (!UsesNotesReflection(part.Material) || part.Material.GetFloat("_Unlit") != 0f)
+                if (!UsesNotesReflection(part.Material) || part.Material.IsKeywordEnabled("SS_UNLIT"))
                     continue;
                 Vector4 optics = part.Material.GetVector("_Optics");
                 if (optics.x < 0.9f || optics.y > 0.15f)
@@ -195,7 +208,6 @@ namespace ScriptSaber.TestHarness.Checks.Surface
         {
             var display = linear.Select(pixel => (Color32)pixel.gamma).ToArray();
             write(name, DisplayCapture.EncodeDisplayPng(display, Size, Size));
-            images.Add(name);
             return name;
         }
     }

@@ -28,7 +28,7 @@ try {
     $instance = Get-HarnessInstance $BeatSaberDir
     $instanceLock = Open-InstanceLock $instance.lockPath
     Assert-GameStopped $instance.executable
-    Install-Harness $instance $directory '' ([ref] $phase)
+    $version = Install-Harness $instance $directory '' ([ref] $phase)
 
     $phase = 'launch'
     Assert-GameStopped $instance.executable
@@ -40,6 +40,7 @@ try {
     $state = @{
         sessionId = $sessionId
         gameDirectory = $instance.directory
+        gameVersion = $version
         processId = $processId
         processStartFileTime = $process.StartTime.ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)
         bsipaLogStartFileTime = $logBefore.ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)

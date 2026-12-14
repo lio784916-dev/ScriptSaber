@@ -1,5 +1,6 @@
 #include "pipe.h"
 
+#include <algorithm>
 #include <sddl.h>
 
 namespace desktop {
@@ -118,6 +119,14 @@ bool PipeServer::reset() {
     return false;
 }
 
+bool PipeServer::send_response_chunk() {
+    begin(Stage::Response);
+    const auto size = static_cast<DWORD>(std::min<size_t>(limit, response_.size() - sent_));
+    if (!WriteFile(pipe_.get(), response_.data() + sent_, size, nullptr, &io_) &&
+        GetLastError() != ERROR_IO_PENDING) return reset();
+    return false;
+}
+
 bool PipeServer::advance(Desktop& desktop) {
     DWORD transferred = 0;
     if (already_connected_) {
@@ -136,16 +145,18 @@ bool PipeServer::advance(Desktop& desktop) {
         try {
             const auto parsed = JsonArray::Parse(utf16({request_.data(), transferred}));
             response_ = utf8(desktop.execute(parsed, quit_).Stringify());
-            if (response_.size() > limit) throw std::runtime_error("Live response exceeds 4 MiB");
         } catch (...) {
             quit_ = false;
             response_ = utf8(error_response(failure_message()).Stringify());
         }
-        begin(Stage::Response);
-        if (!WriteFile(pipe_.get(), response_.data(), static_cast<DWORD>(response_.size()), nullptr, &io_) &&
-            GetLastError() != ERROR_IO_PENDING) return reset();
-        break;
+        // A short message ends the UTF-8 stream. Use trailing JSON whitespace for an exact multiple.
+        if (response_.size() % limit == 0) response_ += '\n';
+        sent_ = 0;
+        return send_response_chunk();
     case Stage::Response:
+        if (transferred != std::min<size_t>(limit, response_.size() - sent_)) return reset();
+        sent_ += transferred;
+        if (sent_ < response_.size()) return send_response_chunk();
         // Wait for the client to consume the response before disconnecting.
         begin(Stage::Acknowledge);
         if (!ReadFile(pipe_.get(), &ack_, 1, nullptr, &io_) && GetLastError() != ERROR_IO_PENDING) return reset();
@@ -189,8 +200,15 @@ JsonObject send_commands(std::wstring_view name, const JsonArray& commands) {
     Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (!event) win_error("Create live response event");
     transfer(pipe.get(), event.get(), true, request.data(), static_cast<DWORD>(request.size()));
-    std::string response(limit, '\0');
-    response.resize(transfer(pipe.get(), event.get(), false, response.data(), limit));
+    std::string response;
+    for (;;) {
+        const auto offset = response.size();
+        response.resize(offset + limit);
+        const auto received = transfer(pipe.get(), event.get(), false, response.data() + offset, limit);
+        if (!received) throw std::runtime_error("Incomplete live response");
+        response.resize(offset + received);
+        if (received < limit) break;
+    }
     char ack = 1;
     transfer(pipe.get(), event.get(), true, &ack, 1);
     return JsonObject::Parse(utf16(response));

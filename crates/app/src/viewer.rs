@@ -17,14 +17,14 @@ impl App {
         self.catalog
             .sync(read_json(bytes)?, catalog_label)
             .map_err(|_| AppError::InvalidArgument)?;
+        // Row indices belong to the old catalog even if queuing the next read fails.
+        self.clear_pointer();
+        self.ui_dirty = true;
         self.pending_sources
             .retain(|_, id| self.catalog.index(id).is_some());
         let parent = self.known_work(&self.settings.selected);
         self.commit_settings(self.settings.clone(), parent, false)?;
-        self.request_missing()?;
-        self.clear_pointer();
-        self.ui_dirty = true;
-        Ok(())
+        self.request_missing()
     }
 
     pub fn register_catalog_source(&mut self, id: &str, bytes: &[u8]) -> Result<(), AppError> {
@@ -53,6 +53,25 @@ impl App {
         Ok(())
     }
 
+    /// Reconcile only after a complete enumeration. Unreadable files still have names.
+    pub fn sync_adjusted(&mut self, bytes: &[u8]) -> Result<(), AppError> {
+        let parents: std::collections::HashSet<String> = read_json(bytes)?;
+        if parents.iter().any(|id| !adjusted::valid_parent_id(id)) {
+            return Err(AppError::InvalidArgument);
+        }
+        if let Some(parent) = &self.parent
+            && self.adjusted.contains_key(&parent.content_id)
+            && !parents.contains(&parent.content_id)
+        {
+            self.rebuild(Some(parent.clone()), &self.settings.clone(), true)?;
+            self.refresh_viewer_preview();
+        }
+        let before = self.adjusted.len();
+        self.adjusted.retain(|id, _| parents.contains(id));
+        self.ui_dirty |= self.adjusted.len() != before;
+        Ok(())
+    }
+
     pub fn register_adjusted_source(
         &mut self,
         parent_content_id: &str,
@@ -73,7 +92,10 @@ impl App {
             self.rebuild(Some(work.clone()), &self.settings.clone(), true)?;
             self.refresh_viewer_preview();
         }
-        self.adjusted.insert(parent_content_id.to_owned(), work);
+        self.ui_dirty |= self
+            .adjusted
+            .insert(parent_content_id.to_owned(), work)
+            .is_none();
         Ok(())
     }
 
@@ -103,21 +125,28 @@ impl App {
                 .studio
                 .as_ref()
                 .is_some_and(|studio| studio.standalone_name().is_some());
-        if replace_workspace && self.source_is_saving() {
+        if replace_workspace && let Some(reason) = self.source_replacement_error() {
+            self.set_status(reason);
             return Err(AppError::InvalidState);
         }
+        self.apply_selection(id, row, changed, replace_workspace)
+            .inspect_err(|&error| self.report_change_error(error))
+    }
+
+    fn apply_selection(
+        &mut self,
+        id: &str,
+        row: usize,
+        changed: bool,
+        replace_workspace: bool,
+    ) -> Result<(), AppError> {
         let should_read = !self.catalog.entries[row].builtin
             && !self.pending_sources.values().any(|pending| pending == id);
         self.actions
             .reserve(u32::from(changed) + u32::from(should_read))?;
         let mut settings = self.settings.clone();
         settings.selected = id.to_owned();
-        self.commit_settings(settings, self.catalog.work(row), true)?;
-        if replace_workspace {
-            self.archive_source_workspace();
-            self.reset_preview_view();
-            self.refresh_viewer_preview();
-        }
+        self.commit_selection(settings, self.catalog.work(row), true, replace_workspace)?;
         self.scroll[Page::Adjustments as usize] = 0.0;
         if should_read {
             self.request_source(id)?;
@@ -209,6 +238,7 @@ impl App {
             true,
             Some(payload),
         )?;
+        self.refresh_viewer_preview();
         if let Some(work) = work {
             self.adjusted.insert(parent.content_id.clone(), work);
         } else {
@@ -242,7 +272,7 @@ impl App {
                 isolate: false,
                 highlight: None,
             },
-            |hand, speed| assembly.paints(hand, assembly.trial_time(), speed, true),
+            |hand, speed| assembly.preview_paints(hand, assembly.trial_time(), speed),
         );
     }
 
@@ -287,10 +317,7 @@ impl App {
             (Widget::Slider { adjustment, .. }, Some(value)) => {
                 let scale = (value / 100.0) as f32;
                 match adjustment {
-                    Adjustment::Thickness => values.thickness = scale,
-                    Adjustment::Length => values.length = scale,
-                    Adjustment::TrailLength => values.trail_length = scale,
-                    Adjustment::TrailOpacity => values.trail_opacity = scale,
+                    Adjustment::Scale(key) => *key.field(&mut values) = scale,
                     Adjustment::Color(channel) => {
                         if let Some(color) = &mut values.trail_color {
                             color[channel] = value.round() as u8;

@@ -171,6 +171,14 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
     );
     hit(&mut app, StudioAction::Save);
     let saving = app.layout(Pane::Main);
+    assert!(saving.action_rect(UiAction::NewSource).is_none());
+    for mode in scriptsaber_views::DisplayMode::ALL {
+        assert!(
+            saving
+                .action_rect(UiAction::Studio(StudioAction::PreviewMode(mode)))
+                .is_none()
+        );
+    }
     for action in [
         StudioAction::StepStart,
         StudioAction::StepNext,
@@ -220,6 +228,38 @@ fn compact_studio_shares_validated_state_and_applies_a_saved_builtin_copy_on_suc
         1
     );
     complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+}
+
+#[test]
+fn late_copy_does_not_report_to_a_replacement_studio() {
+    let mut app = App::new().unwrap();
+    open_source(&mut app);
+    app.export_session();
+    let id = app.next_action().unwrap().id;
+    app.take_action();
+    assert_eq!(
+        super::studio_support::reply(&mut app, "open", SECTION)["ok"],
+        true
+    );
+    let status = |app: &App| {
+        app.studio
+            .as_ref()
+            .unwrap()
+            .view_model(app.settings.language, app.host, true)
+            .status
+    };
+    let original = status(&app);
+    app.complete_io(id, IoResult::Failed, b"old copy failed")
+        .unwrap();
+    assert_eq!(status(&app), original);
+    app.export_session();
+    complete(
+        &mut app,
+        ActionKind::WriteClipboard,
+        IoResult::Failed,
+        b"new copy failed",
+    );
+    assert!(status(&app).contains("new copy failed"));
 }
 
 #[test]
@@ -295,6 +335,111 @@ fn new_source_uses_a_separate_workspace_and_keeps_the_work_draft() {
     open_source(&mut app);
     assert_eq!(session(&app).current(), edited);
     assert!(app.next_action().is_none());
+}
+
+#[test]
+fn new_source_keeps_edits_and_undo_until_explicit_revert() {
+    for host in [HostKind::Desktop, HostKind::Web] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        let original = app.settings.selected.clone();
+        let row = app.catalog.index(&original).unwrap();
+        let other = usize::from(row == 0);
+        open_source(&mut app);
+        let existing = format!("// existing\n{}", session(&app).current());
+        input(
+            &mut app,
+            [Input::Key(Key::SelectAll), Input::Text(existing.clone())],
+        );
+        workspace_hit(&mut app, UiAction::Page(Page::Sabers));
+        workspace_hit(&mut app, UiAction::Catalog(row));
+        open_source(&mut app);
+        assert_eq!(session(&app).current(), existing);
+        workspace_hit(&mut app, UiAction::NewSource);
+        let edited = format!("// new\n{NEW_SOURCE_TEMPLATE}");
+        input(
+            &mut app,
+            [Input::Key(Key::SelectAll), Input::Text(edited.clone())],
+        );
+        workspace_hit(&mut app, UiAction::NewSource);
+        for target in [None, Some(row), Some(other)] {
+            workspace_hit(&mut app, UiAction::Page(Page::Sabers));
+            if let Some(index) = target {
+                workspace_hit(&mut app, UiAction::Catalog(index));
+            }
+            open_source(&mut app);
+            assert_eq!(session(&app).current(), edited, "{host:?} {target:?}");
+            assert!(app.studio.as_ref().unwrap().dirty());
+            assert_eq!(app.settings.selected, original);
+            assert_eq!(app.drafts.len(), 1);
+            assert!(app.drafts.contains_key(&original));
+            assert!(app.next_action().is_none());
+        }
+        input(&mut app, [Input::Key(Key::Undo)]);
+        assert_eq!(session(&app).current(), NEW_SOURCE_TEMPLATE);
+        input(&mut app, [Input::Key(Key::Redo)]);
+        assert_eq!(session(&app).current(), edited);
+        hit(&mut app, StudioAction::Revert);
+        app.select_source(&original).unwrap();
+        open_source(&mut app);
+        assert_eq!(session(&app).current(), existing);
+    }
+}
+
+#[test]
+fn new_source_unlocks_selection_only_after_save_success() {
+    for host in [HostKind::Desktop, HostKind::Web] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        let original = app.settings.selected.clone();
+        let row = app.catalog.index(&original).unwrap();
+        open_source(&mut app);
+        workspace_hit(&mut app, UiAction::NewSource);
+        let edited = format!("// new\n{NEW_SOURCE_TEMPLATE}");
+        input(
+            &mut app,
+            [Input::Key(Key::SelectAll), Input::Text(edited.clone())],
+        );
+        let name = app.studio.as_ref().unwrap().filename().to_owned();
+        for result in [IoResult::Failed, IoResult::Canceled, IoResult::Success] {
+            hit(&mut app, StudioAction::Save);
+            workspace_hit(&mut app, UiAction::Page(Page::Sabers));
+            workspace_hit(&mut app, UiAction::Catalog(row));
+            assert_eq!(app.status, "Wait for the source save to complete");
+            let bytes = complete(&mut app, ActionKind::SaveSource, result, &[]);
+            let payload: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(payload["id"], name);
+            assert_eq!(payload["source"], edited);
+            if host == HostKind::Web {
+                assert_eq!(payload["intent"], "create");
+            } else {
+                assert!(payload.get("intent").is_none());
+            }
+            if result != IoResult::Success {
+                workspace_hit(&mut app, UiAction::Catalog(row));
+                assert_eq!(app.status, "Save or revert the current new source first");
+                assert_eq!(app.settings.selected, original);
+                assert!(app.next_action().is_none());
+            }
+            open_source(&mut app);
+            assert_eq!(session(&app).current(), edited);
+            assert_eq!(
+                app.studio.as_ref().unwrap().dirty(),
+                result != IoResult::Success
+            );
+            assert!(app.drafts.is_empty());
+        }
+        assert_eq!(app.settings.selected, name);
+        complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+        app.select_source(&original).unwrap();
+        assert_eq!(app.settings.selected, original);
+        for _ in 1..scriptsaber_abi::MAX_PENDING_ACTIONS {
+            app.save_source("trial", b"").unwrap();
+        }
+        workspace_hit(&mut app, UiAction::Page(Page::Sabers));
+        workspace_hit(&mut app, UiAction::Catalog(usize::from(row == 0)));
+        assert_eq!(app.status, "Too many pending requests");
+    }
 }
 
 #[test]

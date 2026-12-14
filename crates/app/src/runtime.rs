@@ -7,7 +7,7 @@ use std::sync::Arc;
 use scriptsaber_frame::{FrameHistory, FrameProgramExt, SongEventHistory};
 use scriptsaber_model::{
     FrameEvaluationError, FrameEvent, FrameHand, FrameNotification, FramePart, FrameProgram,
-    FrameTarget, FrameUpdate,
+    FrameTarget, FrameUpdate, MAX_FRAME_STEPS,
 };
 
 use crate::AppError;
@@ -29,6 +29,8 @@ pub(crate) struct Assembly {
     pub blade_length: f64,
     pub trails: TrailPlayback,
     programs: [Option<SelectedProgram>; 3],
+    active_sample: Option<(FrameHand, f64, f32)>,
+    active_paints: Vec<ContentPaint>,
     song: SongEventHistory,
     trial_time: Option<f64>,
     trial_combo: u32,
@@ -151,6 +153,11 @@ impl Assembly {
             );
             self.content = Arc::new(content);
         }
+        self.active_sample = None;
+        self.active_paints.clear();
+        if let Some(program) = program {
+            self.active_paints.reserve(program.update_count());
+        }
         self.work = work;
         self.enabled = enabled;
         if !keep_trials {
@@ -258,6 +265,7 @@ impl Assembly {
                 program.history = history;
             }
         }
+        self.active_sample = None;
         self.song = song;
         Ok(())
     }
@@ -276,6 +284,7 @@ impl Assembly {
                 program.history = history;
             }
         }
+        self.active_sample = None;
         self.song = SongEventHistory::default();
         self.trails.reset();
         Ok(())
@@ -294,13 +303,45 @@ impl Assembly {
         self.song.context_masked(time, hand, speed, self.mask)
     }
 
-    pub fn paints(
+    pub fn active_paints(
+        &mut self,
+        hand: FrameHand,
+        time: f64,
+        speed: f32,
+    ) -> Result<&[ContentPaint], AppError> {
+        let sample = (hand, time, speed);
+        if self.active_sample != Some(sample) {
+            // The mesh and each trail request the same sample separately.
+            self.active_sample = None;
+            let mut paints = std::mem::take(&mut self.active_paints);
+            paints.clear();
+            let result = self.write_paints(hand, time, speed, false, &mut paints);
+            self.active_paints = paints;
+            result?;
+            self.active_sample = Some(sample);
+        }
+        Ok(&self.active_paints)
+    }
+
+    pub fn preview_paints(
+        &self,
+        hand: FrameHand,
+        time: f64,
+        speed: f32,
+    ) -> Result<Vec<ContentPaint>, AppError> {
+        let mut paints = Vec::new();
+        self.write_paints(hand, time, speed, true, &mut paints)?;
+        Ok(paints)
+    }
+
+    fn write_paints(
         &self,
         hand: FrameHand,
         time: f64,
         speed: f32,
         preview: bool,
-    ) -> Result<Vec<ContentPaint>, AppError> {
+        paints: &mut Vec<ContentPaint>,
+    ) -> Result<(), AppError> {
         if !time.is_finite()
             || (!preview && time < self.song.time())
             || !speed.is_finite()
@@ -308,9 +349,8 @@ impl Assembly {
         {
             return Err(AppError::InvalidArgument);
         }
-        let mut paints = Vec::new();
+        let mut updates = [FrameUpdate::default(); MAX_FRAME_STEPS];
         for program in self.programs.iter().flatten() {
-            let mut updates = vec![FrameUpdate::default(); program.program.update_count()];
             let history = if preview {
                 &program.preview_history
             } else {
@@ -333,7 +373,7 @@ impl Assembly {
                 }
             }
         }
-        Ok(paints)
+        Ok(())
     }
 }
 
@@ -350,24 +390,11 @@ mod tests {
     use scriptsaber_views::{Page, UiAction};
 
     #[test]
-    fn event_rows_use_only_the_selected_part_from_each_program() {
+    fn event_rows_and_paints_target_parts_of_the_loaded_work() {
         let mut app = App::new().unwrap();
-        let blade_work = Work::read(
+        let work = Work::read(
             b"blade {
                 event hit = when events.noteCut.count > 0
-                let body = box(1mm, 1mm, 1mm)
-            }
-            grip { event hit = when events.wrongDirection.count > 0 }
-            trail { event unused = when events.combo > 0 }",
-        )
-        .unwrap();
-        app.assembly
-            .rebuild(Some(blade_work), true, 31, false)
-            .unwrap();
-
-        let grip_work = Work::read(
-            b"blade {
-                event hit = when events.wrongHand.count > 0
                 let body = box(1mm, 1mm, 1mm)
             }
             grip {
@@ -376,19 +403,15 @@ mod tests {
                     self.color(if events.combo == 100 { #FF0000 } else { #000000 })
                 }
             }
-            trail {}",
+            trail {
+                event hit = when events.wrongHand.count > 0
+                let ribbon = plane(bottom = 0mm, top = 1mm)
+            }",
         )
         .unwrap();
-        let mut other = Assembly::default();
-        other.rebuild(Some(grip_work), true, 31, false).unwrap();
+        app.assembly.rebuild(Some(work), true, 31, false).unwrap();
         app.page = Page::Events;
         let combo = UiAction::TrialCombo(100);
-        app.assembly.programs[FramePart::Trail as usize] = None;
-        assert!(app.layout(Pane::Main).action_rect(combo).is_none());
-
-        app.assembly.programs[FramePart::Grip as usize] =
-            other.programs[FramePart::Grip as usize].take();
-
         let indices: Vec<_> = app
             .widgets()
             .into_iter()
@@ -399,14 +422,21 @@ mod tests {
                 index
             })
             .collect();
-        assert_eq!(indices, [0, 3]);
+        assert_eq!(indices, [0, 2, 3]);
+        let meshes = app.assembly.content.meshes(FrameHand::Right);
+        assert_eq!(meshes[1].name, "handle");
+        assert_eq!(meshes[1].info.part, scriptsaber_abi::MESH_GRIP);
         assert!(app.layout(Pane::Main).action_rect(combo).is_some());
         app.assembly.set_trial_combo(100).unwrap();
         assert_eq!(
             app.assembly
-                .paints(FrameHand::Right, 0.0, 0.0, true)
+                .preview_paints(FrameHand::Right, 0.0, 0.0)
                 .unwrap(),
-            [(0, 1, FramePaint::Solid([255, 0, 0]))],
+            [(
+                scriptsaber_abi::PAINT_MESH,
+                1,
+                FramePaint::Solid([255, 0, 0])
+            )],
         );
     }
 }

@@ -26,8 +26,7 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
         private int[] meshIndices = Array.Empty<int>();
 
         internal PartObservation(SaberPartVisual part, SaberExpectation.PartExpectation? expected,
-            MaterialExpectation? expectedMaterial, Color? playerColor, Saber saber, Camera camera,
-            Action<PartObservation, Material?>? observeSurface)
+            MaterialExpectation? expectedMaterial, Color? playerColor, Saber saber, Camera camera)
         {
             this.expected = expected;
             Name = part.Name;
@@ -40,6 +39,7 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
             RendererShown = Shown(renderer, camera);
 
             Material material = renderer.sharedMaterial;
+            SharedMaterial = material;
             if (material != null)
             {
                 MaterialInstanceId = material.GetInstanceID();
@@ -52,8 +52,6 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
                 }
             }
 
-            observeSurface?.Invoke(this, material);
-
             MeshFilter? filter = renderer.GetComponent<MeshFilter>();
             Mesh? mesh = filter != null ? filter.sharedMesh : null;
             if (mesh == null)
@@ -64,14 +62,19 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
             Vector3[] normals = mesh.normals;
             Vector2[] uvs = mesh.uv;
             int[] indices = mesh.triangles;
-            bool finite = vertices.Length > 0 && vertices.Length == mesh.vertexCount
+            bool valid = vertices.Length > 0 && vertices.Length == mesh.vertexCount
                 && normals.Length == vertices.Length && uvs.Length == vertices.Length
+                && indices.Length > 0 && indices.Length % 3 == 0
                 && vertices.All(UnityValues.Finite) && normals.All(UnityValues.Finite)
                 && uvs.All(value => UnityValues.Finite(value.x) && UnityValues.Finite(value.y))
                 && indices.All(index => index >= 0 && index < vertices.Length);
-            GeometryMatches = expected != null && finite
-                && MatchesMesh(expected.Mesh, vertices, normals, uvs, indices);
             InspectPlacement(saber, renderer.transform);
+            if (!valid)
+            {
+                InvalidMesh = new { vertices = vertices.Length, normals = normals.Length, uvs = uvs.Length, indices = indices.Length };
+                return;
+            }
+            GeometryMatches = expected != null && MatchesMesh(expected.Mesh, vertices, normals, uvs, indices);
 
             worldVertices = new Vector3[vertices.Length];
             worldNormals = new Vector3[vertices.Length];
@@ -95,11 +98,8 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
                 min = Vector3.Min(min, point);
                 max = Vector3.Max(max, point);
             }
-            if (worldVertices.Length == 0)
-                return;
-
             InViewport = Inside(min, camera) && Inside(max, camera);
-            if (InViewport && finite)
+            if (InViewport)
                 pixelRegion = PixelRegion.ProjectTriangles(camera, worldVertices, indices);
         }
 
@@ -108,6 +108,8 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
         internal int RendererInstanceId { get; }
         internal int? MeshInstanceId { get; }
         internal int? MaterialInstanceId { get; }
+        internal Material? SharedMaterial { get; }
+        private object? InvalidMesh { get; }
         internal bool RendererShown { get; }
         internal bool InViewport { get; }
         internal bool GeometryMatches { get; }
@@ -167,6 +169,7 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
             RendererShown,
             InViewport,
             GeometryMatches,
+            InvalidMesh,
             OriginErrorMm,
             DirectionErrorDegrees,
             ScaleError,

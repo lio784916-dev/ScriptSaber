@@ -60,6 +60,7 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
         internal IReadOnlyList<TrailDefinition> Trails { get; }
         internal IReadOnlyList<RequiredPartPixels> RequiredPixels { get; }
         internal TrailInfo? StockTrail { get; }
+        internal RuntimeSession Runtime => runtime;
 
         internal MaterialExpectation?[] MaterialsAt(float? speed, uint hand)
         {
@@ -104,6 +105,7 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
 
         internal static SaberExpectation? Open(byte[] source, IReadOnlyList<RequiredPartPixels> requirePixels)
         {
+            if (source.Length > AbiConstants.MAX_SOURCE_BYTES) return null;
             var native = NativeMethods.Load(Path.Combine(IPA.Utilities.UnityGame.InstallPath, "Libs", "Native", "scriptsaber.dll"));
             RuntimeSession? runtime = null;
             bool transferred = false;

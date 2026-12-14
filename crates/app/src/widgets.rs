@@ -1,28 +1,23 @@
 use crate::App;
-use scriptsaber_model::{Dimension, ParameterDefinition, SaberAdjustments};
+use scriptsaber_model::{
+    Dimension, ParameterDefinition, SaberAdjustments,
+    catalog::{ADJUSTMENT_FIELDS, AdjustmentKey, AdjustmentScale},
+};
 use scriptsaber_views::Page;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Adjustment {
-    Thickness,
-    Length,
-    TrailLength,
-    TrailOpacity,
+    Scale(AdjustmentScale),
     Color(usize),
     Parameter(usize),
 }
 
 impl Adjustment {
     fn default_percent(self) -> Option<f64> {
-        let defaults = SaberAdjustments::default();
-        let scale = match self {
-            Self::Thickness => defaults.thickness,
-            Self::Length => defaults.length,
-            Self::TrailLength => defaults.trail_length,
-            Self::TrailOpacity => defaults.trail_opacity,
-            Self::Color(_) | Self::Parameter(_) => return None,
-        };
-        Some(percent(scale))
+        match self {
+            Self::Scale(scale) => Some(percent(scale.value(SaberAdjustments::default()))),
+            Self::Color(_) | Self::Parameter(_) => None,
+        }
     }
 }
 
@@ -90,18 +85,23 @@ impl App {
             Page::Sabers | Page::Source | Page::Ai => return Vec::new(),
             Page::Events => {
                 let kinds = self.assembly.event_kinds();
-                return [
-                    tr("Note cut", "成功カット"),
-                    tr("Wrong direction", "方向違い"),
-                    tr("Wrong hand", "手違い"),
-                    tr("Bomb cut", "ボム切断"),
-                    tr("Full combo", "フルコンボ成立"),
-                ]
-                .into_iter()
-                .enumerate()
-                .filter(|(index, _)| kinds & (1 << index) != 0)
-                .map(|(index, label)| Row::new(label, Widget::Event(index)))
-                .collect();
+                use scriptsaber_model::FrameEvent;
+                return FrameEvent::KINDS
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, kind)| kinds & kind.kind_mask() != 0)
+                    .map(|(index, kind)| {
+                        let label = match kind {
+                            FrameEvent::NoteCut => tr("Note cut", "成功カット"),
+                            FrameEvent::WrongDirection => tr("Wrong direction", "方向違い"),
+                            FrameEvent::WrongHand => tr("Wrong hand", "手違い"),
+                            FrameEvent::BombCut => tr("Bomb cut", "ボム切断"),
+                            FrameEvent::FullCombo => tr("Full combo", "フルコンボ成立"),
+                            FrameEvent::None => unreachable!("only recorded events have controls"),
+                        };
+                        Row::new(label, Widget::Event(index))
+                    })
+                    .collect();
             }
             Page::Adjustments => {}
         }
@@ -109,39 +109,32 @@ impl App {
             return Vec::new();
         };
         let values = work.definition.adjustments();
-        let mut rows = vec![
-            Row::new(tr("Common adjustments", "共通調整"), Widget::Caption),
-            Row::slider(
-                tr("Thickness", "太さ"),
-                Adjustment::Thickness,
-                percent(values.thickness),
-                50.0,
-                200.0,
-            ),
-            Row::slider(
-                tr("Length", "長さ"),
-                Adjustment::Length,
-                percent(values.length),
-                50.0,
-                200.0,
-            ),
-            Row::slider(
-                tr("Trail length", "残像時間"),
-                Adjustment::TrailLength,
-                percent(values.trail_length),
-                50.0,
-                200.0,
-            ),
-            Row::slider(
-                tr("Trail opacity", "軌跡の不透明度"),
-                Adjustment::TrailOpacity,
-                percent(values.trail_opacity),
-                0.0,
-                200.0,
-            ),
+        let mut rows = vec![Row::new(
+            tr("Common adjustments", "共通調整"),
+            Widget::Caption,
+        )];
+        for &(_, key) in ADJUSTMENT_FIELDS {
+            if let AdjustmentKey::Scale(scale) = key {
+                let label = match scale {
+                    AdjustmentScale::Thickness => tr("Thickness", "太さ"),
+                    AdjustmentScale::Length => tr("Length", "長さ"),
+                    AdjustmentScale::TrailLength => tr("Trail length", "残像時間"),
+                    AdjustmentScale::TrailOpacity => tr("Trail opacity", "軌跡の不透明度"),
+                };
+                let [min, max] = scale.range();
+                rows.push(Row::slider(
+                    label,
+                    Adjustment::Scale(scale),
+                    percent(scale.value(values)),
+                    min * 100.0,
+                    max * 100.0,
+                ));
+            }
+        }
+        rows.extend([
             Row::new(tr("Show trail", "軌跡を表示"), Widget::TrailVisible),
             Row::new(tr("Trail color", "軌跡の色"), Widget::TrailColor),
-        ];
+        ]);
         if let Some(color) = values.trail_color {
             rows.extend(
                 [tr("Red", "赤"), tr("Green", "緑"), tr("Blue", "青")]

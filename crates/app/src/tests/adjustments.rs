@@ -3,7 +3,54 @@ use super::support::{
     action, assert_disjoint_regions, click, click_control, complete_action, pane_control, point,
     tip_bounds, viewer, viewer_control,
 };
+use crate::widgets::{Adjustment, Widget};
 use scriptsaber_model::FrameHand;
+
+#[test]
+fn complete_adjusted_scan_distinguishes_deletion_from_read_failure_and_preserves_drafts() {
+    use super::studio_support::{input, open_source, session};
+
+    let mut app = App::new().unwrap();
+    let catalog = br#"[{"id":"a","name":"A"}]"#;
+    app.sync_catalog(catalog).unwrap();
+    app.register_catalog_source(
+        "a",
+        include_bytes!("../../../authoring/tests/fixtures/adjustments.scriptsaber"),
+    )
+    .unwrap();
+    let parent = app.known_work("a").unwrap();
+    let cid = &parent.content_id;
+    let mut values = parent.definition.adjustments();
+    values.length = 1.5;
+    let derived = adjusted::source(&parent, &parent, values, &[0.04, 0.2])
+        .unwrap()
+        .unwrap();
+    let before = app.step(0.0).unwrap().mesh_generations[0];
+    app.register_adjusted_source(cid, derived.as_bytes())
+        .unwrap();
+    assert_ne!(app.step(0.0).unwrap().mesh_generations[0], before);
+    app.load_state(br#"{"selected":"a"}"#).unwrap();
+    assert!(app.sync_adjusted(br#"["invalid"]"#).is_err());
+    app.sync_adjusted(serde_json::to_string(&[cid]).unwrap().as_bytes())
+        .unwrap();
+    assert!(app.register_adjusted_source(cid, b"").is_err());
+    assert_eq!(viewer(&app)["adjusted"], true);
+
+    open_source(&mut app);
+    let draft = "blade { // draft";
+    input(
+        &mut app,
+        [Input::Key(Key::SelectAll), Input::Text(draft.into())],
+    );
+    app.sync_catalog(catalog).unwrap();
+    assert_eq!(viewer(&app)["adjusted"], true);
+    app.sync_adjusted(b"[]").unwrap();
+    assert_eq!(viewer(&app)["adjusted"], false);
+    assert_eq!(viewer(&app)["contentId"], *cid);
+    app.step(0.0).unwrap();
+    assert_eq!(session(&app).current(), draft);
+    assert!(app.next_action().is_none());
+}
 
 #[test]
 fn derived_source_round_trips_by_normalized_parent_content() {
@@ -61,7 +108,8 @@ fn derived_source_round_trips_by_normalized_parent_content() {
     assert!(
         app.evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
             .unwrap()
-            .is_empty()
+            .next()
+            .is_none()
     );
 
     let mut restored = App::new().unwrap();
@@ -99,11 +147,32 @@ fn derived_source_round_trips_by_normalized_parent_content() {
 
 #[test]
 fn row_reset_preserves_other_adjustments_and_saves_through_the_host() {
+    for color in ["", "trailColor = #01ABFF"] {
+        check_row_resets(color);
+    }
+}
+
+fn thickness_row(app: &App) -> usize {
+    app.widgets()
+        .iter()
+        .position(|row| {
+            matches!(
+                row.widget,
+                Widget::Slider {
+                    adjustment: Adjustment::Scale(
+                        scriptsaber_model::catalog::AdjustmentScale::Thickness
+                    ),
+                    ..
+                }
+            )
+        })
+        .unwrap()
+}
+
+fn check_row_resets(color: &str) {
     let mut app = App::new().unwrap();
     app.sync_catalog(br#"[{"id":"a","name":"A"}]"#).unwrap();
-    app.register_catalog_source(
-        "a",
-        br#"
+    let source = r#"
 param width = 23mm range(10mm, 50mm) step(10mm)
 param life = 150ms range(50ms, 300ms) step(50ms)
 blade { let body = box(width, 30mm, 600mm).move(z = 300mm) }
@@ -111,17 +180,30 @@ grip {}
 trail { let original = stock }
 adjust {
     thickness = 1.004 length = 1.5 trailLength = 1.8 trailOpacity = 0.8
-    showTrail = false trailColor = #01ABFF param.width = 40mm param.life = 200ms
+    showTrail = false COLOR param.width = 40mm param.life = 200ms
 }
-"#,
-    )
-    .unwrap();
+"#
+    .replace("COLOR", color);
+    app.register_catalog_source("a", source.as_bytes()).unwrap();
     app.load_state(br#"{"selected":"a","events":[false,true,true,true,true]}"#)
         .unwrap();
     let parent = app.parent.clone().unwrap();
     click_control(&mut app, UiAction::Page(Page::Adjustments));
 
-    let rows_with_reset = [1, 2, 3, 4, 11, 12];
+    let rows_with_reset: Vec<_> = app
+        .widgets()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| match row.widget {
+            Widget::Slider {
+                adjustment: Adjustment::Color(_),
+                ..
+            } => None,
+            Widget::Slider { adjustment, .. } => Some((index, adjustment)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows_with_reset.len(), 6);
     for host in [
         HostKind::Desktop,
         HostKind::Web,
@@ -135,11 +217,9 @@ adjust {
             app.scroll[Page::Adjustments as usize] = list.reveal(index, 0.0);
             let layout = app.layout(pane);
             let reset = UiAction::ResetRow(index);
-            assert_eq!(
-                layout.tip(reset).is_some(),
-                rows_with_reset.contains(&index)
-            );
-            if rows_with_reset.contains(&index) {
+            let expected = rows_with_reset.iter().any(|(row, _)| *row == index);
+            assert_eq!(layout.tip(reset).is_some(), expected);
+            if expected {
                 let button = layout.action_rect(reset).unwrap();
                 let slider = pane_control(&app, pane, UiAction::Edit(index));
                 assert!(button.right() < slider.left());
@@ -149,7 +229,7 @@ adjust {
     }
     app.set_host(HostKind::Desktop);
     app.scroll[Page::Adjustments as usize] = 0.0;
-    let reset = viewer_control(&app, UiAction::ResetRow(1));
+    let reset = viewer_control(&app, UiAction::ResetRow(thickness_row(&app)));
     let hover = point(
         app.views[0],
         reset.left() + reset.width() * 0.5,
@@ -163,19 +243,18 @@ adjust {
     let mut values = parent.definition.adjustments();
     let mut parameters = parent.definition.parameter_values().to_vec();
     let settings = app.settings.clone();
-    for index in rows_with_reset[..5].iter().copied() {
+    for (index, adjustment) in rows_with_reset {
         let list = app.layout(Pane::Main).list(SlotId::RowsList);
         app.scroll[Page::Adjustments as usize] = list.reveal(index, 0.0);
         let action = UiAction::ResetRow(index);
         let button = viewer_control(&app, action);
         click(&mut app, button);
-        match index {
-            1 => values.thickness = defaults.thickness,
-            2 => values.length = defaults.length,
-            3 => values.trail_length = defaults.trail_length,
-            4 => values.trail_opacity = defaults.trail_opacity,
-            11 => parameters[0] = parent.definition.parameters()[0].default,
-            _ => unreachable!(),
+        match adjustment {
+            Adjustment::Scale(key) => *key.field(&mut values) = key.value(defaults),
+            Adjustment::Parameter(slot) => {
+                parameters[slot] = parent.definition.parameters()[slot].default
+            }
+            Adjustment::Color(_) => unreachable!(),
         }
         let payload = complete_action(&mut app, ActionKind::SaveAdjusted);
         assert_eq!(payload["parentContentId"], parent.content_id);
@@ -208,7 +287,8 @@ adjust { thickness = 1.2 }
     .unwrap();
     app.load_state(br#"{"selected":"a"}"#).unwrap();
     click_control(&mut app, UiAction::Page(Page::Adjustments));
-    click_control(&mut app, UiAction::ResetRow(1));
+    let row = thickness_row(&app);
+    click_control(&mut app, UiAction::ResetRow(row));
     let saved = complete_action(&mut app, ActionKind::SaveAdjusted);
     let source = saved["source"].as_str().unwrap();
     assert!(source.ends_with("adjust {\n}\n"));

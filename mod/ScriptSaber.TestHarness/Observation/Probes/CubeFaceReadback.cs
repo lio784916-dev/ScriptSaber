@@ -8,6 +8,9 @@ namespace ScriptSaber.TestHarness.Observation.Probes
 {
     internal static class CubeFaceReadback
     {
+        [ThreadStatic] private static bool reading;
+        internal static bool Reading => reading;
+
         private const int ImageFaceSize = 64;
         private static readonly CubemapFace[] Faces =
         {
@@ -69,6 +72,7 @@ namespace ScriptSaber.TestHarness.Observation.Probes
             }
 
             Application.logMessageReceived += RecordError;
+            reading = true;
             try
             {
                 // The same-format copy works without CPU access. Sampling the 2D face lets Unity decode sRGB
@@ -107,6 +111,7 @@ namespace ScriptSaber.TestHarness.Observation.Probes
             }
             finally
             {
+                reading = false;
                 Application.logMessageReceived -= RecordError;
                 GL.sRGBWrite = previousSrgb;
                 readbackTarget.RestoreActive();

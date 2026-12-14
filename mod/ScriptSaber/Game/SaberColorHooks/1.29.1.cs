@@ -32,7 +32,6 @@ namespace ScriptSaber.Game
             var colors = GameMembers.Colors(__instance);
             onColor(__instance, __1.saberType, colors);
             onModel(__instance, __1, colors);
-            HandheldTrail.Capture();
         }
     }
 }

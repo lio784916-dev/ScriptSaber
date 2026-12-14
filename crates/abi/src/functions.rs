@@ -29,6 +29,11 @@ macro_rules! abi_functions {
                 json: *const u8,
                 length: u32,
             ) -> Status;
+            [unsafe] fn scriptsaber_sync_adjusted_v1 => SyncAdjusted(
+                handle: u32,
+                json: *const u8,
+                length: u32,
+            ) -> Status;
             [unsafe] fn scriptsaber_load_state_v1 => LoadState(
                 handle: u32,
                 json: *const u8,
@@ -93,10 +98,11 @@ macro_rules! abi_functions {
                 handle: u32,
                 out: *mut PreviewScene => "out",
             ) -> Status;
-            [unsafe] fn scriptsaber_preview_grid_v1 => PreviewGrid(
+            [unsafe] fn scriptsaber_preview_grid_lines_v1 => PreviewGrid(
                 handle: u32,
                 lines: *mut PreviewGridLine,
                 capacity: u32,
+                count: *mut u32 => "out",
             ) -> Status;
             [] fn scriptsaber_set_preview_player_colors_v1 => SetPreviewPlayerColors(
                 handle: u32,
@@ -153,7 +159,12 @@ macro_rules! abi_functions {
                 index: u32,
                 out: *mut MaterialInfo => "out",
             ) -> Status;
-            [unsafe] fn scriptsaber_preview_trail_v1 => PreviewTrail(
+            [unsafe] fn scriptsaber_preview_mesh_inverse_v1 => PreviewMeshInverse(
+                handle: u32,
+                index: u32,
+                out: *mut PreviewRigidTransform => "out",
+            ) -> Status;
+            [unsafe] fn scriptsaber_preview_trail_vertices_v1 => PreviewTrail(
                 handle: u32,
                 index: u32,
                 vertices: *mut PreviewTrailVertex,

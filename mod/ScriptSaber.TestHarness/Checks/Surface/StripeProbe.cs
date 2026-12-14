@@ -207,9 +207,9 @@ namespace ScriptSaber.TestHarness.Checks.Surface
         }
 
         private static double Luma(uint srgb) =>
-            0.2126d * ((srgb >> 16) & 0xFF) / 255d
+            0.2126d * (srgb & 0xFF) / 255d
             + 0.7152d * ((srgb >> 8) & 0xFF) / 255d
-            + 0.0722d * (srgb & 0xFF) / 255d;
+            + 0.0722d * ((srgb >> 16) & 0xFF) / 255d;
     }
 
     internal sealed class StripeMeasurement

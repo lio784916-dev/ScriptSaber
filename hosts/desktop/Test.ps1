@@ -22,7 +22,11 @@ function Invoke-Desktop {
     $process = Start-Process -FilePath $exe -ArgumentList "$Arguments --json $path $Commands" `
         -WindowStyle Hidden -Wait -PassThru @redirect
     $reply = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($process.ExitCode -ne 0 -or !$reply.ok) { throw "$Name failed. $($reply.error)" }
+    if ($process.ExitCode -ne 0 -or !$reply.ok) {
+        $index = @($reply.results).Count
+        $operation = ($Commands -split ' --then ')[$index]
+        throw "$Name failed at results[$index] ($operation) in $path. $($reply.error)"
+    }
     $reply.results
 }
 
@@ -32,18 +36,14 @@ function Click {
     'click ' + ($X / $Width).ToString('R', $culture) + ' ' + ($Y / $Height).ToString('R', $culture)
 }
 
+$targets = Get-Content -Raw -LiteralPath "$repo/tools/TestHarness/fixtures/workspace-targets.json" | ConvertFrom-Json
+
 function Tab-Centers {
     param([int]$Width)
     $left = 38 + ($Width - 36) * 0.48
-    # Workspace, panel and strip insets leave four 4 px gaps between the five tabs.
-    $unit = (($Width - 36) * 0.52 - 44) / 5.03
-    @(
-        ($left + $unit / 2),
-        ($left + 4 + $unit * 1.69),
-        ($left + 8 + $unit * 2.88),
-        ($left + 12 + $unit * 3.88),
-        ($left + 16 + $unit * 4.705)
-    )
+    foreach ($name in 'sabers', 'adjustments', 'events', 'source', 'ai') {
+        $left + ($Width - 26 - $left) * $targets.tabs.$name
+    }
 }
 
 function Read-PngSize {
@@ -97,6 +97,59 @@ function Capture-Layout {
     Write-Output "$label`: 6 PNG"
 }
 
+function Test-DesktopHelp {
+    $path = "$output/help.txt"
+    $process = Start-Process -FilePath $exe -ArgumentList '--help' -RedirectStandardOutput $path -WindowStyle Hidden -Wait -PassThru
+    $help = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    $keys = (($help -split 'Keys: ')[-1].Trim() -split ', ')
+    if ($process.ExitCode -ne 0 -or !$help.Contains('[hand both|left|right]') -or
+        ($keys | Sort-Object -Unique).Count -ne 24 -or 'select-end' -notin $keys) {
+        throw "Incomplete capture or keyboard help in $path"
+    }
+}
+
+function Test-LiveTextFile {
+    param([string]$Pipe)
+    $client = Join-Path $repo "$output/client"
+    New-Item -ItemType Directory -Path $client | Out-Null
+    $text = '// text from the client'
+    Set-Content -LiteralPath "$client/client.txt" -Value $text -NoNewline -Encoding Ascii
+    Copy-Item -LiteralPath $original -Destination "$client/open.scriptsaber"
+    $commands = 'studio open open.scriptsaber --then key select-all --then text-file client.txt'
+    $process = Start-Process -FilePath $exe -WorkingDirectory $client -WindowStyle Hidden -Wait -PassThru `
+        -ArgumentList "live --pipe $Pipe --json reply.json $commands"
+    $reply = Get-Content -LiteralPath "$client/reply.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($process.ExitCode -ne 0 -or !$reply.ok -or $reply.results[-1].status.viewer.source.source -cne $text) {
+        throw "live text-file did not use the client folder. $($reply.error)"
+    }
+}
+
+function Test-LiveResults {
+    param([string]$Pipe)
+    # Each status carries the source. The complete reply must span several pipe messages.
+    $source = [IO.File]::ReadAllText((Join-Path $repo $original)) + "`n//"
+    $source = $source.PadRight(65536, 'x')
+    $file = "$output/long.scriptsaber"
+    Set-Content -LiteralPath $file -Value $source -Encoding Ascii -NoNewline
+    $commands = (@("studio open $file") + @('status') * 64 + @('ai save LongReply')) -join ' --then '
+    $results = @(Invoke-Desktop "live --pipe $Pipe" 'long-reply' $commands)
+    if ($results.Count -ne 66 -or $results[0].status.viewer.source.source -cne $source -or
+        $results[64].status.viewer.source.source -cne $source -or !$results[65].result.saved -or
+        [IO.File]::ReadAllText((Join-Path $repo "$fixture/LongReply.scriptsaber")) -cne $source -or
+        (Get-Item -LiteralPath "$output/long-reply.json").Length -le 4MB) {
+        throw 'The long live reply lost results or disagreed with the saved source'
+    }
+    $path = "$output/long-error.json"
+    $commands = (@('status') * 65 + @('key unknown', 'ai save NotReached')) -join ' --then '
+    $process = Start-Process -FilePath $exe -WindowStyle Hidden -Wait -PassThru `
+        -ArgumentList "live --pipe $Pipe --json $path $commands"
+    $reply = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($process.ExitCode -eq 0 -or $reply.ok -or $reply.results.Count -ne 65 -or
+        $reply.error -notlike '*Unknown key*' -or (Test-Path -LiteralPath "$fixture/NotReached.scriptsaber")) {
+        throw "Unexpected partial live reply. $($reply.error)"
+    }
+}
+
 function Test-AiGuide {
     param([string]$Pipe)
     $arguments = 'ai-guide'
@@ -144,31 +197,40 @@ function Test-AiCommands {
     $inputPath = Join-Path $repo $original
     $reply = @(Invoke-Desktop $HostOptions $Label $commands $inputPath)
     $capture = $reply[8].result
-    if ($reply.Count -ne 19 -or !$reply[0].result.source -or $reply[0].result.file -ne $sample -or
-        'steps' -in $reply[0].result.PSObject.Properties.Name -or $reply[0].result.stepCount -le 0 -or
-        $reply[1].result.diagnostics.Count -ne 0 -or $reply[1].status.viewer.source.source -notmatch 'bodyRest' -or
-        $null -eq $reply[2].result.candidates -or $reply[3].result.displayMode -ne 'texture' -or
-        $reply[4].result.angleDeg -ne 25 -or $reply[5].result.swing.bpm -ne 60 -or
-        $reply[5].result.previewTime -ne 0.25 -or $reply[6].result.event -ne 'noteCut' -or
-        $reply[6].result.hand -ne 'left' -or $reply[7].result.combo -ne 12 -or
-        $capture.angleDeg -ne 35 -or $capture.pitchDeg -ne 30 -or $capture.focus -ne 'grip.handle' -or
-        $capture.zoom -ne 1.5 -or !$capture.highlight -or
-        $capture.stop -ne $capture.steps -or $capture.displayMode -ne 'preview' -or
-        $reply[8].status.viewer.page -ne 'ai' -or ![IO.Path]::IsPathRooted($capture.output) -or
-        $reply[9].result.diagnostics.Count -ne 0 -or !$reply[9].result.overwroteUnsavedDraft -or
-        $reply[10].result.source -cne [IO.File]::ReadAllText($inputPath) -or
-        $reply[10].result.PSObject.Properties.Name.Count -ne 2 -or
-        $reply[11].result.PSObject.Properties.Name.Count -ne 3 -or !$reply[11].result.dirty -or
-        $reply[12].result.steps.Count -le 0 -or $reply[13].result.parts[0].name -ne 'blade.body' -or
-        $reply[14].result.focus -ne 'all' -or $reply[14].result.pitchDeg -ne 0 -or
-        $null -ne $reply[14].result.swing -or $reply[14].result.highlight -or
-        $reply[14].result.stop -ne $reply[14].result.steps -or
-        !$reply[15].result.created -or $reply[15].result.file -ne "$Label.scriptsaber" -or
-        !$reply[16].result.saved -or $reply[16].result.file -ne "$Label Saved.scriptsaber" -or
-        $reply[17].result.dirty -or !(Test-Path -LiteralPath "$fixture/$Label Saved.scriptsaber") -or
-        [IO.File]::ReadAllText("$fixture/$Label Saved.scriptsaber") -notmatch 'box\(20mm, 20mm, 1m\)') {
-        throw "Unexpected AI reply for $Label"
+    $operations = $commands -split ' --then '
+    if ($reply.Count -ne $operations.Count) {
+        throw "$Label returned $($reply.Count) results for $($operations.Count) commands in $output/$Label.json"
     }
+    function Assert-AiResult([int]$Index, [bool]$MatchesExpected) {
+        if (!$MatchesExpected) {
+            throw "$Label mismatch at results[$Index] ($($operations[$Index])) in $output/$Label.json"
+        }
+    }
+    Assert-AiResult 0 ($reply[0].result.source -and $reply[0].result.file -eq $sample -and
+        'steps' -notin $reply[0].result.PSObject.Properties.Name -and $reply[0].result.stepCount -gt 0)
+    Assert-AiResult 1 ($reply[1].result.diagnostics.Count -eq 0 -and $reply[1].status.viewer.source.source -match 'bodyRest')
+    Assert-AiResult 2 ($null -ne $reply[2].result.candidates)
+    Assert-AiResult 3 ($reply[3].result.displayMode -eq 'texture')
+    Assert-AiResult 4 ($reply[4].result.angleDeg -eq 25)
+    Assert-AiResult 5 ($reply[5].result.swing.bpm -eq 60 -and $reply[5].result.previewTime -eq 0.25)
+    Assert-AiResult 6 ($reply[6].result.event -eq 'noteCut' -and $reply[6].result.hand -eq 'left')
+    Assert-AiResult 7 ($reply[7].result.combo -eq 12)
+    Assert-AiResult 8 ($capture.angleDeg -eq 35 -and $capture.pitchDeg -eq 30 -and $capture.focus -eq 'grip.handle' -and
+        $capture.zoom -eq 1.5 -and $capture.highlight -and $capture.stop -eq $capture.steps -and
+        $capture.displayMode -eq 'preview' -and $reply[8].status.viewer.page -eq 'ai' -and [IO.Path]::IsPathRooted($capture.output))
+    Assert-AiResult 9 ($reply[9].result.diagnostics.Count -eq 0 -and $reply[9].result.overwroteUnsavedDraft)
+    Assert-AiResult 10 ($reply[10].result.source -ceq [IO.File]::ReadAllText($inputPath) -and $reply[10].result.PSObject.Properties.Name.Count -eq 2)
+    Assert-AiResult 11 ($reply[11].result.PSObject.Properties.Name.Count -eq 3 -and $reply[11].result.dirty)
+    Assert-AiResult 12 ($reply[12].result.steps.Count -gt 0)
+    Assert-AiResult 13 ($reply[13].result.parts[0].name -eq 'blade.body')
+    Assert-AiResult 14 ($reply[14].result.focus -eq 'all' -and $reply[14].result.pitchDeg -eq 0 -and
+        $null -eq $reply[14].result.swing -and !$reply[14].result.highlight -and $reply[14].result.stop -eq $reply[14].result.steps)
+    Assert-AiResult 15 ($reply[15].result.created -and $reply[15].result.file -eq "$Label.scriptsaber")
+    Assert-AiResult 16 ($reply[16].result.saved -and $reply[16].result.file -eq "$Label Saved.scriptsaber" -and
+        (Test-Path -LiteralPath "$fixture/$Label Saved.scriptsaber") -and
+        [IO.File]::ReadAllText("$fixture/$Label Saved.scriptsaber") -match 'box\(20mm, 20mm, 1m\)')
+    Assert-AiResult 17 (!$reply[17].result.dirty)
+    Assert-AiResult 18 ($reply[18].status.viewer.settings.selected -eq $sample)
     $rect = $capture.capturePreviewRect
     $status = $reply[8].status
     $dpi = $status.dpiScale
@@ -188,17 +250,37 @@ Push-Location $repo
 try {
     New-Item -ItemType Directory -Path $fixture -Force | Out-Null
     $batch = "batch --folder $fixture"
-    $builtinCount = (Invoke-Desktop $batch 'builtins' 'list').sources.Count
-    if ($builtinCount -lt 1) { throw 'Expected at least one built-in source' }
+    $builtins = (Invoke-Desktop $batch 'builtins' 'list').sources
+    $builtinCount = $builtins.Count
+    $examples = @(Get-ChildItem -LiteralPath "$repo/examples" -File -Filter '*.scriptsaber' |
+        ForEach-Object { "builtin/$($_.BaseName)" })
+    if (!$builtinCount -or (Compare-Object $examples @($builtins.id) -CaseSensitive)) {
+        throw 'Built-in source IDs differ from examples'
+    }
     $source = (Get-Content -LiteralPath $original -Raw -Encoding UTF8).Replace(
         'blade {', "blade {`r`n    event hit = when events.bombCut.count > 0")
     Set-Content -LiteralPath "$fixture/$sample" -Value $source -Encoding Ascii -NoNewline
     $sourceHash = (Get-FileHash -LiteralPath "$fixture/$sample").Hash
     $initial = [ordered]@{ version = 1; enabled = $false; language = 'en'; selected = $sample; events = @($true) * 5; swing_bpm = 15 }
     $initial | ConvertTo-Json -Compress | Set-Content -LiteralPath "$fixture/runtime-state.json" -Encoding Ascii
+    Test-DesktopHelp
     Test-AiGuide
     Test-AiGuide 'custom-test'
+    $tab = Invoke-Desktop "$batch --size 960 600" 'source-tab' 'click 0.865 0.06'
+    if ($tab.status.viewer.page -ne 'source') { throw "README example opened $($tab.status.viewer.page)" }
     $centers = Tab-Centers 960
+    $reads = "$output/read-results"
+    New-Item -ItemType Directory -Path $reads | Out-Null
+    Copy-Item -LiteralPath $original -Destination "$reads/$sample"
+    Set-Content -LiteralPath "$reads/broken.scriptsaber" -Value 'blade {' -Encoding Ascii -NoNewline
+    $openSource = Click $centers[3] 36 960 600
+    $read = @(Invoke-Desktop "batch --folder $reads" 'read-invalid' (
+        "select broken.scriptsaber --then $openSource --then studio diagnostics --then select $sample"))
+    if ($read[0].status.lastAction.result -ne 0 -or $read[1].status.viewer.source.source -cne 'blade {' -or
+        'error' -notin $read[2].result.severity -or $read[3].status.viewer.settings.selected -ne $sample -or
+        $read[3].status.lastAction.result -ne 0) {
+        throw 'Reading an invalid work should expose its diagnostics and allow another selection'
+    }
     $commands = @(
         'status',
         (Click $centers[1] 36 960 600),
@@ -250,14 +332,19 @@ try {
         throw 'Source commands failed'
     }
     Test-AiCommands "$batch --size 1280 720 --dpi 1.25" 'batch-ai'
+    $clock = @(Invoke-Desktop $batch 'preview-clock' 'ai swing play 15 advance 0.25 --then frame 3 2 --then reset-song')
+    foreach ($index in 0..2) {
+        $status = $clock[$index].status
+        if ($status.previewTime -ne 0.25 -or $status.viewer.source.previewTime -ne 0.25 -or
+            $status.diagnosticTime -ne @(0, 3, 0)[$index]) { throw 'Preview clock mismatch' }
+    }
     $colors = Invoke-Desktop $batch 'preview-colors' 'preview-colors 010203 040506'
     if ($colors.status.previewMeshes[0].color -ne 4278387201 -or
         $colors.status.previewMeshes[1].color -ne 4278584580) { throw 'Preview player colors failed' }
 
-    # Preview swing row: [Slower 0.85, Play 0.95, Faster 0.85, Tempo 0.85, Hand 0.85, Reset view 1.5] with 4 px gaps.
-    $swingUnit = ((960 - 36) * 0.48 - 20 - 20) / 5.85
-    $play = Click (22 + 0.85 * $swingUnit + 4 + 0.475 * $swingUnit) 564 960 600
-    $faster = Click (22 + 1.8 * $swingUnit + 8 + 0.425 * $swingUnit) 564 960 600
+    $swingWidth = (960 - 36) * 0.48 - 20
+    $play = Click (22 + $targets.swing.play * $swingWidth) 564 960 600
+    $faster = Click (22 + $targets.swing.faster * $swingWidth) 564 960 600
     $swing = @(Invoke-Desktop $batch 'swing-save' "$play --then $faster --then $play --then state")
     $reopened = @(Invoke-Desktop $batch 'swing-restore' "status --then $play --then status")
     if ($null -ne $swing[-1].status.viewer.swingPlayback -or $swing[-1].saved.swing_bpm -ne 30 -or
@@ -280,16 +367,23 @@ try {
                 Capture-Layout "live --pipe $pipe" $width $height $language 'live'
                 if ($width -eq 960 -and $language -eq 'en') {
                     Test-AiCommands "live --pipe $pipe" 'live-ai'
+                    Test-LiveTextFile $pipe
+                    Test-LiveResults $pipe
+                }
+                if ($window.HasExited) { throw "$pipe exited before quit" }
+                $commands = if ($width -eq 960 -and $language -eq 'en') {
+                    (@('status') * 65 + @('quit')) -join ' --then '
+                } else { 'quit' }
+                $closed = @(Invoke-Desktop "live --pipe $pipe" "quit-$width-$language" $commands)
+                if ($closed[-1].command -ne 'quit' -or !$window.WaitForExit(10000) -or $window.ExitCode -ne 0) {
+                    throw "$pipe did not exit cleanly after quit"
                 }
             } finally {
                 if (!$window.HasExited) {
-                    $quit = Start-Process -FilePath $exe -ArgumentList "live --pipe $pipe quit" `
-                        -WindowStyle Hidden -Wait -PassThru
-                    if ($quit.ExitCode -ne 0 -and !$window.HasExited) {
-                        $window.Kill()
-                        $window.WaitForExit()
-                    }
+                    $window.Kill()
+                    $window.WaitForExit()
                 }
+                $window.Dispose()
             }
         }
     }

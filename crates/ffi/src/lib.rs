@@ -1,4 +1,7 @@
-//! ScriptSaber's C ABI. See include/scriptsaber.h and docs/spec/abi.md.
+//! 共通アプリへの C ABI 窓口。入力、非同期 I/O、描画と Studio・演奏の操作を中継する。
+//! ハンドルごとの操作を直列化し、捕捉したパニックでは該当セッションを破棄する。
+//! 出力は呼出し側所有。容量不足時は必要量だけを返し、配列の一部だけを書き込まない。
+//! 型と関数の正本は scriptsaber-abi、呼出し順とメモリの条件は docs/spec/abi.md。
 
 mod buffer;
 mod viewer;
@@ -81,13 +84,7 @@ unsafe extern "C" fn scriptsaber_free_v1(buffer: *mut u8, bytes: u32) -> Status 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn scriptsaber_create_v1(host: u32, out_handle: *mut u32) -> Status {
     run(|| {
-        let host = match host {
-            HOST_VR => HostKind::Vr,
-            HOST_DESKTOP => HostKind::Desktop,
-            HOST_WEB => HostKind::Web,
-            HOST_VR_SOLO => HostKind::VrSolo,
-            _ => return Err(Status::InvalidArgument),
-        };
+        let host = HostKind::try_from(host).map_err(|_| Status::InvalidArgument)?;
         let out = unsafe { Output::new(out_handle, 1)? };
         let mut app = App::new()?;
         app.set_host(host);
@@ -113,12 +110,7 @@ extern "C" fn scriptsaber_destroy_v1(handle: u32) -> Status {
 }
 
 fn pane(code: u32) -> Result<Pane> {
-    match code {
-        PANE_MAIN => Ok(Pane::Main),
-        PANE_LEFT => Ok(Pane::Left),
-        PANE_RIGHT => Ok(Pane::Right),
-        _ => Err(Status::InvalidArgument),
-    }
+    Pane::try_from(code).map_err(|_| Status::InvalidArgument)
 }
 
 #[unsafe(no_mangle)]
@@ -150,6 +142,18 @@ unsafe extern "C" fn scriptsaber_sync_catalog_v1(
 ) -> Status {
     session(handle, |app| {
         app.sync_catalog(unsafe { buffer::bytes(json, length, MAX_IO_BYTES)? })?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_sync_adjusted_v1(
+    handle: u32,
+    json: *const u8,
+    length: u32,
+) -> Status {
+    session(handle, |app| {
+        app.sync_adjusted(unsafe { buffer::bytes(json, length, MAX_IO_BYTES)? })?;
         Ok(())
     })
 }
@@ -207,12 +211,7 @@ unsafe extern "C" fn scriptsaber_complete_io_v1(
     length: u32,
 ) -> Status {
     session(handle, |app| {
-        let result = match result {
-            IO_SUCCESS => IoResult::Success,
-            IO_CANCELED => IoResult::Canceled,
-            IO_FAILED => IoResult::Failed,
-            _ => return Err(Status::InvalidArgument),
-        };
+        let result = IoResult::try_from(result).map_err(|_| Status::InvalidArgument)?;
         app.complete_io(action_id, result, unsafe {
             buffer::bytes(data, length, MAX_IO_BYTES)?
         })?;
@@ -233,7 +232,6 @@ unsafe extern "C" fn scriptsaber_poll_action_v1(
         let action = app.next_action().ok_or(Status::NotFound)?;
         out.write(ActionInfo {
             id: action.id,
-            // ActionKind discriminants are shared with ScriptSaberActionKind, including capture.
             kind: action.kind as u32,
             byte_count: action.payload.len() as u32,
         });
@@ -431,19 +429,14 @@ unsafe extern "C" fn scriptsaber_preview_scene_v1(handle: u32, out: *mut Preview
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_preview_grid_v1(
+unsafe extern "C" fn scriptsaber_preview_grid_lines_v1(
     handle: u32,
     lines: *mut PreviewGridLine,
     capacity: u32,
+    count: *mut u32,
 ) -> Status {
-    session(handle, |app| {
-        let out = unsafe { Output::new(lines, capacity)? };
-        let grid = app.preview_grid();
-        if out.capacity < grid.len() {
-            return Err(Status::BufferTooSmall);
-        }
-        out.copy(grid);
-        Ok(())
+    session(handle, |app| unsafe {
+        buffer::copy_count(lines, capacity, count, app.preview_grid())
     })
 }
 
@@ -457,7 +450,7 @@ unsafe extern "C" fn scriptsaber_preview_mesh_v1(
     index_capacity: u32,
     out: *mut MeshInfo,
 ) -> Status {
-    session(handle, |app| {
+    session(handle, |app| unsafe {
         copy_mesh(
             app.preview_mesh(index),
             vertices,
@@ -483,7 +476,20 @@ unsafe extern "C" fn scriptsaber_preview_material_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn scriptsaber_preview_trail_v1(
+unsafe extern "C" fn scriptsaber_preview_mesh_inverse_v1(
+    handle: u32,
+    index: u32,
+    out: *mut PreviewRigidTransform,
+) -> Status {
+    session(handle, |app| {
+        let out = unsafe { Output::new(out, 1)? };
+        out.write(app.preview_mesh(index).ok_or(Status::NotFound)?.inverse);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn scriptsaber_preview_trail_vertices_v1(
     handle: u32,
     index: u32,
     vertices: *mut PreviewTrailVertex,
@@ -507,7 +513,10 @@ unsafe extern "C" fn scriptsaber_preview_trail_v1(
     })
 }
 
-fn copy_mesh(
+/// # Safety
+/// The result and nonempty output arrays must be writable for their declared
+/// lengths and disjoint from one another and the source mesh.
+unsafe fn copy_mesh(
     mesh: Option<&scriptsaber_preview::PreviewMesh>,
     vertices: *mut MeshVertex,
     vertex_capacity: u32,

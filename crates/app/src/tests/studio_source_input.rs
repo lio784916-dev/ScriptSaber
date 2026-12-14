@@ -9,6 +9,58 @@ use scriptsaber_ui::painter::{Rect, rgba};
 use scriptsaber_views::{Page as WorkspacePage, UiAction as WorkspaceAction};
 
 #[test]
+fn filename_composition_keeps_committed_text_and_insertion_point() {
+    let mut app = App::new().unwrap();
+    open_source(&mut app);
+    super::studio_support::hit(&mut app, scriptsaber_views::StudioAction::File);
+    let original = app.studio.as_ref().unwrap().filename().to_owned();
+    input(&mut app, [Input::Key(Key::Home), Input::Text("日".into())]);
+    input(
+        &mut app,
+        [Input::Key(Key::Paste), Input::Preedit("ほん".into())],
+    );
+    super::studio_support::complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        b"late",
+    );
+    for key in [
+        Key::Backspace,
+        Key::Delete,
+        Key::Left,
+        Key::Right,
+        Key::Home,
+        Key::End,
+        Key::Paste,
+        Key::Enter,
+    ] {
+        input(&mut app, [Input::Key(key)]);
+        assert_eq!(
+            app.studio.as_ref().unwrap().filename(),
+            format!("日{original}")
+        );
+        assert!(app.next_action().is_none());
+    }
+    input(&mut app, [Input::Text("本".into())]);
+    assert_eq!(
+        app.studio.as_ref().unwrap().filename(),
+        format!("日本{original}")
+    );
+    input(
+        &mut app,
+        [
+            Input::Key(Key::Backspace),
+            Input::Preedit("かり".into()),
+            Input::Key(Key::Escape),
+            Input::Key(Key::Left),
+            Input::Key(Key::Delete),
+        ],
+    );
+    assert_eq!(app.studio.as_ref().unwrap().filename(), original);
+}
+
+#[test]
 fn source_and_diagnostics_share_painted_positions_with_pointer_input() {
     use scriptsaber_analysis::AnalysisDiagnostic;
     let mut app = App::new().unwrap();
@@ -353,4 +405,81 @@ fn wrapped_rows_preserve_utf8_positions_for_navigation_selection_and_ime() {
         studio.scroll_for_test(),
         (rows.len() as f32 * TEXT_ROW - layout.slot(SlotId::CodeEditor).height()).max(0.0)
     );
+}
+
+#[test]
+fn clipboard_replies_require_the_same_selection_filename_and_caret() {
+    use super::studio_support::{complete, hit};
+    use scriptsaber_views::StudioAction;
+    let mut app = App::new().unwrap();
+    open_source(&mut app);
+    let original = session(&app).current().to_owned();
+    input(
+        &mut app,
+        [Input::Key(Key::Paste), Input::Key(Key::SelectAll)],
+    );
+    complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        b"late",
+    );
+    assert_eq!(session(&app).current(), original);
+    input(&mut app, [Input::Key(Key::Paste)]);
+    complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        SECTION.as_bytes(),
+    );
+    assert_eq!(session(&app).current(), SECTION);
+    hit(&mut app, StudioAction::File);
+    input(
+        &mut app,
+        [
+            Input::Key(Key::Home),
+            Input::Key(Key::Paste),
+            Input::Text("A".into()),
+            Input::Key(Key::Home),
+        ],
+    );
+    let name = app.studio.as_ref().unwrap().filename().to_owned();
+    complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        b"late",
+    );
+    assert_eq!(app.studio.as_ref().unwrap().filename(), name);
+    input(&mut app, [Input::Key(Key::Paste), Input::Key(Key::End)]);
+    complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        b"late",
+    );
+    assert_eq!(app.studio.as_ref().unwrap().filename(), name);
+    input(&mut app, [Input::Key(Key::Home), Input::Key(Key::Paste)]);
+    complete(&mut app, ActionKind::ReadClipboard, IoResult::Success, b"B");
+    assert_eq!(app.studio.as_ref().unwrap().filename(), format!("B{name}"));
+}
+
+#[test]
+fn paste_and_run_cannot_cross_a_workspace_or_source_revision() {
+    use super::studio_support::{complete, reply};
+    use scriptsaber_views::AiAction;
+    let mut app = App::new().unwrap();
+    workspace_hit(&mut app, WorkspaceAction::Page(WorkspacePage::Ai));
+    for (command, source) in [("ai write", SECTION), ("ai new Other", "")] {
+        workspace_hit(&mut app, WorkspaceAction::Ai(AiAction::PasteRun));
+        assert_eq!(reply(&mut app, command, source)["ok"], true);
+        complete(
+            &mut app,
+            ActionKind::ReadClipboard,
+            IoResult::Success,
+            b"save Wrong",
+        );
+        assert!(app.next_action().is_none());
+        assert!(!app.studio.as_ref().unwrap().is_saving());
+    }
 }

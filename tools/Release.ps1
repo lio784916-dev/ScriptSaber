@@ -42,7 +42,7 @@ function Assert-ReleaseZip($Path, [string[]] $Required, $NativeEntry, $NativeHas
             if ($name -cnotin $entries.Keys) { throw "'$Path' is missing '$name'." }
         }
         if ($NativeEntry -ceq 'scriptsaber.dll' -and $zip.Entries.Count -ne $Required.Count) {
-            throw "'$Path' must contain only the two desktop files at its root."
+            throw "'$Path' must contain only the required desktop files at its root."
         }
         $stream = $entries[$NativeEntry].Open()
         try {
@@ -58,7 +58,7 @@ function Assert-ReleaseZip($Path, [string[]] $Required, $NativeEntry, $NativeHas
     }
 }
 
-function Write-ReleaseFiles($OutputDir, $Release, $NativePath) {
+function Write-ReleaseFiles($OutputDir, $Release, $NativePath, $DesktopFiles) {
     $expected = @($Release.mods.asset) + $Release.desktop.asset
     $names = @(Get-ChildItem -LiteralPath $OutputDir -File -Filter '*.zip' | ForEach-Object Name)
     Assert-ReleaseSet 'ZIP names' $expected $names
@@ -72,7 +72,7 @@ function Write-ReleaseFiles($OutputDir, $Release, $NativePath) {
     foreach ($mod in $Release.mods) {
         Assert-ReleaseZip (Join-Path $OutputDir $mod.asset) $modEntries 'Libs/Native/scriptsaber.dll' $nativeHash
     }
-    Assert-ReleaseZip (Join-Path $OutputDir $Release.desktop.asset) @('ScriptSaber.exe', 'scriptsaber.dll') 'scriptsaber.dll' $nativeHash
+    Assert-ReleaseZip (Join-Path $OutputDir $Release.desktop.asset) @($DesktopFiles.Keys) 'scriptsaber.dll' $nativeHash
 
     $checksums = foreach ($name in $names) {
         $hash = (Get-FileHash -LiteralPath (Join-Path $OutputDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -109,24 +109,12 @@ function Write-ReleaseFiles($OutputDir, $Release, $NativePath) {
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
 try {
-    $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath 'hosts/web/releases.json' | ConvertFrom-Json
-    $latest = @($manifest.releases | Where-Object { $_.version -ceq $manifest.latest })
-    if ($latest.Count -ne 1) { throw "Expected one release matching latest '$($manifest.latest)'." }
-    $release = $latest[0]
+    $manifest = & (Join-Path $PSScriptRoot 'CheckReleaseManifest.ps1') -PassThru
+    $release = $manifest.releases | Where-Object { $_.version -ceq $manifest.latest }
     $version = $release.version
     $tag = $release.tag
     $repository = $manifest.repository
-    if ($version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?\z' -or $tag -cne "v$version") {
-        throw "Invalid release version '$version' or tag '$tag'."
-    }
-    if ($repository -notmatch '\A[\w.-]+/[\w.-]+\z') { throw "Invalid repository '$repository'." }
-
-    [xml] $profiles = Get-Content -Raw -LiteralPath 'mod/GameVersions.props'
-    $gameVersions = @($profiles.SelectNodes('/Project/ItemGroup/ScriptSaberGameProfile') | ForEach-Object { $_.GetAttribute('Include') })
-    Assert-ReleaseSet 'Game versions' $gameVersions @($release.mods.gameVersion)
-    if (@($gameVersions | Sort-Object -Unique).Count -ne $gameVersions.Count -or $release.mods.Count -ne $gameVersions.Count) {
-        throw 'Game versions must be unique in GameVersions.props and releases.json.'
-    }
+    $gameVersions = @($release.mods.gameVersion)
     foreach ($key in $GameDir.Keys) {
         if ($key -cnotin $gameVersions) { throw "Unknown game version in -GameDir: '$key'." }
     }
@@ -161,11 +149,17 @@ try {
     & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'hosts/desktop/Build.ps1')
     if ($LASTEXITCODE -ne 0) { throw "Desktop build failed ($LASTEXITCODE)." }
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $desktopFiles = [ordered]@{
+        'ScriptSaber.exe' = 'target/desktop/ScriptSaber.exe'
+        'scriptsaber.dll' = 'target/desktop/scriptsaber.dll'
+        'LICENSE' = 'LICENSE'
+        'OFL-1.1.txt' = 'crates/ui/assets/OFL-1.1.txt'
+    }
     $desktopZip = Join-Path $outputDir "ScriptSaber-$version-Desktop-win-x64.zip"
     $zip = [IO.Compression.ZipFile]::Open($desktopZip, [IO.Compression.ZipArchiveMode]::Create)
     try {
-        foreach ($name in @('ScriptSaber.exe', 'scriptsaber.dll')) {
-            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $root "target/desktop/$name"), $name)
+        foreach ($name in $desktopFiles.Keys) {
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $root $desktopFiles[$name]), $name)
         }
     } finally {
         $zip.Dispose()
@@ -173,7 +167,7 @@ try {
 
     Write-Host "ScriptSaber $version ($tag)"
     Write-Host "Output: $outputDir"
-    $assets = @(Write-ReleaseFiles $outputDir $release (Join-Path $root 'target/x86_64-pc-windows-msvc/release/scriptsaber.dll'))
+    $assets = @(Write-ReleaseFiles $outputDir $release (Join-Path $root 'target/x86_64-pc-windows-msvc/release/scriptsaber.dll') $desktopFiles)
     $assetPaths = @($assets | ForEach-Object { Join-Path $outputDir $_ })
     $ghArgs = @('release', 'create', $tag) + $assetPaths + @(
         '--repo', $repository, '--draft', '--verify-tag', '--title', "ScriptSaber $tag",

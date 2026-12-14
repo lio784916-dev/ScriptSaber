@@ -9,11 +9,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
-$shaders = @(
-    (Join-Path $root 'mod\ScriptSaber\Shaders\Surface.shader'),
-    (Join-Path $root 'mod\ScriptSaber\Shaders\Trail.shader'),
-    (Join-Path $root 'mod\ScriptSaber\Shaders\Ui.shader')
-)
+$shaders = @(Get-ChildItem -LiteralPath (Join-Path $root 'mod\ScriptSaber\Shaders') -File -Filter '*.shader' |
+    Sort-Object Name | Select-Object -ExpandProperty FullName)
+if ($shaders.Count -eq 0) { throw 'Missing shader inputs.' }
 $builder = Join-Path $PSScriptRoot 'ShaderBundleBuild.cs'
 $UnityPath = Join-Path ${env:ProgramFiles} "Unity\Hub\Editor\$UnityVersion\Editor\Unity.exe"
 $unity = Get-Item -LiteralPath $UnityPath -ErrorAction SilentlyContinue
@@ -63,6 +61,7 @@ try {
         '-projectPath', ('"' + $project + '"'),
         '-logFile', ('"' + $log + '"'),
         '-executeMethod', 'ShaderBundleBuild.BuildWindows',
+        '-scriptsaberSources', (($shaders | ForEach-Object { [IO.Path]::GetFileName($_) }) -join ','),
         '-scriptsaberOutput', ('"' + $build + '"')
     )
     $process = Start-Process -FilePath $unity.FullName -ArgumentList $arguments -PassThru -WindowStyle Hidden

@@ -64,7 +64,26 @@ macro_rules! abi_values {
             pub enum $name {
                 $($variant = $constant,)+
             }
+
+            impl TryFrom<u32> for $name {
+                type Error = u32;
+
+                fn try_from(code: u32) -> Result<Self, u32> {
+                    match code {
+                        $($constant => Ok(Self::$variant),)+
+                        _ => Err(code),
+                    }
+                }
+            }
         )*
+
+        #[test]
+        fn declared_codes_round_trip_and_unknown_codes_are_rejected() {
+            $(
+                $(assert_eq!($name::try_from($constant), Ok($name::$variant));)+
+                assert_eq!($name::try_from(u32::MAX), Err(u32::MAX));
+            )*
+        }
         $(pub const $limit: $ty = $amount;)*
 
         pub(crate) const ENUMS: &[crate::bindings::Enum] = &[

@@ -94,7 +94,7 @@ impl Studio {
     }
 
     pub fn has_capture_for_test(&self) -> bool {
-        self.preview.capture.is_some()
+        self.preview.view.framing().is_some()
     }
 
     pub fn display_mode_for_test(&self) -> DisplayMode {

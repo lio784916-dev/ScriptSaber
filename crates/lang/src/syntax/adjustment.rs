@@ -216,23 +216,26 @@ impl<'a> Parser<'a> {
                     number: parsed.number,
                     span: parsed.provenance.expression_span,
                 };
-                if let AdjustmentKey::Parameter(name) = key {
-                    return Ok(Some(ParameterAdjustment {
-                        name,
-                        name_span: span.end - name.len()..span.end,
-                        value,
-                    }));
+                match key {
+                    AdjustmentKey::Parameter(name) => {
+                        return Ok(Some(ParameterAdjustment {
+                            name,
+                            name_span: span.end - name.len()..span.end,
+                            value,
+                        }));
+                    }
+                    AdjustmentKey::Scale(scale) => {
+                        let [min, max] = scale.range();
+                        *scale.field(adjustments) = value.validate(
+                            self.source,
+                            &self.source[span],
+                            Dimension::Scalar,
+                            min,
+                            max,
+                        )? as f32;
+                    }
+                    AdjustmentKey::TrailColor | AdjustmentKey::ShowTrail => unreachable!(),
                 }
-                let (field, min) = match key {
-                    AdjustmentKey::Thickness => (&mut adjustments.thickness, 0.5),
-                    AdjustmentKey::Length => (&mut adjustments.length, 0.5),
-                    AdjustmentKey::TrailLength => (&mut adjustments.trail_length, 0.5),
-                    AdjustmentKey::TrailOpacity => (&mut adjustments.trail_opacity, 0.0),
-                    _ => unreachable!("only scalar adjustment keys remain"),
-                };
-                *field =
-                    value.validate(self.source, &self.source[span], Dimension::Scalar, min, 2.0)?
-                        as f32;
             }
         }
         Ok(None)

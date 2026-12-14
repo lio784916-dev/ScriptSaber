@@ -43,6 +43,7 @@ public:
 
     void viewport(float width, float height, float dpi);
     void catalog(std::string_view json);
+    void sync_adjusted(std::string_view json);
     void register_source(std::string_view id, std::string_view source);
     void register_adjusted(std::string_view parent, std::string_view source);
     JsonArray sources();
@@ -67,6 +68,7 @@ public:
     void set_preview_colors(uint32_t left, uint32_t right);
     MeshData mesh(uint32_t index);
     ScriptSaberMaterialInfo preview_material(uint32_t index);
+    ScriptSaberPreviewRigidTransform preview_mesh_inverse(uint32_t index);
     PreviewTrailData preview_trail(uint32_t index);
 
 private:
@@ -78,6 +80,7 @@ private:
     decltype(&scriptsaber_destroy_v1) destroy_;
     decltype(&scriptsaber_set_viewport_v1) set_viewport_;
     decltype(&scriptsaber_sync_catalog_v1) sync_catalog_;
+    decltype(&scriptsaber_sync_adjusted_v1) sync_adjusted_;
     decltype(&scriptsaber_load_state_v1) load_state_;
     decltype(&scriptsaber_select_source_v1) select_source_;
     decltype(&scriptsaber_save_source_v1) save_source_;
@@ -88,11 +91,12 @@ private:
     decltype(&scriptsaber_ui_mesh_v1) ui_mesh_;
     decltype(&scriptsaber_ui_atlas_v1) ui_atlas_;
     decltype(&scriptsaber_preview_scene_v1) preview_scene_;
-    decltype(&scriptsaber_preview_grid_v1) preview_grid_;
+    decltype(&scriptsaber_preview_grid_lines_v1) preview_grid_;
     decltype(&scriptsaber_set_preview_player_colors_v1) set_preview_player_colors_;
     decltype(&scriptsaber_preview_mesh_v1) preview_mesh_;
     decltype(&scriptsaber_preview_material_v1) preview_material_;
-    decltype(&scriptsaber_preview_trail_v1) preview_trail_;
+    decltype(&scriptsaber_preview_mesh_inverse_v1) preview_mesh_inverse_;
+    decltype(&scriptsaber_preview_trail_vertices_v1) preview_trail_;
     decltype(&scriptsaber_register_catalog_source_v1) register_catalog_source_;
     decltype(&scriptsaber_register_adjusted_source_v1) register_adjusted_source_;
     decltype(&scriptsaber_catalog_list_v1) catalog_list_;

@@ -1,0 +1,38 @@
+name: Verify ScriptSaber Web
+description: Build the static site and check generated bindings, release data and Chromium behavior
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Rust toolchain
+      shell: bash
+      run: rustup toolchain install --no-self-update
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: hosts/web/tests/package-lock.json
+
+    - name: Validate current release against game profiles
+      shell: pwsh
+      run: ./tools/CheckReleaseManifest.ps1
+
+    - name: Fetch locked dependencies
+      shell: bash
+      run: cargo fetch --locked
+
+    - name: Check generated ABI bindings
+      shell: bash
+      run: cargo test --offline --locked -p scriptsaber-abi --test generate
+
+    - name: Build the static Web app
+      shell: bash
+      run: node hosts/web/build.mjs --offline
+
+    - name: Verify the static app in Chromium
+      shell: bash
+      run: |
+        npm ci --prefix hosts/web/tests
+        npm exec --prefix hosts/web/tests -- playwright install --with-deps chromium
+        node hosts/web/tests/run.mjs

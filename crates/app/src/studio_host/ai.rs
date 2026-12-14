@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use scriptsaber_studio::{
     Studio,
     ai::{
-        Controls,
+        CaptureOutput, Controls,
         protocol::{self, Activity, Command, Origin, ai_filename},
     },
 };
@@ -20,7 +20,8 @@ impl App {
         input: &str,
         origin: Origin<'_>,
         publish: impl FnOnce(Value) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<Option<CaptureOutput>> {
+        let mut output = None;
         let agent = matches!(origin, Origin::Agent(_));
         let command = protocol::parse(input, origin)?;
         if uses_world_preview(self.host) {
@@ -28,6 +29,19 @@ impl App {
         }
         let name = command.name();
         let capture = matches!(command, Command::Capture(_));
+        let remember = match command {
+            Command::Swing {
+                playing: true,
+                bpm: Some(bpm),
+                ..
+            } if bpm != self.settings.swing_bpm => {
+                self.actions
+                    .reserve(if agent { 1 } else { 2 })
+                    .map_err(|_| "Too many pending requests")?;
+                Some(bpm)
+            }
+            _ => None,
+        };
         let changes_preview = command.changes_preview();
         if changes_preview
             && self
@@ -94,21 +108,28 @@ impl App {
                     studio,
                     requested
                         .as_deref()
-                        .unwrap_or_else(|| studio.filename().trim()),
+                        .unwrap_or_else(|| self.source_save_name(studio)),
                 )?;
                 // Chat queues a clipboard reply along with the save.
                 self.actions
                     .reserve(if agent { 1 } else { 2 })
                     .map_err(|_| "Too many pending requests")?;
-                publish(json!({"file": id, "saved": true}))?;
+                if agent {
+                    // Desktop drains the host actions before returning the command result.
+                    publish(json!({"file": id, "saved": true}))?;
+                }
                 if let Some(studio) = new_studio {
                     self.attach_studio(studio);
                 }
                 self.studio.as_mut().unwrap().rename_for_save(id.clone());
-                self.queue_source_save(id, work)?;
+                let action = self.queue_source_save(id, work)?;
+                if !agent {
+                    self.actions.chat_save = Some(action);
+                }
             } else {
                 let studio = self.studio.as_mut().or(new_studio.as_mut()).unwrap();
-                controls = studio.run_ai(command, &layout, &self.atlas, controls, publish)?;
+                (controls, output) =
+                    studio.run_ai(command, &layout, &self.atlas, controls, publish)?;
                 if changes_preview && let Some(studio) = new_studio {
                     self.attach_studio(studio);
                 }
@@ -123,6 +144,9 @@ impl App {
             self.axial_drag.set_camera(controls.camera);
         }
         self.swing = controls.swing;
+        if let Some(bpm) = remember {
+            self.remember_swing_bpm(bpm);
+        }
         if changes_preview && self.active_source().is_some() {
             self.step_source_preview();
         }
@@ -130,6 +154,6 @@ impl App {
             self.ai.record_agent_activity(name, &detail);
         }
         self.ui_dirty = true;
-        Ok(())
+        Ok(output)
     }
 }

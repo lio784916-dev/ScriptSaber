@@ -31,7 +31,6 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
                 ColorSource = $"#{red:X2}{green:X2}{blue:X2}";
             }
             Emission = emission;
-            ColorSpace = QualitySettings.activeColorSpace;
         }
 
         internal MaterialExpectation(MeshMaterial material)
@@ -53,24 +52,12 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
 
         internal string ColorSource { get; }
         internal float Emission { get; }
-        internal ColorSpace ColorSpace { get; }
 
-        internal float[]? GetStoredMaterialColor(Color? playerColor)
+        internal float[]? TrailTint(Color? playerColor)
         {
-            Color? baseColor = fixedColor ?? playerColor;
-            if (!baseColor.HasValue)
-                return null;
-
-            Color color = baseColor.Value;
-            if (Emission != 1f)
-            {
-                // The shader receives a regular Unity color property in the active rendering color space.
-                color = ColorSpace == ColorSpace.Linear ? (color.linear * Emission).gamma : color * Emission;
-            }
-
-            // The framebuffer alpha drives the game's Bloom pass, while the blade surface stays opaque.
-            color.a = fixedColor.HasValue ? 0f : Mathf.Clamp01(Emission);
-            return new[] { color.r, color.g, color.b, color.a };
+            var tint = GetLinearVector(playerColor);
+            if (tint != null) tint[3] = Emission;
+            return tint;
         }
 
         internal static bool Matches(float[]? actual, float[]? expected)

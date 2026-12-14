@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ScriptSaberShader Include="$(MSBuildThisFileDirectory)Shaders/*.shader" />
     <EmbeddedResource Include="Viewer/ViewerTab.bsml" LogicalName="ScriptSaber.ViewerTab.bsml" />
     <SplitGameAssembly Include="BGLib.AppFlow;BGLib.UnityExtension;DataModels;BeatSaber.ViewSystem;SaberTrail" />
     <SplitGamePath Include="@(SplitGameAssembly->'$(ManagedDir)/%(Identity).dll')" />
@@ -49,7 +50,7 @@
 
   <Target Name="BuildScriptSaberShaderBundle" DependsOnTargets="SetScriptSaberShaderBundle"
           Condition="'$(DesignTimeBuild)' != 'true' And '$(_ScriptSaberDefaultShaderBundle)' == 'true'"
-          Inputs="$(MSBuildThisFileDirectory)Shaders/Surface.shader;$(MSBuildThisFileDirectory)Shaders/Trail.shader;$(MSBuildThisFileDirectory)Shaders/Ui.shader;$(MSBuildThisFileDirectory)../../tools/BuildShaderBundle.ps1;$(MSBuildThisFileDirectory)../../tools/ShaderBundleBuild.cs"
+          Inputs="@(ScriptSaberShader);$(MSBuildThisFileDirectory)Shaders;$(MSBuildThisFileDirectory)../../tools/BuildShaderBundle.ps1;$(MSBuildThisFileDirectory)../../tools/ShaderBundleBuild.cs"
           Outputs="$(ScriptSaberShaderBundle)">
     <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)../../tools/BuildShaderBundle.ps1&quot; -UnityVersion &quot;$(ScriptSaberUnityVersion)&quot;" />
   </Target>
@@ -68,6 +69,6 @@
            Text="Set BeatSaberDir to a PC Beat Saber directory with BSIPA installed." />
     <Error Condition="!Exists('$(BeatSaberDir)/Plugins/BSML.dll')" Text="Install BeatSaberMarkupLanguage in BeatSaberDir." />
     <Error Condition="!Exists('$(ScriptSaberNativeDll)')"
-           Text="Build the Windows DLL with cargo build --release --target x86_64-pc-windows-msvc -p scriptsaber, or set ScriptSaberNativeDll to the DLL path." />
+           Text="Build the Windows DLL from the repository root with cargo build --offline --locked --release --target x86_64-pc-windows-msvc --target-dir target -p scriptsaber, or set ScriptSaberNativeDll to the DLL path." />
   </Target>
 </Project>

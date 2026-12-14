@@ -7,6 +7,11 @@ on:
     paths:
       - "crates/**"
       - "hosts/web/**"
+      - ".github/actions/verify-web/**"
+      - "mod/GameVersions.props"
+      - "tools/CheckReleaseManifest.ps1"
+      - "tools/TestHarness/fixtures/workspace-targets.json"
+      - "mod/ScriptSaber/Interop/ScriptSaberAbi.g.cs"
       - ".cargo/config.toml"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -32,24 +37,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install pinned Rust toolchain
-        run: rustup toolchain install --no-self-update
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: hosts/web/tests/package-lock.json
-
-      - name: Build the static Web app
-        run: node hosts/web/build.mjs
-
-      - name: Verify the static app in Chromium
-        run: |
-          npm ci --prefix hosts/web/tests
-          npm exec --prefix hosts/web/tests -- playwright install --with-deps chromium
-          node hosts/web/tests/run.mjs
+      - uses: ./.github/actions/verify-web
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

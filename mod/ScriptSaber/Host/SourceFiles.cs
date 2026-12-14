@@ -26,11 +26,29 @@ namespace ScriptSaber.Host
             this.warn = warn;
         }
 
-        internal void Refresh(RuntimeSession runtime, HashSet<string>? registeredAdjusted = null)
+        internal void RefreshGameplay(RuntimeSession runtime)
         {
             SyncCatalog(runtime);
-            SyncAdjusted(runtime, registeredAdjusted);
-            if (registeredAdjusted != null) DescribeCatalog(runtime);
+            SyncAdjusted(runtime, null);
+            LoadState(runtime);
+        }
+
+        internal void RefreshViewer(RuntimeSession runtime, HashSet<string> registeredAdjusted)
+        {
+            SyncViewerCatalog(runtime, registeredAdjusted);
+            LoadState(runtime);
+        }
+
+        private bool SyncViewerCatalog(RuntimeSession runtime, HashSet<string>? registeredAdjusted)
+        {
+            SyncCatalog(runtime);
+            bool needsNewSession = SyncAdjusted(runtime, registeredAdjusted);
+            DescribeCatalog(runtime);
+            return needsNewSession;
+        }
+
+        private void LoadState(RuntimeSession runtime)
+        {
             string state = Path.Combine(directory, StateName);
             byte[] defaults = Encoding.UTF8.GetBytes("{\"version\":1}");
             try
@@ -66,7 +84,7 @@ namespace ScriptSaber.Host
                 {
                     Status status = runtime.Register(entry.Key, Read(entry.Value, MaxSourceBytes));
                     if (status != Status.InvalidSource)
-                        RuntimeSession.Check(status);
+                        RuntimeSession.Check(status, nameof(runtime.Register));
                 }
                 catch (Exception error) when (IsIoError(error))
                 {
@@ -93,7 +111,7 @@ namespace ScriptSaber.Host
                         warn($"Invalid adjusted ScriptSaber source {id}.");
                     else
                     {
-                        RuntimeSession.Check(status);
+                        RuntimeSession.Check(status, nameof(runtime.RegisterAdjustedSource));
                         loaded.Add(id);
                     }
                 }
@@ -117,15 +135,14 @@ namespace ScriptSaber.Host
             while (runtime.TryAction(out ActionInfo action, out byte[] payload))
             {
                 byte[]? response = null;
+                string? settingsFailure = null;
                 uint result = AbiConstants.IO_SUCCESS;
                 try
                 {
                     switch (action.Kind)
                     {
                         case ActionKind.ChooseFolder:
-                            SyncCatalog(runtime);
-                            needsNewSession |= SyncAdjusted(runtime, registeredAdjusted);
-                            DescribeCatalog(runtime);
+                            needsNewSession |= SyncViewerCatalog(runtime, registeredAdjusted);
                             break;
                         case ActionKind.ReadSource:
                             string id = Encoding.UTF8.GetString(payload);
@@ -134,7 +151,7 @@ namespace ScriptSaber.Host
                             response = Read(path, MaxSourceBytes);
                             break;
                         case ActionKind.SaveState:
-                            Save(Path.Combine(directory, StateName), payload);
+                            Save(Path.Combine(directory, StateName), payload, out settingsFailure);
                             break;
                         case ActionKind.SaveSource:
                             var work = JsonConvert.DeserializeObject<SourceSave>(Encoding.UTF8.GetString(payload));
@@ -143,7 +160,7 @@ namespace ScriptSaber.Host
                                 || !SourceExtension.Equals(Path.GetExtension(work.Id), StringComparison.OrdinalIgnoreCase))
                                 throw new IOException("The work needs a .scriptsaber file name in UserData/ScriptSaber.");
                             string destination = Path.Combine(directory, work.Id);
-                            Save(destination, Encoding.UTF8.GetBytes(work.Source));
+                            Save(destination, Encoding.UTF8.GetBytes(work.Source), out _);
                             paths[work.Id] = destination;
                             break;
                         case ActionKind.SaveAdjusted:
@@ -161,7 +178,13 @@ namespace ScriptSaber.Host
                 }
                 catch (Exception error) when (IsIoError(error) || error is JsonException)
                 {
-                    warn(error.Message);
+                    if (action.Kind == ActionKind.SaveState)
+                    {
+                        settingsFailure ??= $"prepare HRESULT=0x{error.HResult:X8}";
+                        warn($"ScriptSaber settings save failed: {settingsFailure}. {error.Message}");
+                    }
+                    else
+                        warn(error.Message);
                     response = Encoding.UTF8.GetBytes(error.Message);
                     result = AbiConstants.IO_FAILED;
                 }
@@ -170,7 +193,7 @@ namespace ScriptSaber.Host
                 if (status == Status.InvalidSource && action.Kind == ActionKind.ReadSource)
                     warn("The selected ScriptSaber source is invalid.");
                 else
-                    RuntimeSession.Check(status);
+                    RuntimeSession.Check(status, nameof(runtime.Complete));
 
                 if (status == Status.Ok && action.Kind == ActionKind.ReadSource && result == AbiConstants.IO_SUCCESS
                     && response != null && onRead != null)
@@ -210,7 +233,7 @@ namespace ScriptSaber.Host
             byte[] source = Encoding.UTF8.GetBytes(work.Source);
             if (source.Length > MaxSourceBytes)
                 throw new InvalidDataException($"The file exceeds {MaxSourceBytes} bytes.");
-            Save(path, source);
+            Save(path, source, out _);
         }
 
         private static bool ValidParentId(string id) =>
@@ -235,29 +258,50 @@ namespace ScriptSaber.Host
         {
             EnsureRegularFile(path);
             using FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length > maximum)
-                throw new InvalidDataException($"The file exceeds {maximum} bytes.");
+            long length = stream.Length;
+            if (length > maximum)
+                throw new IOException($"The file exceeds {maximum} bytes.");
             using var reader = new BinaryReader(stream);
-            return reader.ReadBytes((int)stream.Length);
+            return reader.ReadBytes((int)length);
         }
 
-        private static void Save(string path, byte[] payload)
+        private static void Save(string path, byte[] payload, out string? failure)
         {
+            failure = null;
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string operation = "write-temp";
             try
             {
                 File.WriteAllBytes(temporary, payload);
                 if (File.Exists(path))
                 {
+                    operation = "check-destination";
                     EnsureRegularFile(path);
+                    operation = "replace";
                     File.Replace(temporary, path, null);
                 }
                 else
+                {
+                    operation = "move-new";
                     File.Move(temporary, path);
+                }
+            }
+            catch (Exception error) when (IsIoError(error))
+            {
+                failure = $"{operation} HRESULT=0x{error.HResult:X8}";
+                throw;
             }
             finally
             {
-                File.Delete(temporary);
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception error) when (IsIoError(error))
+                {
+                    failure = (failure == null ? "" : failure + ", ") + $"cleanup HRESULT=0x{error.HResult:X8}";
+                    throw;
+                }
             }
         }
 

@@ -25,6 +25,23 @@ fn derived_source_preserves_metadata_and_uses_normalized_parent_content() {
         "    trailColor = #01ABFF\n    showTrail = false\n    param.width = 0.04m\n    param.life = 0.2s\n}\n",
     )));
     let derived = Work::read(text.as_bytes()).unwrap();
+    assert_eq!(derived.definition.adjustments(), values);
+    assert_eq!(derived.definition.parameter_values(), [0.04, 0.2]);
+    let keys: Vec<_> = text
+        .rsplit_once("adjust {")
+        .unwrap()
+        .1
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name.trim()))
+        .filter(|name| !name.starts_with("param."))
+        .collect();
+    assert_eq!(
+        keys,
+        scriptsaber_model::catalog::ADJUSTMENT_FIELDS
+            .iter()
+            .map(|&(name, _)| name)
+            .collect::<Vec<_>>()
+    );
     assert_eq!(
         adjusted::parent_id(&derived.definition),
         Some(parent.content_id.clone())

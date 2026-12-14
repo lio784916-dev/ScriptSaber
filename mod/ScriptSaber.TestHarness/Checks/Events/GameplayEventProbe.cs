@@ -19,10 +19,22 @@ namespace ScriptSaber.TestHarness.Checks.Events
 {
     internal sealed class GameplayEventProbe : IDisposable
     {
-        internal static IEnumerator RunCase(string check, string expectedHash, bool definitionOpened,
-            GameFlow flow, SoloFixture fixture, SoloGameplay solo, CaseContext context, Action? observeFirstCut,
-            ObserveStockTrail? observeStockTrail, SmokeInputs? smoke)
+        internal static IEnumerable RunCase(string check, string expectedHash, bool definitionOpened,
+            GameFlow flow, SoloFixture fixture, MenuTransitionsHelper transitions, GameplayModifiers modifiers,
+            CaseContext context, Action<SaberManager>? observeFirstCut, ObserveStockTrail? observeStockTrail)
         {
+            var handheld = check == "Smoke" && HandheldStock.LoadsInGameplay ? new SmokeHandheld() : null;
+            if (handheld != null)
+            {
+                context.ReportDiagnostics(() => new { handheld });
+                foreach (object? step in handheld.Measure(context, false)) yield return step;
+            }
+            using var smoke = check == "Smoke" ? new SmokeInputs() : null;
+            flow.StartSolo(transitions, fixture, modifiers, null);
+            SoloGameplay solo = null!;
+            foreach (object? step in flow.WaitForSolo(fixture, null, value => solo = value))
+                yield return step;
+
             bool fullCombo = check == "FullCombo";
             var frames = new List<Frame>();
             GameplayEventProbe CreateProbe(SoloGameplay level) => new GameplayEventProbe(level.Scene, level.Setup,
@@ -48,9 +60,9 @@ namespace ScriptSaber.TestHarness.Checks.Events
             {
                 var events = new { check, levelInfo, frames, notes = probe.Notes,
                     comboChanges = probe.ComboChanges, finishes = probe.Finishes };
-                return smoke == null ? (object)events : new { events, smoke };
+                return smoke == null ? (object)events : new { events, smoke, handheld };
             });
-            foreach (object step in probe.Run(fullCombo, observeFirstCut))
+            foreach (object step in probe.Run(fullCombo, () => observeFirstCut?.Invoke(solo.Sabers)))
                 yield return step;
 
             var assertions = new Dictionary<string, bool>
@@ -79,8 +91,9 @@ namespace ScriptSaber.TestHarness.Checks.Events
                     && restart.SceneHandle != solo.Scene.handle && restart.SongTime < 4f && restart.HistoryMatches;
             }
 
-            var (sourceReads, inputSha256) = context.FinishSourceRead();
-            assertions["inputMatchesRequest"] = sourceReads == (fullCombo ? 1 : 2) && inputSha256 == expectedHash;
+            var sourceHashes = context.FinishSourceRead();
+            assertions["inputMatchesRequest"] = sourceHashes.Count == (fullCombo ? 1 : 2)
+                && sourceHashes.All(hash => hash == expectedHash);
             assertions["eventFrames"] = frames.Count == (fullCombo ? 4 : 15) && frames.All(frame => frame.HistoryMatches);
             assertions["eventRenderers"] = frames.All(frame => frame.MaterialMatches);
             assertions["eventPixels"] = frames.All(frame => frame.PixelsMatch);
@@ -89,9 +102,10 @@ namespace ScriptSaber.TestHarness.Checks.Events
                 ["eventCheck"] = check,
                 ["levelInfo"] = levelInfo,
                 ["processId"] = context.ProcessId,
-                ["inputSha256"] = inputSha256,
+                ["inputSha256"] = sourceHashes.LastOrDefault(),
                 ["expectedInputSha256"] = expectedHash,
-                ["sourceReads"] = sourceReads,
+                ["sourceReads"] = sourceHashes.Count,
+                ["sourceHashes"] = sourceHashes,
                 ["notes"] = probe.Notes,
                 ["comboChanges"] = probe.ComboChanges,
                 ["finishes"] = probe.Finishes,
@@ -100,6 +114,15 @@ namespace ScriptSaber.TestHarness.Checks.Events
             {
                 smoke.Check(assertions);
                 observations["smoke"] = smoke;
+                if (handheld != null)
+                {
+                    context.SetPhase("returnToMenu");
+                    var returning = flow.ReturnToMenu();
+                    while (returning.MoveNext()) yield return returning.Current;
+                    foreach (object? step in handheld.Measure(context, true)) yield return step;
+                    handheld.Check(assertions);
+                    observations["handheld"] = handheld;
+                }
             }
             context.Complete(new EventCaseResult(check, assertions, () => frames[frames.Count - 1].Image, observations, frames));
         }
@@ -138,10 +161,6 @@ namespace ScriptSaber.TestHarness.Checks.Events
             internal bool HandOK { get; }
             internal bool Bomb { get; }
         }
-
-        internal static string[] ImageNames { get; } = new[] { "initial", "paused", "paused-held", "resumed", "seek",
-            "before-restart", "restart", "full-combo" }.Concat(CutPlan.Select(cut => cut.Name))
-                .Select(name => "events-" + name + ".png").ToArray();
 
         private static GameplayEventProbe? active;
         private readonly Harmony harmony = new Harmony("ScriptSaber.TestHarness.GameplayEvents");
@@ -315,9 +334,8 @@ namespace ScriptSaber.TestHarness.Checks.Events
             float time = audio.songTime;
             var leftFrame = ProbeHand(left.Saber, time);
             var rightFrame = ProbeHand(right.Saber, time);
-            using var screenshot = Screenshot.Capture();
-            if (!screenshot.HasImage)
-                throw new InvalidOperationException("Unity did not return the composed Solo gameplay frame.");
+            string image = "events-" + name + ".png";
+            using var screenshot = Screenshot.Capture(image);
             Color32[] pixels = screenshot.GetPixels32();
             leftFrame.MeasurePixels(pixels, screenshot.Width, screenshot.Height);
             rightFrame.MeasurePixels(pixels, screenshot.Width, screenshot.Height);
@@ -326,7 +344,7 @@ namespace ScriptSaber.TestHarness.Checks.Events
             var frame = new Frame
             {
                 Name = name,
-                Image = "events-" + name + ".png",
+                Image = image,
                 Number = Time.frameCount,
                 Width = screenshot.Width,
                 Height = screenshot.Height,

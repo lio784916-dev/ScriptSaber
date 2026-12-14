@@ -23,7 +23,7 @@ impl Editor {
     }
 
     pub fn insert(&mut self, text: &str) {
-        let clean = single_line(text, LABEL_LIMIT - self.text.len());
+        let clean = single_line(text, LABEL_LIMIT.saturating_sub(self.text.len()));
         self.text.insert_str(self.caret, &clean);
         self.caret += clean.len();
         self.preedit.clear();
@@ -63,16 +63,7 @@ impl Editor {
             }
         }
         self.preedit.clear();
-        let mut position = 0.0;
-        self.caret = 0;
-        for c in self.text.chars() {
-            let advance = atlas.advance(c) * FONT_SIZE;
-            if x < position + advance * 0.5 {
-                break;
-            }
-            position += advance;
-            self.caret += c.len_utf8();
-        }
+        self.caret = rows::hit_x(&self.text, x, atlas);
     }
 
     pub fn measure(text: &str, atlas: &Atlas) -> f32 {

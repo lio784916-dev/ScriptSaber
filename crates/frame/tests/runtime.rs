@@ -75,6 +75,88 @@ fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
 }
 
 #[test]
+fn every_event_round_trips_through_its_abi_slot_and_mask() {
+    for (i, kind) in FrameEvent::KINDS.into_iter().enumerate() {
+        assert_eq!(FrameEvent::from_name(kind.name()), Some(kind));
+        assert_eq!(FrameEvent::from_code(i as u32 + 1), Some(kind));
+        assert_eq!(kind.kind_mask(), 1 << i);
+        let shared = kind == FrameEvent::FullCombo;
+        let mut history = SongEventHistory::default();
+        assert!(!history.record(1.0, shared.then_some(FrameHand::Left), kind));
+        assert!(history.record(1.0, (!shared).then_some(FrameHand::Left), kind));
+        for hand in [FrameHand::Left, FrameHand::Right] {
+            for mask in [0, kind.kind_mask()] {
+                let context = history.context_masked(1.25, hand, 0.0, mask).unwrap();
+                let visible = mask != 0 && (shared || hand == FrameHand::Left);
+                let mut expected = [FrameEventState::default(); FrameEvent::KINDS.len()];
+                if visible {
+                    expected[i] = FrameEventState::new(0.25, 1);
+                }
+                assert_eq!(context.events, expected);
+                assert_eq!(
+                    context.latest(),
+                    Some(if visible { kind } else { FrameEvent::None })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn inconsistent_event_contexts_leave_output_untouched() {
+    let mut bytes = PROGRAM_HEADER.to_vec();
+    bytes.extend([
+        1,
+        0,
+        2,
+        1,
+        0,
+        HANDLER,
+        FramePart::Blade as u8,
+        COLOR,
+        MESH,
+        0,
+    ]);
+    rgb(&mut bytes, 0xAB_CDEF);
+    let program = checked_program(bytes, [0; 3]);
+    let none = FrameEventState::default();
+    let event = FrameEventState::new(1.0, 1);
+    let mut states = [none; FrameEvent::KINDS.len()];
+    states[0] = event;
+    let mut updates = [FrameUpdate::default(); 2];
+    assert_eq!(
+        program.evaluate_with_context(
+            &FrameContext::new(0.0, 0, FrameEvent::NoteCut, states),
+            &mut updates
+        ),
+        Ok(1)
+    );
+    updates.swap(0, 1);
+    let before = updates;
+    for (latest, first, second) in [
+        (FrameEvent::None, event, none),
+        (FrameEvent::NoteCut, none, none),
+        (FrameEvent::NoteCut, event, FrameEventState::new(0.5, 1)),
+        (FrameEvent::NoteCut, FrameEventState::new(0.0, 0), none),
+        (FrameEvent::NoteCut, FrameEventState::new(-0.1, 1), none),
+        (FrameEvent::NoteCut, FrameEventState::new(f64::NAN, 1), none),
+        (
+            FrameEvent::NoteCut,
+            FrameEventState::new(f64::INFINITY, 1),
+            none,
+        ),
+    ] {
+        states[..2].copy_from_slice(&[first, second]);
+        let context = FrameContext::new(0.0, 0, latest, states);
+        assert_eq!(
+            program.evaluate_with_context(&context, &mut updates),
+            Err(FrameEvaluationError::InvalidEvents)
+        );
+        assert_eq!(updates, before);
+    }
+}
+
+#[test]
 fn aggregates_by_hand_with_shared_priority_order_and_song_seconds() {
     let mut history = SongEventHistory::default();
     assert!(history.record(0.0, Some(FrameHand::Left), FrameEvent::NoteCut));

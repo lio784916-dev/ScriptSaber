@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using ScriptSaber.TestHarness.Checks.Events;
-using ScriptSaber.TestHarness.Checks.Smoke;
 using ScriptSaber.TestHarness.Checks.Gameplay;
 using ScriptSaber.TestHarness.Checks.Handheld;
 using ScriptSaber.TestHarness.Checks.Menu;
@@ -21,6 +20,7 @@ namespace ScriptSaber.TestHarness.Execution
 {
     internal sealed partial class HarnessRun
     {
+        private Func<object>? motionDiagnostics;
         private SaberMenuProbe.Measurements? menuDiagnostics;
         private ReflectionProbeCheck? reflectionCheck;
         private SurfaceReflectionProbe? surfaceReflectionCheck;
@@ -28,6 +28,8 @@ namespace ScriptSaber.TestHarness.Execution
         private RequiredPartPixels[] requirePixels = Array.Empty<RequiredPartPixels>();
         private bool measureSurface;
         private bool colorOverride;
+
+        private static bool ReadingDiagnosticCube => ReflectionProbeCheck.ReadingCube;
 
         private void PublishError(string failurePhase, Exception failure) =>
             WriteJson("error.json", new
@@ -37,22 +39,18 @@ namespace ScriptSaber.TestHarness.Execution
                 sessionId,
                 processId,
                 inputSha256,
+                sourceHashes,
                 phase = failurePhase,
                 error = failure.ToString(),
                 gameplayEvents = eventDiagnostics?.Invoke(),
+                motion = motionDiagnostics?.Invoke(),
                 menuCheck = menuDiagnostics,
                 reflectionCheck,
                 surfaceReflectionCheck = surfaceReflectionCheck?.Stages,
                 gameErrors = FinishGameErrors(),
             });
 
-        private IEnumerable<string> ImageNames => MotionCapture.ImageNames
-            .Concat(GameplayEventProbe.ImageNames).Concat(SaberMenuProbe.ImageNames)
-            .Concat(MenuHandheldProbe.HandheldImages)
-            .Concat(reflectionCheck?.Images ?? Enumerable.Empty<string>())
-            .Concat(surfaceReflectionCheck?.Images ?? Enumerable.Empty<string>());
-
-        private void ValidateChecks(JObject request, string? eventCheck)
+        private IDisposable? SetUpChecks(JObject request, string? eventCheck)
         {
             requirePixels = SaberExpectation.ReadRequirePixels(request["requirePixels"]);
             measureSurface = (bool?)request["measureSurface"] == true;
@@ -61,29 +59,31 @@ namespace ScriptSaber.TestHarness.Execution
                 throw new InvalidDataException("Surface measurements require at least one named part and a motion case.");
             if (colorOverride && eventCheck != null)
                 throw new InvalidDataException("ColorOverride requires a motion case.");
+            menuProbeMode = Environment.GetEnvironmentVariable("SCRIPTSABER_VERIFY_MENU");
+            return string.IsNullOrEmpty(menuProbeMode) ? null : new SaberMenuProbe.PeerTab();
         }
 
         private IEnumerable PrepareChecks(JObject request, byte[] input, CaseContext context, string? eventCheck)
         {
             if ((bool?)request["reflectionCheck"] == true)
             {
-                reflectionCheck = new ReflectionProbeCheck(WriteAtomic);
+                reflectionCheck = new ReflectionProbeCheck(WriteImage);
                 yield return new WaitForEndOfFrame();
                 MeasureReflections(null);
             }
-            menuProbeMode = Environment.GetEnvironmentVariable("SCRIPTSABER_VERIFY_MENU");
             if ((bool?)request["surfaceReflectionCheck"] == true)
             {
                 if (measureSurface || eventCheck != null || !string.IsNullOrEmpty(menuProbeMode) && menuProbeMode != "handheld")
                     throw new InvalidDataException("SurfaceReflectionCheck requires a motion case or MenuCheck Handheld.");
-                surfaceReflectionCheck = new SurfaceReflectionProbe(WriteAtomic);
+                surfaceReflectionCheck = new SurfaceReflectionProbe(WriteImage, includeMenu: menuProbeMode == "handheld");
             }
             if (!string.IsNullOrEmpty(menuProbeMode))
             {
                 phase = "menuProbe";
                 menuDiagnostics = new SaberMenuProbe.Measurements();
                 using var probe = new SaberMenuProbe();
-                foreach (object? step in probe.Run(menuProbeMode!, input, context, menuDiagnostics, surfaceReflectionCheck))
+                foreach (object? step in probe.Run(menuProbeMode!, input, context, menuDiagnostics,
+                    surfaceReflectionCheck, (bool?)request["checkWidth"] == true))
                     yield return step;
             }
         }
@@ -95,6 +95,14 @@ namespace ScriptSaber.TestHarness.Execution
             SoloFixture fixture, GameplayModifiers modifiers, string? eventCheck, string expectedInputSha256,
             SaberExpectation? expectedSaber)
         {
+            if (eventCheck != null)
+            {
+                foreach (object? step in GameplayEventProbe.RunCase(eventCheck, expectedInputSha256, expectedSaber != null,
+                    flow, fixture, transitions, modifiers, context, reflectionCheck == null ? (Action<SaberManager>?)null
+                        : MeasureReflections, StockTrailObservation.Inspect))
+                    yield return step;
+                yield break;
+            }
             var menuMeasurements = menuDiagnostics;
             var playerOverride = colorOverride ? new MotionCapture.PlayerColorOverride() : null;
 
@@ -117,8 +125,8 @@ namespace ScriptSaber.TestHarness.Execution
                 var returnSteps = flow.ReturnToMenu();
                 while (returnSteps.MoveNext()) yield return returnSteps.Current;
                 transitions = flow.GetRestoredMenuTransitions();
-                sourceRead = null;
-                sourceReads = 0;
+                sources.Clear();
+                sourceHashes.Clear();
                 phase = "menuProbe";
                 using var toggleProbe = new SaberMenuProbe();
                 foreach (object? step in toggleProbe.EnableFromSolo(context, menuMeasurements))
@@ -127,7 +135,6 @@ namespace ScriptSaber.TestHarness.Execution
 
             using var firstGameplayTrail = menuMeasurements?.Handheld is MenuHandheldProbe.HandheldMeasurements handheld
                 ? new FirstGameplayTrailPose(handheld.FirstGameplayPoses) : null;
-            using var smoke = eventCheck == "Smoke" ? new SmokeInputs() : null;
             SoloGameplay solo = null!;
             foreach (object? step in StartSolo(flow, transitions, fixture, modifiers,
                 playerOverride?.Scheme, offScene, value => solo = value))
@@ -138,12 +145,9 @@ namespace ScriptSaber.TestHarness.Execution
             if (menuMeasurements != null)
                 compareMenuGameplay = (left, right, assertions) =>
                     SaberMenuProbe.CompareGameplay(solo, left, right, expectedSaber, disabled, assertions);
-            var steps = eventCheck != null
-                ? GameplayEventProbe.RunCase(eventCheck, expectedInputSha256, expectedSaber != null, flow, fixture, solo,
-                    context, observeReflections, StockTrailObservation.Inspect, smoke)
-                : MotionCapture.RunCase(solo, context, expectedInputSha256, expectedSaber, requirePixels,
-                    measureSurface, playerOverride, menuProbeMode, menuMeasurements, disabled?.Observation,
-                    compareMenuGameplay, surfaceReflectionCheck, observeReflections);
+            var steps = MotionCapture.RunCase(solo, context, expectedInputSha256, expectedSaber, requirePixels,
+                measureSurface, playerOverride, menuMeasurements, disabled?.Observation,
+                compareMenuGameplay, surfaceReflectionCheck, observeReflections, diagnostics => motionDiagnostics = diagnostics);
             foreach (object? step in Forward(steps))
                 yield return step;
         }
@@ -182,7 +186,6 @@ namespace ScriptSaber.TestHarness.Execution
             WriteJson("result.json", result);
             string failedChecks = string.Join(", ", assertions.Where(check => !check.Value).Select(check => check.Key));
             WriteLog(failedChecks.Length == 0 ? $"Case {CaseId} passed." : $"Case {CaseId} failed: {failedChecks}.");
-            outcome = resultOutcome;
         }
 
         private void MeasureReflections(SaberManager? sabers)

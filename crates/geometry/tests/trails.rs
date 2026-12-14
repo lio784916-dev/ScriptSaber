@@ -4,6 +4,44 @@ use scriptsaber_geometry::trail::{
 };
 
 #[test]
+fn last_stop_wins_at_every_duplicate_in_static_and_frame_paints() {
+    use scriptsaber_geometry::trail::{sample_frame_color, sample_trail_color};
+    use scriptsaber_model::{
+        BladeColor, FrameGradient, FramePaint, GradientStop, TrailColor, TrailSample,
+    };
+    for (positions, age, winner) in [
+        ([0., 0., 0.5, 1.], 0., 1),
+        ([0., 0.5, 0.5, 1.], 0.5, 2),
+        ([0., 0.5, 1., 1.], 1., 3),
+        ([0.5; 4], 0.5, 3),
+    ] {
+        let stops: Vec<_> = positions
+            .into_iter()
+            .enumerate()
+            .map(|(index, position)| GradientStop {
+                position,
+                color: if index == winner {
+                    BladeColor::PlayerColor
+                } else {
+                    BladeColor::FixedSrgb([255, 0, 0])
+                },
+            })
+            .collect();
+        let paint = FramePaint::Gradient(FrameGradient::new(&stops).unwrap());
+        let player = [10, 20, 30];
+        let expected = TrailSample {
+            color_srgb: player,
+            bloom_alpha: 0.75,
+        };
+        assert_eq!(
+            sample_trail_color(&TrailColor::Gradient(stops), age, player, 0.75),
+            expected
+        );
+        assert_eq!(sample_frame_color(&paint, age, player, 0.75), expected);
+    }
+}
+
+#[test]
 fn matches_legacy_at_adjacent_subdivision_thresholds() {
     let screen = TrailProjection {
         matrix: [

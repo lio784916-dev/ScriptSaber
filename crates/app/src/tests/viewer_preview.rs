@@ -185,10 +185,12 @@ adjust { length = 1.5 }
         Some(0)
     );
     assert_eq!(app.song_time(), 1.0);
-    let paints = app
+    let paint = app
         .evaluate(crate::ContentKind::Active, right, 1.0, 0.0)
+        .unwrap()
+        .next()
         .unwrap();
-    assert_eq!(paints[0].paint.stops[0].color, 0xff0000ff);
+    assert_eq!(paint.paint.stops[0].color, 0xff0000ff);
 
     app.step(0.125).unwrap();
     click_control(&mut app, UiAction::Tempo(Slower));

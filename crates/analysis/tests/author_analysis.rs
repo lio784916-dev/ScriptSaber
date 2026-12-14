@@ -250,6 +250,30 @@ trail {}";
 }
 
 #[test]
+fn exact_decimal_limits_survive_recovery() {
+    for (emission, scale, valid) in [
+        ("8.0000000000000000000", "1.00000000000000000", true),
+        ("8.0000000000000000001", "1.00000000000000001", false),
+    ] {
+        let source = format!(
+            "blade {{
+            let section = path2(0mm,0mm).lineTo(1mm,0mm).lineTo(0mm,1mm).close()
+            let a = box(1mm,1mm,1mm).emission({emission})
+            let b = section.extrude(1mm, endScale = {scale})
+        }} grip {{}} trail {{ let edge = line(z = 0mm, width = 1mm, emission = 1 + 2) }}"
+        );
+        assert_eq!(scriptsaber_lang::open(source.as_bytes()).is_ok(), valid);
+        let broken = format!("let bad = missing\n{source}");
+        let analysis = analyze(&broken);
+        for name in ["a", "b"] {
+            assert_eq!(has_type(&analysis, name, ValueType::Mesh), valid);
+        }
+        assert!(has_type(&analysis, "edge", ValueType::Trail));
+        assert_diagnostic_count(&analysis, if valid { 1 } else { 3 });
+    }
+}
+
+#[test]
 fn checks_recovered_bindings_against_production_semantics() {
     let source = r#"
 let broken = unknown

@@ -87,6 +87,7 @@ cbuffer Scene : register(b0) {
     float4 noiseParams;
     float4 normalParams;
     uint4 noiseSeeds;
+    row_major float3x4 inversePlacement;
 };
 struct Pixel {
     float4 pos : SV_Position;
@@ -98,7 +99,7 @@ Pixel vs(float3 pos : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0) {
     Pixel output;
     output.pos = mul(float4(pos, 1), viewProjection);
     output.normal = normal;
-    output.local = pos;
+    output.local = mul(inversePlacement, float4(pos, 1));
     output.uv = uv;
     return output;
 }
@@ -251,22 +252,27 @@ float4 ps(Pixel input) : SV_Target {
     if (stripeParams.x > 0.0)
         rgb *= StripeColor(input.uv);
 
-    float4 noise = 0.0;
-    if (noiseParams.x > 0.0) {
-        noise = SampleNoise(input.local, noiseParams.x, noiseSeeds.x);
-        rgb *= lerp(noiseParams.y, noiseParams.z, noise.x);
-    }
+    #if COLOR_NOISE || NORMAL_NOISE
+    float4 noise;
+    #endif
+    #if COLOR_NOISE
+    noise = SampleNoise(input.local, noiseParams.x, noiseSeeds.x);
+    rgb *= lerp(noiseParams.y, noiseParams.z, noise.x);
+    #endif
 
-    if (optics.w == 0.0) {
-        float3 normal = normalize(input.normal);
-        if (normalParams.x > 0.0 && normalParams.y > 0.0) {
-            if (normalParams.x != noiseParams.x || noiseSeeds.y != noiseSeeds.x)
-                noise = SampleNoise(input.local, normalParams.x, noiseSeeds.y);
-            normal = PerturbNormal(normal, noise.yzw, normalParams.x, normalParams.y);
-        }
-        float3 viewNormal = normalize(mul(float4(normal, 0), viewMatrix).xyz);
-        rgb = LightSurface(rgb, viewNormal);
-    }
+    #if !UNLIT
+    float3 normal = normalize(input.normal);
+    #if NORMAL_NOISE
+    #if COLOR_NOISE
+    if (normalParams.x != noiseParams.x || noiseSeeds.y != noiseSeeds.x)
+    #endif
+        noise = SampleNoise(input.local, normalParams.x, noiseSeeds.y);
+    float3 gradient = mul(noise.yzw, (float3x3)inversePlacement);
+    normal = PerturbNormal(normal, gradient, normalParams.x, normalParams.y);
+    #endif
+    float3 viewNormal = normalize(mul(float4(normal, 0), viewMatrix).xyz);
+    rgb = LightSurface(rgb, viewNormal);
+    #endif
 
     rgb *= color.a;
     return float4(LinearToSrgbChannel(rgb.r), LinearToSrgbChannel(rgb.g), LinearToSrgbChannel(rgb.b), 1.0);
@@ -282,7 +288,7 @@ Pixel vs(float3 pos : POSITION, float4 color : COLOR) {
     output.color = color;
     return output;
 }
-float4 ps(Pixel input) : SV_Target { return input.color; }
+float4 ps(Pixel input) : SV_Target { return float4(input.color.rgb * input.color.a, input.color.a); }
 )";
 
 struct PreviewConstants {
@@ -296,9 +302,10 @@ struct PreviewConstants {
     float noise[4];
     float normals[4];
     uint32_t noise_seeds[4];
+    ScriptSaberPreviewRigidTransform inverse;
 };
 
-struct TrailVertex { XMFLOAT3 position; uint32_t color; };
+struct TrailVertex { XMFLOAT3 position; float color[4]; };
 
 void linear_rgb(uint32_t color, float (&channels)[4]) {
     for (uint32_t channel = 0; channel < 3; ++channel) {
@@ -307,10 +314,13 @@ void linear_rgb(uint32_t color, float (&channels)[4]) {
     }
 }
 
-winrt::com_ptr<ID3DBlob> compile(std::string_view source, const char* entry, const char* model) {
+winrt::com_ptr<ID3DBlob> compile(std::string_view source, const char* entry, const char* model, unsigned features = 0) {
     winrt::com_ptr<ID3DBlob> shader;
     winrt::com_ptr<ID3DBlob> diagnostics;
-    const auto result = D3DCompile(source.data(), source.size(), nullptr, nullptr, nullptr, entry, model,
+    const D3D_SHADER_MACRO defines[]{
+        {"COLOR_NOISE", features & 1 ? "1" : "0"}, {"NORMAL_NOISE", features & 2 ? "1" : "0"},
+        {"UNLIT", features & 4 ? "1" : "0"}, {nullptr, nullptr}};
+    const auto result = D3DCompile(source.data(), source.size(), nullptr, defines, nullptr, entry, model,
                                    D3DCOMPILE_ENABLE_STRICTNESS, 0, shader.put(), diagnostics.put());
     if (FAILED(result) && diagnostics) {
         throw std::runtime_error(std::string(static_cast<const char*>(diagnostics->GetBufferPointer())));
@@ -442,6 +452,8 @@ Renderer::Renderer(HWND window) {
     color.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     check_hresult(device_->CreateBlendState(&blend, blend_.put()), "Create straight alpha blend state");
 
+    color.SrcBlend = D3D11_BLEND_ONE;
+    check_hresult(device_->CreateBlendState(&blend, overlay_.put()), "Create premultiplied trail blend state");
     color.DestBlend = D3D11_BLEND_ONE;
     check_hresult(device_->CreateBlendState(&blend, additive_.put()), "Create additive preview blend state");
     D3D11_DEPTH_STENCIL_DESC depth{};
@@ -472,7 +484,7 @@ Renderer::Renderer(HWND window) {
     };
     const D3D11_INPUT_ELEMENT_DESC trail_elements[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(TrailVertex, position)},
-        {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(TrailVertex, color)},
+        {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(TrailVertex, color)},
     };
     auto pipeline = [&](std::string_view source, auto& elements, auto& vs, auto& ps, auto& layout) {
         auto vert = compile(source, "vs", "vs_5_0");
@@ -485,7 +497,12 @@ Renderer::Renderer(HWND window) {
                                                   vert->GetBufferSize(), layout.put()), "Create input layout");
     };
     pipeline(ui_shader, ui_elements, ui_vs_, ui_ps_, ui_layout_);
-    pipeline(preview_shader, preview_elements, preview_vs_, preview_ps_, preview_layout_);
+    pipeline(preview_shader, preview_elements, preview_vs_, preview_ps_[0], preview_layout_);
+    for (unsigned features = 1; features < preview_ps_.size(); ++features) {
+        const auto frag = compile(preview_shader, "ps", "ps_5_0", features);
+        check_hresult(device_->CreatePixelShader(frag->GetBufferPointer(), frag->GetBufferSize(), nullptr,
+                                                  preview_ps_[features].put()), "Create material variant");
+    }
     pipeline(trail_shader, trail_elements, trail_vs_, trail_ps_, trail_layout_);
     ui_constants_ = buffer(device_.get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(float) * 4, nullptr);
     preview_constants_ = buffer(device_.get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(PreviewConstants), nullptr);
@@ -506,14 +523,19 @@ Renderer::Surface Renderer::create_surface(uint32_t width, uint32_t height) {
     Surface surface{};
     surface.width = width;
     surface.height = height;
-    auto color = texture_desc(width, height, color_format, D3D11_BIND_RENDER_TARGET);
+    auto color = texture_desc(width, height, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D11_BIND_RENDER_TARGET);
     check_hresult(device_->CreateTexture2D(&color, nullptr, surface.color.put()), "Create offscreen color target");
     if (samples_ > 1) {
         color.SampleDesc.Count = samples_;
         check_hresult(device_->CreateTexture2D(&color, nullptr, surface.multisampled.put()), "Create multisample color target");
     }
     auto draw_color = surface.multisampled ? surface.multisampled.get() : surface.color.get();
-    check_hresult(device_->CreateRenderTargetView(draw_color, nullptr, surface.target.put()), "Create color target view");
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    view.ViewDimension = samples_ > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+    view.Format = color_format;
+    check_hresult(device_->CreateRenderTargetView(draw_color, &view, surface.target.put()), "Create color target view");
+    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    check_hresult(device_->CreateRenderTargetView(draw_color, &view, surface.linear_blend.put()), "Create linear blending view");
     auto depth = texture_desc(width, height, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D11_BIND_DEPTH_STENCIL);
     depth.SampleDesc.Count = samples_;
     winrt::com_ptr<ID3D11Texture2D> depth_texture;
@@ -563,6 +585,7 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
         }
         atlas_generation_ = step.atlas_generation;
     }
+    preview_clock_ = step.preview_time_s;
     const auto scene = runtime.preview();
     if (scene_generation_ == step.scene_generation
         && sample.time_s == sample_.time_s && sample.speed_mps == sample_.speed_mps) return;
@@ -575,8 +598,12 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
         std::vector<TrailVertex> vertices;
         vertices.reserve(lines.size() * 2);
         for (auto line = lines.rbegin(); line != lines.rend(); ++line) {
-            vertices.push_back({XMFLOAT3(line->start_m), line->color});
-            vertices.push_back({XMFLOAT3(line->end_m), line->color});
+            TrailVertex point{XMFLOAT3(line->start_m), {}};
+            for (unsigned i = 0; i < 4; ++i)
+                point.color[i] = ((line->color >> (i * 8)) & 255) / 255.0f;
+            vertices.push_back(point);
+            point.position = XMFLOAT3(line->end_m);
+            vertices.push_back(point);
         }
         grid_ = buffer(device_.get(), D3D11_BIND_VERTEX_BUFFER, vertices.size() * sizeof(TrailVertex), vertices.data());
     }
@@ -585,7 +612,7 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
     for (uint32_t index = 0; index < scene_.mesh_count; ++index) {
         auto data = runtime.mesh(index);
         meshes_.push_back({upload(data.vertices.data(), data.vertices.size() * sizeof(ScriptSaberMeshVertex),
-                                  data.indices), data.info, runtime.preview_material(index)});
+                                  data.indices), data.info, runtime.preview_material(index), runtime.preview_mesh_inverse(index)});
     }
     if (!scene_.studio && scene_.hand != SCRIPTSABER_PREVIEW_LEFT && sample.speed_mps >= 0) {
         for (const auto& update : runtime.evaluate(sample)) {
@@ -601,16 +628,11 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
         std::vector<TrailVertex> vertices;
         vertices.reserve(data.vertices.size());
         for (const auto& vertex : data.vertices) {
-            float color[4]{};
-            linear_rgb(vertex.color, color);
-            uint32_t rgba = vertex.color & 0xff000000;
-            for (unsigned channel = 0; channel < 3; ++channel) {
-                const auto linear = color[channel] * data.info.emission;
-                const auto srgb = linear <= 0.0031308f
-                    ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
-                rgba |= static_cast<uint32_t>(std::round(255.0f * std::clamp(srgb, 0.0f, 1.0f))) << (channel * 8);
-            }
-            vertices.push_back({XMFLOAT3(vertex.position), rgba});
+            TrailVertex point{XMFLOAT3(vertex.position), {}};
+            linear_rgb(vertex.color, point.color);
+            for (unsigned i = 0; i < 3; ++i) point.color[i] *= data.info.emission;
+            point.color[3] = vertex.intensity;
+            vertices.push_back(point);
         }
         trails_.push_back({upload(vertices.data(), vertices.size() * sizeof(TrailVertex), data.indices), data.info});
     }
@@ -678,6 +700,7 @@ void Renderer::draw_preview(float dpi, const Surface& surface) {
     XMStoreFloat4x4(&constants.view_matrix, view);
     if (grid_) {
         context_->OMSetRenderTargets(1, &color, nullptr);
+        context_->OMSetBlendState(overlay_.get(), nullptr, UINT_MAX);
         context_->IASetInputLayout(trail_layout_.get());
         context_->VSSetShader(trail_vs_.get(), nullptr, 0);
         context_->PSSetShader(trail_ps_.get(), nullptr, 0);
@@ -687,20 +710,23 @@ void Renderer::draw_preview(float dpi, const Surface& surface) {
         auto vertices = grid_.get();
         context_->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
         context_->Draw(scene_.grid_count * 2, 0);
+        context_->OMSetBlendState(blend_.get(), nullptr, UINT_MAX);
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     }
     context_->OMSetRenderTargets(1, &color, surface.depth.get());
     context_->IASetInputLayout(preview_layout_.get());
     context_->VSSetShader(preview_vs_.get(), nullptr, 0);
-    context_->PSSetShader(preview_ps_.get(), nullptr, 0);
     context_->RSSetState(mesh_rasterizer_.get());
     for (const auto& mesh : meshes_) {
         const auto& material = mesh.material;
+        const unsigned features = (material.texture == SCRIPTSABER_TEXTURE_NOISE ? 1u : 0u)
+            | (material.unlit ? 4u : material.normal_map && material.normal_height > 0 ? 2u : 0u);
+        context_->PSSetShader(preview_ps_[features].get(), nullptr, 0);
         linear_rgb(mesh.info.color, constants.color);
         constants.color[3] = material.emission;
         linear_rgb(material.stripe_colors[0], constants.stripe_first);
         linear_rgb(material.stripe_colors[1], constants.stripe_second);
-        const float optics[]{material.metallic, material.roughness, material.fresnel, static_cast<float>(material.unlit)};
+        const float optics[]{material.metallic, material.roughness, material.fresnel, 0.0f};
         const float noise[]{material.noise_scale, material.noise_range[0], material.noise_range[1]};
         const float stripes[]{static_cast<float>(material.stripe_repeat), static_cast<float>(material.stripe_axis)};
         const float normals[]{material.normal_scale, material.normal_height};
@@ -710,6 +736,7 @@ void Renderer::draw_preview(float dpi, const Surface& surface) {
         std::ranges::copy(normals, constants.normals);
         constants.noise_seeds[0] = material.noise_seed;
         constants.noise_seeds[1] = material.normal_seed;
+        constants.inverse = mesh.inverse;
         context_->UpdateSubresource(preview_constants_.get(), 0, nullptr, &constants, 0, 0);
         draw_geometry(mesh.geometry, sizeof(ScriptSaberMeshVertex), 0, mesh.geometry.count);
     }
@@ -717,9 +744,11 @@ void Renderer::draw_preview(float dpi, const Surface& surface) {
     context_->IASetInputLayout(trail_layout_.get());
     context_->VSSetShader(trail_vs_.get(), nullptr, 0);
     context_->PSSetShader(trail_ps_.get(), nullptr, 0);
+    color = surface.linear_blend.get();
+    context_->OMSetRenderTargets(1, &color, surface.depth.get());
     context_->OMSetDepthStencilState(trail_depth_.get(), 0);
     for (const auto& trail : trails_) {
-        context_->OMSetBlendState(trail.info.blend == SCRIPTSABER_BLEND_ALPHA ? blend_.get() : additive_.get(), nullptr, UINT_MAX);
+        context_->OMSetBlendState(trail.info.blend == SCRIPTSABER_BLEND_ALPHA ? overlay_.get() : additive_.get(), nullptr, UINT_MAX);
         draw_geometry(trail.geometry, sizeof(TrailVertex), 0, trail.geometry.count);
     }
     context_->OMSetDepthStencilState(nullptr, 0);
@@ -844,7 +873,8 @@ JsonObject Renderer::snapshot() const {
     flag(result, L"enabled", saber_.enabled != 0);
     flag(result, L"stockTrail", saber_.stock_trail != 0);
     field(result, L"eventMask", saber_.event_mask);
-    field(result, L"previewTime", sample_.time_s);
+    field(result, L"previewTime", preview_clock_);
+    field(result, L"diagnosticTime", sample_.time_s);
     field(result, L"previewSpeed", sample_.speed_mps >= 0 && !scene_.studio ? sample_.speed_mps : scene_.speed_mps);
     JsonArray trails;
     for (const auto& trail : trails_) {

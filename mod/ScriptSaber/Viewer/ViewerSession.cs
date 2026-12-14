@@ -11,8 +11,8 @@ namespace ScriptSaber.Viewer
 {
     internal sealed class ViewerSession : MonoBehaviour
     {
-        private static readonly uint DefaultLeft = SaberShaders.Rgba(new Color32(234, 71, 85, 255));
-        private static readonly uint DefaultRight = SaberShaders.Rgba(new Color32(95, 190, 255, 255));
+        private const uint DefaultLeft = AbiConstants.VIEWER_LEFT_RGBA;
+        private const uint DefaultRight = AbiConstants.VIEWER_RIGHT_RGBA;
 
         private readonly List<(uint Generation, Texture2D Texture)> atlas = new List<(uint, Texture2D)>();
         private readonly HashSet<string> registeredAdjusted = new HashSet<string>(StringComparer.Ordinal);
@@ -62,7 +62,7 @@ namespace ScriptSaber.Viewer
                 if (runtime == null)
                 {
                     runtime = new RuntimeSession(native, host);
-                    files.Refresh(runtime, registeredAdjusted);
+                    files.RefreshViewer(runtime, registeredAdjusted);
                 }
 
                 for (int index = 0; index < panels.Length; index++)

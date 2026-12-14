@@ -78,11 +78,12 @@ try {
     $instance = Get-HarnessInstance $BeatSaberDir
     $gameDirectory = $instance.directory
     $executable = $instance.executable
+    $selectionFixture = Join-Path $PSScriptRoot 'fixtures\menu-selection.scriptsaber'
     if ($MenuCheck -ceq 'Handheld') {
         if ($InputPath) { throw 'Handheld uses its dedicated input and cannot be combined with InputPath.' }
         $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-handheld.scriptsaber'
     } elseif ($MenuCheck -and [string]::IsNullOrEmpty($InputPath)) {
-        $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-selection.scriptsaber'
+        $InputPath = $selectionFixture
     } elseif ($SurfaceReflectionCheck -and [string]::IsNullOrEmpty($InputPath)) {
         $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-handheld.scriptsaber'
     }
@@ -111,7 +112,9 @@ try {
 
     $deploymentInput = $inputSnapshot
     if (Test-SameHarnessPath $inputFile $instance.activeInputPath) { $deploymentInput = '' }
-    Install-Harness $instance $runDirectory $deploymentInput ([ref] $phase) -PreserveSelection:($MenuCheck -in @('Restore', 'Hide', 'Reset')) -MenuSelection:($MenuCheck -eq 'Save')
+    $allowSmoke = $eventMode -and -not $ReflectionCheck
+    $version = Install-Harness $instance $runDirectory $deploymentInput ([ref] $phase) -AllowSmoke:$allowSmoke `
+        -PreserveSelection:($MenuCheck -in @('Restore', 'Hide', 'Reset')) -MenuSelection:($MenuCheck -eq 'Save')
 
     $phase = 'launch'
     Assert-GameStopped $executable
@@ -140,27 +143,20 @@ try {
     $gameReaders += $gameProcess.StandardError
     $gameOutputCopies += $gameReaders[1].BaseStream.CopyToAsync($gameLogs[1])
 
-    $run = @{ directory = $runDirectory; runId = $runId; caseId = $caseId; gameProcess = $gameProcess }
+    $run = @{ directory = $runDirectory; runId = $runId; caseId = $caseId; gameProcess = $gameProcess; gameVersion = $version }
     $phase = 'ready'
-    $null = Wait-Signal $run 'ready' '' ([Diagnostics.Stopwatch]::StartNew()) $ReadyTimeoutSeconds
+    $ready = Wait-Signal $run 'ready' '' ([Diagnostics.Stopwatch]::StartNew()) $ReadyTimeoutSeconds
+    Assert-HarnessReady $ready $version $ownedProcessId
     $phase = 'request'
-    $request = @{
-        runId = $runId
-        caseId = $caseId
-        inputPath = $inputSnapshot
-        requirePixels = @($RequirePixels)
-        environment = $Environment
-    }
+    $request = New-CaseRequest $runId $caseId $inputSnapshot $RequirePixels $Environment $MeasureSurface $ColorOverride $ReflectionCheck
     if ($eventMode) { $request.eventCheck = $eventMode }
-    if ($MeasureSurface) { $request.measureSurface = $true }
-    if ($ColorOverride) { $request.colorOverride = $true }
-    if ($ReflectionCheck) { $request.reflectionCheck = $true }
+    if ($MenuCheck -in @('Save', 'Restore', 'Hide') -and (Test-SameHarnessPath $inputFile $selectionFixture)) {
+        $request.checkWidth = $true
+    }
     if ($SurfaceReflectionCheck) { $request.surfaceReflectionCheck = $true }
     Write-JsonFile (Join-Path $runDirectory 'request.json') $request
 
-    $case = Complete-Case $run $CaseTimeoutSeconds $inputSnapshot $RequirePixels ([ref] $phase) $MenuCheck $eventMode `
-        -MeasureSurface $MeasureSurface -ColorOverride $ColorOverride -Environment $Environment -ReflectionCheck $ReflectionCheck `
-        -SurfaceReflectionCheck $SurfaceReflectionCheck
+    $case = Complete-Case $run $CaseTimeoutSeconds $request ([ref] $phase) $MenuCheck
     $exitCode = $case.exitCode
     $message = $case.message
 } catch {

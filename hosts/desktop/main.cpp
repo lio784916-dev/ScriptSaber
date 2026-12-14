@@ -37,12 +37,11 @@ Commands: list, folder DIR, beat-saber DIR, select ID,
           ai get [--fields CSV], ai diagnostics, ai bounds [all|blade|grip|PART],
           ai new [NAME], ai save [NAME], ai write --stdin|--file FILE, ai complete LINE COL, ai step N|last|PART,
           ai rotate DEG, ai swing stop|play [BPM] [advance SECONDS], ai event EVENT [left|right],
-          ai combo N, ai capture [focus all|blade|grip|PART|z=LENGTH|z=MIN..MAX] [zoom FACTOR] [pitch DEG]
+          ai combo N, ai capture [focus all|blade|grip|PART|z=LENGTH|z=MIN..MAX] [zoom FACTOR] [hand both|left|right] [pitch DEG]
           [view front|side|top|bottom|iso] [angle DEG] [mode 3d|section|texture|material]
           [step N|last|PART] [swing BPM SECONDS] [highlight] [isolate] [size N|WxH] --out OUTPUT.png,
           click X Y, move X Y, press X Y, release X Y, scroll X Y DELTA, key KEY, text TEXT,
           text-file FILE, preedit TEXT, advance SECONDS, focus-lost, state, status, capture OUTPUT.png, quit (live only)
-Keys: backspace, delete, left, right, home, end, enter, escape, copy, paste
 )";
 
 uint32_t dimension(std::wstring_view value) {
@@ -166,7 +165,7 @@ void parse(Options& options) {
         std::vector<std::wstring> values;
         while (index < argc && std::wstring_view(raw[index]) != L"--then") values.emplace_back(next());
         if (op == L"save" && values.size() == 2) values[1] = utf16(read_bytes(values[1], source_limit));
-        if ((op == L"capture" || op == L"folder" || op == L"beat-saber") && values.size() == 1) {
+        if ((op == L"capture" || op == L"folder" || op == L"beat-saber" || op == L"text-file") && values.size() == 1) {
             values[0] = fs::absolute(values[0]).native();
         }
         if (op == L"studio" && values.size() == 2 && values[0] == L"open") {
@@ -481,7 +480,8 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR, int) {
     try {
         parse(options);
         if (options.mode == Mode::Help) {
-            if (!emit(usage)) MessageBoxW(nullptr, usage.data(), L"ScriptSaber commands", MB_OK);
+            const auto help = std::wstring(usage) + L"Keys: " + key_names() + L"\n";
+            if (!emit(help)) MessageBoxW(nullptr, help.c_str(), L"ScriptSaber commands", MB_OK);
             return 0;
         }
         if (options.mode == Mode::Gui) return run_gui(options, module);

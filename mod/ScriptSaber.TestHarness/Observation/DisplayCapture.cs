@@ -10,9 +10,19 @@ namespace ScriptSaber.TestHarness.Observation
 
         private Screenshot(Texture2D texture) => this.texture = texture;
 
-        internal static Screenshot Capture() => new Screenshot(ScreenCapture.CaptureScreenshotAsTexture());
+        internal static Screenshot Capture(string image)
+        {
+            var texture = ScreenCapture.CaptureScreenshotAsTexture();
+            if (texture == null)
+                throw new InvalidOperationException($"Unity did not return {image}.");
+            if (texture.width <= 0 || texture.height <= 0)
+            {
+                Object.Destroy(texture);
+                throw new InvalidOperationException($"Unity returned an empty image for {image}.");
+            }
+            return new Screenshot(texture);
+        }
 
-        internal bool HasImage => !(texture is null);
         internal int Width => texture.width;
         internal int Height => texture.height;
         internal Color32[] GetPixels32() => texture.GetPixels32();
@@ -25,7 +35,7 @@ namespace ScriptSaber.TestHarness.Observation
     {
         internal static void WriteScreenshot(string name, Action<string, byte[]> write)
         {
-            using var screenshot = Screenshot.Capture();
+            using var screenshot = Screenshot.Capture(name);
             write(name, screenshot.EncodePng(screenshot.GetPixels32()));
         }
 

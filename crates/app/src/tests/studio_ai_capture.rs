@@ -10,6 +10,32 @@ use serde_json::Value;
 use serde_json::json;
 
 #[test]
+fn ai_play_remembers_tempo_for_both_stop_paths_but_capture_does_not() {
+    for ui_stop in [false, true] {
+        let mut app = App::new().unwrap();
+        reply(&mut app, "ai swing play 120", "");
+        let saved = complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+        if ui_stop {
+            workspace_hit(&mut app, UiAction::SwingPlayback);
+        } else {
+            reply(&mut app, "ai swing stop", "");
+        }
+        assert_eq!(app.swing, Swing::Stopped);
+        assert_eq!(app.settings.swing_bpm, 120.0);
+        assert!(app.next_action().is_none());
+        let mut restored = App::new().unwrap();
+        restored.load_state(&saved).unwrap();
+        reply(&mut restored, "ai swing play", "");
+        assert_eq!(restored.swing.bpm(), Some(120.0));
+        reply(&mut restored, "ai capture swing 60 0.25", "");
+        assert_eq!(restored.swing.bpm(), Some(60.0));
+        workspace_hit(&mut restored, UiAction::SwingPlayback);
+        assert_eq!(restored.settings.swing_bpm, 120.0);
+        assert!(restored.next_action().is_none());
+    }
+}
+
+#[test]
 fn ai_capture_sizes_are_optional_and_restore_the_normal_layout() {
     use scriptsaber_views::AiAction;
 
@@ -236,7 +262,19 @@ fn ai_trials_step_rotate_and_capture_the_live_preview() {
         app.preview_mesh(1).unwrap().info.color,
         scriptsaber_preview::rgb([255, 0, 0])
     );
-    let swing = chat_result(&mut app, "swing play 120 advance 0.125");
+    paste_ai(&mut app, "swing play 120 advance 0.125");
+    let saved = complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap()["swing_bpm"],
+        120.0
+    );
+    let swing: Value = serde_json::from_slice(&complete(
+        &mut app,
+        ActionKind::WriteClipboard,
+        IoResult::Success,
+        &[],
+    ))
+    .unwrap();
     assert_eq!(swing["swing"], json!({"bpm":120.0,"phase":0.5}));
     assert_eq!(swing["previewTime"], 0.125);
     assert_eq!(

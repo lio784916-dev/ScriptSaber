@@ -14,27 +14,33 @@ namespace ScriptSaber.Viewer
         private readonly GameObject root;
         private readonly Mesh mesh;
         private readonly Material lines, marks;
-        private (float Min, float Max, int Count) geometry;
+        private (float Min, float Max, int Count, uint Plain, uint Marked) geometry;
 
         internal PreviewGridVisual(Transform parent, SaberShaders shaders)
         {
-            root = new GameObject("ScriptSaber world grid") { layer = parent.gameObject.layer };
-            root.SetActive(false);
-            root.transform.SetParent(parent, false);
-            mesh = new Mesh { name = root.name, indexFormat = IndexFormat.UInt32 };
-            root.AddComponent<MeshFilter>().sharedMesh = mesh;
-            var renderer = root.AddComponent<MeshRenderer>();
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
-            lines = CreateMaterial();
-            marks = CreateMaterial();
-            renderer.sharedMaterials = new[] { lines, marks };
-
-            Material CreateMaterial()
+            try
             {
-                var material = shaders.CreateSurfaceMaterial();
-                material.name = root.name;
-                return material;
+                root = new GameObject("ScriptSaber world grid");
+                root.layer = parent.gameObject.layer;
+                root.SetActive(false);
+                root.transform.SetParent(parent, false);
+                mesh = new Mesh();
+                mesh.name = root.name;
+                mesh.indexFormat = IndexFormat.UInt32;
+                root.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = root.AddComponent<MeshRenderer>();
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                lines = shaders.CreateSurfaceMaterial();
+                lines.name = root.name;
+                marks = shaders.CreateSurfaceMaterial();
+                marks.name = root.name;
+                renderer.sharedMaterials = new[] { lines, marks };
+            }
+            catch
+            {
+                Dispose();
+                throw;
             }
         }
 
@@ -42,11 +48,22 @@ namespace ScriptSaber.Viewer
         {
             root.transform.localPosition = Vector3.right * depth;
             root.SetActive(true);
-            var next = (segments[0].EndY, segments[0].StartY, segments.Length);
+            float low = float.PositiveInfinity, high = float.NegativeInfinity;
+            uint plain = 0, markedColor = 0;
+            foreach (var segment in segments)
+            {
+                if (segment.Mark == 0) plain = segment.Color;
+                else
+                {
+                    markedColor = segment.Color;
+                    low = Mathf.Min(low, Mathf.Min(segment.StartY, segment.EndY));
+                    high = Mathf.Max(high, Mathf.Max(segment.StartY, segment.EndY));
+                }
+            }
+            var next = (low, high, segments.Length, plain, markedColor);
             if (geometry == next) return;
-
-            SaberShaders.SetBaseColor(lines, SaberShaders.ColorFromSrgb(segments[2].Color));
-            SaberShaders.SetBaseColor(marks, SaberShaders.ColorFromSrgb(segments[0].Color));
+            SaberShaders.SetBaseColor(lines, SaberShaders.ColorFromSrgb(plain));
+            SaberShaders.SetBaseColor(marks, SaberShaders.ColorFromSrgb(markedColor));
             var vertices = new List<Vector3>();
             var lineIndices = new List<int>();
             var markIndices = new List<int>();

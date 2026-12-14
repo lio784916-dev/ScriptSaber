@@ -3,7 +3,7 @@ use scriptsaber_abi::{
     ContentKind, EvaluatedPaint, HostKind, Pane, PreviewGridLine, PreviewScene, STEP_SCENE_CHANGED,
     SaberInfo, TrailColorSample, TrailFrame, TrailInfo, TrailProjection, TrailSection,
 };
-use scriptsaber_authoring::content::{ContentPaint, TrailPlaybackError};
+use scriptsaber_authoring::content::{ContentPaint, TrailPlaybackError, trail_frame_paint};
 use scriptsaber_model::FrameHand;
 use scriptsaber_preview::{
     AxialDrag, HandSelection, PreviewMesh, PreviewSurface, PreviewTrail, SaberContent, evaluated,
@@ -13,7 +13,7 @@ use scriptsaber_studio as studio;
 use scriptsaber_ui::font::AtlasPage;
 use scriptsaber_ui::painter::{Rect, UiMesh};
 use scriptsaber_views::{Layout, SlotId};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 impl App {
     pub fn step(&mut self, dt: f32) -> Result<Step, AppError> {
@@ -284,36 +284,44 @@ impl App {
         }
     }
 
-    pub(crate) fn paints(
-        &self,
+    fn paints(
+        &mut self,
         kind: ContentKind,
         hand: FrameHand,
         time: f64,
         speed: f32,
-    ) -> Result<Vec<ContentPaint>, AppError> {
+    ) -> Result<Cow<'_, [ContentPaint]>, AppError> {
         if !time.is_finite() || !speed.is_finite() || speed < 0.0 {
             return Err(AppError::InvalidArgument);
         }
-        if kind == ContentKind::Preview && self.preview_is_studio {
-            return self
+        match kind {
+            ContentKind::Active => self
+                .assembly
+                .active_paints(hand, time, speed)
+                .map(Cow::Borrowed),
+            ContentKind::Preview if self.preview_is_studio => self
                 .studio
                 .as_ref()
                 .ok_or(AppError::InvalidState)?
                 .preview_paints(&self.preview_content, hand, time, speed)
-                .map_err(|_| AppError::InvalidSource);
+                .map(Cow::Owned)
+                .map_err(|_| AppError::InvalidSource),
+            ContentKind::Preview => self
+                .assembly
+                .preview_paints(hand, time, speed)
+                .map(Cow::Owned),
         }
-        self.assembly
-            .paints(hand, time, speed, kind == ContentKind::Preview)
     }
 
     pub fn evaluate(
-        &self,
+        &mut self,
         kind: ContentKind,
         hand: FrameHand,
         time: f64,
         speed: f32,
-    ) -> Result<Vec<EvaluatedPaint>, AppError> {
-        self.paints(kind, hand, time, speed).map(evaluated)
+    ) -> Result<impl ExactSizeIterator<Item = EvaluatedPaint> + '_, AppError> {
+        let paints = self.paints(kind, hand, time, speed)?;
+        Ok((0..paints.len()).map(move |index| evaluated(paints[index])))
     }
 
     pub fn trail_geometry(
@@ -337,28 +345,30 @@ impl App {
             })
     }
 
-    pub fn trail_colors(
-        &self,
+    pub fn trail_colors<'a>(
+        &'a mut self,
         kind: ContentKind,
         index: u32,
         frame: Option<(FrameHand, f64, f32)>,
         player: [u8; 3],
-        ages: &[f32],
-    ) -> Result<Vec<TrailColorSample>, AppError> {
-        let trail = self.content(kind).trail(index).ok_or(AppError::NotFound)?;
+        ages: &'a [f32],
+    ) -> Result<impl ExactSizeIterator<Item = TrailColorSample> + 'a, AppError> {
+        self.content(kind).trail(index).ok_or(AppError::NotFound)?;
         if !ages.iter().all(|age| age.is_finite()) {
             return Err(AppError::InvalidArgument);
         }
-        let paints = frame
-            .map(|(hand, time, speed)| self.paints(kind, hand, time, speed))
-            .transpose()?
-            .unwrap_or_default();
+        let paint = match frame {
+            Some((hand, time, speed)) => {
+                trail_frame_paint(&self.paints(kind, hand, time, speed)?, index)
+            }
+            None => None,
+        };
+        let trail = self.content(kind).trail(index).ok_or(AppError::NotFound)?;
         Ok(trail
-            .colors(index, &paints, player, ages)
+            .colors(paint, player, ages)
             .map(|sample| TrailColorSample {
                 color: rgb(sample.color_srgb),
                 bloom_alpha: sample.bloom_alpha,
-            })
-            .collect())
+            }))
     }
 }

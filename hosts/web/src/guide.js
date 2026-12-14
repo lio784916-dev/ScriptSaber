@@ -1,9 +1,6 @@
-import { assetUrl, getLatestRelease, loadReleases } from "./releases.js";
+import { assetUrl, loadReleases } from "./releases.js";
 
 const languageButton = document.querySelector('[data-action="language"]');
-const versionBadge = document.getElementById("guide-version-badge");
-const modDownloads = document.getElementById("guide-mod-downloads");
-const desktopDownloads = document.getElementById("guide-desktop-downloads");
 const releaseList = document.getElementById("release-list");
 
 const translations = Array.from(document.querySelectorAll("[data-ja]"), element => ({
@@ -39,35 +36,8 @@ function makeButton(url, label, filename, primary) {
 }
 
 function renderReleases(language) {
-  const latest = getLatestRelease(manifest);
-  if (!latest) return;
+  if (!manifest) return;
   const isJa = language === "ja";
-
-  if (versionBadge) {
-    versionBadge.textContent = latest.status === "preview"
-      ? (isJa ? `v${latest.version} 先行公開` : `v${latest.version} Preview`)
-      : `v${latest.version}`;
-  }
-
-  modDownloads.replaceChildren();
-  for (const mod of latest.mods) {
-    modDownloads.append(makeButton(
-      assetUrl(manifest.repository, latest.tag, mod.asset),
-      isJa ? `PC Mod をダウンロード (BS ${mod.gameVersion})` : `Download PC Mod (BS ${mod.gameVersion})`,
-      mod.asset,
-      true,
-    ));
-  }
-
-  desktopDownloads.replaceChildren();
-  if (latest.desktop) {
-    desktopDownloads.append(makeButton(
-      assetUrl(manifest.repository, latest.tag, latest.desktop.asset),
-      isJa ? `Windows アプリ (v${latest.version})` : `Windows App (v${latest.version})`,
-      latest.desktop.asset,
-      false,
-    ));
-  }
 
   releaseList.replaceChildren();
   for (const release of manifest.releases) {

@@ -1,10 +1,12 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use scriptsaber_geometry::EvaluatedMeshGeometry;
+use scriptsaber_geometry::{EvaluatedMeshGeometry, SectionPoint};
 
-use scriptsaber_model::{MeshDefinition, MeshKind, MeshMaterial, TextureValue, TrailKind};
+use scriptsaber_model::{
+    MeshDefinition, MeshKind, MeshMaterial, TextureValue, TrailDefinition, TrailKind,
+};
 
-use super::{Diagnostic, Parser, SourceLocation, parser};
+use super::{Diagnostic, Parser, SceneHandle, ScenePoint, SourceLocation, parser};
 
 /// A completed geometry operation. Nested calls precede the operation that uses their result.
 #[derive(Clone, Debug, PartialEq)]
@@ -255,9 +257,18 @@ impl<'a> Parser<'a> {
         location: Option<SourceLocation>,
         start: usize,
         operation: &str,
-        material: SceneMaterial,
+        name: Option<&Arc<str>>,
+        value: MeshMaterial,
+        meshes: &[MeshDefinition],
     ) {
-        if let Some((trace, location)) = self.geometry_trace.as_mut().zip(location) {
+        self.record_scene_meshes(meshes, None);
+        if let Some(((trace, location), name)) =
+            self.geometry_trace.as_mut().zip(location).zip(name)
+        {
+            let material = SceneMaterial {
+                name: Arc::clone(name),
+                value,
+            };
             // A nested texture call can finish before its enclosing material property.
             trace.push_at(
                 location,
@@ -406,6 +417,19 @@ impl<'a> Parser<'a> {
         })
     }
 
+    pub(super) fn nested_method(
+        &mut self,
+    ) -> Result<(&'a str, usize, Option<ActiveOperation<'a>>), Diagnostic> {
+        let previous = self
+            .geometry_trace
+            .as_mut()
+            .and_then(|trace| trace.active.take());
+        let target = previous.as_ref().and_then(|operation| operation.target);
+        let (method, start) = self.operation_method(target)?;
+        Ok((method, start, previous))
+    }
+
+    /// 子操作の成功時だけ親に戻す。失敗時は子を残し、停止位置と操作名を対応させる。
     pub(super) fn restore_operation(&mut self, previous: Option<ActiveOperation<'a>>) {
         if let Some(trace) = &mut self.geometry_trace {
             trace.active = previous;
@@ -445,16 +469,26 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(super) fn record_geometry(
+    pub(super) fn record_mesh_step(
         &mut self,
         offset: usize,
         operation: &str,
         target: (MeshKind, &'a str),
-        change: GeometryChange,
+        change: Option<&GeometryChange>,
+        meshes: &[MeshDefinition],
+        current: Option<&MeshDefinition>,
     ) {
         if let Some(trace) = &mut self.geometry_trace {
-            trace.push(self.source, offset..self.offset, operation, target, change);
+            let change = change.expect("a traced mesh has a geometry change");
+            trace.push(
+                self.source,
+                offset..self.offset,
+                operation,
+                target,
+                change.clone(),
+            );
         }
+        self.record_scene_meshes(meshes, current);
     }
 
     pub(super) fn record_trail(
@@ -463,7 +497,10 @@ impl<'a> Parser<'a> {
         operation: &str,
         name: &str,
         change: GeometryChange,
+        meshes: &[MeshDefinition],
+        trails: &[TrailDefinition],
     ) {
+        self.record_scene_trail(meshes, trails);
         if let Some(trace) = &mut self.geometry_trace {
             trace.push_trail(self.source, offset..self.offset, operation, name, change);
         }
@@ -476,8 +513,10 @@ impl<'a> Parser<'a> {
         name: &'a str,
         mesh: &MeshDefinition,
         end_scale: Option<f32>,
+        meshes: &[MeshDefinition],
     ) -> Option<GeometryChange> {
         self.record_scene_mesh_created(mesh.kind(), name);
+        self.record_scene_meshes(meshes, Some(mesh));
         let trace = self.geometry_trace.as_mut()?;
         let change = GeometryChange::for_mesh(mesh, end_scale);
         trace.push(
@@ -488,6 +527,46 @@ impl<'a> Parser<'a> {
             change.clone(),
         );
         Some(change)
+    }
+}
+
+pub(super) struct SectionHistory<'a, 'm> {
+    pub target: (MeshKind, &'a str),
+    pub meshes: &'m [MeshDefinition],
+    pub handles: Vec<SceneHandle>,
+    pub bounds: Option<Bounds<2>>,
+    pub points: usize,
+}
+
+impl<'a> SectionHistory<'a, '_> {
+    pub fn record(
+        &mut self,
+        parser: &mut Parser<'a>,
+        start: usize,
+        method: &str,
+        section: &[SectionPoint],
+        handles: impl IntoIterator<Item = (&'static str, ScenePoint)>,
+    ) {
+        let closed = method == "close";
+        parser.record_scene_section(self.meshes, section, closed, &mut self.handles, handles);
+        if let Some(trace) = &mut parser.geometry_trace {
+            let bounds = match self.bounds {
+                Some(mut bounds) if !closed => {
+                    bounds.extend(section[self.points..].iter().map(|point| point.position));
+                    bounds
+                }
+                _ => Bounds::from_points(section.iter().map(|point| point.position)),
+            };
+            self.bounds = Some(bounds);
+            self.points = section.len();
+            trace.push(
+                parser.source,
+                start..parser.offset,
+                method,
+                self.target,
+                bounds.section(section.len(), closed),
+            );
+        }
     }
 }
 

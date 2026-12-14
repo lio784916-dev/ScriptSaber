@@ -3,7 +3,7 @@ mod command;
 
 use std::sync::Arc;
 
-use scriptsaber_abi::{ActionKind, IoResult, MAX_SOURCE_BYTES, Pane};
+use scriptsaber_abi::{ActionKind, HostKind, IoResult, MAX_SOURCE_BYTES, Pane};
 use scriptsaber_authoring::{
     NEW_SOURCE_TEMPLATE, Result,
     catalog::{Entry, Work},
@@ -43,16 +43,30 @@ impl App {
         Studio::new(id, name, source, draft)
     }
 
-    pub(crate) fn new_source(&mut self) -> Result<()> {
+    pub(crate) fn source_replacement_error(&self) -> Option<&'static str> {
+        let language = self.settings.language;
         if self.source_is_saving() {
-            return Err("Wait for the source save to complete".into());
+            return Some(language.text(
+                "Wait for the source save to complete",
+                "作品の保存完了をお待ちください",
+            ));
         }
         if self
             .studio
             .as_ref()
             .is_some_and(|studio| studio.origin().is_empty() && studio.dirty())
         {
-            return Err("Save or revert the current new source first".into());
+            return Some(language.text(
+                "Save or revert the current new source first",
+                "新規作品を保存するか変更を破棄してください",
+            ));
+        }
+        None
+    }
+
+    pub(crate) fn new_source(&mut self) -> Result<()> {
+        if let Some(error) = self.source_replacement_error() {
+            return Err(error.into());
         }
         let name = self.studio_copy_name("saber.scriptsaber");
         self.install_studio(Studio::new(
@@ -101,11 +115,22 @@ impl App {
     }
 
     fn attach_studio(&mut self, mut studio: Studio) {
+        self.ai.cancel_paste();
         studio.set_editor_focus(self.page == Page::Source);
         self.studio = Some(studio);
         self.update_source_focus();
         self.scene_dirty = true;
         self.ui_dirty = true;
+    }
+
+    fn studio_file_entry(&self, id: &str) -> Option<&Entry> {
+        self.catalog.entries.iter().find(|entry| {
+            if self.host == HostKind::Web {
+                entry.id == id
+            } else {
+                entry.id.eq_ignore_ascii_case(id)
+            }
+        })
     }
 
     fn studio_copy_name(&self, name: &str) -> String {
@@ -120,12 +145,7 @@ impl App {
             } else {
                 format!("{stem}-edit-{count}.scriptsaber")
             };
-            if !self
-                .catalog
-                .entries
-                .iter()
-                .any(|entry| entry.id.eq_ignore_ascii_case(&name))
-            {
+            if self.studio_file_entry(&name).is_none() {
                 return name;
             }
             count += 1;
@@ -133,6 +153,7 @@ impl App {
     }
 
     pub(crate) fn archive_source_workspace(&mut self) {
+        self.ai.cancel_paste();
         if let Some(studio) = self.studio.take() {
             if !studio.origin().is_empty() {
                 if let Some(draft) = studio.draft() {
@@ -235,6 +256,7 @@ impl App {
             Ok(Intent::Copy(text)) => {
                 let result = self.request(ActionKind::WriteClipboard, text.into_bytes());
                 let studio = self.studio.as_mut().unwrap();
+                studio.begin_copy(result);
                 let status = if result.is_some() {
                     self.settings
                         .language
@@ -285,9 +307,17 @@ impl App {
         }
     }
 
+    fn source_save_name<'a>(&self, studio: &'a Studio) -> &'a str {
+        if self.host == HostKind::Web {
+            studio.filename()
+        } else {
+            studio.filename().trim()
+        }
+    }
+
     fn source_for_save(&self) -> Result<(String, Arc<Work>)> {
         let studio = self.studio.as_ref().ok_or("No source loaded")?;
-        self.source_for_save_as(studio, studio.filename().trim())
+        self.source_for_save_as(studio, self.source_save_name(studio))
     }
 
     fn source_for_save_as(&self, studio: &Studio, id: &str) -> Result<(String, Arc<Work>)> {
@@ -297,18 +327,8 @@ impl App {
         if !source_filename(id) {
             return Err("Set a valid .scriptsaber filename in the filename field.".into());
         }
-        let id = self
-            .catalog
-            .entries
-            .iter()
-            .find(|entry| entry.id.eq_ignore_ascii_case(id))
-            .map_or(id, |entry| entry.id.as_str())
-            .to_owned();
-        if self
-            .catalog
-            .index(&id)
-            .is_some_and(|index| self.catalog.entries[index].builtin || id != studio.origin())
-        {
+        let entry = self.studio_file_entry(id);
+        if entry.is_some_and(|entry| entry.builtin || entry.id != studio.origin()) {
             return Err(
                 "That file already exists. Choose another filename in the filename field.".into(),
             );
@@ -317,17 +337,18 @@ impl App {
         self.actions
             .reserve(1)
             .map_err(|_| "Could not queue the source save.")?;
-        Ok((id, work))
+        Ok((entry.map_or(id, |entry| entry.id.as_str()).to_owned(), work))
     }
 
     fn finish_studio(&mut self) -> Result<()> {
         let (id, work) = self.source_for_save()?;
-        self.queue_source_save(id, work)
+        self.queue_source_save(id, work).map(drop)
     }
 
-    fn queue_source_save(&mut self, id: String, work: Arc<Work>) -> Result<()> {
+    fn queue_source_save(&mut self, id: String, work: Arc<Work>) -> Result<u32> {
+        let update = self.studio.as_ref().unwrap().origin() == id;
         let action = self
-            .save_source(&id, &work.source)
+            .request_source_save(&id, &work.source, update)
             .map_err(|_| "Could not queue the source save.")?;
         let studio = self.studio.as_mut().unwrap();
         studio.begin_save(
@@ -336,7 +357,7 @@ impl App {
             work,
             self.settings.language.text("Saving…", "保存中…"),
         );
-        Ok(())
+        Ok(action)
     }
 
     fn commit_studio(&mut self, id: String, work: Arc<Work>) -> Result<()> {
@@ -379,7 +400,8 @@ impl App {
         })();
         match outcome {
             Ok(snapshot) => {
-                self.request(ActionKind::WriteClipboard, snapshot.into_bytes());
+                let action = self.request(ActionKind::WriteClipboard, snapshot.into_bytes());
+                self.studio.as_mut().unwrap().begin_copy(action);
             }
             Err(error) => self.set_status(&error.to_string()),
         }
@@ -443,13 +465,21 @@ impl App {
                 .unwrap_or("I/O canceled or failed")
         };
         if let Some((filename, work)) = studio.take_save(id) {
+            let chat = self
+                .actions
+                .chat_save
+                .take_if(|action| *action == id)
+                .is_some();
             let outcome = if result == IoResult::Success {
-                self.commit_studio(filename, work)
+                self.commit_studio(filename.clone(), work)
             } else {
                 Err(error().into())
             };
-            if let Err(error) = outcome {
+            if let Err(error) = &outcome {
                 self.studio.as_mut().unwrap().set_status(error.to_string());
+            }
+            if chat {
+                self.finish_chat_save(filename, outcome);
             }
         } else {
             let pasted = kind == ActionKind::ReadClipboard && {
@@ -463,6 +493,9 @@ impl App {
             if !pasted {
                 if kind != ActionKind::WriteClipboard {
                     return Ok(false);
+                }
+                if !studio.take_copy(id) {
+                    return Ok(true);
                 }
                 let status = if result == IoResult::Success {
                     self.settings

@@ -79,6 +79,13 @@ fn recovery_reports_independent_errors_and_links_forward_parameter_references() 
         Some(Scope::Blade)
     );
     assert_eq!(analysis.scope_at(width_declaration), Some(Scope::Global));
+    assert!(
+        analysis
+            .declarations()
+            .iter()
+            .any(|d| d.range.start == width_declaration
+                && d.value_type == ValueType::Number(Dimension::Length))
+    );
 }
 
 #[test]

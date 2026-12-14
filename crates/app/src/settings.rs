@@ -19,7 +19,7 @@ pub(crate) struct Settings {
     #[serde(with = "LanguageFormat")]
     pub language: Language,
     pub selected: String,
-    pub events: [bool; 5],
+    pub events: [bool; scriptsaber_model::FrameEvent::KINDS.len()],
     pub swing_bpm: f64,
 }
 
@@ -30,7 +30,7 @@ impl Default for Settings {
             enabled: true,
             language: Language::En,
             selected: builtin_examples()[0].id(),
-            events: [true; 5],
+            events: [true; scriptsaber_model::FrameEvent::KINDS.len()],
             swing_bpm: MIN_TEMPO,
         }
     }

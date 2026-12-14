@@ -94,7 +94,44 @@ fn ai_get_reports_an_empty_vertex_budget_when_source_evaluation_halts() {
         assert_eq!(result["totalVertices"], 0);
         assert_eq!(result["maxVertices"], 20000);
         assert_eq!(result["vertexBudgetWarning"], false);
+        assert_eq!(reply(&mut app, "ai bounds", "")["ok"], false);
     }
+    let source = "blade { let used = sphere(20mm, segments = 64, rings = 32).flat()
+        let body = torus(8mm, 2mm).radial(16) }";
+    reply(&mut app, "ai write", source);
+    assert_eq!(reply(&mut app, "ai get", "")["result"]["totalVertices"], 0);
+    let bounds = reply(&mut app, "ai bounds", "");
+    assert!(
+        bounds["error"].as_str().unwrap().contains("8976 vertices"),
+        "{bounds}"
+    );
+}
+
+#[test]
+fn ai_reports_the_revision_of_retained_steps_until_repaired() {
+    let mut app = App::new().unwrap();
+    let valid = "blade { let body = box(1mm, 2mm, 3mm) } grip {} trail {}";
+    let mut views = Vec::new();
+    for source in [valid, "blade { delete missing }", valid] {
+        reply(&mut app, "ai write", source);
+        let result = reply(&mut app, "ai get fields stepSource,steps,source", "");
+        assert_eq!(result["result"]["source"], source);
+        views.push(result["result"].clone());
+    }
+    assert_eq!(views[0]["steps"], views[1]["steps"]);
+    assert!(!views[1]["steps"].as_array().unwrap().is_empty());
+    for (i, view) in views.iter().enumerate() {
+        let source = &view["stepSource"];
+        assert_eq!(source["stale"], i == 1);
+        assert_eq!(
+            source["displayedRevision"] != source["currentRevision"],
+            i == 1
+        );
+    }
+    assert_eq!(
+        views[0]["stepSource"]["displayedRevision"],
+        views[1]["stepSource"]["displayedRevision"]
+    );
 }
 
 #[test]

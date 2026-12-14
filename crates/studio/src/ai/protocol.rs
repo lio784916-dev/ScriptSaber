@@ -1,13 +1,14 @@
+use scriptsaber_abi::{MAX_CAPTURE_DIMENSION, MIN_CAPTURE_DIMENSION};
 use scriptsaber_authoring::{Result, Swing};
 use scriptsaber_model::{FrameEvent, FrameHand};
 use scriptsaber_ui::painter::Rect;
 
-use scriptsaber_preview::{Focus, HandSelection};
+use scriptsaber_preview::{Focus, HandSelection, PreviewCamera};
 use scriptsaber_views::{DisplayMode, Language};
 
 const REFERENCE: &str = include_str!("dsl-reference.txt");
 const COMMANDS: &str = "\
-get [--fields <csv>] — Read workspace state. Fields: file,dirty,diagnostics,stop,stepCount,displayMode,angleDeg,pitchDeg,focus,zoom,hand,swing,previewTime,combo,source,meshes,totalVertices,maxVertices,vertexBudgetWarning,steps. Request steps explicitly to get the operation list. meshes lists the name and vertex count of each live right-hand mesh. Merged meshes also list leaf {name, vertices} entries in sources.
+get [--fields <csv>] — Read workspace state. Fields: {fields}. Request steps explicitly for the displayed operation list. Check stepSource for displayedRevision, currentRevision and stale before using line numbers. When evaluation halts, get reports no final meshes and bounds returns an error. meshes lists the name and vertex count of each live right-hand mesh. Merged meshes also list leaf {name, vertices} entries in sources.
 diagnostics — Read only the file, dirty state, and diagnostics.
 new [name] — Open a 1 m starter with an optional .scriptsaber filename. Retains the draft of a catalog work. A replaced unsaved new workspace is reported separately.
 save [name] — Save to the workspace file or save as the supplied .scriptsaber filename.
@@ -22,7 +23,7 @@ combo <N> — Set the trial combo (unsigned 32-bit integer) at the current previ
 capture [focus <all|blade|grip|part.name|z=<len>|z=<min>..<max>>] [zoom <0.25..16>] [hand <both|right|left>] [pitch <-90..90>] [view <front|side|top|bottom|iso>] [angle <deg>] [mode <3d|section|texture|material>] [step <N|last|part.name>] [swing <bpm> <seconds>] [highlight] [isolate] [size <N|WxH>]
     Defaults to completed 3D with the current hand selection, an upright stopped pose, and regular materials. With step alone, the operation sets the mode. A named step defaults to the last geometry operation, or the last operation if it has no geometry steps. Use step <part.name> mode material to select its latest material step. With mode alone, section selects the latest path-drawing step, while texture and material select the latest step with that data. To inspect a lathe outline, specify its step and mode section.
     Explicit focus defaults to 3D and fits the selected hand (right when both are selected) while showing its surrounding parts. Use capture focus grip.ring zoom 0.8 to frame the ring with more of its surroundings. Zoom sets the camera distance relative to the fit; values below 1 move it farther away. Use focus z=-250mm for a slab extending 60mm either side, or focus z=-280mm..-180mm for explicit limits in saber coordinates. Lengths use mm, cm, or m and allow negative values and zero. An empty slab returns an error.
-    Use isolate in 3D to draw only the focused meshes, or the step's target mesh if focus is all. Use size 1024 for a 1024px square or size 1280x720 for a rectangle. Each dimension is 256..=2048 pixels, independent of the window.
+    Use isolate in 3D to draw only the focused meshes, or the step's target mesh if focus is all. Use size 1024 for a 1024px square or size 1280x720 for a rectangle. Each dimension is {min}..={max} pixels, independent of the window.
     Presets set (angle, pitch): front (0, 0), side (90, 0), top (0, 89), bottom (0, -89), iso (35, 30). Explicit angle and pitch override the preset. The live camera clamps pitch to ±89°. The step, mode, framing, and swing stay visible after capture. Swing starts upright and advances by the given seconds.
 write, step, rotate, swing, event, combo, capture, new, and save show the result in Studio, opening the AI tab from other tabs. get, diagnostics, bounds, and complete leave the current tab and preview in place.";
 
@@ -37,11 +38,7 @@ pub fn chat_guide(language: Language) -> String {
 pub fn agent_guide(host: &Host) -> String {
     let live = host.live_prefix();
     let exe = host.exe();
-    let pipe_arg = if host.pipe.is_empty() {
-        String::new()
-    } else {
-        format!(" --pipe {}", host.pipe)
-    };
+    let pipe_arg = host.pipe_arg();
     guide(&format!(
         "Inspect and edit the running ScriptSaber app with {live} <command>.\n\
          Read the current source with {live} get. Omit --pipe for the default pipe (desktop).\n\
@@ -55,7 +52,16 @@ pub fn agent_guide(host: &Host) -> String {
 }
 
 fn guide(intro: &str) -> String {
-    format!("{intro}\n\nAI commands\n{COMMANDS}\n\nScriptSaber v1 DSL reference\n{REFERENCE}")
+    let fields = GetField::ALL
+        .iter()
+        .map(|field| field.name())
+        .collect::<Vec<_>>()
+        .join(",");
+    let commands = COMMANDS
+        .replace("{fields}", &fields)
+        .replace("{min}", &MIN_CAPTURE_DIMENSION.to_string())
+        .replace("{max}", &MAX_CAPTURE_DIMENSION.to_string());
+    format!("{intro}\n\nAI commands\n{commands}\n\nScriptSaber v1 DSL reference\n{REFERENCE}")
 }
 
 #[derive(Default)]
@@ -89,23 +95,27 @@ impl Host {
         }
     }
 
-    fn live_prefix(&self) -> String {
-        let exe = self.exe();
+    fn pipe_arg(&self) -> String {
         if self.pipe.is_empty() {
-            format!(r#""{exe}" live ai"#)
+            String::new()
         } else {
-            format!(r#""{exe}" live --pipe {} ai"#, self.pipe)
+            format!(" --pipe {}", self.pipe)
         }
+    }
+
+    fn live_prefix(&self) -> String {
+        format!(r#""{}" live{} ai"#, self.exe(), self.pipe_arg())
     }
 
     pub fn prompt(&self, request: &str) -> String {
         let mut prompt = format!(
             "Inspect and edit the running ScriptSaber app via live AI commands.\n\
-             First run \"{}\" ai-guide for the DSL specification and exact CLI commands.\n\
+             First run \"{}\" ai-guide{} for the DSL specification and exact CLI commands.\n\
              Use {} <command> to work with the open saber.\n\
              Verify that diagnostics is empty before finishing.\n\
              Capture and visually inspect PNGs of the preview at relevant angles or steps.",
             self.exe(),
+            self.pipe_arg(),
             self.live_prefix(),
         );
         if !request.trim().is_empty() {
@@ -150,27 +160,49 @@ fn parse_focus(text: &str) -> Result<Focus> {
     })
 }
 
-pub(super) const GET_FIELDS: &[&str] = &[
-    "file",
-    "dirty",
-    "diagnostics",
-    "stop",
-    "stepCount",
-    "displayMode",
-    "angleDeg",
-    "pitchDeg",
-    "focus",
-    "zoom",
-    "hand",
-    "swing",
-    "previewTime",
-    "combo",
-    "source",
-    "meshes",
-    "totalVertices",
-    "maxVertices",
-    "vertexBudgetWarning",
-];
+macro_rules! get_fields {
+    ($($field:ident => $key:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        pub enum GetField { $($field),+ }
+
+        impl GetField {
+            const ALL: &[Self] = &[$(Self::$field),+];
+
+            pub(super) fn name(self) -> &'static str {
+                match self { $(Self::$field => $key),+ }
+            }
+
+            fn parse(name: &str) -> Result<Self> {
+                Self::ALL.iter().copied().find(|field| field.name() == name)
+                    .ok_or_else(|| format!("Unknown get field: {name:?}").into())
+            }
+        }
+    };
+}
+
+get_fields! {
+    File => "file",
+    Dirty => "dirty",
+    Diagnostics => "diagnostics",
+    Stop => "stop",
+    StepCount => "stepCount",
+    StepSource => "stepSource",
+    DisplayMode => "displayMode",
+    AngleDeg => "angleDeg",
+    PitchDeg => "pitchDeg",
+    Focus => "focus",
+    Zoom => "zoom",
+    Hand => "hand",
+    Swing => "swing",
+    PreviewTime => "previewTime",
+    Combo => "combo",
+    Source => "source",
+    Meshes => "meshes",
+    TotalVertices => "totalVertices",
+    MaxVertices => "maxVertices",
+    VertexBudgetWarning => "vertexBudgetWarning",
+    Steps => "steps",
+}
 
 #[derive(Default)]
 pub struct Capture<'a> {
@@ -188,7 +220,7 @@ pub struct Capture<'a> {
 }
 
 pub enum Command<'a> {
-    Get(Vec<&'a str>),
+    Get(Vec<GetField>),
     Diagnostics,
     Bounds(Focus),
     New(Option<&'a str>),
@@ -269,20 +301,24 @@ pub fn parse<'a>(input: &'a str, origin: Origin<'a>) -> Result<Command<'a>> {
     }
     let fields: Vec<_> = line.split_ascii_whitespace().collect();
     Ok(match fields.as_slice() {
-        ["get"] => Command::Get(Vec::new()),
+        ["get"] => Command::Get(
+            GetField::ALL
+                .iter()
+                .copied()
+                .filter(|f| *f != GetField::Steps)
+                .collect(),
+        ),
         ["get", "--fields" | "fields", _, ..] => {
             let (_, csv) = arguments
                 .trim_start()
                 .split_once(char::is_whitespace)
                 .unwrap();
-            let requested = csv.split(',').map(str::trim).collect::<Vec<_>>();
-            if let Some(field) = requested
-                .iter()
-                .find(|field| **field != "steps" && !GET_FIELDS.contains(field))
-            {
-                return Err(format!("Unknown get field: {field:?}").into());
-            }
-            Command::Get(requested)
+            Command::Get(
+                csv.split(',')
+                    .map(str::trim)
+                    .map(GetField::parse)
+                    .collect::<Result<_>>()?,
+            )
         }
         ["diagnostics"] => Command::Diagnostics,
         ["bounds"] => Command::Bounds(Focus::All),
@@ -370,8 +406,8 @@ pub fn parse_capture_size(text: &str) -> Result<[u32; 2]> {
         value
             .parse::<u32>()
             .ok()
-            .filter(|number| (256..=2048).contains(number))
-            .ok_or("capture size requires N or WxH with each dimension in 256..=2048 pixels")
+            .filter(|number| (MIN_CAPTURE_DIMENSION..=MAX_CAPTURE_DIMENSION).contains(number))
+            .ok_or_else(|| format!("capture size requires N or WxH with each dimension in {MIN_CAPTURE_DIMENSION}..={MAX_CAPTURE_DIMENSION} pixels"))
     };
     Ok([parse(width)?, parse(height)?])
 }
@@ -466,8 +502,8 @@ fn parse_capture<'a>(mut fields: &[&'a str]) -> Result<Capture<'a>> {
                 preset = Some(match *view {
                     "front" => (0.0, 0.0),
                     "side" => (90.0, 0.0),
-                    "top" => (0.0, 89.0),
-                    "bottom" => (0.0, -89.0),
+                    "top" => (0.0, PreviewCamera::MAX_PITCH),
+                    "bottom" => (0.0, -PreviewCamera::MAX_PITCH),
                     "iso" => (35.0, 30.0),
                     _ => return Err("view must be front, side, top, bottom, or iso".into()),
                 });

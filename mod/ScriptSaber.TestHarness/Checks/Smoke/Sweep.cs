@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using ScriptSaber.TestHarness.Checks.Trails;
+using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
 
@@ -15,7 +16,7 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
             if (trail == null || game == null) return;
             MeshMatches = trail.Name == "ribbon" && trail.RendererShown && trail.MeshAndTimesValid
                 && trail.SampleCount >= 2 && trail.IndexCount >= 6 && trail.LengthMm > 20f
-                && Enumerable.Range(0, 3).All(i => Math.Abs(trail.ColorRgba[i] - game[i]) <= 1f / 255f);
+                && Enumerable.Range(0, 3).All(i => Math.Abs(trail.TintLinear[i] - MaterialExpectation.Linear(game[i])) <= 1f / 255f);
             var region = PixelRegion.ProjectTriangles(camera, trail.PlaneVertices, trail.PlaneIndices);
             var result = region?.Measure(pixels, width, height);
             if (!result.HasValue) return;

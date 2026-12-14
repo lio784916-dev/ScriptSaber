@@ -2,12 +2,12 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use scriptsaber_frame::FrameHistory;
 use scriptsaber_lang::{
-    GeometryHalt, GeometryScene, GeometryStep, SceneFrameProgram, SceneHandle, SceneMesh,
-    SceneSection,
+    GeometryChange, GeometryHalt, GeometryScene, GeometryStep, PartialGeometry, SceneFrameProgram,
+    SceneHandle, SceneMesh, SceneSection,
 };
 use scriptsaber_model::{
     BladeColor, ColorTexture, FrameEvaluationError, FrameHand, FramePaint, FrameTarget,
-    FrameUpdate, MeshMaterial, TextureAxis, TrailBlend, TrailColor, TrailKind,
+    FrameUpdate, MeshKind, MeshMaterial, TextureAxis, TrailBlend, TrailColor, TrailKind,
 };
 use serde_json::{Value, json};
 
@@ -139,22 +139,29 @@ impl Session {
             .iter()
             .map(|mesh| (mesh.name.as_str(), (mesh.creation_stop, Vec::new())))
             .collect();
+        // A path is one contiguous chain, even when a later lathe selects it again.
         let mut section_provenance = Vec::new();
-        let section_target = geometry
+        if let Some(first) = geometry
             .section
             .as_ref()
             .and_then(|section| section.handles.first())
-            .map(|handle| &steps[handle.step - 1].target);
+        {
+            let start = first.step - 1;
+            let target = &steps[start].target;
+            for (index, step) in steps.iter().enumerate().skip(start) {
+                if !matches!(step.change, GeometryChange::Section { .. }) || &step.target != target
+                {
+                    break;
+                }
+                section_provenance.push(operation(index, step));
+            }
+        }
         for (index, step) in steps.iter().enumerate() {
             let target = step.target.as_ref();
             if let Some((creation_stop, operations)) = mesh_operations.get_mut(target)
                 && index + 1 >= *creation_stop
             {
                 operations.push(operation(index, step));
-            }
-            // The trace shares the target Arc across calls on the same binding.
-            if section_target.is_some_and(|section| Arc::ptr_eq(section, &step.target)) {
-                section_provenance.push(operation(index, step));
             }
         }
         let provenance: Vec<Arc<[_]>> = geometry
@@ -169,8 +176,7 @@ impl Session {
         let settings = self.view_settings();
         let [left, right] = evaluate_hands(
             settings,
-            frame,
-            geometry,
+            &displayed.geometry,
             self.preview_time_s,
             &self.events,
             player_colors,
@@ -268,14 +274,14 @@ impl Session {
                 .into_iter()
                 .filter_map(|update| match update.target {
                     FrameTarget::Mesh(index) => Some((
-                        0,
+                        scriptsaber_abi::PAINT_MESH,
                         frame.meshes.get(index).copied().flatten()? as u32,
                         update.paint,
                     )),
                     FrameTarget::Trail(index) => {
                         let index = frame.trails.get(index).copied().flatten()?;
                         (!trails.get(index)?.definition.has_color_override).then_some((
-                            1,
+                            scriptsaber_abi::PAINT_TRAIL,
                             index as u32,
                             update.paint,
                         ))
@@ -332,13 +338,11 @@ impl Session {
     pub fn sample_preview(&self, time_s: f64) -> Value {
         let preview = self.active_preview();
         let geometry = &preview.displayed.geometry.scene;
-        let frame = preview.displayed.geometry.frame.as_ref();
         let mut settings = *self.view_settings();
         settings.swing = settings.swing.at_time(time_s);
         let hands = evaluate_hands(
             &settings,
-            frame,
-            geometry,
+            &preview.displayed.geometry,
             time_s,
             &self.events,
             PLAYER_COLORS_SRGB,
@@ -383,13 +387,14 @@ struct FrameUpdates {
 
 fn evaluate_hands(
     settings: &ViewSettings,
-    frame: Option<&SceneFrameProgram>,
-    geometry: &GeometryScene,
+    preview: &PartialGeometry,
     time_s: f64,
     events: &EventTimeline,
     player_colors: [[u8; 3]; 2],
 ) -> [HandEvaluation; 2] {
-    let blade_length = blade_length(geometry);
+    let geometry = &preview.scene;
+    let frame = preview.frame.as_ref();
+    let blade_length = blade_length(preview);
     let history = frame
         .map(|frame| events.frame_history(&frame.program, time_s))
         .transpose();
@@ -432,14 +437,26 @@ fn evaluate_hands(
     hands
 }
 
-pub fn blade_length(geometry: &GeometryScene) -> f64 {
+pub fn blade_length(preview: &PartialGeometry) -> f64 {
+    let geometry = &preview.scene;
+    // Only a partial preview without any blade needs an estimate from other parts.
+    let only_blade = (preview.halt.is_none() && preview.displayed_stop == preview.steps.len())
+        || geometry
+            .meshes
+            .iter()
+            .any(|mesh| mesh.kind == MeshKind::Blade);
     let length = geometry
         .meshes
         .iter()
+        .filter(|mesh| !only_blade || mesh.kind == MeshKind::Blade)
         .flat_map(|mesh| &mesh.positions_m)
         .map(|position| f64::from(position[2]))
-        .fold(f64::NEG_INFINITY, f64::max);
-    if length > 0.0 { length } else { 1.0 }
+        .fold(0.0, f64::max);
+    if only_blade || length > 0.0 {
+        length
+    } else {
+        1.0
+    }
 }
 
 fn trail_center(vertices: &[TrailVertex]) -> [f64; 3] {
@@ -477,8 +494,12 @@ fn assign_trail_order(hands: &mut [HandEvaluation; 2]) {
 }
 
 impl RenderTrail {
+    pub fn center(&self) -> [f64; 3] {
+        trail_center(&self.vertices)
+    }
+
     pub fn depth(&self) -> f64 {
-        trail_center(&self.vertices)[0]
+        self.center()[0]
     }
 }
 
@@ -510,7 +531,7 @@ fn build_trails(
 }
 
 impl RenderScene<'_> {
-    /// JSON view of the same scene consumed by native renderers.
+    /// Evaluated geometry and provenance before host framing and Studio display modes.
     pub fn to_json(&self) -> Value {
         let [left, right] = &self.hands;
         let source = &self.source;

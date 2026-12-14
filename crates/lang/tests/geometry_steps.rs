@@ -37,7 +37,10 @@ fn records_each_etched_operation_in_evaluation_order() {
     assert_eq!(operations.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
     let lines: Vec<_> = source.lines().collect();
     for step in &steps {
-        assert!(lines[step.line - 1][step.column - 1..].starts_with(&step.operation));
+        assert_eq!(&source[step.name_span.clone()], step.operation);
+        let line = lines[step.line - 1];
+        let (byte, _) = line.char_indices().nth(step.column - 1).unwrap();
+        assert!(line[byte..].starts_with(&step.operation));
     }
     for pair in steps.windows(2) {
         assert!(pair[0].call_span.end < pair[1].call_span.end);
@@ -144,6 +147,21 @@ trail {}";
             end_scale: Some(1.0),
         }
     );
+}
+
+#[test]
+fn operation_columns_count_scalars_and_spans_count_bytes() {
+    let source = r#"meta {"名":"刀💥"} blade { let body = box(1mm, 1mm, 1mm).move(z = 2mm) } grip {} trail {}"#;
+    let steps = geometry_steps(source.as_bytes()).unwrap();
+    assert_eq!(steps.len(), 2);
+    for step in steps {
+        assert_eq!(step.line, 1);
+        assert_eq!(
+            step.column,
+            source[..step.name_span.start].chars().count() + 1
+        );
+        assert_eq!(&source[step.name_span], step.operation);
+    }
 }
 
 #[test]

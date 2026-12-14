@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 using ScriptSaber.Sabers;
 using ScriptSaber.TestHarness.Checks.Sabers;
@@ -25,14 +24,13 @@ namespace ScriptSaber.TestHarness.Checks.Trails
         internal object? StockTrailAdjustment { get; }
 
         internal static SaberTrailObservation Inspect(Saber saber, SaberModelController? stockModel, Camera camera,
-            SaberExpectation? expected, bool gameUpdatedAtTargetPose, bool controllerPoseInput, ObserveStockTrail? observeStockTrail,
-            Action<PartObservation, Material?>? observeSurface = null)
+            SaberExpectation? expected, bool gameUpdatedAtTargetPose, bool controllerPoseInput, ObserveStockTrail? observeStockTrail)
         {
             TrailObservation[]? trails = null;
             int? stockTrailRendererId = null;
             object? stockTrailAdjustment = null;
             var observation = SaberObservation.Inspect(saber, stockModel, camera, expected, gameUpdatedAtTargetPose,
-                controllerPoseInput, ObserveStock, ObserveCustom, observeSurface);
+                controllerPoseInput, ObserveStock, ObserveCustom);
             return new SaberTrailObservation(observation, trails, stockTrailRendererId, stockTrailAdjustment);
 
             void ObserveStock(SaberModelController model)
@@ -44,7 +42,7 @@ namespace ScriptSaber.TestHarness.Checks.Trails
             void ObserveCustom(SaberVisual visual)
             {
                 trails = visual.Trails.Select(trail =>
-                    new TrailObservation(trail, saber, visual.Runtime.PoseCount(visual.HandIndex, trail.Index))).ToArray();
+                    new TrailObservation(trail, saber, camera, visual.Runtime.PoseCount(visual.HandIndex, trail.Index))).ToArray();
             }
         }
 

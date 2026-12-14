@@ -1,3 +1,4 @@
+use scriptsaber_abi::MAX_GRADIENT_STOPS;
 use std::{collections::HashSet, ops::Range};
 
 use scriptsaber_frame::ops::{binary_arithmetic, clamp};
@@ -334,24 +335,8 @@ impl<'a, 's> Infer<'a, 's> {
             return self.call(op, depth + 1, None);
         }
 
-        if token.text == "stock" && self.scope == Scope::Trail {
+        if token.text == "stock" && self.scope == Scope::Trail && self.index == 1 {
             return Ok(Value::typed(ValueType::Trail));
-        }
-
-        if token.text == "gradient" && self.scope == Scope::Trail && self.consume('(') {
-            let mut depth = 1usize;
-            while let Some(next) = self.current() {
-                self.index += 1;
-                if next.kind == TokenKind::Symbol('(') {
-                    depth += 1;
-                } else if next.kind == TokenKind::Symbol(')') {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Ok(Value::typed(ValueType::Color));
-                    }
-                }
-            }
-            return Err(self.expected("expected a closing parenthesis"));
         }
 
         let namespace = match token.text {
@@ -370,6 +355,7 @@ impl<'a, 's> Infer<'a, 's> {
 
         if let Some(binding) = self.bindings.iter().rev().find(|binding| {
             binding.name == token.text
+                && (self.scope != Scope::Trail || binding.scope == Scope::Global)
                 && visible_in(binding, self.owner, token.range.start, self.blocks)
         }) {
             self.references.push(Reference {
@@ -542,17 +528,17 @@ impl<'a, 's> Infer<'a, 's> {
                     "gradient positions must be unitless numbers",
                 ));
             }
-            if let Some(value) = position.number
-                && (!(0.0..=1.0).contains(&value)
-                    || previous.is_some_and(|previous| value < previous))
-            {
-                return Err(Problem::new(
-                    start..self.previous_end(),
-                    "gradient positions must be between 0 and 1 and must not decrease",
-                ));
+            if let Some(value) = position.number {
+                scriptsaber_lang::editor::check_gradient_position(previous, value)
+                    .map_err(|message| Problem::new(start..self.previous_end(), message))?;
             }
             previous = position.number;
-            if self.current().is_some_and(|token| token.text == "context") {
+            if self.current().is_some_and(|token| token.text == "context")
+                && self
+                    .tokens
+                    .get(self.index + 1)
+                    .is_some_and(|token| token.text == ".")
+            {
                 self.index += 1;
                 self.punctuation('.')?;
                 let member = self.word("expected `playerColor`")?;
@@ -577,8 +563,10 @@ impl<'a, 's> Infer<'a, 's> {
                 break;
             }
         }
-        if !(2..=4).contains(&count) {
-            return Err(self.expected("`gradient` requires 2 to 4 stops"));
+        if !(2..=MAX_GRADIENT_STOPS).contains(&count) {
+            return Err(self.expected(format!(
+                "`gradient` requires 2 to {MAX_GRADIENT_STOPS} stops"
+            )));
         }
         Ok(Value::typed(ValueType::Color))
     }
@@ -589,36 +577,24 @@ impl<'a, 's> Infer<'a, 's> {
             .find(|ch: char| ch.is_ascii_alphabetic())
             .unwrap_or(token.text.len());
         let (digits, unit) = token.text.split_at(unit_start);
-        let (dimension, units_per_base_unit) = match unit {
-            "" => (Dimension::Scalar, 1.0),
-            "mm" => (Dimension::Length, 1000.0),
-            "cm" => (Dimension::Length, 100.0),
-            "m" => (Dimension::Length, 1.0),
-            "s" => (Dimension::Time, 1.0),
-            "ms" => (Dimension::Time, 1000.0),
-            "deg" if !self.scope.is_frame_expression() => (Dimension::Angle, 1.0),
-            _ => {
-                return Err(Problem::new(
+        let unit = scriptsaber_model::catalog::Unit::from_suffix(unit)
+            .filter(|unit| !self.scope.is_frame_expression() || unit.dimension.usable_in_frame())
+            .ok_or_else(|| {
+                Problem::new(
                     token.range.start + unit_start..token.range.end,
                     format!("unknown unit `{unit}`"),
-                ));
-            }
-        };
+                )
+            })?;
         let start = sign.map_or(token.range.start, |token| token.range.start);
-        let value = digits.parse::<f64>().unwrap_or(f64::INFINITY) / units_per_base_unit;
-        if !value.is_finite() || (value == 0.0 && digits.bytes().any(|b| matches!(b, b'1'..=b'9')))
-        {
-            return Err(Problem::new(
-                start..token.range.end,
-                "number is unrepresentable",
-            ));
-        }
+        let value = unit
+            .convert(digits)
+            .ok_or_else(|| Problem::new(start..token.range.end, "number is unrepresentable"))?;
         let value = if sign.is_some_and(|token| token.text == "-") {
             -value
         } else {
             value
         };
-        Ok(Value::numeric(dimension, Some(value)))
+        Ok(Value::numeric(unit.dimension, Some(value)))
     }
 
     fn group(&mut self, depth: usize) -> Result<Value, Problem> {
@@ -747,13 +723,9 @@ impl<'a, 's> Infer<'a, 's> {
             }
         }
         match operation.name {
-            "move" if seen.contains(&"radius") || seen.contains(&"angle") => {
-                if seen.contains(&"x") || seen.contains(&"y") {
-                    return Err(self.expected("move cannot mix radius or angle with x or y"));
-                }
-                if !(seen.contains(&"radius") && seen.contains(&"angle")) {
-                    return Err(self.expected("move requires radius and angle together"));
-                }
+            "move" => {
+                scriptsaber_model::catalog::check_move_axes(|name| seen.contains(&name), true)
+                    .map_err(|message| self.expected(message))?
             }
             "rotate" if !seen.iter().any(|name| matches!(*name, "x" | "y" | "z")) => {
                 return Err(self.expected("expected at least one rotation axis"));
@@ -850,6 +822,32 @@ impl<'a, 's> Infer<'a, 's> {
     ) -> Result<Option<f64>, Problem> {
         let start = self.position();
         let first = self.index;
+        if operation.result == ValueType::Trail {
+            match parameter.name {
+                "blend" => {
+                    let blend = self.word("expected a trail blend mode")?;
+                    if !matches!(blend.text, "additive" | "alpha") {
+                        return Err(Problem::new(
+                            blend.range.clone(),
+                            "expected additive or alpha",
+                        ));
+                    }
+                    return Ok(None);
+                }
+                "color"
+                    if self.current().is_some_and(|token| token.text == "gradient")
+                        && self
+                            .tokens
+                            .get(first + 1)
+                            .is_some_and(|token| token.text == "(") =>
+                {
+                    self.index += 1;
+                    self.gradient(depth)?;
+                    return Ok(None);
+                }
+                _ => {}
+            }
+        }
         if parameter.value_type == ValueType::Axis {
             if self
                 .current()
@@ -860,14 +858,13 @@ impl<'a, 's> Infer<'a, 's> {
             }
             return Err(self.expected("expected a UV axis (u or v)"));
         }
-        if matches!(
-            parameter.value_type,
-            ValueType::BendAxis | ValueType::MirrorAxis
-        ) {
+        let axes = parameter.value_type.transform_axes();
+        if !axes.is_empty() {
             let mirror = parameter.value_type == ValueType::MirrorAxis;
-            if self.current().is_some_and(|token| {
-                matches!(token.text, "x" | "y") || (mirror && token.text == "z")
-            }) {
+            if self
+                .current()
+                .is_some_and(|token| axes.contains(&token.text))
+            {
                 self.index += 1;
                 return Ok(None);
             }
@@ -915,28 +912,7 @@ impl<'a, 's> Infer<'a, 's> {
             ));
         }
         let accepts_numeric_expression = self.scope.is_frame_expression()
-            || parameter.is_subdivision()
-            || (operation.name == "move" && matches!(parameter.name, "radius" | "angle"))
-            || matches!(
-                operation.name,
-                "path2"
-                    | "lineTo"
-                    | "cubicTo"
-                    | "plane"
-                    | "line"
-                    | "rotate"
-                    | "bend"
-                    | "twist"
-                    | "radial"
-                    | "linear"
-                    | "scale"
-                    | "metallic"
-                    | "roughness"
-                    | "fresnel"
-                    | "bloom"
-            )
-            || parameter.form == ParameterForm::PositionalOrNamed
-                && matches!(tokens.first(), Some(first) if first.kind == TokenKind::Word);
+            || accepts_static_expression(operation, parameter, tokens);
         if matches!(value.ty, ValueType::Number(_))
             && !accepts_numeric_expression
             && !numeric_literal(tokens)
@@ -952,6 +928,21 @@ impl<'a, 's> Infer<'a, 's> {
                 .is_some_and(|number| !parameter.accepts_subdivision(number))
         {
             return Err(Problem::new(range, subdivision_error(parameter)));
+        }
+        let decimal_max = match (operation.name, parameter.name) {
+            ("emission", "emission") => Some(scriptsaber_model::MAX_EMISSION),
+            ("extrude", "endScale") => Some(1),
+            _ => None,
+        };
+        if let Some(max) = decimal_max {
+            let digits = tokens[0].text;
+            let (integer, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+            if !scriptsaber_lang::editor::decimal_at_most(integer, fraction, max) {
+                return Err(Problem::new(
+                    range,
+                    format!("`{}` requires a decimal at most {max}", parameter.name),
+                ));
+            }
         }
         if let (Some(bounds), Some(number)) = (parameter.range, value.number) {
             let below = bounds
@@ -1058,6 +1049,37 @@ impl<'a, 's> Infer<'a, 's> {
 
 fn valid_color(hex: &str) -> bool {
     hex.len() == 7 && hex.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+pub(super) fn accepts_static_expression(
+    operation: &Operation,
+    parameter: &ParameterHint,
+    tokens: &[&Token<'_>],
+) -> bool {
+    parameter.is_subdivision()
+        || (operation.name == "move" && matches!(parameter.name, "radius" | "angle"))
+        || matches!(
+            operation.name,
+            "path2"
+                | "lineTo"
+                | "cubicTo"
+                | "plane"
+                | "line"
+                | "rotate"
+                | "bend"
+                | "twist"
+                | "radial"
+                | "linear"
+                | "scale"
+                | "metallic"
+                | "roughness"
+                | "fresnel"
+                | "bloom"
+        )
+        || parameter.form == ParameterForm::PositionalOrNamed
+            && tokens
+                .first()
+                .is_none_or(|first| first.kind == TokenKind::Word)
 }
 
 fn numeric_literal(tokens: &[&Token<'_>]) -> bool {

@@ -223,7 +223,13 @@ namespace ScriptSaber.Interop
         internal const uint MAX_CATALOG_ENTRIES = 4096;
         internal const uint MAX_ID_BYTES = 4096;
         internal const uint MAX_TRAIL_AGES = 65536;
+        internal const uint MAX_TRAIL_SECTIONS = 1913;
+        internal const uint MAX_FRAME_STEPS = 128;
+        internal const uint VIEWER_LEFT_RGBA = 4283779050;
+        internal const uint VIEWER_RIGHT_RGBA = 4294950495;
         internal const uint MAX_PENDING_ACTIONS = 128;
+        internal const uint MIN_CAPTURE_DIMENSION = 256;
+        internal const uint MAX_CAPTURE_DIMENSION = 2048;
         internal const uint MAX_GRADIENT_STOPS = 4;
         internal const uint ATLAS_SIZE = 1024;
     }
@@ -346,6 +352,23 @@ namespace ScriptSaber.Interop
         [FieldOffset(124)] internal uint Hand;
     }
 
+    [StructLayout(LayoutKind.Explicit, Size = 48, Pack = 4)]
+    internal partial struct PreviewRigidTransform
+    {
+        [FieldOffset(0)] internal float M00;
+        [FieldOffset(4)] internal float M01;
+        [FieldOffset(8)] internal float M02;
+        [FieldOffset(12)] internal float M03;
+        [FieldOffset(16)] internal float M10;
+        [FieldOffset(20)] internal float M11;
+        [FieldOffset(24)] internal float M12;
+        [FieldOffset(28)] internal float M13;
+        [FieldOffset(32)] internal float M20;
+        [FieldOffset(36)] internal float M21;
+        [FieldOffset(40)] internal float M22;
+        [FieldOffset(44)] internal float M23;
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 32, Pack = 4)]
     internal partial struct PreviewGridLine
     {
@@ -359,7 +382,7 @@ namespace ScriptSaber.Interop
         [FieldOffset(28)] internal uint Mark;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 20, Pack = 4)]
+    [StructLayout(LayoutKind.Explicit, Size = 40, Pack = 4)]
     internal partial struct PreviewTrailVertex
     {
         [FieldOffset(0)] internal float X;
@@ -367,6 +390,11 @@ namespace ScriptSaber.Interop
         [FieldOffset(8)] internal float Z;
         [FieldOffset(12)] internal uint Color;
         [FieldOffset(16)] internal float BloomAlpha;
+        [FieldOffset(20)] internal float Intensity;
+        [FieldOffset(24)] internal float DirectionX;
+        [FieldOffset(28)] internal float DirectionY;
+        [FieldOffset(32)] internal float DirectionZ;
+        [FieldOffset(36)] internal float SignedHalfWidthM;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 16, Pack = 4)]
@@ -582,6 +610,8 @@ namespace ScriptSaber.Interop
         internal static extern Status SetViewport(uint @handle, Pane @pane, float @width, float @height, float @dpi_scale);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_sync_catalog_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status SyncCatalog(uint @handle, byte* @json, uint @length);
+        [DllImport("scriptsaber", EntryPoint = "scriptsaber_sync_adjusted_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern Status SyncAdjusted(uint @handle, byte* @json, uint @length);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_load_state_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status LoadState(uint @handle, byte* @json, uint @length);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_select_source_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -602,8 +632,8 @@ namespace ScriptSaber.Interop
         internal static extern Status UiAtlas(uint @handle, uint @page, byte* @pixels, uint @capacity, out AtlasInfo @out);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_preview_scene_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status PreviewScene(uint @handle, out PreviewScene @out);
-        [DllImport("scriptsaber", EntryPoint = "scriptsaber_preview_grid_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern Status PreviewGrid(uint @handle, PreviewGridLine* @lines, uint @capacity);
+        [DllImport("scriptsaber", EntryPoint = "scriptsaber_preview_grid_lines_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern Status PreviewGrid(uint @handle, PreviewGridLine* @lines, uint @capacity, out uint @count);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_set_preview_player_colors_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status SetPreviewPlayerColors(uint @handle, uint @left_color, uint @right_color);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_preview_mesh_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -620,7 +650,9 @@ namespace ScriptSaber.Interop
         internal static extern Status StudioCommand(uint @handle, byte* @command, uint @command_length, byte* @source, uint @source_length, byte* @json, uint @capacity, out uint @count);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_preview_material_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status PreviewMaterial(uint @handle, uint @index, out MeshMaterial @out);
-        [DllImport("scriptsaber", EntryPoint = "scriptsaber_preview_trail_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [DllImport("scriptsaber", EntryPoint = "scriptsaber_preview_mesh_inverse_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern Status PreviewMeshInverse(uint @handle, uint @index, out PreviewRigidTransform @out);
+        [DllImport("scriptsaber", EntryPoint = "scriptsaber_preview_trail_vertices_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status PreviewTrail(uint @handle, uint @index, PreviewTrailVertex* @vertices, uint @vertex_capacity, uint* @indices, uint @index_capacity, out PreviewTrailInfo @out);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_saber_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status Saber(uint @handle, ContentKind @content_kind, uint @hand, out SaberInfo @out);
@@ -661,6 +693,7 @@ namespace ScriptSaber.Interop
             Destroy = Bind<DestroyFn>("scriptsaber_destroy_v1");
             SetViewport = Bind<SetViewportFn>("scriptsaber_set_viewport_v1");
             SyncCatalog = Bind<SyncCatalogFn>("scriptsaber_sync_catalog_v1");
+            SyncAdjusted = Bind<SyncAdjustedFn>("scriptsaber_sync_adjusted_v1");
             LoadState = Bind<LoadStateFn>("scriptsaber_load_state_v1");
             SelectSource = Bind<SelectSourceFn>("scriptsaber_select_source_v1");
             CompleteIo = Bind<CompleteIoFn>("scriptsaber_complete_io_v1");
@@ -670,7 +703,7 @@ namespace ScriptSaber.Interop
             UiMesh = Bind<UiMeshFn>("scriptsaber_ui_mesh_v1");
             UiAtlas = Bind<UiAtlasFn>("scriptsaber_ui_atlas_v1");
             PreviewScene = Bind<PreviewSceneFn>("scriptsaber_preview_scene_v1");
-            PreviewGrid = Bind<PreviewGridFn>("scriptsaber_preview_grid_v1");
+            PreviewGrid = Bind<PreviewGridFn>("scriptsaber_preview_grid_lines_v1");
             SetPreviewPlayerColors = Bind<SetPreviewPlayerColorsFn>("scriptsaber_set_preview_player_colors_v1");
             PreviewMesh = Bind<PreviewMeshFn>("scriptsaber_preview_mesh_v1");
             RegisterCatalogSource = Bind<RegisterCatalogSourceFn>("scriptsaber_register_catalog_source_v1");
@@ -679,7 +712,8 @@ namespace ScriptSaber.Interop
             ViewerState = Bind<ViewerStateFn>("scriptsaber_viewer_state_v1");
             StudioCommand = Bind<StudioCommandFn>("scriptsaber_studio_command_v1");
             PreviewMaterial = Bind<PreviewMaterialFn>("scriptsaber_preview_material_v1");
-            PreviewTrail = Bind<PreviewTrailFn>("scriptsaber_preview_trail_v1");
+            PreviewMeshInverse = Bind<PreviewMeshInverseFn>("scriptsaber_preview_mesh_inverse_v1");
+            PreviewTrail = Bind<PreviewTrailFn>("scriptsaber_preview_trail_vertices_v1");
             Saber = Bind<SaberFn>("scriptsaber_saber_v1");
             SaberMesh = Bind<SaberMeshFn>("scriptsaber_saber_mesh_v1");
             SaberMaterial = Bind<SaberMaterialFn>("scriptsaber_saber_material_v1");
@@ -711,6 +745,10 @@ namespace ScriptSaber.Interop
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status SyncCatalogFn(uint @handle, byte* @json, uint @length);
         internal readonly SyncCatalogFn SyncCatalog;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status SyncAdjustedFn(uint @handle, byte* @json, uint @length);
+        internal readonly SyncAdjustedFn SyncAdjusted;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status LoadStateFn(uint @handle, byte* @json, uint @length);
@@ -749,7 +787,7 @@ namespace ScriptSaber.Interop
         internal readonly PreviewSceneFn PreviewScene;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate Status PreviewGridFn(uint @handle, PreviewGridLine* @lines, uint @capacity);
+        internal delegate Status PreviewGridFn(uint @handle, PreviewGridLine* @lines, uint @capacity, out uint @count);
         internal readonly PreviewGridFn PreviewGrid;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -783,6 +821,10 @@ namespace ScriptSaber.Interop
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status PreviewMaterialFn(uint @handle, uint @index, out MeshMaterial @out);
         internal readonly PreviewMaterialFn PreviewMaterial;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status PreviewMeshInverseFn(uint @handle, uint @index, out PreviewRigidTransform @out);
+        internal readonly PreviewMeshInverseFn PreviewMeshInverse;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status PreviewTrailFn(uint @handle, uint @index, PreviewTrailVertex* @vertices, uint @vertex_capacity, uint* @indices, uint @index_capacity, out PreviewTrailInfo @out);

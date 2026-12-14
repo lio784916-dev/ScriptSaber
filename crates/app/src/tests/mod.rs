@@ -1,6 +1,7 @@
 mod adjustments;
 mod events;
 mod menu_ai_ui;
+mod preview_contract;
 mod preview_input;
 mod state_catalog;
 mod studio_ai_capture;

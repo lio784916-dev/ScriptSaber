@@ -12,9 +12,10 @@ namespace ScriptSaber.TestHarness.Checks.Surface
         private StripeProbe? stripeProbe;
         private StripeMeasurement? stripes;
 
-        internal PartSurfaceObservation(PartObservation part, Material? material, SurfaceExpectation? expected)
+        internal PartSurfaceObservation(PartObservation part, SurfaceExpectation? expected)
         {
             Part = part;
+            var material = part.SharedMaterial;
             if (material != null && expected != null)
                 Surface = new SurfaceComparison(part.MaterialShader, material, expected);
         }

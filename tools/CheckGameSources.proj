@@ -1,0 +1,11 @@
+<Project DefaultTargets="CheckGameSources">
+  <Import Project="../mod/GameProfile.targets" />
+
+  <Target Name="CheckGameSources">
+    <Error Condition="'@(ScriptSaberGameProfile)' == ''" Text="No Beat Saber profiles found." />
+    <SelectScriptSaberGameSources GameSourceDir="$(MSBuildThisFileDirectory)../mod/ScriptSaber/Game"
+                                  GameVersion="%(ScriptSaberGameProfile.Identity)" />
+    <SelectScriptSaberGameSources GameSourceDir="$(MSBuildThisFileDirectory)../mod/ScriptSaber.TestHarness/Game"
+                                  GameVersion="%(ScriptSaberGameProfile.Identity)" />
+  </Target>
+</Project>

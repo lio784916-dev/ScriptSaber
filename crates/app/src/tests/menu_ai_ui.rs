@@ -177,6 +177,10 @@ fn ai_commands_reveal_studio_only_for_screen_changing_operations() {
         assert_eq!(app.page, Page::Ai, "{command}");
         assert_eq!(app.preview_scene().studio, 1, "{command}");
     }
+    assert_eq!(
+        complete_action(&mut app, ActionKind::SaveState)["swing_bpm"],
+        60.0
+    );
     let pending = app.next_action().unwrap();
     assert_eq!(pending.kind, ActionKind::SaveSource);
     let id = pending.id;

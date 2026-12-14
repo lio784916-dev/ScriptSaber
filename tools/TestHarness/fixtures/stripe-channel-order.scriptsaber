@@ -1,0 +1,6 @@
+let stripes = material().unlit().color(#FFFFFF)
+    .texture(texture.stripes(along = v, repeat = 4, colors = (#FF0000, #0000FF)))
+
+blade { let body = box(110mm, 80mm, 700mm).move(z = 350mm).material(stripes) }
+grip {}
+trail {}

@@ -101,15 +101,12 @@ fn gradient(stops: &[GradientStop]) -> PaintInfo {
     paint
 }
 
-pub fn evaluated(paints: Vec<ContentPaint>) -> Vec<EvaluatedPaint> {
-    paints
-        .into_iter()
-        .map(|(target, index, paint)| EvaluatedPaint {
-            target,
-            index,
-            paint: frame_paint(paint),
-        })
-        .collect()
+pub fn evaluated((target, index, paint): ContentPaint) -> EvaluatedPaint {
+    EvaluatedPaint {
+        target,
+        index,
+        paint: frame_paint(paint),
+    }
 }
 
 #[derive(Default, PartialEq)]

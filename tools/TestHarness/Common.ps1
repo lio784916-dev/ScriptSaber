@@ -426,7 +426,13 @@ function Assert-MotionFrames($Frames, $Observed) {
                         throw "The observed trail at $name is missing $field."
                     }
                 }
-                Assert-ObservationVector $trail.colorRgba 4 "$name.trail.colorRgba"
+                Assert-ObservationVector $trail.tintLinear 4 "$name.trail.tintLinear"
+                if ($trail.vertexColors -isnot [array] -or $trail.vertexColors.Length -ne $trail.vertexUvs.Length) {
+                    throw "The observed trail at $name has inconsistent color and Bloom samples."
+                }
+                foreach ($sample in $trail.vertexColors) {
+                    Assert-ObservationVector $sample 4 "$name.trail.vertexColors"
+                }
                 Assert-ObservationVector $trail.boundsCenter 3 "$name.trail.boundsCenter"
                 if ($trail.vertexUvs -isnot [array]) {
                     throw "The observed trail at $name is missing vertexUvs."
@@ -461,7 +467,7 @@ function Assert-MotionFrames($Frames, $Observed) {
 
 function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $ProcessId, [string[]] $RequirePixels,
     [string] $EventCheck, [bool] $MeasureSurface = $false, [bool] $ColorOverride = $false,
-    [string] $Environment = 'DefaultEnvironment', [bool] $SurfaceReflectionCheck = $false) {
+    [string] $Environment = 'DefaultEnvironment', [bool] $SurfaceReflectionCheck = $false, [string] $GameVersion) {
     if (@('passed', 'failed') -cnotcontains $Result.outcome -or $Done.outcome -cne $Result.outcome) {
         throw 'result.json and done.json have inconsistent outcomes.'
     }
@@ -476,7 +482,12 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
         $gates = @('inputMatchesRequest', 'noGameErrors', 'expectedDefinitionOpened',
             'gameNoteNotifications', 'eventFrames', 'eventRenderers', 'eventPixels')
         if ($EventCheck -ceq 'Smoke') {
-            $gates += @('runtimeNotifications', 'runtimeResets', 'runtimeClocks', 'runtimeColors', 'smokeTrailMesh', 'smokeTrailPixels')
+            $gates += @('runtimeNotifications', 'runtimeResets', 'runtimeClocks', 'runtimeColors',
+                'smokeTrailCapacity', 'smokeTrailAllocations', 'smokeTrailMesh', 'smokeTrailPixels')
+            if (-not $GameVersion) { throw 'Smoke requires the verified game version.' }
+            if ([version]$GameVersion -lt [version]'1.39.1') {
+                $gates += @('handheldInitial', 'handheldReturned')
+            }
         }
         if ($EventCheck -ceq 'FullCombo') { $gates += 'naturalFullCombo' }
         else { $gates += @('pauseAndResume', 'seekResetsHistory', 'restartStartsFresh') }
@@ -595,16 +606,40 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
         throw 'The result does not identify the owned FPFC process.'
     }
     $expectedHash = (Get-FileHash -LiteralPath $InputSnapshot -Algorithm SHA256).Hash
-    if (-not (Test-Integer $observed.sourceReads) -or $observed.sourceReads -lt 0 -or
+    $hashes = $observed.sourceHashes
+    if ($hashes -isnot [array] -or -not (Test-Integer $observed.sourceReads) -or $observed.sourceReads -ne $hashes.Count) {
+        throw 'The input hash list does not match the observed read count.'
+    }
+    foreach ($hash in $hashes) {
+        if ($hash -isnot [string] -or $hash -notmatch '^[0-9a-f]{64}\z') { throw 'Invalid input SHA-256.' }
+    }
+    $matchesRequest = $hashes.Count -eq $expectedReads -and @($hashes -ne $expectedHash).Count -eq 0
+    if ($observed.inputSha256 -ne $hashes[-1] -or
         $observed.expectedInputSha256 -ne $expectedHash -or
         $Result.inputSha256 -ne $observed.inputSha256 -or $Done.inputSha256 -ne $observed.inputSha256 -or
-        $Result.assertions.inputMatchesRequest -ne ($observed.sourceReads -eq $expectedReads -and $observed.inputSha256 -eq $expectedHash)) {
+        $Result.assertions.inputMatchesRequest -ne $matchesRequest) {
         throw 'The observed input SHA-256 is inconsistent with the result, completion, or input assertion.'
     }
     if ($failed.Count -ne 0) {
         return $failed
     }
     if ($EventCheck) {
+        if ($gates -contains 'handheldInitial') {
+            foreach ($phase in 'initial', 'returned') {
+                $sample = $observed.handheld.$phase
+                if ($sample.prefabLoaded -isnot [bool]) { throw "Missing handheld prefab observation at $phase." }
+                foreach ($side in 'left', 'right') {
+                    $hand = $sample.$side
+                    if ($hand.blade -isnot [bool] -or -not $hand.blade -or $hand.grip -isnot [bool] -or -not $hand.grip -or
+                        -not (Test-Integer $hand.ribbonVertices) -or $hand.ribbonVertices -le 0 -or
+                        -not (Test-Integer $hand.stockObjects) -or -not (Test-Integer $hand.stockVertices) -or
+                        -not (($hand.stockObjects -eq 1 -and $hand.stockVertices -gt 0) -or
+                            ($phase -eq 'initial' -and -not $sample.prefabLoaded -and $hand.stockObjects -eq 0 -and $hand.stockVertices -eq 0))) {
+                        throw "Invalid handheld measurement at $phase on the $side hand."
+                    }
+                }
+            }
+        }
         Assert-EventMeasurements $Result $validImages $EventCheck
         return
     }
@@ -745,12 +780,8 @@ function Wait-Signal(
                     throw 'error.json and done.json have inconsistent outcomes.'
                 }
                 $failureArtifacts = @('error.json', 'harness.log')
-                foreach ($artifact in (@('result.json') + $motionImages + $eventImages + $menuImages + $menuPaneImages + $menuOffImage + $handheldImages)) {
-                    if ([IO.File]::Exists((Join-Path $Run.directory $artifact))) {
-                        $failureArtifacts += $artifact
-                    }
-                }
-                $failureArtifacts += @(Get-ReflectionImages $Run.directory)
+                if ([IO.File]::Exists((Join-Path $Run.directory 'result.json'))) { $failureArtifacts += 'result.json' }
+                $failureArtifacts += @(Get-CapturedImages $Run.directory)
                 Assert-Artifacts $Run.directory $errorDone $failureArtifacts
                 throw "The game-side harness reported an error: $errorMessage"
             }
@@ -821,7 +852,7 @@ function Assert-HandheldMeasurements($Handheld) {
     }
 }
 
-function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapshot) {
+function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapshot, [bool] $CheckWidth) {
     $menu = $Result.observed.menuCheck
     if ($menu.mode -cne $Check.ToLowerInvariant() -or $menu.parentSha256 -cne $Result.observed.expectedInputSha256) {
         throw 'The menu case or unchanged original file hash differs from the request.'
@@ -864,8 +895,7 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
             ($Check -cne 'Hide' -and $null -ne $values.showTrail)) {
             throw 'The derived adjust block has unexpected trail color or visibility.'
         }
-        if ($source.Contains('param width = 30mm range(20mm, 60mm) step(10mm)') -and
-            $values.'param.width' -cne '0.04m') {
+        if ($CheckWidth -and $values.'param.width' -cne '0.04m') {
             throw 'The derived adjust block did not persist the trial author parameter.'
         }
     }
@@ -913,6 +943,9 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
         }
     }
     foreach ($screen in @($menu.main, $menu.solo)) {
+        if ($CheckWidth -and (-not (Test-Integer $screen.ribbonPixels) -or $screen.ribbonPixels -lt 16)) {
+            throw 'The exhibit line did not render in both menus.'
+        }
         if (-not (Test-FiniteNumber $screen.swingTravel) -or $screen.swingTravel -le 0.00001) {
             throw 'Swing playback did not move the preview in both menus.'
         }
@@ -960,20 +993,33 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
     }
 }
 
-function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $RequirePixels, [ref] $Phase,
-    [string] $MenuCheck, [string] $EventCheck, [bool] $MeasureSurface = $false, [bool] $ColorOverride = $false,
-    [string] $Environment = 'DefaultEnvironment', [bool] $ReflectionCheck = $false, [bool] $SurfaceReflectionCheck = $false) {
+function New-CaseRequest([string] $RunId, [string] $CaseId, [string] $InputSnapshot, [string[]] $RequirePixels,
+    [string] $Environment, [bool] $MeasureSurface, [bool] $ColorOverride, [bool] $ReflectionCheck) {
+    $request = @{
+        runId = $RunId
+        caseId = $CaseId
+        inputPath = $InputSnapshot
+        requirePixels = @($RequirePixels)
+        environment = $Environment
+    }
+    if ($MeasureSurface) { $request.measureSurface = $true }
+    if ($ColorOverride) { $request.colorOverride = $true }
+    if ($ReflectionCheck) { $request.reflectionCheck = $true }
+    $request
+}
+
+function Complete-Case($Run, [int] $TimeoutSeconds, [hashtable] $Request, [ref] $Phase, [string] $MenuCheck) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $Phase.Value = 'result'
     $result = Wait-Signal $Run 'result' $Run.caseId $timer $TimeoutSeconds
     $Phase.Value = 'done'
     $done = Wait-Signal $Run 'done' $Run.caseId $timer $TimeoutSeconds
-    $failed = @(Assert-CaseResult $result $done $InputSnapshot $Run.gameProcess.Id $RequirePixels $EventCheck `
-        $MeasureSurface $ColorOverride $Environment $SurfaceReflectionCheck)
+    $failed = @(Assert-CaseResult $result $done $Request.inputPath $Run.gameProcess.Id $Request.requirePixels $Request.eventCheck `
+        ([bool]$Request.measureSurface) ([bool]$Request.colorOverride) $Request.environment ([bool]$Request.surfaceReflectionCheck) $Run.gameVersion)
     $expectedArtifacts = @('result.json', 'harness.log')
     if ($MenuCheck) {
         if ($failed.Count -eq 0) {
-            Assert-MenuMeasurements $result $MenuCheck $InputSnapshot
+            Assert-MenuMeasurements $result $MenuCheck $Request.inputPath ([bool]$Request.checkWidth)
         }
         if ($MenuCheck -ceq 'Handheld') {
             $expectedArtifacts += @('menu-left.png') + $handheldImages
@@ -988,7 +1034,7 @@ function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $
     foreach ($frame in $result.frames) {
         $expectedArtifacts += $frame.image
     }
-    if ($ReflectionCheck) {
+    if ($Request.reflectionCheck) {
         foreach ($stage in @('menu', 'gameplay')) {
             $snapshot = $result.reflectionCheck.$stage
             if ($null -eq $snapshot.renderSettings -or $snapshot.cubemaps -isnot [array]) {
@@ -1012,7 +1058,7 @@ function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $
             }
         }
     }
-    if ($SurfaceReflectionCheck) {
+    if ($Request.surfaceReflectionCheck) {
         $stages = @('gameplay')
         if ($MenuCheck -ceq 'Handheld') { $stages += @('menu-model', 'menu-handheld') }
         foreach ($stage in $stages) {
@@ -1033,8 +1079,8 @@ function Complete-Case($Run, [int] $TimeoutSeconds, $InputSnapshot, [string[]] $
         }
     }
     $caseImages = $motionImages
-    if ($EventCheck) {
-        $caseImages = @(Get-EventImages $EventCheck)
+    if ($Request.eventCheck) {
+        $caseImages = @(Get-EventImages $Request.eventCheck)
         if ($result.screenshot -cne $result.frames[-1].image) {
             throw 'result.json does not identify the last gameplay events capture.'
         }
@@ -1100,7 +1146,7 @@ function Get-HarnessInstance([string] $Directory) {
     }
 }
 
-function Open-InstanceLock([string] $Path, [int] $TimeoutSeconds = 0, [switch] $Try) {
+function Open-InstanceLock([string] $Path, [int] $TimeoutSeconds = 0, [switch] $Try, [switch] $CheckSteamVr) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         try {
@@ -1111,6 +1157,7 @@ function Open-InstanceLock([string] $Path, [int] $TimeoutSeconds = 0, [switch] $
                 throw
             }
             if ($Try) { return }
+            if ($CheckSteamVr) { Assert-SteamVrStopped }
             if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
                 throw 'Another TestHarness command is operating on this instance.'
             }
@@ -1126,8 +1173,16 @@ function Get-HarnessInputPath([string] $Path) {
     Resolve-FileSystemPath $Path
 }
 
+function Assert-HarnessReady($Ready, [string] $Version, [int] $ProcessId) {
+    if ($Ready.phase -cne 'request' -or -not (Test-Integer $Ready.processId) -or $Ready.processId -ne $ProcessId -or
+        $Ready.gameVersion -isnot [string] -or $Ready.gameVersion -cnotmatch '\A(\d+\.\d+\.\d+)(?:_[0-9A-Za-z]+)?\z' -or
+        $Matches[1] -cne $Version) {
+        throw "ready.json does not identify Beat Saber $Version, PID $ProcessId and the request phase."
+    }
+}
+
 function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnapshot, [ref] $Phase,
-    [switch] $PreserveSelection, [switch] $MenuSelection) {
+    [switch] $PreserveSelection, [switch] $MenuSelection, [switch] $AllowSmoke) {
     $repo = Get-HarnessRepository
     $pathExtBefore = $env:PATHEXT
     Push-Location -LiteralPath $repo
@@ -1136,12 +1191,23 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
             $env:PATHEXT = '.COM;.EXE;.BAT;.CMD;' + $env:PATHEXT
         }
         $Phase.Value = 'build-rust'
-        Invoke-Build 'cargo.exe' @('build', '--offline', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc', '-p', 'scriptsaber') (Join-Path $LogDirectory 'cargo.log')
+        Invoke-Build 'cargo.exe' @('build', '--offline', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc', '--target-dir', 'target', '-p', 'scriptsaber') (Join-Path $LogDirectory 'cargo.log')
         $Phase.Value = 'build-dotnet'
-        Invoke-Build 'dotnet.exe' @('build', 'ScriptSaber.sln', '-c', 'Release', '-m:1', '--disable-build-servers', "-p:BeatSaberDir=$($Instance.directory)") (Join-Path $LogDirectory 'dotnet.log')
+        $profile = Join-Path $LogDirectory 'profile.txt'
+        Invoke-Build 'dotnet.exe' @('build', 'ScriptSaber.sln', '-c', 'Release', '-m:1', '--disable-build-servers',
+            "-p:BeatSaberDir=$($Instance.directory)", "-p:ScriptSaberHarnessProfilePath=$profile") (Join-Path $LogDirectory 'dotnet.log')
     } finally {
         $env:PATHEXT = $pathExtBefore
         Pop-Location
+    }
+
+    $Phase.Value = 'profile'
+    if ([IO.File]::ReadAllText($profile).Trim() -notmatch '\A([0-9]+\.[0-9]+\.[0-9]+) (full|smoke)\z') {
+        throw 'The build did not identify a valid Beat Saber version and harness stage.'
+    }
+    $version = $Matches[1]
+    if ($Matches[2] -eq 'smoke' -and -not $AllowSmoke) {
+        throw "Beat Saber $version uses the smoke harness. Run standalone -Smoke, -EventCheck Cuts or -EventCheck FullCombo without additional checks."
     }
 
     $Phase.Value = 'deploy'
@@ -1190,8 +1256,15 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
         Publish-File $trialState $selection
     }
     foreach ($entry in $deployment.GetEnumerator()) {
-        Publish-File $entry.Value (Join-Path $Instance.directory $entry.Key)
+        $destination = Join-Path $Instance.directory $entry.Key
+        Publish-File $entry.Value $destination
+        if ($entry.Key.EndsWith('.dll') -and
+            (Get-FileHash -LiteralPath $entry.Value -Algorithm SHA256 -ErrorAction Stop).Hash -cne
+            (Get-FileHash -LiteralPath $destination -Algorithm SHA256 -ErrorAction Stop).Hash) {
+            throw "Deployed DLL does not match its build output: $($entry.Key)"
+        }
     }
+    return $version
 }
 
 function New-HarnessStartInfo($Instance, [string] $UnityLog) {
@@ -1205,16 +1278,23 @@ function New-HarnessStartInfo($Instance, [string] $UnityLog) {
     return $startInfo
 }
 
-function Get-HarnessArtifacts([string] $Directory) {
-    $artifacts = @{}
+function Get-CapturedImages([string] $Directory) {
     $surfaceReflectionImages = @($surfaceReflectionMenuImage) + @(Get-SurfaceReflectionImages 'menu-model') +
         @(Get-SurfaceReflectionImages 'menu-handheld') + @(Get-SurfaceReflectionImages 'gameplay')
+    foreach ($image in ($motionImages + $eventImages + $menuImages + $menuPaneImages + $menuOffImage +
+        $handheldImages + $surfaceReflectionImages)) {
+        if ([IO.File]::Exists((Join-Path $Directory $image))) { $image }
+    }
+    Get-ReflectionImages $Directory
+}
+
+function Get-HarnessArtifacts([string] $Directory) {
+    $artifacts = @{}
     foreach ($artifact in (@(
-        'input.scriptsaber', 'cargo.log', 'dotnet.log', 'unity.log', 'bsipa.log', 'harness.log',
+        'input.scriptsaber', 'cargo.log', 'dotnet.log', 'profile.txt', 'unity.log', 'bsipa.log', 'harness.log',
         'game.stdout.log', 'game.stderr.log', 'ready.json', 'request.json', 'result.json',
         'done.json', 'error.json', 'session.json', 'stop.json', 'shutdown.json'
-    ) + $motionImages + $menuImages + $menuPaneImages + $menuOffImage + $handheldImages + $surfaceReflectionImages +
-        @(Get-ReflectionImages $Directory))) {
+    ) + @(Get-CapturedImages $Directory))) {
         $artifactPath = Join-Path $Directory $artifact
         if ([IO.File]::Exists($artifactPath)) {
             $artifacts[$artifact] = $artifactPath

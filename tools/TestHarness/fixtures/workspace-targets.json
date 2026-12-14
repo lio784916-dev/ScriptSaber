@@ -1,0 +1,6 @@
+{
+  "tabs": { "sabers": 0.10, "adjustments": 0.33, "events": 0.57, "source": 0.77, "ai": 0.94 },
+  "vrTabs": { "sabers": 0.11, "adjustments": 0.38, "events": 0.66, "source": 0.89 },
+  "soloTabs": { "sabers": 0.15, "adjustments": 0.50, "events": 0.85 },
+  "swing": { "slower": 0.07, "play": 0.22, "faster": 0.38, "hand": 0.67, "reset": 0.87 }
+}

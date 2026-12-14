@@ -9,7 +9,9 @@ namespace ScriptSaber.Game
         // Gameplay loads the prefab, but the initial menu may not. Keep the asset across scene changes.
         private static SaberTrail? stock;
 
-        internal static void Capture()
+        internal static void OnModelInitialized() => Capture();
+
+        private static void Capture()
         {
             if (stock != null) return;
             try

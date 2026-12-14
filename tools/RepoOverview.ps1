@@ -4,8 +4,9 @@
     without exposing implementation bodies.
 .DESCRIPTION
     Run from the repository root:
-        powershell -NoProfile -File tools/RepoOverview.ps1
-        powershell -NoProfile -File tools/RepoOverview.ps1 -OutDir C:\path\to\audit-workspace
+        powershell -NoProfile -File tools/RepoOverview.ps1 -NoDocs
+    With documents, choose a new directory on every run:
+        powershell -NoProfile -File tools/RepoOverview.ps1 -OutDir target\review-01
 #>
 param(
     [string]$OutDir = '',
@@ -22,10 +23,26 @@ $root = [IO.Path]::GetFullPath($root)
 if (-not $OutDir) {
     $OutDir = Join-Path $root 'target\repo-overview'
 } elseif (-not [IO.Path]::IsPathRooted($OutDir)) {
-    $OutDir = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $OutDir))
+    $OutDir = Join-Path (Get-Location).Path $OutDir
 }
+$OutDir = [IO.Path]::GetFullPath($OutDir)
 
-[void][IO.Directory]::CreateDirectory($OutDir)
+if ($NoDocs) {
+    [void][IO.Directory]::CreateDirectory($OutDir)
+} else {
+    $docsSrc = Join-Path $root 'docs'
+    if (Test-Path -LiteralPath $OutDir) {
+        throw 'Document output requires a new directory. Choose a different -OutDir.'
+    }
+    # A junction or symbolic link can alias the source even when the paths look distinct.
+    for ($dir = [IO.DirectoryInfo]::new($OutDir); $dir; $dir = $dir.Parent) {
+        if ($dir.FullName -eq $docsSrc -or
+            ($dir.Exists -and ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw 'Document output must be outside the source docs and cannot traverse links.'
+        }
+    }
+    [void](New-Item -ItemType Directory -Path $OutDir)
+}
 
 function Write-Utf8([string]$path, [string]$content) {
     $dir = [IO.Path]::GetDirectoryName($path)
@@ -67,20 +84,13 @@ function Get-LineCount([string]$fullPath) {
 }
 
 function Get-Area([string]$rel) {
-    if ($rel -like 'crates/abi/*') { return 'crates/abi (Rust)' }
-    if ($rel -like 'crates/model/*') { return 'crates/model (Rust)' }
-    if ($rel -like 'crates/geometry/*') { return 'crates/geometry (Rust)' }
-    if ($rel -like 'crates/frame/*') { return 'crates/frame (Rust)' }
-    if ($rel -like 'crates/lang/*') { return 'crates/lang (Rust)' }
-    if ($rel -like 'crates/analysis/*') { return 'crates/analysis (Rust)' }
-    if ($rel -like 'crates/ui/*') { return 'crates/ui (Rust)' }
+    if ($rel -match '^(crates/[^/]+)/') {
+        $crate = $Matches[1]
+        if (!$files.Contains("$crate/Cargo.toml")) { throw "Missing crate manifest for $rel" }
+        if ($crate -eq 'crates/ffi') { return "$crate (Rust/C)" }
+        return "$crate (Rust)"
+    }
     if ($rel -like 'mod/*') { return 'mod (C#)' }
-    if ($rel -like 'crates/authoring/*') { return 'crates/authoring (Rust)' }
-    if ($rel -like 'crates/preview/*') { return 'crates/preview (Rust)' }
-    if ($rel -like 'crates/views/*') { return 'crates/views (Rust)' }
-    if ($rel -like 'crates/studio/*') { return 'crates/studio (Rust)' }
-    if ($rel -like 'crates/app/*') { return 'crates/app (Rust)' }
-    if ($rel -like 'crates/ffi/*') { return 'crates/ffi (Rust/C)' }
     if ($rel -like 'hosts/desktop/*') { return 'desktop host (C++)' }
     if ($rel -like 'hosts/web/*') { return 'web host (JS)' }
     if ($rel -like 'tools/TestHarness/*') { return 'test-harness (PS)' }
@@ -640,14 +650,14 @@ function Build-TestsMd($infos) {
         }
     }
 
-    [void]$sb.AppendLine('## Web Tests (`test(...)`)')
+    [void]$sb.AppendLine('## Web checks (source locations, templates counted once)')
     [void]$sb.AppendLine('')
-    foreach ($info in ($infos | Where-Object { $_.Rel -match '\.test\.(m?js|ts)$' })) {
+    foreach ($info in ($infos | Where-Object { $_.Rel -match '^hosts/web/tests/.*\.mjs$' })) {
         $lines = Read-LinesUtf8 $info.Full
         $hits = [Collections.Generic.List[string]]::new()
         for ($i = 0; $i -lt $lines.Length; $i++) {
-            if ($lines[$i] -match "\btest\(\s*['""`]([^'""`]+)['""`]") {
-                $hits.Add("- $($Matches[1]) (L$($i+1))")
+            if ($lines[$i] -match '^\s*check\(\s*(["''`])(.+?)\1') {
+                $hits.Add("- $($Matches[2]) (L$($i+1))")
             }
         }
         if ($hits.Count -gt 0) {
@@ -738,23 +748,19 @@ Write-Utf8 (Join-Path $OutDir '05-tests.md') (Build-TestsMd $fileInfos)
 
 if (-not $NoDocs) {
     $docsOut = Join-Path $OutDir 'docs'
-    if ([IO.Directory]::Exists($docsOut)) {
-        [IO.Directory]::Delete($docsOut, $true)
-    }
     [void][IO.Directory]::CreateDirectory($docsOut)
     foreach ($doc in @('AGENTS.md', 'README.md')) {
         $src = Join-Path $root $doc
         if ([IO.File]::Exists($src)) {
-            [IO.File]::Copy($src, (Join-Path $docsOut $doc), $true)
+            [IO.File]::Copy($src, (Join-Path $docsOut $doc))
         }
     }
-    $docsSrc = Join-Path $root 'docs'
     if ([IO.Directory]::Exists($docsSrc)) {
         foreach ($f in [IO.Directory]::GetFiles($docsSrc, '*.md', [IO.SearchOption]::AllDirectories)) {
             $relDoc = $f.Substring($docsSrc.Length).TrimStart('\', '/')
             $dest = Join-Path $docsOut $relDoc
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
-            [IO.File]::Copy($f, $dest, $true)
+            [IO.File]::Copy($f, $dest)
         }
     }
 }

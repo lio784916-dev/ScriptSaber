@@ -33,8 +33,8 @@ impl LastEvent {
 /// Accumulates events from an ordered song timeline, with one shared combo.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SongEventHistory {
-    hand: [[LastEvent; 4]; 2],
-    latest_hand: [[FrameEvent; 4]; 2],
+    hand: [[LastEvent; FrameEvent::HAND_COUNT]; 2],
+    latest_hand: [[FrameEvent; FrameEvent::HAND_COUNT]; 2],
     full_combo: LastEvent,
     combo: u32,
     last_time_s: f64,
@@ -48,17 +48,14 @@ impl SongEventHistory {
         }
         match (hand, kind) {
             (None, FrameEvent::FullCombo) => self.full_combo.record(time_s),
-            (
-                Some(hand),
-                FrameEvent::NoteCut
-                | FrameEvent::WrongDirection
-                | FrameEvent::WrongHand
-                | FrameEvent::BombCut,
-            ) => {
+            (Some(hand), kind) if kind != FrameEvent::None && kind != FrameEvent::FullCombo => {
                 let hand = hand as usize;
                 self.hand[hand][kind as usize - 1].record(time_s);
                 let order = &mut self.latest_hand[hand];
-                let index = order.iter().position(|v| *v == kind).unwrap_or(3);
+                let index = order
+                    .iter()
+                    .position(|v| *v == kind)
+                    .unwrap_or(order.len() - 1);
                 order[..=index].rotate_right(1);
                 order[0] = kind;
             }
@@ -117,7 +114,7 @@ impl SongEventHistory {
             std::array::from_fn(|i| {
                 if mask & (1 << i) == 0 {
                     FrameEventState::default()
-                } else if i == 4 {
+                } else if FrameEvent::KINDS[i] == FrameEvent::FullCombo {
                     self.full_combo.at(time_s)
                 } else {
                     hand_events[i].at(time_s)

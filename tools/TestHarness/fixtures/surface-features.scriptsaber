@@ -1,0 +1,17 @@
+let grain = texture.noise(scale = 15mm, seed = 7)
+let bump = grain.toNormal(height = 3mm)
+let shaded = material().color(#6AAC88)
+let mottled = material().color(#6AAC88).texture(grain.range(0.3, 1.0))
+let relief = material().color(#6AAC88).normalMap(bump)
+let both = material().color(#6AAC88).texture(grain.range(0.3, 1.0)).normalMap(bump)
+
+blade {
+    let plain = box(70mm, 60mm, 100mm).move(z = 60mm).material(shaded)
+    let colored = box(70mm, 60mm, 100mm).move(z = 180mm).material(mottled)
+    let normal = box(70mm, 60mm, 100mm).move(z = 300mm).material(relief)
+    let shared = box(70mm, 60mm, 100mm).move(z = 420mm).material(both)
+    let flat = box(70mm, 60mm, 100mm).move(z = 540mm).material(shaded).unlit()
+    let patterned = box(70mm, 60mm, 100mm).move(z = 660mm).material(mottled).unlit()
+}
+grip {}
+trail {}

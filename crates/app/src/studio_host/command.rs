@@ -102,6 +102,11 @@ impl App {
                 "ja" => scriptsaber_views::Language::Ja,
                 _ => return Err("Language must be en or ja".into()),
             };
+            if save && self.settings.language != language {
+                self.actions
+                    .reserve(1)
+                    .map_err(|_| "Too many pending requests")?;
+            }
             publish(json!({"language": code}))?;
             if self.settings.language != language {
                 let mut settings = self.settings.clone();
@@ -116,7 +121,9 @@ impl App {
             .strip_prefix("ai")
             .filter(|rest| rest.starts_with(char::is_whitespace))
         {
-            return self.run_ai(command, Origin::Agent(source), publish);
+            return self
+                .run_ai(command, Origin::Agent(source), publish)
+                .map(drop);
         }
         if !source.is_empty() {
             return Err("Only the Studio open command takes source text".into());

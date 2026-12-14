@@ -21,7 +21,8 @@ namespace ScriptSaber.Sabers
         private readonly GameObject root;
         private readonly Color[] frameColors;
         private readonly Color[] appliedColors;
-        private EvaluatedPaint[] paints = Array.Empty<EvaluatedPaint>();
+        private EvaluatedPaint[] paints = new EvaluatedPaint[AbiConstants.MAX_FRAME_STEPS];
+        private Camera? trailCamera;
 
         internal SaberVisual(Transform parent, Pose bladePose, Renderer[] standardRenderers, int layer,
             Color playerColor, RuntimeSession runtime, ContentKind content, uint hand, SaberShaders shaders)
@@ -46,7 +47,7 @@ namespace ScriptSaber.Sabers
                 {
                     var mesh = runtime.Mesh(hand, index, content);
                     var settings = runtime.Material(hand, index, content);
-                    string name = runtime.Name(hand, 0, index, content);
+                    string name = runtime.Name(hand, AbiConstants.PAINT_MESH, index, content);
                     bool primaryBlade = mesh.Info.Part == MeshKind.Blade && Renderer == null;
                     bool primaryGrip = mesh.Info.Part == MeshKind.Grip && HandleRenderer == null;
                     string objectName = primaryBlade ? BladeObjectName : primaryGrip ? HandleObjectName : $"ScriptSaber mesh {name}";
@@ -59,6 +60,7 @@ namespace ScriptSaber.Sabers
                     if (primaryGrip)
                         HandleRenderer = part.Renderer;
                 }
+                SaberTrailVisual.Scratch? scratch = null;
                 for (uint index = 0; index < info.TrailCount; index++)
                 {
                     var trail = runtime.Trail(hand, index, content);
@@ -69,8 +71,8 @@ namespace ScriptSaber.Sabers
                         StockTrail ??= trail;
                         continue;
                     }
-                    trails.Add(new SaberTrailVisual(runtime, content, hand, index, runtime.Name(hand, 1, index, content),
-                        trail, playerColor, layer, shaders));
+                    trails.Add(new SaberTrailVisual(runtime, content, hand, index, runtime.Name(hand, AbiConstants.PAINT_TRAIL, index, content),
+                        trail, playerColor, layer, shaders, scratch ??= new SaberTrailVisual.Scratch()));
                 }
             }
             catch
@@ -91,7 +93,25 @@ namespace ScriptSaber.Sabers
         internal IReadOnlyList<SaberTrailVisual> Trails => trails;
         internal bool StandardRenderersHidden => Shown
             && standardRenderers.All(renderer => renderer == null || renderer.forceRenderingOff);
-        internal virtual bool IsAlive => root != null && parts.All(part => part.Renderer != null);
+        internal virtual bool IsAlive
+        {
+            get
+            {
+                if (root == null) return false;
+                foreach (var part in parts)
+                    if (part.Renderer == null) return false;
+                return true;
+            }
+        }
+
+        internal Camera? TrailCamera
+        {
+            get
+            {
+                if (trailCamera == null || !trailCamera.isActiveAndEnabled) trailCamera = Camera.main;
+                return trailCamera;
+            }
+        }
         internal FrameSample? AppliedFrame { get; private set; }
 
         internal static bool IsReplacementRenderer(MeshRenderer renderer) => renderer.transform.parent?.name == ModelObjectName;
@@ -128,7 +148,7 @@ namespace ScriptSaber.Sabers
                 count = 0;
                 trailFrame = null;
             }
-            else RuntimeSession.Check(status);
+            else RuntimeSession.Check(status, nameof(Runtime.Evaluate));
             for (int index = 0; index < parts.Count; index++)
             {
                 var material = parts[index].Settings;
@@ -154,7 +174,7 @@ namespace ScriptSaber.Sabers
                 appliedColors[index] = frameColors[index];
             }
 
-            Camera? camera = Camera.main;
+            Camera? camera = trails.Count == 0 ? null : TrailCamera;
             if (!float.IsNaN(trailTime))
                 foreach (var trail in trails)
                     trail.Update(bottom, top, trailTime, camera, trailFrame);

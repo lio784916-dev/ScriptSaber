@@ -61,15 +61,27 @@ fn host_can_load_mesh_and_save_source_through_actions() {
         assert_eq!(scene.visible, 1);
         assert_eq!(scene.grid_count, 18);
         assert_eq!(scene.hand, 0);
+        let mut lines = [PreviewGridLine {
+            mark: 99,
+            ..PreviewGridLine::default()
+        }; 18];
+        let original = lines;
+        let grid = |lines, capacity, count| {
+            scriptsaber_preview_grid_lines_v1(handle, lines, capacity, count)
+        };
         assert_eq!(
-            scriptsaber_preview_grid_v1(handle, ptr::null_mut(), 0),
-            Status::BufferTooSmall
+            grid(lines.as_mut_ptr(), 18, ptr::null_mut()),
+            Status::InvalidArgument
         );
-        let mut lines = [PreviewGridLine::default(); 18];
-        assert_eq!(
-            scriptsaber_preview_grid_v1(handle, lines.as_mut_ptr(), 18),
-            Status::Ok
-        );
+        for (ptr, capacity) in [(ptr::null_mut(), 0), (lines.as_mut_ptr(), 17)] {
+            let mut required = 0;
+            assert_eq!(grid(ptr, capacity, &mut required), Status::BufferTooSmall);
+            assert_eq!(required, scene.grid_count);
+            assert_eq!(lines, original);
+        }
+        let mut written = 0;
+        assert_eq!(grid(lines.as_mut_ptr(), 18, &mut written), Status::Ok);
+        assert_eq!(written, scene.grid_count);
         assert_eq!(
             (lines[0].start_m, lines[0].end_m),
             ([0.0, 0.3, 0.0], [0.0, -0.3, 0.0])
@@ -231,6 +243,12 @@ fn studio_commands_drive_the_source_tab_and_commit_only_when_the_reply_fits() {
             Status::Ok
         );
         assert_eq!(command("step 1", &mut reply, &mut count), Status::Ok);
+        let mut grid_count = u32::MAX;
+        assert_eq!(
+            scriptsaber_preview_grid_lines_v1(handle, ptr::null_mut(), 0, &mut grid_count),
+            Status::Ok
+        );
+        assert_eq!(grid_count, 0);
         assert_eq!(
             session(handle, |app| {
                 let state = app.viewer_json()?;

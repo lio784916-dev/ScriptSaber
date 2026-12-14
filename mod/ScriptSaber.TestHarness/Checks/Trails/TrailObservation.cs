@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
 using ScriptSaber.Sabers;
+using ScriptSaber.TestHarness.Checks.Sabers;
 using ScriptSaber.TestHarness.Game;
 using ScriptSaber.TestHarness.Observation;
 using UnityEngine;
@@ -11,7 +12,7 @@ namespace ScriptSaber.TestHarness.Checks.Trails
 {
     internal sealed class TrailObservation
     {
-        internal TrailObservation(SaberTrailVisual trail, Saber saber, int rawSampleCount)
+        internal TrailObservation(SaberTrailVisual trail, Saber saber, Camera camera, int rawSampleCount)
         {
             Name = trail.Name;
             Kind = trail.Definition.Kind.ToString().ToLowerInvariant();
@@ -19,17 +20,21 @@ namespace ScriptSaber.TestHarness.Checks.Trails
             RendererInstanceId = trail.Renderer != null ? trail.Renderer.GetInstanceID() : 0;
             MeshInstanceId = trail.Mesh != null ? trail.Mesh.GetInstanceID() : 0;
             SortingOrder = trail.Renderer != null ? trail.Renderer.sortingOrder : 0;
-            ShaderName = trail.Material != null && trail.Material.shader != null
-                ? trail.Material.shader.name : string.Empty;
-            PassCount = trail.Material != null ? trail.Material.passCount : 0;
-            BloomPassEnabled = trail.Material != null && trail.Material.GetFloat("_BloomMask") != 0f;
+            var material = trail.Renderer != null ? trail.Renderer.sharedMaterial : null;
+            ShaderName = material != null && material.shader != null ? material.shader.name : string.Empty;
+            PassCount = material != null ? material.passCount : 0;
+            float? Read(string property) => material != null && material.HasProperty(property)
+                ? material.GetFloat(property) : (float?)null;
+            DestinationBlend = Read("_DstBlend");
+            ColorMask = Read("_ColorMask");
+            BloomMask = Read("_BloomMask");
             SampleCount = trail.SampleCount;
             RawSampleCount = rawSampleCount;
-            RendererShown = trail.Renderer != null && trail.Renderer.enabled
-                && trail.Renderer.gameObject.activeInHierarchy && trail.Renderer.sharedMaterial != null
-                && trail.Mesh != null && trail.Mesh.vertexCount > 0;
-            Color stored = trail.Material != null ? trail.Material.color : Color.clear;
-            ColorRgba = new[] { stored.r, stored.g, stored.b, stored.a };
+            RendererShown = trail.Renderer != null && PartObservation.Shown(trail.Renderer, camera)
+                && trail.Mesh != null && trail.Mesh.vertexCount > 0
+                && trail.Renderer.GetComponent<MeshFilter>()?.sharedMesh == trail.Mesh;
+            Vector4 tint = material != null && material.HasProperty("_TintLinear") ? material.GetVector("_TintLinear") : Vector4.zero;
+            TintLinear = new[] { tint.x, tint.y, tint.z, tint.w };
             Now = trail.Now;
             if (trail.GradientStopCount > 0)
             {
@@ -45,23 +50,24 @@ namespace ScriptSaber.TestHarness.Checks.Trails
                 if (SampleAges != null)
                     SampleAges[index] = trail.SampleAge(index);
             }
-            Color[] meshColors = trail.Mesh != null ? trail.Mesh.colors : Array.Empty<Color>();
+            var buffer = new TrailBuffer(trail.Renderer);
+            Color[] meshColors = buffer.Colors;
             VertexColors = meshColors.Select(color => new[] { color.r, color.g, color.b, color.a }).ToArray();
 
-            Vector3[] vertices = trail.Mesh != null ? trail.Mesh.vertices : Array.Empty<Vector3>();
+            Vector3[] vertices = buffer.Vertices;
             BoundsCenter = trail.Mesh != null
                 ? new[] { trail.Mesh.bounds.center.x, trail.Mesh.bounds.center.y, trail.Mesh.bounds.center.z }
                 : new float[3];
-            Vector2[] uvs = trail.Mesh != null ? trail.Mesh.uv : Array.Empty<Vector2>();
+            Vector2[] uvs = buffer.Uvs;
             VertexUvs = uvs.Select(uv => new[] { uv.x, uv.y }).ToArray();
-            int[] triangles = trail.Mesh != null ? trail.Mesh.triangles : Array.Empty<int>();
+            int[] triangles = buffer.Triangles;
             IndexCount = triangles.Length;
             if (trail.Definition.Kind == Interop.TrailKind.Plane && trail.Renderer != null)
             {
                 PlaneIndices = triangles;
                 PlaneVertices = vertices.Select(trail.Renderer.transform.TransformPoint).ToArray();
             }
-            Vector4[] tangents = trail.Mesh != null ? trail.Mesh.tangents : Array.Empty<Vector4>();
+            Vector4[] tangents = buffer.Tangents;
             bool line = trail.Definition.Kind == Interop.TrailKind.Line;
             int sectionCount = vertices.Length / 2;
             float totalWidth = 0f;
@@ -148,7 +154,9 @@ namespace ScriptSaber.TestHarness.Checks.Trails
         public int SortingOrder { get; }
         public string ShaderName { get; }
         public int PassCount { get; }
-        public bool BloomPassEnabled { get; }
+        public float? DestinationBlend { get; }
+        public float? ColorMask { get; }
+        public float? BloomMask { get; }
         public int SampleCount { get; }
         public int RawSampleCount { get; }
         public int IndexCount { get; }
@@ -159,10 +167,12 @@ namespace ScriptSaber.TestHarness.Checks.Trails
         public bool RendererShown { get; }
         public float LengthMm { get; }
         public float WidthMm { get; }
-        public float[] ColorRgba { get; }
+        public float[] TintLinear { get; }
         public float[] BoundsCenter { get; }
         public float Now { get; }
         public float[] SampleTimes { get; }
+        internal float Newness(int index, float duration) => duration > 0f
+            ? Mathf.Clamp01((SampleTimes[index] - (Now - duration)) / duration) : 1f;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public float[]? SampleAges { get; }
         public float[][] VertexColors { get; }

@@ -4,7 +4,7 @@
 
 ## ビルドと起動
 
-Windows 10 以降、Direct3D 11 機能レベル 11.0 の GPU、Visual Studio の C++ x64 ビルドツール、Windows SDK、Rust の `x86_64-pc-windows-msvc` ターゲットを使用します。リポジトリのルートでビルドすると `target/desktop/` に exe と DLL がそろいます。配布時は両方を同じフォルダーに置きます。
+Windows 10 以降、Direct3D 11 機能レベル 11.0 の GPU、Visual Studio の C++ x64 ビルドツール、Windows SDK、Rust の `x86_64-pc-windows-msvc` ターゲットを使用します。[Rust の準備](../../docs/guides/commands.md#rust-ワークスペース) を済ませてリポジトリのルートでビルドすると `target/desktop/` に exe と DLL がそろいます。[配布用 ZIP](../../docs/guides/commands.md#配布ファイルを作る) には `ScriptSaber.exe`、`scriptsaber.dll`、`LICENSE`、`OFL-1.1.txt` を直下に収めます。4ファイルを同じフォルダーに展開します。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Build.ps1
@@ -32,11 +32,11 @@ Start-Process -FilePath $exe
 
 本文の下に、補完候補の選択状態に応じたショートカットを表示します。IME 変換中は Esc で変換を取り消す案内に切り替わります。画面幅が狭いときは、収まる項目を先頭から 1 行に表示します。
 
-**ソース** を表示しているときは、左プレビュー枠内の左上に **3D preview（3D 表示）**・**XY section（XY 断面）**・**Texture（テクスチャ）**・**Material（材質）** が並び、現在のモードが強調されます。**Step execution（ステップ実行）** の `<<`・`<`・`>`・`>>` で、先頭・前・次・末尾の位置へ移動します。移動先がテクスチャを作る操作ならテクスチャ、材質を生成・適用・更新する操作なら材質、`path2` の操作なら XY 断面、ほかの位置なら 3D が表示されます。操作のソース行番号を含むステップ位置の表示を押すと、対応する操作の行へスクロールします。`path2` の白い制御点は両軸、黄の制御点は数値リテラルで書かれた軸をドラッグで編集できます。
+**ソース** を表示しているときは、左プレビュー枠内の左上に **3D preview（3D 表示）**・**断面（XY または RZ）**・**Texture（テクスチャ）**・**Material（材質）** が並び、現在のモードが強調されます。**Step execution（ステップ実行）** の `<<`・`<`・`>`・`>>` で、先頭・前・次・末尾の位置へ移動します。移動先がテクスチャを作る操作ならテクスチャ、材質そのものを生成・更新する操作なら材質球、輪郭の操作なら断面（旋盤用は RZ、その他は XY）が表示されます。メッシュに材質を適用したときは 3D 表示になります。操作のソース行番号を含むステップ位置の表示を押すと、対応する操作の行へスクロールします。`path2` の白い制御点は両軸、黄の制御点は数値リテラルで書かれた軸をドラッグで編集できます。
 
 テクスチャ画面では、選択中のテクスチャ操作の結果を表示します。縞は UV、色・法線ノイズはローカルの XZ 断面を表示し、法線ノイズは球の陰影も確認できます。画像にポインターを重ねると、見出しの下にセルの座標と RGB が表示されます。[表示の規則](../../docs/spec/rendering-contract.md#35-studio-のテクスチャ材質表示)
 
-**Isolate（対象のみ）** をオンにすると、3D 表示で選択中のステップが対象とする右手の部品だけを拡大して表示します。一致する部品のないステップでは通常の表示に戻ります。材質画面では選択中の材質を半径 50 mm の球で表示し、主な材質値をモード名と同じ帯に表示します。
+**Isolate（対象のみ）** をオンにすると、3D 表示で選択中のステップが対象とする部品だけを拡大して表示します。対象は選択中の手で、両手表示では右手です。一致する部品のないステップでは通常の表示に戻ります。材質画面では選択中の材質を半径 50 mm の球で表示し、主な材質値をモード名と同じ帯に表示します。
 
 左プレビューの **Play（再生）** を押すと、停止中に表示している BPM で直立から再生します。初回は 15 BPM で、次回起動時は保存した BPM を表示します。**Faster（速く）** は停止中なら 15 BPM で再生し、再生中なら倍速にします。**Slower（遅く）** は再生中のテンポを 15 BPM を下限として半分にし、15 BPM で押すと停止して軌跡が消えます。
 
@@ -61,14 +61,14 @@ Windows の通常ウィンドウでの手操作と、OS が表示する IME 候�
 powershell -NoProfile -ExecutionPolicy Bypass -File hosts/desktop/Test.ps1
 ```
 
-コマンド間を `--then` でつなぐと、1 セッション内で左から順に実行します。次の例は作例を一時フォルダーに保存し、PNG と JSON を `target/desktop/` に書き出します。
+コマンド間を `--then` でつなぐと、1 セッション内で左から順に実行します。途中で失敗すると、それまでの結果とエラーを返します。完了済みの保存は元に戻りません。`live` の要求は 4 MiB までで、応答は必要に応じて分割して転送し、1 件の JSON として返します。次の例は作例を一時フォルダーに保存し、PNG と JSON を `target/desktop/` に書き出します。
 
 ```powershell
 $exe = (Resolve-Path target/desktop/ScriptSaber.exe).Path
 New-Item -ItemType Directory -Force target/desktop/fixture | Out-Null
 $args = 'batch --folder target/desktop/fixture --size 960 600 --json target/desktop/batch.json ' +
     'save sample.scriptsaber examples/astral-hilt.scriptsaber --then select sample.scriptsaber ' +
-    '--then capture target/desktop/preview.png --then click 0.93 0.06 --then capture target/desktop/source.png'
+    '--then capture target/desktop/preview.png --then click 0.865 0.06 --then capture target/desktop/source.png'
 $process = Start-Process -FilePath $exe -ArgumentList $args -WindowStyle Hidden -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw (Get-Content target/desktop/batch.json -Raw -Encoding UTF8) }
 ```
@@ -110,11 +110,11 @@ try {
 | `studio diagnostics` | 現在の診断を配列で返す。行と列は 1 始まり、範囲は UTF-8 の半開バイト範囲。 |
 | `studio steps` / `studio step N\|last` | ステップ一覧 `steps` と選択位置 `stop` を取得するか、ステップを選択する。番号は先頭の操作前が 0、最初の操作が 1。選択時は操作に応じて表示モードを切り替える。 |
 | `studio save` / `studio revert` | ソースタブの本文を保存するか、保存済みの本文に戻す。 |
-| `ai get [--fields CSV]` / `ai diagnostics` | 本文とプレビューの状態を取得する。操作一覧が必要なときは `--fields steps`、診断だけを確認するときは `ai diagnostics` を使う。 |
+| `ai get [--fields CSV]` / `ai diagnostics` | 本文とプレビューの状態を取得する。操作一覧と由来は `--fields steps,stepSource` で取得する。`displayedRevision` は操作の版、`currentRevision` は本文の版。`stale` が真のときは旧表示の行を現本文に適用しない。診断だけを確認するときは `ai diagnostics` を使う。 |
 | `ai write --file FILE` / `ai write --stdin` | UTF-8 の本文全体をドラフトに適用する。既存の未保存編集を置き換えた場合は `overwroteUnsavedDraft` を返す。 |
 | `ai new [NAME]` / `ai save [NAME]` | 1 m のスターターを開くか、作業中のソースを保存する。保存に名前を付けると別名保存になり、CLI はディスクへの書き込み完了後に結果を返す。 |
 | `ai complete LINE COL` / `ai step N\|last\|PART` | 1 始まりの行番号と文字位置で補完を取得するか、ステップを選択する。対象名を指定すると、完全一致する最後の操作を選ぶ。 |
-| `ai bounds [all\|blade\|grip\|PART]` | 最終ステップで生存する右手メッシュの境界とサイズを、全体とパーツごとに mm 単位で返す。 |
+| `ai bounds [all\|blade\|grip\|PART]` | 評価停止時はエラーを返し、`get` の最終メッシュは空、頂点数は 0 とする。完走時は右手メッシュの境界とサイズを、全体とパーツごとに mm 単位で返す。 |
 | `ai rotate DEG` / `ai swing stop\|play [BPM] [advance SECONDS]` | 長軸角度を設定するか、スイングと試射時計を操作する。 |
 | `ai event EVENT [left\|right]` / `ai combo N` | 組み込みイベントを試射するか、試射用のコンボ数を指定する。 |
 | `ai capture [OPTIONS] --out OUTPUT.png` | プレビュー領域を PNG に保存する。`--out` の位置は撮影オプションの前後どちらでもよい。結果に絶対パス `output` と物理画素寸法 `width`・`height` が入る。 |
@@ -126,13 +126,15 @@ try {
 | `capture OUTPUT.png` | 現在の画面を GPU から読み戻す。 |
 | `quit` | ライブ操作の対象ウィンドウを閉じる。 |
 
+`status.previewTime` は表示側の試射時計、`status.diagnosticTime` は `frame` と曲内時刻から決まる診断用の時計です。`frame` と `reset-song` は Studio の試射時計を動かしません。
+
 `status` には UI・アトラス・プレビューの更新番号、入力フォーカス、現在の設定、直近の I/O 要求の結果が入ります。`batch` と `live` では、座標を使わずにソースタブを操作できます。
 
 `ai capture` は既定で最終ステップを直立停止の 3D で撮影します。`step N|last|PART` では選んだ操作の表示を使います。対象名を指定すると最後の形状操作を優先し、`step PART mode material` では最後の材質操作を選びます。`focus` を指定したときは 3D が既定になり、`mode 3d|section|texture|material` で表示を明示できます。`highlight` を付けると選択箇所を着色し、`swing BPM SECONDS` は直立姿勢から指定秒数だけ進めます。
 
 `size 1024` は 1024×1024、`size 1280x720` は 1280×720 ピクセルで、ウィンドウの寸法や DPI とは独立してプレビューを撮影します。各辺には 256～2048 の整数を指定できます。CLI 応答の `captureSize` に指定寸法が入り、Chat AI でも同じ解像度を指定できます。
 
-`focus all|blade|grip|PART`、`zoom 0.25..16`、`pitch -90..90` で 3D の構図を変えられます。`view front|side|top|bottom|iso` は定型の構図です。`top` は刃先側、`bottom` は柄の底側から見ます。`angle DEG` と `pitch DEG` を明示すると、定型の対応する角度を上書きします。たとえば `ai capture view top focus blade zoom 2 --out blade.png` で、右手の刃を刃先側から撮影します。
+`focus all|blade|grip|PART`、`zoom 0.25..16`、`pitch -90..90` で 3D の構図を変えられます。`view front|side|top|bottom|iso` は定型の構図です。`top` は刃先側、`bottom` は柄の底側から見ます。`angle DEG` と `pitch DEG` を明示すると、定型の対応する角度を上書きします。`focus` は選択中の手（両手表示では右手）を基準にします。たとえば `ai capture hand right view top focus blade zoom 2 --out blade.png` で、右手の刃を刃先側から撮影します。
 
 `focus z=-200mm` はセイバーの Z 座標で前後 60 mm を構図に収めます。`focus z=-250mm..-150mm` では範囲を直接指定できます。`isolate` を付けた 3D 撮影では、`focus` に一致するメッシュか、`focus all` の場合は `step` の対象メッシュだけを描画します。
 

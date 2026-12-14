@@ -63,6 +63,7 @@ impl SectionPlane {
 /// A mesh in saber coordinates with static transforms applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneMesh {
+    pub kind: MeshKind,
     /// The qualified name, such as `blade.guide`.
     pub name: String,
     /// One-based creation step, unique even if this name was previously deleted.
@@ -194,7 +195,8 @@ pub fn geometry_scene(bytes: &[u8], stop: usize) -> Result<GeometryScene, Diagno
 }
 
 /// Evaluates a UTF-8 source up to its first error and captures the selected scene.
-/// Invalid UTF-8 returns a diagnostic. Errors in UTF-8 source are kept in the result.
+/// Invalid UTF-8 or input exceeding `scriptsaber_abi::MAX_SOURCE_BYTES` returns a diagnostic.
+/// Evaluation errors in a source within these limits are kept in the result.
 pub fn evaluate_geometry(
     bytes: &[u8],
     requested_stop: usize,
@@ -316,6 +318,7 @@ impl SceneCapture<'_> {
             .map(|definition| {
                 let mesh = build_mesh(definition);
                 SceneMesh {
+                    kind: definition.kind(),
                     name: qualified_name(definition.kind(), definition.name()),
                     creation_stop: self.live_mesh_stops[&(definition.kind(), definition.name())],
                     positions_m: mesh.positions,

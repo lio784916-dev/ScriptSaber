@@ -23,17 +23,21 @@ Windows PowerShell で `./tools/Release.ps1` を実行する。既定のドラ�
 
 公開時は、作業ツリーをクリーンにし、人が `hosts/web/releases.json` の対象版のタグを HEAD に作成して push しておく。認証済みの `gh` が使える環境で `./tools/Release.ps1 -Publish` を実行し、確認プロンプトにタグ名をそのまま入力すると、アセットを添付した通常 Release の Draft が作成される。内容と対象版での動作を確認し、GitHub 上で人が最終公開する。Web 版の Pages 配信は別に行う。[Pages の公開確認](../../hosts/web/README.md#github-pages-で公開する)
 
+各 ZIP のネイティブ DLL は `app-dll` の出力と SHA-256 が一致することを検査する。Windows アプリの ZIP は直下の `ScriptSaber.exe`、`scriptsaber.dll`、`LICENSE`、`OFL-1.1.txt` の4件だけを許可する。
+
 PC Mod の ZIP を単体で作る場合は `./tools/PackMod.ps1 -BeatSaberDir <検証用ゲームフォルダー>` を使う。
 
 ## Rust ワークスペース
 
 ローカルと CI で使う Rust のバージョン、コンポーネント、Wasm ターゲットは `rust-toolchain.toml` で固定する。リポジトリのルートで `rustup toolchain install --no-self-update` を実行すると、この設定に従って導入できる。
 
+初回と `Cargo.lock` の依存更新時には、通信できる環境で利用者が `cargo fetch --locked` を実行し、依存をキャッシュする。以下の試験や Desktop・PC Mod のビルドは不足した依存を自動取得しない。
+
 | ID | コマンド |
 | --- | --- |
 | `rust-test` | `cargo test --workspace --offline --locked` |
 | `rust-lint` | `cargo fmt --all --check` と `cargo clippy --workspace --offline --locked --all-targets -- -D warnings` |
-| `app-dll` | `cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber` |
+| `app-dll` | `cargo build --offline --locked --release --target x86_64-pc-windows-msvc --target-dir target -p scriptsaber` |
 
 対象を絞るには `cargo test --offline --locked -p scriptsaber-lang --test trails` 、`cargo test --offline --locked -p scriptsaber-analysis --test author_completion`、`cargo test --offline --locked -p scriptsaber-authoring --test swing`、`cargo test --offline --locked -p scriptsaber-app <名前の一部>` を使う。
 
@@ -51,7 +55,9 @@ POSIX シェルでは `SCRIPTSABER_ABI_BLESS=1 cargo test --offline --locked -p 
 
 ## Rust CI と精読予算
 
-GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。
+GitHub Actions は全ブランチへの push と pull request で、ロック済み依存の取得、Rust の整形・Clippy（警告はエラー）・オフラインテスト、`scriptsaber` の WASM リリースビルド、文書リンク、精読予算、版別の接点を検査し、別ジョブで Web の静的ビルドと Chromium 試験を実行する。PR と `main` への push では Windows でも Desktop と DLL をビルドし、ゲーム不要の InteropSmoke を実行する。Web CI と Pages は共通の [検証手順](../../.github/actions/verify-web/action.yml) で配布表・ABI 生成一致・Chromium を照合してから配信対象を確定する。
+
+`dotnet msbuild tools/CheckGameSources.proj` はゲーム本体を使わず、PC Mod と TestHarness の `Game/` で全対応版の接点をビルドと同じ規則で選べるか検査する。
 
 `./tools/ReadBudget.ps1` は改行を LF として数え、単位ごとに本体、テスト合計、最大テストファイルのパスとバイト数を表示する。本体は 200,000 バイト以内で、160,000 バイト以上は `warn`、理由付きの例外は 300,000 バイト以内で標準上限を超えると `exception` になる。テストは `src/` 内の `tests.rs` と `tests/` ディレクトリのほか、クレート直下の `tests/` と `benches/` の Rust ファイルを含めて 1 ファイル 30,000 バイト以内とする。上限を超えると `over` になり、CI と同じ `./tools/ReadBudget.ps1 -Strict` では終了コード 1 を返す。`-Strict` を省略すると終了コード 0 で計測結果を確認できる。[精読予算の方針](../../AGENTS.md#変更の単位と精読予算)
 
@@ -76,13 +82,16 @@ TestHarness はルートと `Execution/`、`Observation/`、`Checks/` 配下の�
 
 ## C#（PC Mod・TestHarness・InteropSmoke）
 
-[版プロファイル](../../mod/GameVersions.props) の依存条件を満たす BSIPA と BSML を導入し、ゲームフォルダーの絶対パスを `$beatSaberDir` に設定する。`cs-build` は検出したゲーム版の `HarnessStage` を使い、`cs-harness-smoke` は `smoke` を指定する。
+[版プロファイル](../../mod/GameVersions.props) の依存条件を満たす BSIPA と BSML を導入し、ゲームフォルダーの絶対パスを `$beatSaberDir` に設定する。`cs-build` は検出したゲーム版の `HarnessStage` を使い、`cs-harness-smoke` は `smoke` を指定する。`smoke` の版で `full` は指定できない。検査段階の選択と検査は TestHarness プロジェクトだけで行う。
 
 | ID | コマンド |
 | --- | --- |
 | `cs-build` | `dotnet build ScriptSaber.sln -c Release -m:1 --disable-build-servers "-p:BeatSaberDir=$beatSaberDir"` |
 | `cs-harness-smoke` | `dotnet build mod/ScriptSaber.TestHarness -c Release -m:1 --disable-build-servers "-p:BeatSaberDir=$beatSaberDir" -p:ScriptSaberHarnessStage=smoke` |
-| `interop` | `app-dll` の後に `dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release --no-build` |
+| `mod-inputs` | `app-dll` の後に `dotnet run --project tools/TestHarness/InputChecks -c Release --disable-build-servers "-p:BeatSaberDir=$beatSaberDir"` |
+| `interop` | `app-dll` の後に `dotnet run --project mod/InteropSmoke/InteropSmoke.csproj --configuration Release --disable-build-servers` |
+
+`interop` 単独ではゲーム環境は不要。`app-dll` は `CARGO_TARGET_DIR` にかかわらずリポジトリの `target/` を使う。`dotnet run` のビルドで検証用 DLL を毎回コピーするため、`--no-build` は付けない。
 
 Windows のサンドボックス環境（AppContainer・制限トークン）では、MSBuild 並列ワーカーノード（`MSBuild<pid>`）と Roslyn 共有コンパイラサーバー（`VBCSCompiler`）の名前付きパイプ接続が `Access to the path is denied` で拒否され、既定の並列ビルドが 0 エラーのまま終了コード 1（`MSB5021`）で取り消される。`-m:1 --disable-build-servers`（および `Directory.Build.props` の既定 `UseSharedCompilation=false`）により単一プロセスで安定してビルドでき、サーバープロセスも残留しない。`%AppData%\NuGet\NuGet.Config` を読めないサンドボックス内で `project.assets.json` が生成済みの場合は、`cs-build` に `--no-restore` を付ける。
 
@@ -91,15 +100,15 @@ Windows のサンドボックス環境（AppContainer・制限トークン）で
 [実機検証の手順](test-harness.md) に沿って検証専用のゲームのコピーを用意し、そのフォルダーのパスを `$harnessDir` に設定して `-BeatSaberDir` に渡す。[実機検証の原則](../../AGENTS.md#pc-版の実機検証と-steamvr)
 
 ```powershell
-# 単発：ビルド・配置・起動・1 ケース・終了
-& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -InputPath <入力.scriptsaber> -RequirePixels <blade.名前,grip.名前>
+# 全対応版の単発検査
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -Smoke
+if ($LASTEXITCODE -ne 0) { return }
 
-# 常駐：同じプロセスで複数ケース（入力だけを差し替える）
-$session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir $harnessDir | ConvertFrom-Json
-& .\tools\TestHarness\RunCase.ps1 -SessionId $session.sessionId -InputPath <入力> -RequirePixels <blade.名前,grip.名前>
-& .\tools\TestHarness\Stop.ps1 -SessionId $session.sessionId
+# full の版だけで使える単発の描画検査
+& .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -InputPath <入力.scriptsaber> -RequirePixels <blade.名前,grip.名前>
 ```
 
+- 常駐による複数ケースの実行は、[同一プロセスでの再読み込み](test-harness.md#同一プロセスでの再読み込み) の中断判定付きの例を使う。
 - 期待値は入力 DSL からコアが導く。CLI の期待値の引数は `-RequirePixels` だけである。画素の採取を必須にする部品を `blade.<名前>` か `grip.<名前>` の形で列挙する（省略時は空）。
 - 3 ペイン・Solo クイックタブ・Mod の切替・派生版の保存と復元は同じ入力で `-MenuCheck Save`、`Restore`、`Hide`、`Reset` の順に実行する。[ゲーム内の選択と調整値の復元](test-harness.md#ゲーム内の選択と調整値の復元)
 - 曲中イベントには専用の単発ケース `-EventCheck Cuts` と `-EventCheck FullCombo -CaseTimeoutSeconds 140` を使う。[通常ソロの曲中イベント](test-harness.md#通常ソロの曲中イベント)
@@ -117,7 +126,9 @@ $session = & .\tools\TestHarness\Start.ps1 -BeatSaberDir $harnessDir | ConvertFr
 | `doc-links` | `powershell -NoProfile -File tools/CheckDocLinks.ps1` |
 | `repo-overview` | `powershell -NoProfile -File tools/RepoOverview.ps1 -NoDocs` |
 
-`doc-links` は作業ツリーにある追跡済み Markdown と、無視設定の対象外の未追跡 Markdown のリンク先・アンカーを検査する。`repo-overview` は実装本体を除いたツリー・依存・公開 API・FFI 境界・テスト一覧を `target/repo-overview/` に出力する（外部レビュー用に文書一式も含めて別フォルダーへ出すときは `-OutDir <パス>` を `-NoDocs` なしで指定する）。
+`doc-links` は作業ツリーにある追跡済み Markdown と、無視設定の対象外の未追跡 Markdown のリンク先・アンカーを検査する。`repo-overview` は実装本体を除いたツリー・依存・公開 API・FFI 境界・テスト一覧を `target/repo-overview/` に出力する。`-NoDocs` では同じ出力先を再利用できる。
+
+文書も含める場合は `powershell -NoProfile -File tools/RepoOverview.ps1 -OutDir target/review-01` のように、毎回新しい専用フォルダーを指定する。原本の保護のため、既存の出力先、原本の `docs/` 配下、ジャンクションやシンボリックリンクを経由する出力先は書き込み前に拒否する。
 
 ## 全体確認
 

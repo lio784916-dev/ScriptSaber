@@ -25,6 +25,7 @@ pub struct PreviewMesh {
     pub name: String,
     pub info: MeshInfo,
     pub material: MaterialInfo,
+    pub inverse: scriptsaber_abi::PreviewRigidTransform,
     pub vertices: Vec<MeshVertex>,
     pub indices: Vec<u32>,
 }
@@ -75,6 +76,11 @@ impl PreviewMesh {
                 color,
             },
             material: material_info(material),
+            inverse: scriptsaber_abi::PreviewRigidTransform {
+                row_x: [1.0, 0.0, 0.0, 0.0],
+                row_y: [0.0, 1.0, 0.0, 0.0],
+                row_z: [0.0, 0.0, 1.0, 0.0],
+            },
             vertices,
             indices,
         }
@@ -87,9 +93,11 @@ pub fn project_grid(scene: PreviewScene, lines: &[PreviewGridLine]) -> Option<Pr
         return None;
     }
     let projection = projection(scene, clip);
-    let mut marks = lines.iter().filter(|line| line.mark != 0);
-    let labels = std::array::from_fn(|_| {
-        let [x, y] = project_centered(&projection, marks.next()?.end_m)?;
+    let labels = std::array::from_fn(|index| {
+        let mark = lines
+            .iter()
+            .find(|line| line.mark != 0 && line.end_m[2] == index as f32)?;
+        let [x, y] = project_centered(&projection, mark.end_m)?;
         let point = [clip.left() + clip.width() * 0.5 + x, clip.center_y() - y];
         clip.contains(point).then_some(point)
     });
@@ -267,7 +275,7 @@ impl Bounds {
         let center_y = self.low[1].midpoint(self.high[1]);
         for point in lines
             .iter()
-            .take(2)
+            .filter(|line| line.mark != 0)
             .flat_map(|line| [line.start_m, line.end_m])
         {
             self.include_point(point.map(f64::from));
@@ -339,10 +347,16 @@ impl Default for PreviewCamera {
 }
 
 impl PreviewCamera {
+    pub const MAX_PITCH: f32 = 89.0;
+
+    fn pitch_limit(angle: f32) -> f32 {
+        angle.clamp(-Self::MAX_PITCH, Self::MAX_PITCH)
+    }
+
     pub fn clamped(pitch: f32, zoom: f32, vr: bool) -> Self {
         let (min, max) = if vr { MODEL_ZOOM } else { (0.25, 16.0) };
         Self {
-            pitch: pitch.clamp(-89.0, 89.0),
+            pitch: Self::pitch_limit(pitch),
             zoom: zoom.clamp(min, max),
         }
     }
@@ -373,12 +387,7 @@ impl OrbitFit {
         )
     }
 
-    pub fn view(
-        self,
-        drag: &AxialDrag,
-        points: impl Iterator<Item = [f32; 3]>,
-        model: bool,
-    ) -> PreviewScene {
+    pub(crate) fn view(self, drag: &AxialDrag, model: bool) -> (PreviewScene, ViewDepth) {
         let camera = if model {
             PreviewCamera::default()
         } else {
@@ -391,38 +400,59 @@ impl OrbitFit {
         }
         let distance = self.distance(camera.zoom);
         let eye: [f64; 3] = std::array::from_fn(|axis| target[axis] + back[axis] * distance);
-        let [nearest, farthest] = points.fold([f64::INFINITY, MIN_NEAR_M], |[near, far], point| {
-            let depth = dot(
-                back,
-                std::array::from_fn(|axis| eye[axis] - f64::from(point[axis])),
-            );
-            [near.min(depth), far.max(depth)]
-        });
-        let near = (nearest * 0.5).clamp(MIN_NEAR_M, distance * 0.5);
-        let far = farthest.max(near) + MIN_NEAR_M.max(farthest * 0.05);
         let model_scale = if model {
             let height = 2.0 * self.half_size[2];
             ((1.0_f64 / 3.0).min(0.5 / height) * f64::from(drag.camera().zoom)) as f32
         } else {
             0.0
         };
-        PreviewScene {
-            clip_rect: self.clip.0,
-            eye_m: eye.map(|value| value as f32),
-            target_m: target.map(|value| value as f32),
-            up: up.map(|value| value as f32),
-            fov_y_radians: FOV_Y as f32,
-            near_m: near as f32,
-            far_m: far as f32,
-            fit_center_m: self.center.map(|value| value as f32),
-            fit_half_size_m: self.half_size.map(|value| value as f32),
-            model_scale,
-            model_zoom_min: if model { MODEL_ZOOM.0 } else { 0.0 },
-            model_zoom_max: if model { MODEL_ZOOM.1 } else { 0.0 },
-            ..PreviewScene::default()
-        }
+        (
+            PreviewScene {
+                clip_rect: self.clip.0,
+                eye_m: eye.map(|value| value as f32),
+                target_m: target.map(|value| value as f32),
+                up: up.map(|value| value as f32),
+                fov_y_radians: FOV_Y as f32,
+                fit_center_m: self.center.map(|value| value as f32),
+                fit_half_size_m: self.half_size.map(|value| value as f32),
+                model_scale,
+                model_zoom_min: if model { MODEL_ZOOM.0 } else { 0.0 },
+                model_zoom_max: if model { MODEL_ZOOM.1 } else { 0.0 },
+                ..PreviewScene::default()
+            },
+            ViewDepth {
+                eye,
+                back,
+                distance,
+            },
+        )
     }
+}
 
+pub(crate) struct ViewDepth {
+    pub eye: [f64; 3],
+    back: [f64; 3],
+    distance: f64,
+}
+
+impl ViewDepth {
+    pub fn clip(self, scene: &mut PreviewScene, points: impl Iterator<Item = [f32; 3]>) {
+        let Self {
+            eye,
+            back,
+            distance,
+        } = self;
+        let [nearest, farthest] = points.fold([f64::INFINITY, MIN_NEAR_M], |[near, far], point| {
+            let depth = dot(back, std::array::from_fn(|i| eye[i] - f64::from(point[i])));
+            [near.min(depth), far.max(depth)]
+        });
+        let near = (nearest * 0.5).clamp(MIN_NEAR_M, distance * 0.5);
+        scene.near_m = near as f32;
+        scene.far_m = (farthest.max(near) + MIN_NEAR_M.max(farthest * 0.05)) as f32;
+    }
+}
+
+impl OrbitFit {
     fn zoom_z(self, point: [f32; 2], z: f64, camera: PreviewCamera, next_zoom: f32) -> f64 {
         let distance = self.distance(camera.zoom);
         let next_distance = self.distance(next_zoom);
@@ -540,7 +570,7 @@ impl AxialDrag {
         let pitched = allow_pitch && dy.abs() >= MIN_PITCH_DRAG_PX;
         if pitched {
             self.camera.pitch =
-                (pitch + (dy / f64::from(clip.height()) * 180.0) as f32).clamp(-89.0, 89.0);
+                PreviewCamera::pitch_limit(pitch + (dy / f64::from(clip.height()) * 180.0) as f32);
         }
         if !released {
             self.previous = Some([point[0], if pitched { point[1] } else { y }]);
@@ -644,25 +674,24 @@ pub struct PreviewTrail {
 }
 
 impl PreviewTrail {
-    pub(crate) fn from_ribbon(ribbon: &RenderTrail, eye: [f64; 3], up: [f64; 3]) -> Self {
+    pub(crate) fn from_ribbon(ribbon: &RenderTrail, eye: [f64; 3], model: bool) -> Self {
         let vertices = ribbon
             .vertices
             .iter()
             .map(|vertex| {
-                let direction = vertex.direction.map(f64::from);
-                let mut side = cross(direction, eye);
-                let mut length = magnitude(side);
-                if length <= f64::EPSILON {
-                    side = cross(direction, up);
-                    length = magnitude(side);
+                let mut position = vertex.position_m;
+                if !model && vertex.half_width_m != 0.0 {
+                    let direction = vertex.direction.map(f64::from);
+                    let side = line_side(direction, std::array::from_fn(|i| eye[i] - position[i]));
+                    let width = f64::from(vertex.half_width_m);
+                    position = std::array::from_fn(|i| position[i] + side[i] * width);
                 }
-                let width = f64::from(vertex.half_width_m) / length.max(f64::EPSILON);
                 PreviewTrailVertex {
-                    position: std::array::from_fn(|axis| {
-                        (vertex.position_m[axis] + side[axis] * width) as f32
-                    }),
-                    color: rgb(vertex.color_srgb) & 0x00ffffff
-                        | ((vertex.intensity.clamp(0.0, 1.0) * 255.0).round() as u32) << 24,
+                    position: position.map(|v| v as f32),
+                    color: rgb(vertex.color_srgb),
+                    intensity: vertex.intensity,
+                    direction: vertex.direction,
+                    signed_half_width_m: vertex.half_width_m,
                     bloom_alpha: vertex.bloom_alpha,
                 }
             })
@@ -678,6 +707,17 @@ impl PreviewTrail {
             indices: ribbon.indices.clone(),
         }
     }
+}
+
+pub(super) fn line_side(direction: [f64; 3], sight: [f64; 3]) -> [f64; 3] {
+    let mut side = cross(direction, sight);
+    if dot(side, side) <= 1e-10 {
+        side = cross(direction, [0.0, 1.0, 0.0]);
+    }
+    if dot(side, side) <= 1e-10 {
+        return [1.0, 0.0, 0.0];
+    }
+    unit(side)
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {

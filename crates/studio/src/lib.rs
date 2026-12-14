@@ -96,6 +96,15 @@ pub enum Paste {
     File,
 }
 
+#[derive(PartialEq, Eq)]
+pub struct PasteTarget {
+    revision: u64,
+    cursor: usize,
+    anchor: Option<usize>,
+    filename: String,
+    file_caret: usize,
+}
+
 pub enum Intent {
     None,
     Revert,
@@ -134,7 +143,8 @@ pub struct Studio {
     diagnostic_focus: Option<StudioAction>,
     diagnostic_tip: TextTip,
     drag: Option<Drag>,
-    pending_clipboard: Option<(u32, Paste, u64)>,
+    pending_copy: Option<u32>,
+    pending_clipboard: Option<(u32, Paste, PasteTarget)>,
     pending_save: Option<(u32, String, Arc<Work>)>,
 }
 
@@ -156,17 +166,27 @@ impl Studio {
         })?;
         let (_, total, _) = session.selected_step();
         session.step(Some(total), |_| Ok(()))?;
-        let mut editor = Editor::default();
-        editor.replace(draft.map_or_else(|| file.clone(), |draft| draft.file.clone()));
-        let mut source = SourceEditor::default();
-        source.update_analysis(&session, true, false);
-        Ok(Self {
-            session,
+        let filename = draft.map_or_else(|| file.clone(), |draft| draft.file.clone());
+        Ok(Self::from_session(
             origin,
-            saved: Draft {
+            session,
+            Draft {
                 source: input,
                 file,
             },
+            filename,
+        ))
+    }
+
+    fn from_session(origin: String, session: Session, saved: Draft, filename: String) -> Self {
+        let mut editor = Editor::default();
+        editor.replace(filename);
+        let mut source = SourceEditor::default();
+        source.update_analysis(&session, true, false);
+        Self {
+            session,
+            origin,
+            saved,
             file: editor,
             source,
             step_scroll_pending: false,
@@ -181,9 +201,10 @@ impl Studio {
             diagnostic_focus: None,
             diagnostic_tip: TextTip::default(),
             drag: None,
+            pending_copy: None,
             pending_clipboard: None,
             pending_save: None,
-        })
+        }
     }
 
     pub fn dirty(&self) -> bool {
@@ -227,10 +248,15 @@ impl Studio {
         let origin = previous
             .filter(|studio| studio.saved.file == file && studio.saved.source == saved)
             .map_or_else(String::new, |studio| studio.origin.clone());
-        let mut studio = Self::new(origin, file, saved, None)?;
-        studio.session = session;
-        studio.source = SourceEditor::default();
-        studio.update_analysis(false);
+        let studio = Self::from_session(
+            origin,
+            session,
+            Draft {
+                source: saved,
+                file: file.clone(),
+            },
+            file,
+        );
         Ok((studio, view.swing))
     }
 
@@ -239,6 +265,9 @@ impl Studio {
     }
 
     pub fn save_work(&self) -> Result<Arc<Work>> {
+        if self.is_dragging() {
+            return Err("Finish the section edit before saving".into());
+        }
         Ok(Work::read(self.session.current().as_bytes())?)
     }
 
@@ -248,6 +277,7 @@ impl Studio {
 
     pub fn begin_save(&mut self, action: u32, id: String, work: Arc<Work>, status: &str) {
         self.pending_clipboard = None;
+        self.pending_copy = None;
         self.pending_save = Some((action, id, work));
         self.status = status.to_owned();
     }
@@ -272,8 +302,26 @@ impl Studio {
         self.status = status.to_owned();
     }
 
+    pub fn begin_copy(&mut self, action: Option<u32>) {
+        self.pending_copy = action;
+    }
+
+    pub fn take_copy(&mut self, action: u32) -> bool {
+        self.pending_copy.take_if(|id| *id == action).is_some()
+    }
+
+    pub fn paste_target(&self) -> PasteTarget {
+        PasteTarget {
+            revision: self.session.revision(),
+            cursor: self.session.cursor_byte(),
+            anchor: self.source.anchor,
+            filename: self.file.text.clone(),
+            file_caret: self.file.caret,
+        }
+    }
+
     pub fn begin_paste(&mut self, id: u32, paste: Paste) {
-        self.pending_clipboard = Some((id, paste, self.session.revision()));
+        self.pending_clipboard = Some((id, paste, self.paste_target()));
     }
 
     pub fn complete_paste(
@@ -283,13 +331,17 @@ impl Studio {
         layout: &Layout,
         atlas: &Atlas,
     ) -> bool {
-        let Some((_, paste, revision)) = self
+        let Some((_, paste, target)) = self
             .pending_clipboard
             .take_if(|(action, _, _)| *action == id)
         else {
             return false;
         };
-        if revision == self.session.revision() {
+        if target == self.paste_target()
+            && self.file.preedit.is_empty()
+            && self.source.composing.is_empty()
+            && !self.is_dragging()
+        {
             if let Err(error) = text.and_then(|text| self.paste(paste, text, layout, atlas)) {
                 self.status = error.to_string();
             }
@@ -370,7 +422,8 @@ impl Studio {
     }
 
     pub fn clear_preview_capture(&mut self) {
-        if self.preview.capture.take().is_some() {
+        if self.preview.view.framing().is_some() {
+            self.preview.view = preview::PreviewView::Automatic;
             self.preview.highlight = true;
             self.invalidate_preview();
         }
@@ -733,6 +786,12 @@ impl Studio {
     fn key(&mut self, key: Key, layout: &Layout, atlas: &Atlas) -> Result<Intent> {
         let had_diagnostic_focus = self.diagnostic_focus.take().is_some();
         self.diagnostic_tip.reset();
+        if !self.file.preedit.is_empty() {
+            if key == Key::Escape {
+                self.file.preedit.clear();
+            }
+            return Ok(Intent::None);
+        }
         if !self.source.composing.is_empty() {
             if key == Key::Escape {
                 self.source.composing.clear();
@@ -873,7 +932,7 @@ impl Studio {
     }
 
     fn source_changed(&mut self, layout: &Layout, atlas: &Atlas) {
-        self.preview.capture = None;
+        self.preview.view = preview::PreviewView::Automatic;
         self.preview.highlight = false;
         self.refresh_preview = true;
         self.step_scroll_pending = false;
@@ -941,10 +1000,7 @@ impl Studio {
             }
             PreviewMode(mode) => {
                 if self.has_mode_data(mode) && mode != self.display_mode() {
-                    self.preview.capture = Some(preview::CaptureView {
-                        mode,
-                        framing: None,
-                    });
+                    self.preview.view = preview::PreviewView::Manual(mode);
                     self.invalidate_preview();
                 }
             }
@@ -980,7 +1036,10 @@ impl Studio {
     }
 
     fn step_changed(&mut self, layout: &Layout, atlas: &Atlas) {
-        self.preview.capture = None;
+        if !self.session.is_dragging() {
+            self.drag = None;
+        }
+        self.preview.view = preview::PreviewView::Automatic;
         self.preview.highlight = true;
         self.refresh_preview = true;
         self.step_scroll_pending = true;
@@ -1002,7 +1061,7 @@ impl Studio {
             .rposition(|step| step.line == line + 1)
         {
             self.session.step(Some(index + 1), |_| Ok(()))?;
-            self.preview.capture = None;
+            self.preview.view = preview::PreviewView::Automatic;
             self.preview.highlight = true;
             self.refresh_preview = true;
             self.source

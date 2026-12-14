@@ -2,7 +2,7 @@
 //!
 //! セイバーの定義、丸め前後のメッシュ、材質、トレイル、`.onFrame` の
 //! コンパイル済みプログラムと入出力を公開する。`catalog` は DSL の型・次元、
-//! 構築子・演算子・引数とその範囲を共有する。依存は Rust 標準ライブラリのみ。
+//! 構築子・演算子・引数とその範囲を共有する。ワークスペース外のクレートに依存しない。
 //!
 //! # 不変条件
 //!
@@ -15,7 +15,7 @@
 //! - フレームプログラムのバイトコードとその集計値はコンパイラが検証済みで
 //!   あることを前提とする。更新対象の番号は定義内の各配列を参照する。
 //!   イベント配列は `FrameEvent::KINDS` 順で、未発生は経過時間が正の無限大、
-//!   回数が 0。C ABI と共有する入力型のサイズとフィールド位置は固定する。
+//!   回数が 0。ホストから受け取る入力の配置は `scriptsaber-abi` で定める。
 
 pub mod catalog;
 mod definition;
@@ -45,7 +45,7 @@ pub const MAX_TRAILS: usize = 32;
 pub const MAX_VERTICES: usize = 20_000;
 pub const MAX_STRIPE_REPEAT: u32 = 256;
 pub const MAX_SECTION_POINTS: usize = 512;
-pub const MAX_FRAME_STEPS: usize = 128;
+pub use scriptsaber_abi::MAX_FRAME_STEPS;
 pub const MAX_FRAME_DEPTH: usize = 16;
 
 pub fn valid_dimension(meters: f32, centered: bool) -> bool {

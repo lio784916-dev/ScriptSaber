@@ -174,33 +174,24 @@ impl Parser<'_> {
             return Err(self.error(start, "expected a decimal dimension"));
         }
         let unit_start = self.offset;
-        let (dimension, units_per_base, unit) = match self.take_while(|ch| ch.is_ascii_alphabetic())
-        {
-            "" => (Dimension::Scalar, 1.0, None),
-            "mm" => (Dimension::Length, 1000.0, Some("mm")),
-            "cm" => (Dimension::Length, 100.0, Some("cm")),
-            "m" => (Dimension::Length, 1.0, Some("m")),
-            "deg" => (Dimension::Angle, 1.0, None),
-            "s" => (Dimension::Time, 1.0, None),
-            "ms" => (Dimension::Time, 1000.0, None),
-            _ => {
-                return Err(self.error(
-                    unit_start,
-                    "expected a unit (`mm`, `cm`, `m`, `deg`, `s`, or `ms`)",
-                ));
-            }
-        };
-        let value = self.source[start..unit_start]
-            .parse::<f64>()
-            .map_err(|_| self.error(start, "invalid decimal dimension"))?
-            / units_per_base;
+        let suffix = self.take_while(|ch| ch.is_ascii_alphabetic());
+        let unit = scriptsaber_model::catalog::Unit::from_suffix(suffix).ok_or_else(|| {
+            self.error(
+                unit_start,
+                "expected a unit (`mm`, `cm`, `m`, `deg`, `s`, or `ms`)",
+            )
+        })?;
+        let dimension = unit.dimension;
+        let value = unit
+            .convert(&self.source[start..unit_start])
+            .ok_or_else(|| self.error(start, "numeric expression is unrepresentable"))?;
         Ok(ParsedNumber {
             number: Number { dimension, value },
             provenance: CoordinateProvenance {
                 expression_span: start..self.offset,
-                editable: unit.map(|unit| EditableCoordinate {
+                editable: (dimension == Dimension::Length).then_some(EditableCoordinate {
                     number_span: start..unit_start,
-                    unit,
+                    unit: unit.suffix,
                 }),
                 references: Vec::new(),
             },

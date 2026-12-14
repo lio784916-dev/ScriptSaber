@@ -49,11 +49,10 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
         private static object EventState(FrameEventState state) =>
             new { count = state.Count, elapsed = state.Count == 0 ? (double?)null : state.Elapsed };
 
-        // Observers read the model, visual, and material during the same capture as the saber geometry.
+        // Observe both kinds of trails during the same capture as the saber geometry.
         internal static SaberObservation Inspect(Saber saber, SaberModelController? stockModel, Camera camera,
             SaberExpectation? expected, bool gameUpdatedAtTargetPose, bool controllerPoseInput,
-            Action<SaberModelController> observeStockTrails, Action<SaberVisual> observeCustomTrails,
-            Action<PartObservation, Material?>? observeSurface)
+            Action<SaberModelController> observeStockTrails, Action<SaberVisual> observeCustomTrails)
         {
             var observation = new SaberObservation();
             observation.Hand = saber.saberType == SaberType.SaberA ? RuntimeSession.Left : RuntimeSession.Right;
@@ -91,7 +90,7 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
             var expectedParts = saber.saberType == SaberType.SaberA ? expected?.LeftParts : expected?.Parts;
             observation.Parts = visual.Parts.Select((part, index) => new PartObservation(part,
                 expectedParts != null && index < expectedParts.Count ? expectedParts[index] : null,
-                index < materials.Length ? materials[index] : null, playerColor, saber, camera, observeSurface)).ToArray();
+                index < materials.Length ? materials[index] : null, playerColor, saber, camera)).ToArray();
             return observation;
         }
 

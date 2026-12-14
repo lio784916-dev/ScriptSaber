@@ -69,7 +69,7 @@ pub(super) fn preview_modes(vm: &ViewModel) -> Node {
                 .style(ButtonStyle::Ghost)
                 .control_text_size(THEME.text.small)
                 .selected(source.is_some_and(|source| mode == source.display))
-                .disabled(!source.is_some_and(|source| source.available_modes[index]))
+                .disabled(vm.saving || !source.is_some_and(|source| source.available_modes[index]))
                 .action(UiAction::Studio(StudioAction::PreviewMode(mode)))
         });
     row(labels.chain([slot(SlotId::MaterialCaption)])).height(24.0)
@@ -80,7 +80,8 @@ pub(super) fn body(vm: &ViewModel) -> Node {
     let s = &THEME.space;
     let new = button(vm.tr("New", "新規"))
         .width(78.0)
-        .action(UiAction::NewSource);
+        .action(UiAction::NewSource)
+        .disabled(vm.saving);
     let Some(source) = &vm.source else {
         return column([
             row([spacer(), new]).height(34.0),

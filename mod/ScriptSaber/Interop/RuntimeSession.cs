@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace ScriptSaber.Interop
@@ -12,7 +13,7 @@ namespace ScriptSaber.Interop
         internal RuntimeSession(NativeMethods native, HostKind host)
         {
             this.native = native;
-            Check(native.Create(host, out handle));
+            Check(native.Create(host, out handle), nameof(native.Create));
         }
 
         internal void SetViewport(Pane pane, float width, float height) =>
@@ -104,7 +105,7 @@ namespace ScriptSaber.Interop
                 fixed (byte* bytes = payload)
                     status = native.PollAction(handle, bytes, (uint)payload.Length, out info);
             }
-            Check(status);
+            Check(status, nameof(native.PollAction));
             return true;
         }
 
@@ -173,7 +174,16 @@ namespace ScriptSaber.Interop
         {
             if (lines.Length != count) lines = new PreviewGridLine[count];
             fixed (PreviewGridLine* pointer = lines)
-                Check(native.PreviewGrid(handle, pointer, count));
+            {
+                Check(native.PreviewGrid(handle, pointer, count, out uint written));
+                if (written != count) throw new InvalidOperationException("Preview grid changed after reading the scene.");
+            }
+        }
+
+        internal PreviewRigidTransform PreviewMeshInverse(uint index)
+        {
+            Check(native.PreviewMeshInverse(handle, index, out PreviewRigidTransform inverse));
+            return inverse;
         }
 
         internal MeshMaterial PreviewMaterial(uint index)
@@ -250,19 +260,9 @@ namespace ScriptSaber.Interop
             }
         }
 
-        internal int Geometry(ContentKind content, uint hand, uint index, TrailFrame frame, TrailProjection* projection, ref TrailSection[] sections)
+        internal int Geometry(ContentKind content, uint hand, uint index, TrailFrame frame, TrailProjection* projection, TrailSection[] sections)
         {
             // The non-null buffer commits an initial pose even when there is no section yet.
-            fixed (TrailSection* output = sections)
-            {
-                Status status = native.TrailGeometry(handle, content, hand, index, in frame, projection, output, (uint)sections.Length, out uint count);
-                if (status != Status.BufferTooSmall)
-                {
-                    Check(status);
-                    return (int)count;
-                }
-                Array.Resize(ref sections, (int)count);
-            }
             fixed (TrailSection* output = sections)
             {
                 Check(native.TrailGeometry(handle, content, hand, index, in frame, projection, output, (uint)sections.Length, out uint count));
@@ -287,12 +287,13 @@ namespace ScriptSaber.Interop
         }
 
         internal static bool ValidSpeed(float speed) => speed >= 0f && !float.IsInfinity(speed);
-        private static void CheckSize(Status status) => Check(status == Status.BufferTooSmall ? Status.Ok : status);
+        private static void CheckSize(Status status, [CallerMemberName] string operation = "") =>
+            Check(status == Status.BufferTooSmall ? Status.Ok : status, operation);
 
-        internal static void Check(Status status)
+        internal static void Check(Status status, [CallerMemberName] string operation = "")
         {
             if (status != Status.Ok)
-                throw new InvalidOperationException($"ScriptSaber runtime returned {status}.");
+                throw new InvalidOperationException($"ScriptSaber {operation} returned {status}.");
         }
 
         public void Dispose()

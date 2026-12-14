@@ -57,9 +57,6 @@ fn evaluated_mesh(mesh: Mesh) -> EvaluatedMesh {
 
 /// 静的評価で検証済みの空でない立体に適用するメッシュ操作。
 pub trait EvaluatedMeshGeometry {
-    fn append(&mut self, other: &Self);
-    fn repeat(&mut self, count: usize, transform: impl FnMut(&mut Self, usize));
-    fn mirror(&mut self, axis: usize);
     fn translate(&mut self, offset: [f64; 3]);
     fn scale(&mut self, factors: [f64; 3]);
     fn rotate(&mut self, degrees: [f64; 3], about_center: bool);
@@ -70,7 +67,14 @@ pub trait EvaluatedMeshGeometry {
     fn valid_transform(&self, adjust: [f32; 3]) -> bool;
 }
 
-impl EvaluatedMeshGeometry for EvaluatedMesh {
+// 複製のたびに位置と法線だけを戻す。反復中の変換は平行移動と回転に限定する。
+trait MeshCopies {
+    fn append(&mut self, other: &Self);
+    fn repeat(&mut self, count: usize, transform: impl FnMut(&mut Self, usize));
+    fn mirror(&mut self, axis: usize);
+}
+
+impl MeshCopies for EvaluatedMesh {
     fn append(&mut self, other: &Self) {
         let offset = self.positions.len() as u32;
         self.positions.extend_from_slice(&other.positions);
@@ -107,7 +111,9 @@ impl EvaluatedMeshGeometry for EvaluatedMesh {
         );
         self.append(&copy);
     }
+}
 
+impl EvaluatedMeshGeometry for EvaluatedMesh {
     fn translate(&mut self, offset: [f64; 3]) {
         for position in &mut self.positions {
             for (value, offset) in position.iter_mut().zip(offset) {
@@ -311,7 +317,10 @@ fn rounded(mesh: &EvaluatedMesh, adjust: [f32; 3]) -> Mesh {
 /// メッシュ定義への操作に合わせて生成元ごとの頂点数を更新する。
 pub trait MeshDefinitionGeometry {
     fn add_leaf_source(&mut self, name: String);
-    fn repeat_sources(&mut self, count: usize);
+    fn append_source(&mut self, other: Self);
+    fn radial(&mut self, count: usize, start: f64, step: f64);
+    fn linear(&mut self, count: usize, offset: [f64; 3]);
+    fn mirror(&mut self, axis: usize);
     fn flatten_normals(&mut self);
     fn valid_adjusted_transform(&self) -> bool;
 }
@@ -325,11 +334,28 @@ impl MeshDefinitionGeometry for MeshDefinition {
         });
     }
 
-    fn repeat_sources(&mut self, count: usize) {
-        for source in &mut self.sources {
-            source.vertices *= count;
-            source.flat_vertices *= count;
-        }
+    fn append_source(&mut self, other: Self) {
+        self.mesh.append(&other.mesh);
+        self.sources.extend(other.sources);
+    }
+
+    fn radial(&mut self, count: usize, start: f64, step: f64) {
+        self.mesh.repeat(count, |copy, i| {
+            copy.rotate([0.0, 0.0, start + i as f64 * step], false)
+        });
+        repeat_sources(&mut self.sources, count);
+    }
+
+    fn linear(&mut self, count: usize, offset: [f64; 3]) {
+        self.mesh.repeat(count, |copy, i| {
+            copy.translate(offset.map(|value| i as f64 * value))
+        });
+        repeat_sources(&mut self.sources, count);
+    }
+
+    fn mirror(&mut self, axis: usize) {
+        self.mesh.mirror(axis);
+        repeat_sources(&mut self.sources, 2);
     }
 
     fn flatten_normals(&mut self) {
@@ -341,6 +367,13 @@ impl MeshDefinitionGeometry for MeshDefinition {
 
     fn valid_adjusted_transform(&self) -> bool {
         self.adjust_scale == [1.0; 3] || self.mesh.valid_transform(self.adjust_scale)
+    }
+}
+
+fn repeat_sources(sources: &mut [MeshSource], count: usize) {
+    for source in sources {
+        source.vertices *= count;
+        source.flat_vertices *= count;
     }
 }
 

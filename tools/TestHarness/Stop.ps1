@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string] $SessionId,
-    [ValidateRange(1, 3600)]
+    [ValidateRange(0, 3600)]
     [int] $LockTimeoutSeconds = 60,
     [ValidateRange(1, 3600)]
     [int] $ShutdownTimeoutSeconds = 10

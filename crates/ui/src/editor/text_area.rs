@@ -137,10 +137,17 @@ impl<const MAX_BYTES: usize> TextInput<MAX_BYTES> {
             .layout(rect, Some((self.caret, &self.preedit)), atlas);
     }
 
+    fn display_caret(&self) -> (usize, bool) {
+        (
+            self.area.rows.to_display(self.caret),
+            self.upstream && self.preedit.is_empty(),
+        )
+    }
+
     pub fn reveal(&mut self, rect: Rect, atlas: &Atlas) {
         self.layout(rect, atlas);
-        let caret = self.area.rows.to_display(self.caret);
-        let row = self.area.rows.row_at(caret, self.upstream) as f32;
+        let (caret, upstream) = self.display_caret();
+        let row = self.area.rows.row_at(caret, upstream) as f32;
         let top = row * TEXT_ROW;
         self.area.scroll = self
             .area
@@ -267,19 +274,17 @@ impl<const MAX_BYTES: usize> TextInput<MAX_BYTES> {
 
     pub fn draw(&mut self, painter: &mut Painter<'_>, rect: Rect, focused: bool) {
         self.layout(rect, painter.atlas);
-        let display = &self.area.rows;
-        let composing = !self.preedit.is_empty();
-        let selection = if composing {
-            display.composition_range()
-        } else {
+        let selection = if self.preedit.is_empty() {
             self.selection()
+        } else {
+            self.area.rows.composition_range()
         };
-        let caret = display.to_display(self.caret);
+        let (caret, upstream) = self.display_caret();
         self.area.draw_rows(
             painter,
             rect,
             THEME.palette.text,
-            focused.then_some((selection, caret, self.upstream && !composing)),
+            focused.then_some((selection, caret, upstream)),
         );
     }
 }

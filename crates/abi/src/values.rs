@@ -1,3 +1,6 @@
+pub const MAX_TRAIL_SAMPLES: usize = 240;
+pub const MAX_TRAIL_DEPTH: u32 = 3;
+
 abi_values! {
     enum Status as Status {
         Ok: OK = 0,
@@ -146,7 +149,13 @@ abi_values! {
     const MAX_CATALOG_ENTRIES: usize = 4096;
     const MAX_ID_BYTES: u32 = 4096;
     const MAX_TRAIL_AGES: u32 = 65_536;
+    const MAX_TRAIL_SECTIONS: usize = 1 + (MAX_TRAIL_SAMPLES - 1) * (1 << MAX_TRAIL_DEPTH);
+    const MAX_FRAME_STEPS: usize = 128;
+    const VIEWER_LEFT_RGBA: u32 = u32::from_le_bytes([234, 71, 85, 255]);
+    const VIEWER_RIGHT_RGBA: u32 = u32::from_le_bytes([95, 190, 255, 255]);
     const MAX_PENDING_ACTIONS: usize = 128;
+    const MIN_CAPTURE_DIMENSION: u32 = 256;
+    const MAX_CAPTURE_DIMENSION: u32 = 2048;
     const MAX_GRADIENT_STOPS: usize = 4;
     const ATLAS_SIZE: usize = 1024;
 }

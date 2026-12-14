@@ -24,7 +24,7 @@ pub fn workspace_view(vm: &ViewModel) -> (Node, Option<Node>) {
     .height(36.0)
     .gap(s.sm);
     let left = column([header, preview(vm)]).gap(s.md).grow(48.0);
-    let main = row([left, tabs(vm, &Page::ALL).grow(52.0)])
+    let main = row([left, tabs(vm).grow(52.0)])
         .padding(s.md + 2.0)
         .gap(s.md + 2.0);
     let overlay = vm.file_menu.then(|| file_menu(vm));
@@ -235,17 +235,20 @@ fn view_controls(vm: &ViewModel, show_mode: bool) -> Vec<Node> {
     controls
 }
 
-pub(super) fn tabs(vm: &ViewModel, pages: &[Page]) -> Node {
+pub(super) fn tabs(vm: &ViewModel) -> Node {
     let s = &THEME.space;
-    let tabs = pages.iter().map(|&page| {
-        folder_tab(page.caption(vm.language), vm.page == page)
-            .grow(match page {
-                Page::Adjustments => 1.38,
-                Page::Ai => 0.65,
-                _ => 1.0,
-            })
-            .action(UiAction::Page(page))
-    });
+    let tabs = Page::ALL
+        .into_iter()
+        .filter(|&page| page.for_host(vm.host) == page)
+        .map(|page| {
+            folder_tab(page.caption(vm.language), vm.page == page)
+                .grow(match page {
+                    Page::Adjustments => 1.38,
+                    Page::Ai => 0.65,
+                    _ => 1.0,
+                })
+                .action(UiAction::Page(page))
+        });
     let content = match vm.page {
         Page::Sabers => sabers::list(vm),
         Page::Adjustments => adjustments::list(vm),

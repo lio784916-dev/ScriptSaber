@@ -252,14 +252,13 @@ impl App {
             Input::Key(key) if self.page == Page::Sabers && list.rect.height() > 0.0 => {
                 match (key, self.catalog_focus) {
                     (Key::Tab, None) | (Key::Up | Key::Down, _) if count > 0 => {
-                        let focus = self.catalog_focus;
-                        let index = match (key, focus) {
-                            (Key::Up, Some(index)) => index.saturating_sub(1),
-                            (Key::Down, Some(index)) => (index + 1).min(count - 1),
+                        let row = match (key, self.catalog_focus) {
+                            (Key::Up, Some(row)) => row.saturating_sub(1),
+                            (Key::Down, Some(row)) => (row + 1).min(count - 1),
                             _ => 0,
                         };
-                        self.catalog_focus = Some(index);
-                        self.scroll[page] = list.reveal(index, scroll);
+                        self.catalog_focus = Some(row);
+                        self.scroll[page] = list.reveal(row, scroll);
                         self.pointers[index].hover = None;
                     }
                     (Key::Enter, Some(index)) => self.activate(UiAction::Catalog(index)),
@@ -359,7 +358,7 @@ impl App {
             }
             UiAction::Reset => {
                 let mut settings = self.settings.clone();
-                settings.events = [true; 5];
+                settings.events.fill(true);
                 match self
                     .commit_adjustment(settings, None)
                     .and_then(|()| self.assembly.reset_trials())
@@ -394,18 +393,16 @@ impl App {
                     _ if swing == Swing::Stopped => swing = Swing::upright(self.settings.swing_bpm),
                     _ => swing = Swing::Stopped,
                 }
-                if let Some(bpm) = swing.bpm().or(self.swing.bpm()) {
+                if let Some(bpm) = swing.bpm() {
                     self.remember_swing_bpm(bpm);
                 }
                 self.swing = swing;
                 self.scene_dirty = true;
             }
-            UiAction::Trial(index) => {
-                if let Err(error) = self.assembly.fire_trial(index) {
-                    self.report_change_error(error);
-                }
-                self.scene_dirty = true;
-            }
+            UiAction::Trial(index) => match self.assembly.fire_trial(index) {
+                Ok(()) => self.scene_dirty = true,
+                Err(_) => self.report_trial_error(),
+            },
             UiAction::TrialCombo(delta) => {
                 let combo = if delta == 0 {
                     0
@@ -417,15 +414,13 @@ impl App {
                         self.scene_dirty = true;
                         self.pane_ui_dirty |= self.catalog_pane().flag();
                     }
-                    Err(error) => self.report_change_error(error),
+                    Err(_) => self.report_trial_error(),
                 }
             }
             UiAction::Page(page) => self.set_page(page),
             UiAction::Catalog(row) => {
                 let id = self.catalog.entries[row].id.clone();
-                if let Err(error) = self.select_source(&id) {
-                    self.report_change_error(error);
-                }
+                let _ = self.select_source(&id);
             }
             UiAction::Edit(row) => {
                 if let Some(row) = self.widgets().get(row) {

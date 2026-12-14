@@ -31,11 +31,23 @@ namespace ScriptSaber.Sabers
             lastTrailUpdate = Time.time;
             runtime.ResetSong();
             if (currentCombo > 0)
+            {
                 OnComboChanged(currentCombo);
-            audio.stateChangedEvent += OnClockState;
-            comboController.comboDidChangeEvent += OnComboChanged;
-            beatmap.noteWasCutEvent += OnNoteCut;
-            setup.didFinishEvent += OnLevelFinished;
+                if (failure != null) throw failure;
+            }
+            if (beatmap == null) throw new InvalidOperationException("No beatmap object manager was found.");
+            try
+            {
+                audio.stateChangedEvent += OnClockState;
+                comboController.comboDidChangeEvent += OnComboChanged;
+                beatmap.noteWasCutEvent += OnNoteCut;
+                setup.didFinishEvent += OnLevelFinished;
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         internal int SceneHandle { get; }
@@ -99,7 +111,8 @@ namespace ScriptSaber.Sabers
             Record(clockTime, FrameEvent.FullCombo, RuntimeSession.Song);
         }
 
-        private void OnComboChanged(int value) => Record(ReadTime(), FrameEvent.None, RuntimeSession.Song, (uint)Math.Max(0, value));
+        private void OnComboChanged(int value) =>
+            Record(ReadTime(), (FrameEvent)AbiConstants.EVENT_COMBO, RuntimeSession.Song, (uint)Math.Max(0, value));
 
         private void Record(double time, FrameEvent kind, uint hand, uint value = 0)
         {

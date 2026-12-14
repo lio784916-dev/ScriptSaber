@@ -77,13 +77,14 @@ fn vr_layout_fits_both_languages_and_publishes_each_pane_separately() {
         }
         assert_eq!(app.step(0.0).unwrap().flags, 0);
 
-        for &page in &Page::ALL[..4] {
+        let pages = [Page::Sabers, Page::Adjustments, Page::Events, Page::Source];
+        for page in pages {
             click_pane_control(&mut app, Pane::Right, UiAction::Page(page));
             assert_eq!(app.page, page);
             for pane in Pane::ALL {
                 assert_vr_layout_labels(&app, pane);
                 if pane == Pane::Right {
-                    assert_folder_tabs(&app.layout(pane), &Page::ALL[..4]);
+                    assert_folder_tabs(&app.layout(pane), &pages);
                     assert_widget_rows(&mut app, pane);
                 }
             }
@@ -372,9 +373,11 @@ fn handheld_controls_use_the_dedicated_vr_session_and_current_preview_clock() {
     click_pane_control(&mut app, Pane::Right, UiAction::Trial(0));
     let trial = app.step(0.125).unwrap();
     assert_eq!(trial.preview_time_s, 0.125);
-    let color = |content, hand| {
+    let mut color = |content, hand| {
         app.evaluate(content, hand, trial.preview_time_s, 0.0)
-            .unwrap()[0]
+            .unwrap()
+            .next()
+            .unwrap()
             .paint
             .stops[0]
             .color

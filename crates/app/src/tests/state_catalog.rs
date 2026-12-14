@@ -5,6 +5,27 @@ use scriptsaber_model::FrameHand;
 use scriptsaber_ui::theme::THEME;
 
 #[test]
+fn direct_source_save_has_no_edit_origin() {
+    for host in [
+        HostKind::Web,
+        HostKind::Desktop,
+        HostKind::Vr,
+        HostKind::VrSolo,
+    ] {
+        let mut app = App::new().unwrap();
+        app.set_host(host);
+        let id = "custom.scriptsaber";
+        app.save_source(id, b"draft").unwrap();
+        let request = complete_action(&mut app, ActionKind::SaveSource);
+        let mut expected = serde_json::json!({ "id": id, "source": "draft" });
+        if host == HostKind::Web {
+            expected["intent"] = "create".into();
+        }
+        assert_eq!(request, expected);
+    }
+}
+
+#[test]
 fn load_state_rejects_legacy_and_unknown_settings() {
     let mut app = App::new().unwrap();
     for json in [
@@ -113,8 +134,16 @@ fn source_reads_only_apply_to_the_current_selection() {
     complete_action(&mut app, ActionKind::SaveState);
     let new = action(&mut app, ActionKind::ReadSource).0;
     assert_eq!(
+        app.complete_io(new, IoResult::Success, &vec![0; IO_LIMIT + 1]),
+        Err(AppError::InvalidArgument)
+    );
+    assert_eq!(
         app.complete_io(new, IoResult::Success, b"broken"),
         Err(AppError::InvalidSource)
+    );
+    assert_eq!(
+        app.complete_io(new, IoResult::Success, PRISM),
+        Err(AppError::NotFound)
     );
     app.complete_io(old, IoResult::Success, PRISM).unwrap();
     app.step(0.0).unwrap();
@@ -125,6 +154,105 @@ fn source_reads_only_apply_to_the_current_selection() {
     app.complete_io(retry, IoResult::Success, PRISM).unwrap();
     app.step(0.0).unwrap();
     assert!(app.preview_scene().mesh_count > 0);
+}
+
+#[test]
+fn loading_a_source_does_not_hide_a_failed_settings_write() {
+    let mut app = App::new().unwrap();
+    app.sync_catalog(br#"[{"id":"a","name":"A"}]"#).unwrap();
+    app.select_source("a").unwrap();
+    let id = action(&mut app, ActionKind::SaveState).0;
+    app.complete_io(id, IoResult::Failed, b"Disk full").unwrap();
+    let id = action(&mut app, ActionKind::ReadSource).0;
+    app.complete_io(id, IoResult::Success, PRISM).unwrap();
+    assert_eq!(app.status, "Disk full");
+    app.set_enabled(false).unwrap();
+    complete_action(&mut app, ActionKind::SaveState);
+    assert_eq!(app.status, "Settings saved");
+}
+
+#[test]
+fn language_reply_requires_a_free_save_slot_only_for_a_persisted_change() {
+    use super::studio_support::reply;
+    let mut app = App::new().unwrap();
+    for _ in 0..127 {
+        app.actions
+            .request(ActionKind::ReadClipboard, Vec::new())
+            .unwrap();
+    }
+    app.studio_command("language ja", "", |_| false);
+    assert_eq!(app.actions.len(), 127);
+    assert_eq!(reply(&mut app, "language ja", "")["ok"], true);
+    assert_eq!(app.actions.len(), 128);
+    assert_eq!(reply(&mut app, "language en", "")["ok"], false);
+    assert_eq!(viewer(&app)["settings"]["language"], "ja");
+    assert_eq!(reply(&mut app, "language ja", "")["ok"], true);
+    assert_eq!(reply(&mut app, "language en nosave", "")["ok"], true);
+    assert_eq!(viewer(&app)["settings"]["language"], "en");
+}
+
+#[test]
+fn shrinking_catalog_invalidates_row_input_even_when_read_queue_is_full() {
+    for (pending, in_flight) in [(127, 0), (128, 0), (65, 63), (0, 128)] {
+        let mut app = App::new().unwrap();
+        app.set_viewport(
+            Pane::Main,
+            Viewport {
+                width: 1600.0,
+                height: 1300.0,
+                dpi_scale: 1.0,
+            },
+        )
+        .unwrap();
+        app.sync_catalog(br#"[{"id":"a","name":"A"},{"id":"b","name":"B"}]"#)
+            .unwrap();
+        let row = app.catalog.index("b").unwrap();
+        click_control(&mut app, UiAction::Catalog(row));
+        assert_eq!(app.catalog_focus, Some(row));
+        complete_action(&mut app, ActionKind::SaveState);
+        let (read, _) = action(&mut app, ActionKind::ReadSource);
+        app.complete_io(read, IoResult::Failed, b"failed").unwrap();
+
+        let saves: Vec<_> = (0..pending + in_flight)
+            .map(|_| app.save_source("trial", b"").unwrap())
+            .collect();
+        for _ in 0..in_flight {
+            app.take_action();
+        }
+        let smaller = br#"[{"id":"b","name":"B"}]"#;
+        let full = saves.len() == scriptsaber_abi::MAX_PENDING_ACTIONS;
+        let result = app.sync_catalog(smaller);
+        if full {
+            assert_eq!(result, Err(AppError::InvalidState));
+        } else {
+            result.unwrap();
+        }
+        assert_eq!(app.catalog.entries.len(), row);
+        app.push_input(Pane::Main, Input::Key(Key::Enter)).unwrap();
+        app.step(0.0).unwrap();
+        assert_eq!(app.settings.selected, "b");
+        assert_eq!(app.catalog_focus, None);
+        assert_eq!(app.pointers[Pane::Main as usize].hover, None);
+        app.push_input(Pane::Main, Input::Key(Key::Down)).unwrap();
+        app.step(0.0).unwrap();
+        assert_eq!(app.catalog_focus, Some(0));
+
+        for (index, id) in saves.into_iter().enumerate() {
+            if index >= in_flight {
+                assert_eq!(action(&mut app, ActionKind::SaveSource).0, id);
+            }
+            app.complete_io(id, IoResult::Success, b"").unwrap();
+        }
+        if full {
+            app.sync_catalog(smaller).unwrap();
+        }
+        let (read, id) = action(&mut app, ActionKind::ReadSource);
+        assert_eq!(id, b"b");
+        app.complete_io(read, IoResult::Success, PRISM).unwrap();
+        app.step(0.0).unwrap();
+        assert!(app.preview_scene().mesh_count > 0);
+        assert!(app.next_action().is_none());
+    }
 }
 
 #[test]

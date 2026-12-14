@@ -80,21 +80,38 @@ namespace ScriptSaber.Viewer
             MainFlowCoordinator main = Object.FindObjectOfType<MainFlowCoordinator>();
             if (main == null || (flow != null && flow.isActivated))
                 return;
-            if (flow == null)
-            {
-                var root = new GameObject("ScriptSaber menu flow") { layer = main.gameObject.layer };
-                var session = root.AddComponent<ViewerSession>();
-                session.Initialize(native, files, shaders, logger, HostKind.Vr);
-                flow = root.AddComponent<ViewerFlow>();
-                var mainPane = CreateView(session, Pane.Main, main.gameObject.layer, 118f);
-                var leftPane = CreateView(session, Pane.Left, main.gameObject.layer, 64f);
-                var rightPane = CreateView(session, Pane.Right, main.gameObject.layer, 85f);
-                session.Attach(mainPane.Panel, leftPane.Panel, rightPane.Panel);
-                flow.Initialize(main, session, mainPane.View, leftPane.View, rightPane.View);
-            }
+            if (flow == null) flow = CreateFlow(main);
             GameMembers.PresentFlow.Invoke(main,
                 new object?[] { flow, null, ViewController.AnimationDirection.Horizontal, false, false });
         });
+
+        private ViewerFlow CreateFlow(MainFlowCoordinator main)
+        {
+            int layer = main.gameObject.layer;
+            var root = new GameObject("ScriptSaber menu flow");
+            GameObject? center = null, left = null, right = null;
+            try
+            {
+                root.layer = layer;
+                var session = root.AddComponent<ViewerSession>();
+                session.Initialize(native, files, shaders, logger, HostKind.Vr);
+                var candidate = root.AddComponent<ViewerFlow>();
+                var mainPane = CreateView(session, Pane.Main, layer, 118f, out center);
+                var leftPane = CreateView(session, Pane.Left, layer, 64f, out left);
+                var rightPane = CreateView(session, Pane.Right, layer, 85f, out right);
+                session.Attach(mainPane.Panel, leftPane.Panel, rightPane.Panel);
+                candidate.Initialize(main, session, mainPane.View, leftPane.View, rightPane.View);
+                return candidate;
+            }
+            catch
+            {
+                Object.Destroy(right);
+                Object.Destroy(left);
+                Object.Destroy(center);
+                Object.Destroy(root);
+                throw;
+            }
+        }
 
         [UIAction("#post-parse")]
         private void AttachSoloTab()
@@ -102,17 +119,27 @@ namespace ScriptSaber.Viewer
             if (mount == null) return;
             if (soloTab != null && soloTab.transform.parent == mount.transform) return;
             RemoveCompact();
-            var body = new GameObject("ScriptSaber Solo tab panel", typeof(RectTransform)) { layer = mount.layer };
-            body.SetActive(false);
-            body.transform.SetParent(mount.transform, false);
-            var group = mount.GetComponentsInParent<GameplaySetupViewController>(true)[0].canvasGroup;
-            var session = body.AddComponent<ViewerSession>();
-            session.Initialize(native, files, shaders, logger, HostKind.VrSolo);
-            soloTab = body.AddComponent<ViewerPanel>();
-            soloTab.Initialize(session, shaders, (RectTransform)body.transform, group, Pane.Main, isSoloTab: true);
-            session.Attach(soloTab);
-            body.AddComponent<ViewerRaycaster>().Panel = soloTab;
-            body.SetActive(true);
+            var body = new GameObject("ScriptSaber Solo tab panel", typeof(RectTransform));
+            try
+            {
+                body.SetActive(false);
+                body.transform.SetParent(mount.transform, false);
+                body.layer = mount.layer;
+                var group = mount.GetComponentsInParent<GameplaySetupViewController>(true)[0].canvasGroup;
+                var session = body.AddComponent<ViewerSession>();
+                session.Initialize(native, files, shaders, logger, HostKind.VrSolo);
+                var panel = body.AddComponent<ViewerPanel>();
+                panel.Initialize(session, shaders, (RectTransform)body.transform, group, Pane.Main, isSoloTab: true);
+                session.Attach(panel);
+                body.AddComponent<ViewerRaycaster>().Panel = panel;
+                body.SetActive(true);
+                soloTab = panel;
+            }
+            catch
+            {
+                Object.Destroy(body);
+                throw;
+            }
         }
 
         private void RemoveCompact()
@@ -124,17 +151,19 @@ namespace ScriptSaber.Viewer
             soloTab = null;
         }
 
-        private (ViewerView View, ViewerPanel Panel) CreateView(ViewerSession session, Pane pane, int layer, float width)
+        private (ViewerView View, ViewerPanel Panel) CreateView(ViewerSession session, Pane pane, int layer, float width,
+            out GameObject screen)
         {
-            var screen = new GameObject($"ScriptSaber {pane} viewer", typeof(RectTransform), typeof(Canvas), typeof(CanvasGroup))
-                { layer = layer };
+            screen = new GameObject($"ScriptSaber {pane} viewer", typeof(RectTransform), typeof(Canvas), typeof(CanvasGroup));
+            screen.layer = layer;
             screen.SetActive(false);
             screen.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
             ((RectTransform)screen.transform).sizeDelta = new Vector2(width, 73.75f);
             var raycaster = screen.AddComponent<ViewerRaycaster>();
             var view = screen.AddComponent<ViewerView>();
-            var body = new GameObject($"ScriptSaber {pane} panel", typeof(RectTransform)) { layer = layer };
+            var body = new GameObject($"ScriptSaber {pane} panel", typeof(RectTransform));
             body.transform.SetParent(screen.transform, false);
+            body.layer = layer;
             var bounds = (RectTransform)body.transform;
             var panel = body.AddComponent<ViewerPanel>();
             panel.Initialize(session, shaders, bounds, screen.GetComponent<CanvasGroup>(), pane, isSoloTab: false);

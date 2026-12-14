@@ -8,6 +8,52 @@ use scriptsaber_model::FrameHand;
 use scriptsaber_ui::theme::THEME;
 
 #[test]
+fn catalog_keys_traverse_all_rows_and_only_clear_catalog_hover() {
+    let mut desktop = App::new().unwrap();
+    desktop
+        .set_viewport(
+            Pane::Main,
+            Viewport {
+                width: 1280.0,
+                height: 720.0,
+                dpi_scale: 1.0,
+            },
+        )
+        .unwrap();
+    for mut app in [desktop, super::support::vr_app()] {
+        app.step(0.0).unwrap();
+        let pane = app.catalog_pane();
+        let last = app.catalog.entries.len() - 1;
+        let key = |app: &mut App, key| {
+            app.push_input(pane, Input::Key(key)).unwrap();
+            app.step(0.016).unwrap();
+        };
+        let hover = Pane::ALL.map(|p| {
+            app.has_pane(p)
+                .then(|| app.layout(p).hits().first().unwrap().action)
+        });
+        let mut expected = hover;
+        expected[pane as usize] = None;
+        for (direction, end) in [(Key::Down, last), (Key::Up, 0)] {
+            for distance in 0..=last + 1 {
+                for (pointer, target) in app.pointers.iter_mut().zip(hover) {
+                    pointer.hover = target;
+                }
+                key(&mut app, direction);
+                let row = match direction {
+                    Key::Down => distance.min(last),
+                    _ => last.saturating_sub(distance + 1),
+                };
+                assert_eq!(app.catalog_focus, Some(row));
+                assert_eq!(app.pointers.map(|pointer| pointer.hover), expected);
+            }
+            key(&mut app, Key::Enter);
+            assert_eq!(app.settings.selected, app.catalog.entries[end].id);
+        }
+    }
+}
+
+#[test]
 fn retained_ui_has_valid_indices_catalog_clips_and_stable_atlas_pages() {
     let mut app = App::new().unwrap();
     assert!(matches!(

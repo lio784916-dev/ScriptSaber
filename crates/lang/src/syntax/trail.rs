@@ -1,6 +1,7 @@
 use scriptsaber_abi::MAX_GRADIENT_STOPS;
 use std::collections::HashMap;
 
+use scriptsaber_model::catalog::{MAX_TRAIL_DURATION_S, MAX_TRAIL_WIDTH_M};
 use scriptsaber_model::{
     BladeColor, Dimension, FramePart, GradientStop, MAX_EMISSION, MAX_TRAILS, MeshDefinition,
     TrailBlend, TrailColor, TrailDefinition, TrailKind,
@@ -11,6 +12,17 @@ use super::{
     number::{Number, ResolveNumber},
     static_scene::GlobalValue,
 };
+
+/// 定数位置は描画用の単精度に丸める前に比較する。
+pub fn check_gradient_position(previous: Option<f64>, value: f64) -> Result<(), &'static str> {
+    if !(0.0..=1.0).contains(&value) {
+        Err("gradient positions must be between 0 and 1")
+    } else if previous.is_some_and(|previous| value < previous) {
+        Err("gradient positions must not decrease")
+    } else {
+        Ok(())
+    }
+}
 
 const DEFAULT_TRAIL_DURATION: f32 = 0.15;
 
@@ -88,19 +100,14 @@ impl<'a> Parser<'a> {
                         self.offset = value_end;
                     }
                     has_stock |= trail.kind() == TrailKind::Stock;
-                    self.record_trail(
-                        start,
-                        "let",
-                        name,
-                        GeometryChange::Trail {
-                            kind: trail.kind(),
-                            duration_s: trail.duration_s(),
-                            opacity: trail.opacity(),
-                        },
-                    );
+                    let change = GeometryChange::Trail {
+                        kind: trail.kind(),
+                        duration_s: trail.duration_s(),
+                        opacity: trail.opacity(),
+                    };
                     live.insert(name, trail.kind());
                     trails.push(trail);
-                    self.record_scene_trail(meshes, trails);
+                    self.record_trail(start, "let", name, change, meshes, trails);
                     self.end_operation();
                 }
                 "delete" => {
@@ -116,8 +123,14 @@ impl<'a> Parser<'a> {
                         .expect("live trail binding refers to a live trail");
                     trails.remove(index);
                     self.frames.delete_handler(FramePart::Trail, name);
-                    self.record_trail(start, "delete", name, GeometryChange::TrailDeleted);
-                    self.record_scene_trail(meshes, trails);
+                    self.record_trail(
+                        start,
+                        "delete",
+                        name,
+                        GeometryChange::TrailDeleted,
+                        meshes,
+                        trails,
+                    );
                     self.end_operation();
                 }
                 _ => return Err(self.error(start, "expected `event`, `let`, `delete`, or `}`")),
@@ -318,13 +331,16 @@ impl<'a> Parser<'a> {
                     "width" if kind == TrailKind::Line => {
                         let width = self.trail_length(number, value_start, "width")?;
                         if !(number.value > 0.0
-                            && number.value <= 0.1
+                            && number.value <= MAX_TRAIL_WIDTH_M
                             && width > 0.0
-                            && width <= 0.1)
+                            && width <= MAX_TRAIL_WIDTH_M as f32)
                         {
                             return Err(self.error(
                                 value_start,
-                                "`width` must be greater than 0 and at most 100mm",
+                                format!(
+                                    "`width` must be greater than 0 and at most {}mm",
+                                    MAX_TRAIL_WIDTH_M * 1000.0
+                                ),
                             ));
                         }
                         arguments.width = Some(width);
@@ -333,13 +349,13 @@ impl<'a> Parser<'a> {
                         let duration =
                             self.trail_scalar(number, value_start, "duration", Dimension::Time)?;
                         if !(number.value > 0.0
-                            && number.value <= 2.0
+                            && number.value <= MAX_TRAIL_DURATION_S
                             && duration > 0.0
-                            && duration <= 2.0)
+                            && duration <= MAX_TRAIL_DURATION_S as f32)
                         {
                             return Err(self.error(
                                 value_start,
-                                "`duration` must be greater than 0 and at most 2s",
+                                format!("`duration` must be greater than 0 and at most {MAX_TRAIL_DURATION_S}s"),
                             ));
                         }
                         shared.duration = Some(duration);
@@ -405,29 +421,28 @@ impl<'a> Parser<'a> {
         globals: &HashMap<&'a str, GlobalValue>,
     ) -> Result<Vec<GradientStop>, Diagnostic> {
         self.punctuation('(')?;
-        let mut stops: Vec<GradientStop> = Vec::new();
+        let mut stops = Vec::new();
+        let mut previous = None;
         loop {
             self.skip_trivia();
             if self.consume(')') {
                 break;
             }
             if stops.len() == MAX_GRADIENT_STOPS {
-                return Err(self.error(self.offset, "`gradient` supports at most 4 stops"));
+                return Err(self.error(
+                    self.offset,
+                    format!("`gradient` supports at most {MAX_GRADIENT_STOPS} stops"),
+                ));
             }
             let start = self.offset;
             let number = self.number_expression(resolve)?.number;
             if number.dimension != Dimension::Scalar {
                 return Err(self.error(start, "gradient positions must be unitless numbers"));
             }
+            check_gradient_position(previous, number.value)
+                .map_err(|message| self.error(start, message))?;
+            previous = Some(number.value);
             let position = number.value as f32;
-            if !position.is_finite() || !(0.0..=1.0).contains(&position) {
-                return Err(self.error(start, "gradient positions must be between 0 and 1"));
-            }
-            if let Some(previous) = stops.last()
-                && position < previous.position
-            {
-                return Err(self.error(start, "gradient positions must not decrease"));
-            }
             self.skip_trivia();
             let color = self.named_color(globals, |_| false)?;
             stops.push(GradientStop { position, color });
@@ -439,7 +454,10 @@ impl<'a> Parser<'a> {
             break;
         }
         if stops.len() < 2 {
-            return Err(self.error(self.offset, "`gradient` requires 2 to 4 stops"));
+            return Err(self.error(
+                self.offset,
+                format!("`gradient` requires 2 to {MAX_GRADIENT_STOPS} stops"),
+            ));
         }
         Ok(stops)
     }

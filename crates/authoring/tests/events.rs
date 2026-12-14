@@ -13,6 +13,28 @@ fn color(frame: &Value, hand: &str, kind: &str) -> Value {
 }
 
 #[test]
+fn single_shots_only_publish_restorable_notifications() {
+    use scriptsaber_model::{FrameEvent, FrameHand, FrameNotification};
+
+    let mut session = Session::new("trial.scriptsaber", SOURCE).unwrap();
+    for kind in [FrameEvent::None, FrameEvent::FullCombo] {
+        let invalid = FrameNotification::Cut {
+            kind,
+            hand: FrameHand::Right,
+        };
+        assert!(
+            session
+                .shoot_with(invalid, || panic!("published invalid event"))
+                .is_err()
+        );
+        assert_eq!(session.events(), json!([]));
+    }
+    session.shoot(FrameNotification::FullCombo).unwrap();
+    let restored = Session::restore(&session.snapshot().unwrap()).unwrap();
+    assert_eq!(restored.events(), session.events());
+}
+
+#[test]
 fn events_are_atomic_session_inputs_and_seek_independently_of_swing() {
     let mut session = Session::new("events.scriptsaber", SOURCE).unwrap();
     session

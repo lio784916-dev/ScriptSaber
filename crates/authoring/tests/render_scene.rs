@@ -204,6 +204,26 @@ fn frame_updates_follow_surviving_qualified_mesh_lifetimes() {
 }
 
 #[test]
+fn lathe_provenance_stops_before_an_intervening_path() {
+    let source = "blade {
+        let profile = path2(1mm, 0mm).lineTo(2mm, 10mm)
+        let other = path2(3mm, 0mm).lineTo(4mm, 10mm)
+        let body = profile.lathe()
+    } grip {} trail {}";
+    let mut session = Session::new("lathe.scriptsaber", source).unwrap();
+    step(&mut session, 5);
+    let scene = session.render_scene();
+    assert_eq!(
+        scene
+            .section_provenance
+            .iter()
+            .map(|op| op.stop)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+}
+
+#[test]
 fn section_provenance_excludes_operations_from_a_deleted_mesh_with_the_same_name() {
     let source = "blade {
         let p = box(2mm, 2mm, 20mm)

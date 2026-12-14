@@ -10,7 +10,6 @@ Shader "ScriptSaber/Surface"
         _NoiseColorSeed ("Color noise seed, low and high 16 bits", Vector) = (0, 0, 0, 0)
         _NoiseNormalParams ("Normal noise scale and height (m)", Vector) = (0, 0, 0, 0)
         _NoiseNormalSeed ("Normal noise seed, low and high 16 bits", Vector) = (0, 0, 0, 0)
-        _Unlit ("Unlit", Float) = 0
         _Optics ("Metallic, roughness, Fresnel F0", Vector) = (0, 0.5, 0.04, 0)
         _Emission ("Emission", Float) = 1
         _Bloom ("Bloom weight", Float) = 0
@@ -26,6 +25,7 @@ Shader "ScriptSaber/Surface"
 
         Pass
         {
+            Name "Surface"
             Cull Back
             ZWrite On
             Blend Off
@@ -36,6 +36,8 @@ Shader "ScriptSaber/Surface"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile _ STEREO_INSTANCING_ON
+            #pragma multi_compile _ SS_COLOR_NOISE
+            #pragma multi_compile _ SS_NORMAL_NOISE SS_UNLIT
             #include "UnityCG.cginc"
 
             float4 _BaseColorLinear;
@@ -43,10 +45,10 @@ Shader "ScriptSaber/Surface"
             float4 _StripeColorA;
             float4 _StripeColorB;
             float4 _NoiseColorParams;
+            float4x4 _InversePlacement;
             float4 _NoiseColorSeed;
             float4 _NoiseNormalParams;
             float4 _NoiseNormalSeed;
-            float _Unlit;
             float4 _Optics;
             float _Emission;
             float _Bloom;
@@ -267,32 +269,31 @@ Shader "ScriptSaber/Surface"
                 if (_StripeParams.x > 0.0)
                     rgb *= StripeColor(input.uv);
 
-                float noiseScale = _NoiseColorParams.x;
+                #if defined(SS_COLOR_NOISE) || defined(SS_NORMAL_NOISE)
+                float3 local = mul(_InversePlacement, float4(input.objectPosition, 1.0)).xyz;
+                float4 noise;
+                #endif
+                #if defined(SS_COLOR_NOISE)
                 uint noiseSeed = UnpackSeed(_NoiseColorSeed.xy);
-                float4 noise = 0.0;
-                if (noiseScale > 0.0)
-                {
-                    noise = SampleNoise(input.objectPosition, noiseScale, noiseSeed);
-                    rgb *= lerp(_NoiseColorParams.y, _NoiseColorParams.z, noise.x);
-                }
+                noise = SampleNoise(local, _NoiseColorParams.x, noiseSeed);
+                rgb *= lerp(_NoiseColorParams.y, _NoiseColorParams.z, noise.x);
+                #endif
 
-                if (_Unlit == 0.0)
-                {
-                    float3 normal = normalize(input.objectNormal);
-                    float normalScale = _NoiseNormalParams.x;
-                    float normalHeight = _NoiseNormalParams.y;
-                    if (normalScale > 0.0 && normalHeight > 0.0)
-                    {
-                        uint normalSeed = UnpackSeed(_NoiseNormalSeed.xy);
-                        if (normalScale != noiseScale || normalSeed != noiseSeed)
-                            noise = SampleNoise(input.objectPosition, normalScale, normalSeed);
-                        normal = PerturbNormal(normal, noise.yzw, normalScale, normalHeight);
-                    }
-
-                    float3 worldNormal = UnityObjectToWorldNormal(normal);
-                    float3 viewNormal = normalize(mul((float3x3)UNITY_MATRIX_V, worldNormal));
-                    rgb = LightSurface(rgb, viewNormal, worldNormal, input.objectPosition);
-                }
+                #if !defined(SS_UNLIT)
+                float3 normal = normalize(input.objectNormal);
+                #if defined(SS_NORMAL_NOISE)
+                uint normalSeed = UnpackSeed(_NoiseNormalSeed.xy);
+                #if defined(SS_COLOR_NOISE)
+                if (_NoiseNormalParams.x != _NoiseColorParams.x || normalSeed != noiseSeed)
+                #endif
+                    noise = SampleNoise(local, _NoiseNormalParams.x, normalSeed);
+                float3 gradient = mul(noise.yzw, (float3x3)_InversePlacement);
+                normal = PerturbNormal(normal, gradient, _NoiseNormalParams.x, _NoiseNormalParams.y);
+                #endif
+                float3 worldNormal = UnityObjectToWorldNormal(normal);
+                float3 viewNormal = normalize(mul((float3x3)UNITY_MATRIX_V, worldNormal));
+                rgb = LightSurface(rgb, viewNormal, worldNormal, input.objectPosition);
+                #endif
 
                 rgb *= _Emission;
                 if (_GammaOutput > 0.0)

@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use scriptsaber_lang::{CoordinateProvenance, SceneHandle};
+use scriptsaber_model::{Dimension, catalog::Unit};
 use serde_json::{Value, json};
 
 use crate::{Result, geometry};
@@ -8,32 +9,6 @@ use crate::{Result, geometry};
 pub struct Replacement {
     pub(crate) range: Range<usize>,
     pub(crate) text: String,
-}
-
-#[derive(Clone, Copy)]
-enum LengthUnit {
-    Millimeter,
-    Centimeter,
-    Meter,
-}
-
-impl LengthUnit {
-    fn parse(unit: &str) -> Result<Self> {
-        match unit {
-            "mm" => Ok(Self::Millimeter),
-            "cm" => Ok(Self::Centimeter),
-            "m" => Ok(Self::Meter),
-            _ => Err("control coordinate has no length unit".into()),
-        }
-    }
-
-    fn per_meter(self) -> f64 {
-        match self {
-            Self::Millimeter => 1000.0,
-            Self::Centimeter => 100.0,
-            Self::Meter => 1.0,
-        }
-    }
 }
 
 pub fn control(handle: &SceneHandle) -> Value {
@@ -123,8 +98,10 @@ pub fn drag_replacements(
             continue;
         }
         let range = literal.number_span.clone();
-        let unit = LengthUnit::parse(literal.unit)?;
-        let value = mm / (1000.0 / unit.per_meter());
+        let unit = Unit::from_suffix(literal.unit)
+            .filter(|unit| unit.dimension == Dimension::Length)
+            .ok_or("control coordinate has no length unit")?;
+        let value = mm / (1000.0 / unit.per_base);
         let text = format_number(&source[range.clone()], unit, value, meters);
         edits.push(Replacement { range, text });
     }
@@ -132,7 +109,7 @@ pub fn drag_replacements(
     Ok(edits)
 }
 
-fn format_number(original: &str, unit: LengthUnit, value: f64, meters: f32) -> String {
+fn format_number(original: &str, unit: Unit, value: f64, meters: f32) -> String {
     let digits = original.trim_start_matches(['+', '-']);
     let (integer, decimal_places) = digits
         .split_once('.')
@@ -143,7 +120,7 @@ fn format_number(original: &str, unit: LengthUnit, value: f64, meters: f32) -> S
     let rounded = format!("{absolute:.precision$}");
     let mut digits = if rounded
         .parse::<f64>()
-        .is_ok_and(|rounded| (rounded / unit.per_meter()) as f32 == meters.abs())
+        .is_ok_and(|rounded| (rounded / unit.per_base) as f32 == meters.abs())
     {
         let mut rounded = rounded;
         rounded.extend(std::iter::repeat_n('0', decimal_places - precision));

@@ -87,20 +87,26 @@ namespace ScriptSaber.Sabers
             int sceneHandle = __instance.gameObject.scene.handle;
             if (feature.gameplayEvents?.SceneHandle == sceneHandle)
                 return;
+            string operation = "prepare the gameplay session";
             try
             {
+                feature.PrepareGame(sceneHandle);
+                if (!feature.hasGameplaySaber) return;
+                operation = "find the song clock";
                 AudioTimeSyncController? audio = Resources.FindObjectsOfTypeAll<AudioTimeSyncController>()
                     .SingleOrDefault(controller => controller.gameObject.scene.handle == sceneHandle);
                 if (audio == null)
-                    return;
-                feature.PrepareGame(sceneHandle);
-                if (feature.hasGameplaySaber)
-                    feature.gameplayEvents = new GameplayEvents(feature.gameplay!, audio, __instance, GameMembers.BeatmapObjects(__instance),
-                        feature.eventSetup, GameMembers.Combo(__instance));
+                    throw new InvalidOperationException("No audio clock was found in the gameplay scene.");
+                operation = "subscribe to song events";
+                feature.gameplayEvents = new GameplayEvents(feature.gameplay!, audio, __instance, GameMembers.BeatmapObjects(__instance),
+                    feature.eventSetup, GameMembers.Combo(__instance));
+                operation = "show the saber models";
+                feature.ShowReadySabers();
             }
             catch (Exception error)
             {
-                feature.logger.Warn($"ScriptSaber could not subscribe to song events. {error.Message}");
+                feature.ClearSaber();
+                feature.logger.Warn($"ScriptSaber could not {operation}. Using standard saber models. {error.Message}");
             }
         }
 
@@ -116,6 +122,7 @@ namespace ScriptSaber.Sabers
         private static void AfterModelInitialized(SaberModelController __instance, Saber __1, ColorManager colors)
         {
             active?.PrepareVisual(__instance, __1, colors);
+            HandheldTrail.OnModelInitialized();
         }
 
         private static void AfterModelColorInitialized(SaberModelController __instance, SaberType __0, ColorManager colors)
@@ -175,7 +182,7 @@ namespace ScriptSaber.Sabers
         internal static GameplaySaberVisual? GetGameplayBlade(Saber saber)
         {
             SaberFeature? feature = active;
-            if (feature == null || !feature.standardLevelIsSolo || !feature.gameplaySceneHandle.HasValue)
+            if (feature == null || !feature.standardLevelIsSolo || feature.gameplayEvents == null)
                 return null;
 
             GameplaySaberVisual? visual = saber.saberType == SaberType.SaberA ? feature.saberA : feature.saberB;
@@ -191,7 +198,7 @@ namespace ScriptSaber.Sabers
             gameplay = new RuntimeSession(native, HostKind.Vr);
             try
             {
-                files.Refresh(gameplay);
+                files.RefreshGameplay(gameplay);
                 files.Drain(gameplay, respond,
                     onRead: source => GameplaySourceRead?.Invoke(Array.AsReadOnly(source)));
                 SaberInfo left = gameplay.Saber(RuntimeSession.Left);
@@ -247,12 +254,7 @@ namespace ScriptSaber.Sabers
                 var light = GameMembers.Light(model);
                 var trail = GameMembers.Trail(model);
                 slot = new GameplaySaberVisual(model, saber, bottom.position, top.position, colors, light, trail, gameplay!, shaders);
-                if (saberA == null || saberB == null) return;
-
-                saberA.Show();
-                saberB.Show();
-                logger.Info(
-                    $"ScriptSaber applied {saberA.Parts.Count} left ({SaberShaders.FormatRgb(saberA.PlayerColor)}) and {saberB.Parts.Count} right ({SaberShaders.FormatRgb(saberB.PlayerColor)}) meshes.");
+                ShowReadySabers();
             }
             catch (Exception error)
             {
@@ -260,6 +262,16 @@ namespace ScriptSaber.Sabers
                 logger.Error("ScriptSaber restored the standard saber models.");
                 logger.Error(error);
             }
+        }
+
+        private void ShowReadySabers()
+        {
+            // Model initialization and ComboController.Start can run in either order.
+            if (gameplayEvents == null || saberA == null || saberB == null) return;
+            saberA.Show();
+            saberB.Show();
+            logger.Info(
+                $"ScriptSaber applied {saberA.Parts.Count} left ({SaberShaders.FormatRgb(saberA.PlayerColor)}) and {saberB.Parts.Count} right ({SaberShaders.FormatRgb(saberB.PlayerColor)}) meshes.");
         }
 
         private void OnSceneUnloaded(Scene scene)

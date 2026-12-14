@@ -13,7 +13,7 @@ Windows x64 の Beat Saber に、[版プロファイル](../../mod/GameVersions.
 
 ```powershell
 $beatSaberDir = 'C:\path\to\BSManager\BSInstances\1.40.8'
-cargo build --offline --locked --release --target x86_64-pc-windows-msvc -p scriptsaber
+cargo build --offline --locked --release --target x86_64-pc-windows-msvc --target-dir target -p scriptsaber
 dotnet build .\mod\ScriptSaber\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$beatSaberDir"
 ```
 
@@ -27,14 +27,14 @@ dotnet build .\mod\ScriptSaber\ScriptSaber.csproj -c Release "-p:BeatSaberDir=$b
 | `target/x86_64-pc-windows-msvc/release/scriptsaber.dll` | `Libs/Native/scriptsaber.dll` |
 | 自作の `.scriptsaber` | `UserData/ScriptSaber/` 直下 |
 
-Windows デスクトップアプリと PC Mod は同じ `scriptsaber.dll`・設定ファイル（`UserData/ScriptSaber/runtime-state.json`）・調整派生ファイル（`adjusted/<親 Content ID>.scriptsaber`）を共有する。
+Windows デスクトップアプリは exe と同じフォルダーの DLL を読み込む。`--beat-saber` などで同じゲームの `UserData/ScriptSaber/` を開くと、DLL の配置にかかわらず PC Mod と設定（`runtime-state.json`）・調整派生ファイル（`adjusted/<親 Content ID>.scriptsaber`）を共有する。
 
 ## ゲーム内操作の概要
 
 メインメニュー左の Mod 一覧から **ScriptSaber** を開くと 3 ペイン曲面画面（左：有効切替・Reset・再読込・言語、正面：手持ち／ポインター・模型操作・スイング・ステップ実行、右：作品一覧・調整・イベント・ソース）が開く。Solo 選曲中の **Mods → ScriptSaber** ではソースを除くクイック操作を行う。
 
 - **手持ちプレビュー**：専用画面を開くと両手に実寸でセイバーを持てる（1.29.1 と 1.34.2 ではゲームが標準プレハブを読み込むまで手持ちの `stock` のみ省略。通常ソロを一度開始すると表示される）。切替は非永続。
-- **模型操作**：右スティック左右で長軸回転、上下で 0.5〜4 倍ズーム（デッドゾーン 0.2）、レーザー横ドラッグでも長軸回転できる。
+- **模型操作**：正面ペインにレーザーを向けた状態で、右スティック左右で長軸回転、上下で 0.5〜4 倍ズーム（デッドゾーン 0.2）、レーザー横ドラッグでも長軸回転できる。
 - **共通調整と保存**：太さ・長さ・トレイル長（50〜200%）、トレイル不透明度（0〜200%）、トレイル色、表示切替と作者 `param` を派生ファイルへ自動保存する。外観のみに作用し、当たり判定・スコアはゲーム標準のまま。
 - **AI・セッション TOML**：Desktop（`--beat-saber DIR`）または Web Studio で使用する（[Desktop の AI 操作](../../hosts/desktop/README.md#ai-とセッション-toml)）。
 
@@ -43,7 +43,7 @@ Windows デスクトップアプリと PC Mod は同じ `scriptsaber.dll`・設�
 通常の外観確認は [TestHarness CLI](test-harness.md) による FPFC 計測と撮影で完了とする。左右眼の描画差、立体視での奥行き、装着時の操作感など、具体的な VR 固有の懸念がある場合に限りヘッドセットで確認する。
 
 - 3 ペインの文字の読みやすさ・見渡しやすさ、左右眼の描画差、パネルと正面展示の奥行き。
-- スティック左右回転・上下ズームとレーザー縦ドラッグの操作感。
+- 正面照射時にスティック左右で回転、上下でズームし、左右ペインの照射中はどちらも動かないこと。模型のレーザー横ドラッグで回転し、縦ドラッグだけでは視点が変わらないこと。
 - 正面模型の位置と大きさ、手持ちで振ったときの見え方・操作への非干渉、金属の映り込み。
 
 ソロプレイの手動確認を行う場合は `Logs/_latest.log` で `ScriptSaber runtime ready for standard solo play and the viewer.` および適用ログ `ScriptSaber applied` を確認する。
@@ -57,9 +57,13 @@ Windows デスクトップアプリと PC Mod は同じ `scriptsaber.dll`・設�
 - `Host/`・`Interop/`・`Unity/` は両機能から利用でき、機能側への参照を持たない。
 - `Game/`：Beat Saber の版差を閉じ込める接点フォルダー（対象版以下の最大版名ファイルを 1 つ選択、`#if` 禁止）。全単位から参照でき、`Game/` から他単位への参照は禁止する。
 
-起動時に反射・パッチ対象の全メンバーを自己診断し、1 つでも欠けていればネイティブ DLL ロード・パッチ適用・メニュー登録の前に Mod を無効化してログへ出す。
+起動時に `GameMembers` と `SaberColorHooks` が必要とする必須メンバーを自己診断し、1 つでも欠けていればネイティブ DLL ロード・パッチ適用・メニュー登録の前に Mod を無効化してログへ出す。
+
+任意の SiraUtil 連携はパッチ適用時に別途確認し、対象が見つかったときだけ有効にする。
 
 `Game/` の接点：
+
+- `MenuRegistration`：メニューボタンと Solo タブを 1.29.1・1.34.2 では開始時、1.39.1・1.40.8 ではメインメニュー初期化時に登録する。
 
 - `SaberMotion`：描画用の刃元・先端ワールド座標と移動履歴。
 - `SaberColorHooks`：モデル初期化時のプレイヤー色設定・初期化完了、対応版での配色変更完了通知。

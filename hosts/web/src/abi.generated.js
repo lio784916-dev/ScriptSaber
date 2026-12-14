@@ -85,6 +85,12 @@ export const PreviewScene = Object.freeze({ size: 128,
   hand: 124,
 });
 
+export const PreviewRigidTransform = Object.freeze({ size: 48,
+  row_x: 0,
+  row_y: 16,
+  row_z: 32,
+});
+
 export const PreviewGridLine = Object.freeze({ size: 32,
   start_m: 0,
   end_m: 12,
@@ -92,10 +98,13 @@ export const PreviewGridLine = Object.freeze({ size: 32,
   mark: 28,
 });
 
-export const PreviewTrailVertex = Object.freeze({ size: 20,
+export const PreviewTrailVertex = Object.freeze({ size: 40,
   position: 0,
   color: 12,
   bloom_alpha: 16,
+  intensity: 20,
+  direction: 24,
+  signed_half_width_m: 36,
 });
 
 export const PreviewTrailInfo = Object.freeze({ size: 16,
@@ -345,6 +354,57 @@ export const MAX_IO_BYTES = 2097152;
 export const MAX_CATALOG_ENTRIES = 4096;
 export const MAX_ID_BYTES = 4096;
 export const MAX_TRAIL_AGES = 65536;
+export const MAX_TRAIL_SECTIONS = 1913;
+export const MAX_FRAME_STEPS = 128;
+export const VIEWER_LEFT_RGBA = 4283779050;
+export const VIEWER_RIGHT_RGBA = 4294950495;
 export const MAX_PENDING_ACTIONS = 128;
+export const MIN_CAPTURE_DIMENSION = 256;
+export const MAX_CAPTURE_DIMENSION = 2048;
 export const MAX_GRADIENT_STOPS = 4;
 export const ATLAS_SIZE = 1024;
+
+export const FUNCTIONS = Object.freeze({
+  scriptsaber_alloc_v1: ["bytes"],
+  scriptsaber_free_v1: ["buffer", "bytes"],
+  scriptsaber_create_v1: ["host", "out_handle"],
+  scriptsaber_destroy_v1: ["handle"],
+  scriptsaber_set_viewport_v1: ["handle", "pane", "width", "height", "dpi_scale"],
+  scriptsaber_sync_catalog_v1: ["handle", "json", "length"],
+  scriptsaber_sync_adjusted_v1: ["handle", "json", "length"],
+  scriptsaber_load_state_v1: ["handle", "json", "length"],
+  scriptsaber_select_source_v1: ["handle", "id", "length"],
+  scriptsaber_save_source_v1: ["handle", "id", "id_length", "source", "source_length", "out_action_id"],
+  scriptsaber_complete_io_v1: ["handle", "action_id", "result", "data", "length"],
+  scriptsaber_poll_action_v1: ["handle", "bytes", "capacity", "out"],
+  scriptsaber_push_input_v1: ["handle", "event", "text", "text_length"],
+  scriptsaber_step_v1: ["handle", "dt", "out"],
+  scriptsaber_ui_mesh_v1: ["handle", "pane", "batches", "batch_capacity", "vertices", "vertex_capacity", "indices", "index_capacity", "out"],
+  scriptsaber_ui_atlas_v1: ["handle", "page", "pixels", "capacity", "out"],
+  scriptsaber_preview_scene_v1: ["handle", "out"],
+  scriptsaber_preview_grid_lines_v1: ["handle", "lines", "capacity", "count"],
+  scriptsaber_set_preview_player_colors_v1: ["handle", "left_color", "right_color"],
+  scriptsaber_preview_mesh_v1: ["handle", "index", "vertices", "vertex_capacity", "indices", "index_capacity", "out"],
+  scriptsaber_register_catalog_source_v1: ["handle", "id", "id_length", "source", "length"],
+  scriptsaber_register_adjusted_source_v1: ["handle", "parent_content_id", "id_length", "source", "length"],
+  scriptsaber_catalog_list_v1: ["handle", "json", "capacity", "count"],
+  scriptsaber_viewer_state_v1: ["handle", "json", "capacity", "count"],
+  scriptsaber_studio_command_v1: ["handle", "command", "command_length", "source", "source_length", "json", "capacity", "count"],
+  scriptsaber_preview_material_v1: ["handle", "index", "out"],
+  scriptsaber_preview_mesh_inverse_v1: ["handle", "index", "out"],
+  scriptsaber_preview_trail_vertices_v1: ["handle", "index", "vertices", "vertex_capacity", "indices", "index_capacity", "out"],
+  scriptsaber_saber_v1: ["handle", "content_kind", "hand", "out"],
+  scriptsaber_saber_mesh_v1: ["handle", "content_kind", "hand", "index", "vertices", "vertex_capacity", "indices", "index_capacity", "out"],
+  scriptsaber_saber_material_v1: ["handle", "content_kind", "hand", "index", "out"],
+  scriptsaber_saber_trail_v1: ["handle", "content_kind", "hand", "index", "out"],
+  scriptsaber_saber_name_v1: ["handle", "content_kind", "hand", "target", "index", "name", "capacity", "count"],
+  scriptsaber_trail_pose_count_v1: ["handle", "content_kind", "hand", "index", "count"],
+  scriptsaber_notify_game_v1: ["handle", "notification"],
+  scriptsaber_reset_song_v1: ["handle"],
+  scriptsaber_song_time_v1: ["handle", "time_s"],
+  scriptsaber_song_context_v1: ["handle", "frame", "out"],
+  scriptsaber_evaluate_frame_v1: ["handle", "content_kind", "frame", "paints", "capacity", "count"],
+  scriptsaber_reset_trails_v1: ["handle", "content_kind"],
+  scriptsaber_trail_geometry_v1: ["handle", "content_kind", "hand", "index", "frame", "projection", "sections", "capacity", "count"],
+  scriptsaber_trail_colors_v1: ["handle", "content_kind", "index", "frame", "player_color", "ages", "age_count", "colors", "capacity", "count"],
+});

@@ -219,6 +219,10 @@ fn preview_mode_clicks_override_only_the_selected_step_and_source() {
     let stop = session(&app).selected_step().0;
     hit(&mut app, StudioAction::PreviewMode(Preview));
     assert_eq!(mode(&app), Preview);
+    hit(&mut app, StudioAction::IsolateStep);
+    assert_eq!(mode(&app), Preview);
+    super::studio_support::workspace_hit(&mut app, UiAction::ResetPreviewView);
+    assert_eq!(mode(&app), Preview);
     hit(&mut app, StudioAction::PreviewMode(Section));
     assert_eq!(mode(&app), Section);
     assert_eq!(session(&app).selected_step().0, stop);

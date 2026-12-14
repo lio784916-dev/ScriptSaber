@@ -24,8 +24,9 @@ namespace ScriptSaber.Sabers
         /// </summary>
         internal void Update(SaberVisual? left, SaberVisual? right)
         {
-            Camera? camera = Camera.main;
-            if (camera == null || (left == null && right == null))
+            if (entries.Length == 0) return;
+            Camera? camera = (left ?? right)?.TrailCamera;
+            if (camera == null)
                 return;
 
             Vector3 eye = camera.transform.position;
