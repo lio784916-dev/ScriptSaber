@@ -17,6 +17,19 @@ namespace UnityEngine
     }
 }
 
+namespace ScriptSaber.Interop
+{
+    internal sealed unsafe partial class RuntimeSession
+    {
+        internal void Select(string id)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(id);
+            fixed (byte* data = bytes)
+                Check(native.SelectSource(handle, data, (uint)bytes.Length));
+        }
+    }
+}
+
 internal static class Program
 {
     private const string Source = "blade { let body = box(1mm,2mm,3mm) } grip {} trail {}";

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace ScriptSaber.Interop
 {
-    internal sealed unsafe class RuntimeSession : IDisposable
+    internal sealed unsafe partial class RuntimeSession : IDisposable
     {
         internal const uint Left = AbiConstants.HAND_LEFT, Right = AbiConstants.HAND_RIGHT, Song = AbiConstants.HAND_SONG;
         private uint handle;
