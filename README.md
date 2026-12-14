@@ -68,6 +68,7 @@ tools/                       ビルド・梱包・検証用スクリプト
 | Windows アプリ | `powershell -NoProfile -File hosts/desktop/Build.ps1` |
 | Web 静的配布物 | `node hosts/web/build.mjs --offline` |
 | Web 実ブラウザー検証 | `node hosts/web/tests/run.mjs` |
+| リリース梱包・照合 | `./tools/Release.ps1`（既定はドライラン） |
 | PC Mod 配布 ZIP | `./tools/PackMod.ps1 -BeatSaberDir <検証用ゲームフォルダー>` |
 | 文書リンク | `powershell -NoProfile -File tools/CheckDocLinks.ps1` |
 
