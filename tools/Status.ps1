@@ -96,8 +96,8 @@ function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections
     }
 
     $owner = 'local'
-    if ($meta.ContainsKey('owner') -and -not [string]::IsNullOrWhiteSpace($meta['owner'])) {
-        if ($meta['owner'] -cin $allowedOwners) {
+    if ($meta.ContainsKey('owner')) {
+        if (-not [string]::IsNullOrWhiteSpace($meta['owner']) -and $meta['owner'] -cin $allowedOwners) {
             $owner = $meta['owner']
         } else {
             $allowedO = ($allowedOwners -join ', ')

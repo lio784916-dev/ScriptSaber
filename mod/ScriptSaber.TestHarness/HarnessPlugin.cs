@@ -18,17 +18,28 @@ namespace ScriptSaber.TestHarness
         public HarnessPlugin(Logger logger)
         {
             this.logger = logger;
+            PersistentDataIsolation.Install(logger);
         }
 
         [OnStart]
         public void Start()
         {
+            if (PersistentDataIsolation.Failed)
+                return;
             string sessionDirectory = Environment.GetEnvironmentVariable("SCRIPTSABER_HARNESS_SESSION");
             string directory = Environment.GetEnvironmentVariable("SCRIPTSABER_HARNESS_RUN_DIR");
             string runId = Environment.GetEnvironmentVariable("SCRIPTSABER_HARNESS_RUN_ID");
             bool resident = !string.IsNullOrWhiteSpace(sessionDirectory);
             if (!resident && string.IsNullOrWhiteSpace(directory) && string.IsNullOrWhiteSpace(runId))
                 return;
+
+            if (!PersistentDataIsolation.Active)
+            {
+                logger.Error(
+                    $"ScriptSaber Test Harness requires active persistent data isolation ({PersistentDataIsolation.EnvironmentVariable}).");
+                Application.Quit(1);
+                return;
+            }
 
             string launchDirectory = resident ? sessionDirectory : directory;
             if (string.IsNullOrWhiteSpace(launchDirectory) || !Path.IsPathRooted(launchDirectory)

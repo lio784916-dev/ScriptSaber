@@ -136,6 +136,7 @@ try {
     }
     $gameLogs += [IO.File]::Open((Join-Path $runDirectory 'game.stdout.log'), 'CreateNew', 'Write', 'Read')
     $gameLogs += [IO.File]::Open((Join-Path $runDirectory 'game.stderr.log'), 'CreateNew', 'Write', 'Read')
+    Assert-SteamVrStopped
     $gameProcess = [Diagnostics.Process]::Start($startInfo)
     $ownedProcessId = $gameProcess.Id
     $gameReaders += $gameProcess.StandardOutput

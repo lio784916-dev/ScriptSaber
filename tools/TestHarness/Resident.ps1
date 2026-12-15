@@ -70,6 +70,7 @@ function Start-ResidentProcess($Instance, [string] $Directory, [int] $ReadyTimeo
     $launchEnvironment = @{
         SteamAppId = $info.EnvironmentVariables['SteamAppId']
         SteamGameId = $info.EnvironmentVariables['SteamGameId']
+        SCRIPTSABER_HARNESS_PERSISTENT_DATA_DIR = $info.EnvironmentVariables['SCRIPTSABER_HARNESS_PERSISTENT_DATA_DIR']
         SCRIPTSABER_HARNESS_SESSION = $Directory
         SCRIPTSABER_HARNESS_RUN_DIR = $null
         SCRIPTSABER_HARNESS_RUN_ID = $null
@@ -83,6 +84,7 @@ function Start-ResidentProcess($Instance, [string] $Directory, [int] $ReadyTimeo
             $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
             [Environment]::SetEnvironmentVariable($name, $launchEnvironment[$name], 'Process')
         }
+        Assert-SteamVrStopped
         [ScriptSaber.TestHarness.DetachedProcess]::Start($info.FileName, $info.Arguments, $info.WorkingDirectory, $Directory)
     } finally {
         foreach ($name in $previous.Keys) {

@@ -23,6 +23,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 `Run.ps1` は Rust DLL と `ScriptSaber.sln` をビルドし、検証用コピーに Mod DLL、Rust DLL、固定曲、`UserData\ScriptSaber\active.scriptsaber` を配置する。配置した3本の DLL とビルド元の SHA-256 を照合してからゲームを FPFC で起動し、ケース完了後に自分が起動したプロセスの終了を確認する。起動準備は `-ReadyTimeoutSeconds`（既定 180 秒）、ケース実行は `-CaseTimeoutSeconds`（既定 60 秒）で待機期限を指定できる。
 
+ゲーム起動時は検証用コピーごとの `UserData\ScriptSaber.TestHarness\PersistentData` を環境変数 `SCRIPTSABER_HARNESS_PERSISTENT_DATA_DIR` で渡し、ハーネス側（`Execution/PersistentDataIsolation.cs` と `Game/PersistentDataStorage/` 接点）が Beat Saber の `Application.persistentDataPath` および版ごとの保存クラス（`FileSystemFileStorage`・`FileSaveData`・`FileHelpers`）を同フォルダーへ隔離する（`BGLib.FileStorage.dll` を持つ版では初回のみ最小シード [player-data-seed.json](../../tools/TestHarness/fixtures/player-data-seed.json) を配置する）。これにより利用者の `%USERPROFILE%\AppData\LocalLow\Hyperbolic Magnetism\Beat Saber\` を変更せず、別コピー同士の並列実行時のセーブデータ競合も防ぐ（`HKCU\Software\Hyperbolic Magnetism\Beat Saber` は Unity の起動セッションカウンタのみ更新されゲーム設定へ影響しないため隔離対象外）。必須の隔離パッチ検証に失敗した場合は `HarnessSession` を開始せず安全に起動を中断する。
+
 ## TestHarness の構成
 
 `mod/ScriptSaber.TestHarness` は 1 DLL で、ルートの `HarnessPlugin` が BSIPA の起動を受ける。[版プロファイル](../../mod/GameVersions.props) の `HarnessStage` で検査の段階を選ぶ。`full` は全検査を含み、ビルド時に [`-p:ScriptSaberHarnessStage=smoke`](commands.md#cpc-modtestharnessinteropsmoke) で `smoke` に切り替えられる。`smoke` は起動、メニュー到達、通常ソロの処理系入力と描画を検査する。単独起動の `-Smoke`、`-EventCheck Cuts`、`-EventCheck FullCombo` を受け付け、追加の検査を伴う要求と常駐起動は受け付けない。CLI はビルドで選んだ版と段階を `profile.txt` に記録し、対象外なら `profile` 段階で配置・設定初期化・起動の前に終了コード 1 で終了する。起動時は単発・常駐とも `ready.json` のゲーム版をビルド結果と照合する。
@@ -54,6 +56,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 - `SoloFixture` は同梱譜面と環境を選び、実際に読み込まれた曲・特性・難易度・モード・環境を返す。1.29.1 と 1.34.2 では譜面一覧の再読み込みと譜面本体の取得に同じケース期限を使い、期限切れで進行中の読み込みをキャンセルする。
 - `SoloStart` は選んだ譜面と環境にプレイ条件と配色を指定してソロを開始する。1.29.1 では譜面配色を独立して渡せない。
 - `SaberMotion` は描画用と判定用の刃の根元・先端のワールド座標と移動履歴を返す。1.29.1 と 1.34.2 では両者が共通で、カット判定のために追加した移動サンプルは描画側にも見える。
+- `PersistentDataStorage` は版ごとの保存 API（1.39.1 以降は `FileSystemFileStorage`、1.34.2 は `FileSaveData`、1.29.1 は `FileHelpers`）をスロット専用の隔離フォルダーへ切り替える。
 
 共通単位と `smoke` の入口から `full` 専用単位への参照は禁止する。`Game/` 以外に `Observation` が参照できる内部単位は `Execution/Contracts` のみで、`Execution/Contracts` は `Game/` だけを参照できる。検査間の依存は循環させず、許可する参照先を精読予算のスクリプトで管理する。[精読予算の検証](commands.md#rust-ci-と精読予算)
 

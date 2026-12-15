@@ -38,17 +38,17 @@ function Resolve-FileSystemPath([string] $Path) {
 }
 
 function Assert-LocalPath([string] $Path) {
-    for ($current = $Path; $current; $current = [IO.Path]::GetDirectoryName($current)) {
-        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
-        if ($null -ne $item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "A game or deployment path traverses a reparse point: $current"
-        }
-    }
+    Initialize-HarnessWindowsInterop
+    [ScriptSaber.TestHarness.Execution.LocalPathGuard]::AssertLocalPathNoFollow($Path)
 }
 
 function Initialize-HarnessWindowsInterop {
     if (-not ('ScriptSaber.TestHarness.PathIdentity' -as [type])) {
         Add-Type -Path (Join-Path $PSScriptRoot 'WindowsInterop.cs')
+    }
+    if (-not ('ScriptSaber.TestHarness.Execution.LocalPathGuard' -as [type])) {
+        $guardPath = Join-Path (Get-HarnessRepository) 'mod\ScriptSaber.TestHarness\Execution\LocalPathGuard.cs'
+        Add-Type -Path $guardPath
     }
 }
 
@@ -1136,19 +1136,49 @@ function Get-HarnessRepository {
     [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 }
 
+function Resolve-CanonicalWindowsPath([string] $Path) {
+    Initialize-HarnessWindowsInterop
+    [ScriptSaber.TestHarness.Execution.LocalPathGuard]::ResolveDosPath($Path)
+}
+
+function Test-HarnessPathsOverlap([string] $First, [string] $Second) {
+    Initialize-HarnessWindowsInterop
+    [ScriptSaber.TestHarness.Execution.LocalPathGuard]::PathsOverlap($First, $Second)
+}
+
+function Get-UserBeatSaberLocalLow {
+    $profileDir = $env:USERPROFILE
+    if ([string]::IsNullOrWhiteSpace($profileDir)) {
+        $profileDir = [Environment]::GetFolderPath('UserProfile')
+    }
+    if ([string]::IsNullOrWhiteSpace($profileDir)) {
+        throw 'Cannot resolve the user profile directory to protect Beat Saber LocalLow.'
+    }
+    $localLow = Resolve-CanonicalWindowsPath (Join-Path $profileDir 'AppData\LocalLow\Hyperbolic Magnetism\Beat Saber')
+    Assert-LocalPath $localLow
+    return $localLow
+}
+
 function Get-HarnessInstance([string] $Directory) {
     if ([string]::IsNullOrWhiteSpace($Directory)) {
         throw 'Specify -BeatSaberDir for a dedicated Beat Saber validation instance.'
     }
     $directory = (Resolve-FileSystemPath $Directory).TrimEnd('\', '/')
-    if ($directory -notmatch '^[a-z]:\\' -or $directory -match '\\steamapps\\common(?:\\|$)') {
+    $canonicalDirectory = Resolve-CanonicalWindowsPath $directory
+    Assert-LocalPath $canonicalDirectory
+    if ($canonicalDirectory -notmatch '^[a-z]:\\' -or $canonicalDirectory -match '\\steamapps\\common(?:\\|$)') {
         throw 'Use a dedicated instance on a local Windows drive outside steamapps\common.'
     }
+    $userLocalLow = Get-UserBeatSaberLocalLow
+    if (Test-HarnessPathsOverlap $canonicalDirectory $userLocalLow) {
+        throw 'Use a dedicated validation instance outside the user Beat Saber LocalLow directory.'
+    }
     $executable = Join-Path $directory 'Beat Saber.exe'
+    $managedDirectory = Join-Path $directory 'Beat Saber_Data\Managed'
     $marker = Join-Path $directory '.scriptsaber-harness-instance'
     $lockPath = Join-Path $directory '.scriptsaber-harness.lock'
     $activeInputPath = Join-Path $directory 'UserData\ScriptSaber\active.scriptsaber'
-    foreach ($item in @($executable, $marker, $lockPath, $activeInputPath)) {
+    foreach ($item in @($executable, $managedDirectory, $marker, $lockPath, $activeInputPath)) {
         Assert-LocalPath $item
     }
     if (-not [IO.File]::Exists($executable)) {
@@ -1287,6 +1317,27 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
 }
 
 function New-HarnessStartInfo($Instance, [string] $UnityLog) {
+    $persistentDir = Join-Path $Instance.directory 'UserData\ScriptSaber.TestHarness\PersistentData'
+    Assert-LocalPath $persistentDir
+    $canonicalPersistentDir = Resolve-CanonicalWindowsPath $persistentDir
+    Assert-LocalPath $canonicalPersistentDir
+    $userLocalLow = Get-UserBeatSaberLocalLow
+    if (Test-HarnessPathsOverlap $canonicalPersistentDir $userLocalLow) {
+        throw 'Refusing to use persistent data directory overlapping user Beat Saber LocalLow.'
+    }
+    $null = [IO.Directory]::CreateDirectory($canonicalPersistentDir)
+    [ScriptSaber.TestHarness.Execution.LocalPathGuard]::AssertSafeDirectoryTree($canonicalPersistentDir)
+    $seedPath = Join-Path $PSScriptRoot 'fixtures\player-data-seed.json'
+    $playerDataPath = Join-Path $canonicalPersistentDir 'PlayerData.dat'
+    $fileStorageDll = Join-Path $Instance.directory 'Beat Saber_Data\Managed\BGLib.FileStorage.dll'
+    Assert-LocalPath $fileStorageDll
+    $usesFileStorage = [IO.File]::Exists($fileStorageDll)
+    if ($usesFileStorage -and -not [IO.File]::Exists($playerDataPath)) {
+        if (-not [IO.File]::Exists($seedPath)) {
+            throw "Required PlayerData seed fixture is missing: $seedPath"
+        }
+        [IO.File]::Copy($seedPath, $playerDataPath)
+    }
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
     $startInfo.FileName = $Instance.executable
     $startInfo.WorkingDirectory = $Instance.directory
@@ -1294,6 +1345,7 @@ function New-HarnessStartInfo($Instance, [string] $UnityLog) {
     $startInfo.Arguments = 'fpfc --no-yeet -screen-fullscreen 0 -screen-width 1280 -screen-height 720 -logFile "{0}"' -f $UnityLog
     $startInfo.EnvironmentVariables['SteamAppId'] = '620980'
     $startInfo.EnvironmentVariables['SteamGameId'] = '620980'
+    $startInfo.EnvironmentVariables['SCRIPTSABER_HARNESS_PERSISTENT_DATA_DIR'] = $canonicalPersistentDir
     return $startInfo
 }
 
