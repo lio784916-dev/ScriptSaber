@@ -1,5 +1,6 @@
 ---
 phase: now
+order: 8
 ---
 
 # T04: Crimson Katana の反り軽減
