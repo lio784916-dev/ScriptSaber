@@ -28,7 +28,8 @@ $phaseOrder = [ordered]@{
     'pre-expansion' = @{ Index = 3; Label = '拡張前検討' }
     'future'        = @{ Index = 4; Label = '将来フェーズ' }
 }
-$allowedMetaKeys = @('phase', 'order', 'label')
+$allowedMetaKeys = @('phase', 'owner', 'order', 'label')
+$allowedOwners = @('local', 'pr')
 
 function Strip-InlineMarkdown([string]$text) {
     if ([string]::IsNullOrWhiteSpace($text)) { return '' }
@@ -92,6 +93,16 @@ function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections
     if ([string]::IsNullOrWhiteSpace($phase) -or -not $phaseOrder.Contains($phase)) {
         $allowed = ($phaseOrder.Keys -join ', ')
         $issues.Add("${relPath}: invalid or missing 'phase' (expected one of: $allowed)")
+    }
+
+    $owner = 'local'
+    if ($meta.ContainsKey('owner') -and -not [string]::IsNullOrWhiteSpace($meta['owner'])) {
+        if ($meta['owner'] -cin $allowedOwners) {
+            $owner = $meta['owner']
+        } else {
+            $allowedO = ($allowedOwners -join ', ')
+            $issues.Add("${relPath}: invalid 'owner' '$($meta['owner'])' (expected one of: $allowedO)")
+        }
     }
 
     $orderVal = $null
@@ -172,6 +183,7 @@ function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections
         path       = $relPath
         phase      = $phase
         phase_rank = $phaseRank
+        owner      = $owner
         order      = $effectiveOrder
         label      = if ($meta.ContainsKey('label') -and $meta['label'] -ne '') { $meta['label'] } else { $null }
         title      = $title
@@ -372,7 +384,9 @@ if ($headSubject) {
 
 Write-Output ""
 $nextDisplay = if ($null -ne $nextTaskId) { $nextTaskId } else { 'unknown (shallow clone or git history unavailable)' }
-Write-Output ("Tasks: {0} open | Next ID: {1}" -f $sortedTasks.Count, $nextDisplay)
+$prOwnedCount = @($sortedTasks | Where-Object { $_.owner -eq 'pr' }).Count
+$prSuffix = if ($prOwnedCount -gt 0) { " (PR: $prOwnedCount)" } else { '' }
+Write-Output ("Tasks: {0} open{1} | Next ID: {2}" -f $sortedTasks.Count, $prSuffix, $nextDisplay)
 foreach ($pKey in $phaseOrder.Keys) {
     $group = @($sortedTasks | Where-Object { $_.phase -eq $pKey })
     if ($group.Count -eq 0) { continue }
@@ -380,7 +394,8 @@ foreach ($pKey in $phaseOrder.Keys) {
     foreach ($t in $group) {
         $prog = if ($t.total -gt 0) { " [$($t.checked)/$($t.total)]" } else { '' }
         $lbl = if ($t.label) { " ($($t.label))" } else { '' }
-        Write-Output ("    {0,-5} {1}{2}{3}  -- {4}" -f $t.id, $t.title, $lbl, $prog, $t.path)
+        $own = if ($t.owner -eq 'pr') { '[PR] ' } else { '' }
+        Write-Output ("    {0,-5} {1}{2}{3}{4}  -- {5}" -f $t.id, $own, $t.title, $lbl, $prog, $t.path)
     }
 }
 

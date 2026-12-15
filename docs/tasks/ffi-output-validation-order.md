@@ -1,5 +1,6 @@
 ---
 phase: now
+owner: pr
 ---
 
 # T150: `crates/ffi` の出力ポインター検証順序と `write_results` 防御の硬化
