@@ -21,9 +21,59 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\TestHarness\Run.ps1 
 
 固定曲の譜面は、1.29.1 の版の読み取りに合わせて `"version":"3.3.0"` をコロンの後に空白を置かずに書く。
 
-`Run.ps1` は Rust DLL と `ScriptSaber.sln` をビルドし、検証用コピーに Mod DLL、Rust DLL、固定曲、`UserData\ScriptSaber\active.scriptsaber` を配置する。配置した3本の DLL とビルド元の SHA-256 を照合してからゲームを FPFC で起動し、ケース完了後に自分が起動したプロセスの終了を確認する。起動準備は `-ReadyTimeoutSeconds`（既定 180 秒）、ケース実行は `-CaseTimeoutSeconds`（既定 60 秒）で待機期限を指定できる。
+`Run.ps1` は既定で Rust DLL と `ScriptSaber.sln` をビルドし、検証用コピーに DLL 3 本、固定曲、`UserData\ScriptSaber\active.scriptsaber` を配置する。配置したファイルの SHA-256 を照合してからゲームを FPFC で起動し、ケース完了後に自分が起動したプロセスの終了を確認する。起動準備は `-ReadyTimeoutSeconds`（既定 180 秒）、ケース実行は `-CaseTimeoutSeconds`（既定 60 秒）で待機期限を指定できる。
 
 ゲーム起動時は検証用コピーごとの `UserData\ScriptSaber.TestHarness\PersistentData` を環境変数 `SCRIPTSABER_HARNESS_PERSISTENT_DATA_DIR` で渡し、ハーネス側（`Execution/PersistentDataIsolation.cs` と `Game/PersistentDataStorage/` 接点）が Beat Saber の `Application.persistentDataPath` および版ごとの保存クラス（`FileSystemFileStorage`・`FileSaveData`・`FileHelpers`）を同フォルダーへ隔離する（`BGLib.FileStorage.dll` を持つ版では初回のみ最小シード [player-data-seed.json](../../tools/TestHarness/fixtures/player-data-seed.json) を配置する）。これにより利用者の `%USERPROFILE%\AppData\LocalLow\Hyperbolic Magnetism\Beat Saber\` を変更せず、別コピー同士の並列実行時のセーブデータ競合も防ぐ（`HKCU\Software\Hyperbolic Magnetism\Beat Saber` は Unity の起動セッションカウンタのみ更新されゲーム設定へ影響しないため隔離対象外）。必須の隔離パッチ検証に失敗した場合は `HarnessSession` を開始せず安全に起動を中断する。
+
+## バンドルと実機テストサービス
+
+別の作業ツリーの成果を試すときは、そのツリーで [Build.ps1](../../tools/TestHarness/Build.ps1) を実行する。`-BeatSaberDir` は参照用の検証コピー、`-BundleDir` は新しい出力先。ゲームへの配置も起動も行わない。
+
+```powershell
+& .\tools\TestHarness\Build.ps1 -BeatSaberDir $harnessDir -BundleDir .\target\candidate
+if ($LASTEXITCODE -ne 0) { return }
+```
+
+バンドルは `Libs/Native/` と `Plugins/` の区別を保つ。ビルドで決まった版と検査段階（`profile.txt`）、DLL 3 本、固定譜面、専用 DSL、初期データを `hashes.json` でまとめて照合する。依頼が終わるまでディレクトリ全体を変更しない。手元の専用コピーで実行するときも `Run.ps1` と `Start.ps1` に `-BundleDir` を渡せば再ビルドを省ける。配置途中で失敗したコピーは隔離し、次の配置で全ファイルの再配置と照合に成功してから起動を許す。
+
+### サービスを起動する人
+
+スロットごとに、担当する版と検証コピーの絶対パスを対応付けた JSON を用意する。次の例では 1.40.8 を同時に 2 件、または 1.40.8 と 1.39.1 を 1 件ずつ実行できる。コピーはすべて別に用意し、各コピーに冒頭のマーカーを置く。スロット数を変えるときは `slots` の要素を増減する。
+
+```json
+{
+  "slots": [
+    { "1.40.8": "C:/Harness/A/1.40.8" },
+    { "1.40.8": "C:/Harness/B/1.40.8", "1.39.1": "C:/Harness/B/1.39.1" }
+  ]
+}
+```
+
+[Service.ps1](../../tools/TestHarness/Service.ps1) を前面で起動し、依頼側と同じローカルのキューディレクトリを指定する。サービスは DLL を実行するので、信頼できる依頼元だけが書き込める場所を使う。待機中も各コピーのロックを保持する。直接 CLI で使うには、別の PowerShell から `& .\tools\TestHarness\Service.ps1 -QueueDir C:\Harness\queue -Stop` を実行してサービスの終了を確認する。
+
+```powershell
+& .\tools\TestHarness\Service.ps1 -Config C:\Harness\slots.json -QueueDir C:\Harness\queue
+```
+
+### テストを依頼する人
+
+別の PowerShell から [Submit.ps1](../../tools/TestHarness/Submit.ps1) にキューとバンドルを指定する。ゲームの場所や空きスロットを選ぶ必要はない。複数の端末から同時に依頼でき、各呼び出しは自身の結果を待つ。
+
+```powershell
+$job = @{ QueueDir = 'C:\Harness\queue'; BundleDir = '.\target\candidate' }
+& .\tools\TestHarness\Submit.ps1 @job -Smoke
+if ($LASTEXITCODE -ne 0) { return }
+
+# 以下は full のバンドルのみ
+& .\tools\TestHarness\Submit.ps1 @job -RequirePixels blade.body
+if ($LASTEXITCODE -ne 0) { return }
+& .\tools\TestHarness\Submit.ps1 @job -MenuCheck Sequence
+```
+
+- `-MenuCheck Sequence` は同じスロットで Save → Restore → Hide → Reset を連続実行し、最初の失敗で打ち切る。手持ち検査は `-MenuCheck Handheld`。曲中イベントは `-EventCheck Cuts` または `-EventCheck FullCombo -CaseTimeoutSeconds 120` を指定する。
+- 通常の Motion では `-InputPath` で作品を渡せる。同じスロットで版、検査段階、DLL と固定資材が一致する `full` の Motion は常駐プロセスを再利用する。`-SurfaceReflectionCheck` は単発。切り替えるときは所有プロセスの停止を確認してから再配置する。
+- 結果 JSON の `jobId` は依頼、`runId` は個々の検査を識別する。使用した `slot`、`version`、`stage`、`hashes`、入力の `inputSha256` を[通常の実行結果](#結果と成果物)とともに返す。連続検査の各結果は `runs` に入る。
+- SteamVR を検出したら全スロットの受付を止め、所有プロセスを終了する。依頼側も[中断手順](#steamvr-稼働を検出した場合)に従い、待機や再投入をしない。
 
 ## TestHarness の構成
 
@@ -322,6 +372,8 @@ try {
 この例では、初回の結果が出たらエディターでファイルを変更して保存する。`-MaxRuns` は初回を含むケース数の上限で、省略すると監視を続ける。監視は Ctrl+C、別の PowerShell からの `Stop.ps1`、通信・実行エラー、または同じ判定項目の 3 回連続不合格で終了する。通信の待機期限を超えたケースの要求がまだ残っている間は、完了を確認するまで次のケースを受け付けない。監視を終えたセッションは `Stop.ps1` で終了する。
 
 ## 結果と成果物
+
+起動時のデータ隔離など、検査開始前の確認で失敗したときも、有効な起動ディレクトリがあれば `error.json` に原因を残す。ゲームが先に終了しても、単発・常駐ともこの情報を優先して結果の `message` に返す。
 
 標準出力に `runId`、`runDirectory`、`phase`、`exitCode` を含む JSON がケースごとに 1 件出る。監視モードは各ケースについて改行区切りで出力する。
 

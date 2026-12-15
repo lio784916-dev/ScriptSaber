@@ -2,7 +2,8 @@
 param(
     [string] $BeatSaberDir,
     [ValidateRange(1, 3600)]
-    [int] $ReadyTimeoutSeconds = 180
+    [int] $ReadyTimeoutSeconds = 180,
+    [string] $BundleDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,7 +29,11 @@ try {
     $instance = Get-HarnessInstance $BeatSaberDir
     $instanceLock = Open-InstanceLock $instance.lockPath
     Assert-GameStopped $instance.executable
-    $version = Install-Harness $instance $directory '' ([ref] $phase)
+    $phase = 'bundle'
+    $bundle = if ($BundleDir) { Read-HarnessBundle $BundleDir } else {
+        New-HarnessBundle $instance (Join-Path $directory 'bundle') $directory ([ref] $phase)
+    }
+    $version = Install-Harness $instance $bundle $directory '' ([ref] $phase)
 
     $phase = 'launch'
     Assert-GameStopped $instance.executable

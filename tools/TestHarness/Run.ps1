@@ -18,7 +18,8 @@ param(
     [ValidateNotNullOrEmpty()]
     [string] $Environment = 'DefaultEnvironment',
     [switch] $ReflectionCheck,
-    [switch] $SurfaceReflectionCheck
+    [switch] $SurfaceReflectionCheck,
+    [string] $BundleDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +46,14 @@ $cleanupMessages = @()
 
 try {
     [Console]::OutputEncoding = $utf8
+    $bundle = $null
+    $fixtures = Join-Path $PSScriptRoot 'fixtures'
+    if ($BundleDir) {
+        $phase = 'bundle'
+        $bundle = Read-HarnessBundle $BundleDir
+        $fixtures = $bundle.fixtures
+        $phase = 'setup'
+    }
     Assert-RequiredPixels $RequirePixels
     if ($MenuCheck) {
         $MenuCheck = [Globalization.CultureInfo]::InvariantCulture.TextInfo.ToTitleCase($MenuCheck.ToLowerInvariant())
@@ -61,7 +70,7 @@ try {
             throw 'Smoke requires a standalone run with its dedicated input and no other checks.'
         }
         $eventMode = 'Smoke'
-        $InputPath = Join-Path $PSScriptRoot 'fixtures\smoke.scriptsaber'
+        $InputPath = Join-Path $fixtures 'smoke.scriptsaber'
     } elseif ($EventCheck) {
         if ($MenuCheck -or $InputPath -or $RequirePixels.Count -ne 0 -or $ColorOverride) {
             throw 'The gameplay events check uses its dedicated input and cannot be combined with InputPath, MenuCheck, RequirePixels, or ColorOverride.'
@@ -70,7 +79,7 @@ try {
             throw 'FullCombo checks natural song completion. Specify -CaseTimeoutSeconds 120 or greater.'
         }
         $eventMode = if ($EventCheck -eq 'Cuts') { 'Cuts' } else { 'FullCombo' }
-        $InputPath = Join-Path $PSScriptRoot 'fixtures\gameplay-events.scriptsaber'
+        $InputPath = Join-Path $fixtures 'gameplay-events.scriptsaber'
     }
     $repo = Get-HarnessRepository
     $runDirectory = Join-Path $repo ('target\harness\runs\' + $runId)
@@ -78,16 +87,16 @@ try {
     $instance = Get-HarnessInstance $BeatSaberDir
     $gameDirectory = $instance.directory
     $executable = $instance.executable
-    $selectionFixture = Join-Path $PSScriptRoot 'fixtures\menu-selection.scriptsaber'
+    $selectionFixture = Join-Path $fixtures 'menu-selection.scriptsaber'
     if ($MenuCheck -ceq 'Handheld') {
         if ($InputPath) { throw 'Handheld uses its dedicated input and cannot be combined with InputPath.' }
-        $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-handheld.scriptsaber'
+        $InputPath = Join-Path $fixtures 'menu-handheld.scriptsaber'
     } elseif ($MenuCheck -and [string]::IsNullOrEmpty($InputPath)) {
         $InputPath = $selectionFixture
     } elseif ($SurfaceReflectionCheck -and [string]::IsNullOrEmpty($InputPath)) {
-        $InputPath = Join-Path $PSScriptRoot 'fixtures\menu-handheld.scriptsaber'
+        $InputPath = Join-Path $fixtures 'menu-handheld.scriptsaber'
     }
-    $inputFile = Get-HarnessInputPath $InputPath
+    $inputFile = Get-HarnessInputPath $InputPath $fixtures
     if ($PSBoundParameters.ContainsKey('RestartSessionId')) {
         if (-not [IO.File]::Exists($inputFile)) {
             throw "The input file does not exist: $inputFile"
@@ -112,8 +121,11 @@ try {
 
     $deploymentInput = $inputSnapshot
     if (Test-SameHarnessPath $inputFile $instance.activeInputPath) { $deploymentInput = '' }
-    $allowSmoke = $eventMode -and -not $ReflectionCheck
-    $version = Install-Harness $instance $runDirectory $deploymentInput ([ref] $phase) -AllowSmoke:$allowSmoke `
+    $allowSmoke = $eventMode -and -not ($ReflectionCheck -or $SurfaceReflectionCheck -or $MeasureSurface)
+    if (-not $bundle) {
+        $bundle = New-HarnessBundle $instance (Join-Path $runDirectory 'bundle') $runDirectory ([ref] $phase)
+    }
+    $version = Install-Harness $instance $bundle $runDirectory $deploymentInput ([ref] $phase) -AllowSmoke:$allowSmoke `
         -PreserveSelection:($MenuCheck -in @('Restore', 'Hide', 'Reset')) -MenuSelection:($MenuCheck -eq 'Save')
 
     $phase = 'launch'

@@ -110,6 +110,7 @@ if ($LASTEXITCODE -ne 0) { return }
 & .\tools\TestHarness\Run.ps1 -BeatSaberDir $harnessDir -InputPath <入力.scriptsaber> -RequirePixels <blade.名前,grip.名前>
 ```
 
+- [バンドルと実機テストサービス](test-harness.md#バンドルと実機テストサービス)を使う場合は、`Build.ps1 -BeatSaberDir $harnessDir -BundleDir $bundle` で成果物を作る。管理側が `Service.ps1 -Config $config -QueueDir $queue` を起動したら、別の端末で `& .\tools\TestHarness\Submit.ps1 -QueueDir $queue -BundleDir $bundle -Smoke` を実行する。サービスで保存と復元を検査するときは `-Smoke` を `-MenuCheck Sequence` に替える。
 - 常駐による複数ケースの実行は、[同一プロセスでの再読み込み](test-harness.md#同一プロセスでの再読み込み) の中断判定付きの例を使う。
 - 期待値は入力 DSL からコアが導く。CLI の期待値の引数は `-RequirePixels` だけである。画素の採取を必須にする部品を `blade.<名前>` か `grip.<名前>` の形で列挙する（省略時は空）。
 - 3 ペイン・Solo クイックタブ・Mod の切替・派生版の保存と復元は同じ入力で `-MenuCheck Save`、`Restore`、`Hide`、`Reset` の順に実行する。[ゲーム内の選択と調整値の復元](test-harness.md#ゲーム内の選択と調整値の復元)

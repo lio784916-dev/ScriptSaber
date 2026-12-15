@@ -107,14 +107,15 @@ function Assert-ResidentReady($Session, [Diagnostics.Process] $Process, [switch]
         if ($AllowStopping) { return $false }
         throw 'This resident session is stopping.'
     }
-    if ($Process.HasExited) {
-        if ($AllowStopping -and (Test-ResidentStopRequested $Session)) { return $false }
-        throw "The owned Beat Saber process exited with code $($Process.ExitCode)."
-    }
+    $exited = $Process.HasExited
     $errorSignal = Read-JsonFile (Join-Path $Session.directory 'error.json')
     if ($errorSignal) {
         Assert-SessionSignal $errorSignal 'error' $Session.id $Process.Id
         throw "The resident harness reported an error: $($errorSignal.error)"
+    }
+    if ($exited) {
+        if ($AllowStopping -and (Test-ResidentStopRequested $Session)) { return $false }
+        throw "The owned Beat Saber process exited with code $($Process.ExitCode)."
     }
     $ready = Read-JsonFile (Join-Path $Session.directory 'ready.json')
     if ($ready) {

@@ -79,8 +79,7 @@ namespace ScriptSaber.TestHarness.Execution
         {
             Active = false;
             Failed = true;
-            logger.Error(message);
-            Application.Quit(1);
+            HarnessPlugin.AbortLaunch(logger, message);
         }
 
         private static bool PatchPersistentDataGetter(Harmony harmony)

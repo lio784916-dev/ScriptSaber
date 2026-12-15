@@ -104,7 +104,10 @@ $vrBusyExitCode = 3
 function Assert-SteamVrStopped {
     $running = @(Get-Process -Name $steamVrProcessNames -ErrorAction SilentlyContinue |
         ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
-    if ($running.Count) {
+    if ($running.Count -or ($harnessVrSignal -and [IO.Directory]::Exists($harnessVrSignal))) {
+        if ($harnessVrSignal -and $running.Count) {
+            [IO.Directory]::CreateDirectory($harnessVrSignal) | Out-Null
+        }
         $exception = [InvalidOperationException]::new(
             "SteamVR processes detected ($($running -join ', ')). TestHarness is stopping the run.")
         $exception.Data['ScriptSaberVrBusy'] = $true
@@ -1196,6 +1199,8 @@ function Get-HarnessInstance([string] $Directory) {
 }
 
 function Open-InstanceLock([string] $Path, [int] $TimeoutSeconds = 0, [switch] $Try, [switch] $CheckSteamVr) {
+    # The slot process owns these handles across nested CLI calls and idle time.
+    if ($harnessSlotLocks -and $harnessSlotLocks[$Path].CanWrite) { return }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         try {
@@ -1215,9 +1220,9 @@ function Open-InstanceLock([string] $Path, [int] $TimeoutSeconds = 0, [switch] $
     } while ($true)
 }
 
-function Get-HarnessInputPath([string] $Path) {
+function Get-HarnessInputPath([string] $Path, [string] $Fixtures = (Join-Path $PSScriptRoot 'fixtures')) {
     if ([string]::IsNullOrWhiteSpace($Path)) {
-        return (Join-Path $PSScriptRoot 'fixtures/default.scriptsaber')
+        return (Join-Path $Fixtures 'default.scriptsaber')
     }
     Resolve-FileSystemPath $Path
 }
@@ -1230,56 +1235,141 @@ function Assert-HarnessReady($Ready, [string] $Version, [int] $ProcessId) {
     }
 }
 
-function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnapshot, [ref] $Phase,
-    [switch] $PreserveSelection, [switch] $MenuSelection, [switch] $AllowSmoke) {
+
+function Get-HarnessBundleFiles {
+    $files = [ordered]@{
+        'profile.txt' = 'profile.txt'
+        'Plugins/ScriptSaber.dll' = 'target/dotnet/bin/ScriptSaber/release/ScriptSaber.dll'
+        'Plugins/ScriptSaber.TestHarness.dll' = 'target/dotnet/bin/ScriptSaber.TestHarness/release/ScriptSaber.TestHarness.dll'
+        'Libs/Native/scriptsaber.dll' = 'target/x86_64-pc-windows-msvc/release/scriptsaber.dll'
+    }
+    foreach ($name in @('Info.dat', 'NormalStandard.dat', 'EventCutsStandard.dat', 'EventFullComboStandard.dat', 'silence.ogg', 'cover.png')) {
+        $files["fixtures/ScriptSaber Harness/$name"] = "tools/TestHarness/fixtures/ScriptSaber Harness/$name"
+    }
+    foreach ($name in @('default.scriptsaber', 'smoke.scriptsaber', 'gameplay-events.scriptsaber',
+        'menu-selection.scriptsaber', 'menu-handheld.scriptsaber', 'player-data-seed.json')) {
+        $files["fixtures/$name"] = "tools/TestHarness/fixtures/$name"
+    }
+    return $files
+}
+
+function Read-HarnessBundle([string] $Directory) {
+    $directory = Resolve-FileSystemPath $Directory
+    $manifest = Join-Path $directory 'hashes.json'
+    Assert-LocalPath $manifest
+    $hashData = Read-JsonFile $manifest
+    $files = Get-HarnessBundleFiles
+    if ($hashData -isnot [pscustomobject] -or @($hashData.PSObject.Properties).Count -ne $files.Count) {
+        throw "Invalid bundle hash list: $manifest"
+    }
+    $hashes = [ordered]@{}
+    foreach ($relative in $files.Keys) {
+        $path = Join-Path $directory $relative
+        Assert-LocalPath $path
+        $expected = $hashData.PSObject.Properties[$relative].Value
+        if ($expected -isnot [string] -or $expected -notmatch '\A[0-9a-f]{64}\z' -or
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $expected) {
+            throw "Bundle SHA-256 mismatch: $relative"
+        }
+        $hashes[$relative] = $expected.ToUpperInvariant()
+    }
+    if ([IO.File]::ReadAllText((Join-Path $directory 'profile.txt')).Trim() -cnotmatch '\A([0-9]+\.[0-9]+\.[0-9]+) (full|smoke)\z') {
+        throw 'The bundle does not identify a supported Beat Saber version and harness stage.'
+    }
+    $version = $Matches[1]
+    $stage = $Matches[2]
+    [xml] $profiles = [IO.File]::ReadAllText((Join-Path (Get-HarnessRepository) 'mod/GameVersions.props'))
+    if ($version -notin @($profiles.Project.ItemGroup.ScriptSaberGameProfile.Include)) {
+        throw "The bundle targets an unsupported Beat Saber version: $version"
+    }
+    return @{
+        version = $version
+        stage = $stage
+        hashes = $hashes
+        directory = $directory
+        fixtures = Join-Path $directory 'fixtures'
+    }
+}
+
+function New-HarnessBundle($Instance, [string] $BundleDir, [string] $LogDirectory, [ref] $Phase) {
     $repo = Get-HarnessRepository
+    $bundleDir = Resolve-FileSystemPath $BundleDir
+    Assert-LocalPath $bundleDir
+    if (Test-Path -LiteralPath $bundleDir) { throw "Bundle directory already exists: $bundleDir" }
+    $null = [IO.Directory]::CreateDirectory($bundleDir)
+    $null = [IO.Directory]::CreateDirectory($LogDirectory)
     $pathExtBefore = $env:PATHEXT
+    $null = [IO.Directory]::CreateDirectory((Join-Path $repo 'target'))
+    $buildLock = Open-InstanceLock (Join-Path $repo 'target/harness-build.lock') 3600 -CheckSteamVr
     Push-Location -LiteralPath $repo
     try {
         if (($env:PATHEXT -split ';') -notcontains '.EXE') {
             $env:PATHEXT = '.COM;.EXE;.BAT;.CMD;' + $env:PATHEXT
         }
+        Assert-SteamVrStopped
         $Phase.Value = 'build-rust'
         Invoke-Build 'cargo.exe' @('build', '--offline', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc', '--target-dir', 'target', '-p', 'scriptsaber') (Join-Path $LogDirectory 'cargo.log')
+        Assert-SteamVrStopped
         $Phase.Value = 'build-dotnet'
-        $profile = Join-Path $LogDirectory 'profile.txt'
+        $profile = Join-Path $bundleDir 'profile.txt'
         Invoke-Build 'dotnet.exe' @('build', 'ScriptSaber.sln', '-c', 'Release', '-m:1', '--disable-build-servers',
-            "-p:BeatSaberDir=$($Instance.directory)", "-p:ScriptSaberHarnessProfilePath=$profile") (Join-Path $LogDirectory 'dotnet.log')
+            '-p:NuGetAudit=false', "-p:BeatSaberDir=$($Instance.directory)",
+            "-p:ScriptSaberHarnessProfilePath=$profile") (Join-Path $LogDirectory 'dotnet.log')
+        $Phase.Value = 'bundle'
+        $hashes = [ordered]@{}
+        foreach ($file in (Get-HarnessBundleFiles).GetEnumerator()) {
+            $destination = Join-Path $bundleDir $file.Key
+            if ($file.Key -ne 'profile.txt') {
+                Publish-File (Join-Path $repo $file.Value) $destination
+            }
+            $hashes[$file.Key] = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+        }
+        Write-JsonFile (Join-Path $bundleDir 'hashes.json') $hashes
+        return Read-HarnessBundle $bundleDir
     } finally {
         $env:PATHEXT = $pathExtBefore
         Pop-Location
+        $buildLock.Dispose()
     }
+}
 
+function Install-Harness($Instance, $Bundle, [string] $LogDirectory, [string] $InputSnapshot, [ref] $Phase,
+    [switch] $PreserveSelection, [switch] $MenuSelection, [switch] $AllowSmoke) {
     $Phase.Value = 'profile'
-    if ([IO.File]::ReadAllText($profile).Trim() -notmatch '\A([0-9]+\.[0-9]+\.[0-9]+) (full|smoke)\z') {
-        throw 'The build did not identify a valid Beat Saber version and harness stage.'
-    }
-    $version = $Matches[1]
-    if ($Matches[2] -eq 'smoke' -and -not $AllowSmoke) {
-        throw "Beat Saber $version uses the smoke harness. Run standalone -Smoke, -EventCheck Cuts or -EventCheck FullCombo without additional checks."
+    if ($Bundle.stage -eq 'smoke' -and -not $AllowSmoke) {
+        throw "Beat Saber $($Bundle.version) uses the smoke harness. Run standalone -Smoke, -EventCheck Cuts or -EventCheck FullCombo without additional checks."
     }
 
     $Phase.Value = 'deploy'
     Assert-GameStopped $Instance.executable
-    $fixture = Join-Path $PSScriptRoot 'fixtures\ScriptSaber Harness'
-    $levelDirectory = 'Beat Saber_Data\CustomLevels\ScriptSaber Harness'
-    $deployment = [ordered]@{
-        'Plugins\ScriptSaber.dll' = Join-Path $repo 'target\dotnet\bin\ScriptSaber\release\ScriptSaber.dll'
-        'Plugins\ScriptSaber.TestHarness.dll' = Join-Path $repo 'target\dotnet\bin\ScriptSaber.TestHarness\release\ScriptSaber.TestHarness.dll'
-        'Libs\Native\scriptsaber.dll' = Join-Path $repo 'target\x86_64-pc-windows-msvc\release\scriptsaber.dll'
-    }
-    if ($InputSnapshot) {
-        $deployment['UserData\ScriptSaber\active.scriptsaber'] = $InputSnapshot
-    }
-    foreach ($name in @('Info.dat', 'NormalStandard.dat', 'EventCutsStandard.dat', 'EventFullComboStandard.dat', 'silence.ogg', 'cover.png')) {
-        $deployment[(Join-Path $levelDirectory $name)] = Join-Path $fixture $name
-    }
-    foreach ($entry in $deployment.GetEnumerator()) {
-        Assert-LocalPath (Join-Path $Instance.directory $entry.Key)
-        if (-not [IO.File]::Exists($entry.Value)) {
-            throw "A required deploy file is missing: $($entry.Value)"
+    $deployment = [ordered]@{}
+    foreach ($relative in $Bundle.hashes.Keys) {
+        if ($relative.EndsWith('.dll')) {
+            $deployment[$relative] = $relative
+        } elseif ($relative.StartsWith('fixtures/ScriptSaber Harness/')) {
+            $deployment["Beat Saber_Data/CustomLevels/ScriptSaber Harness/$([IO.Path]::GetFileName($relative))"] = $relative
         }
     }
+    foreach ($destination in $deployment.Keys) {
+        Assert-LocalPath (Join-Path $Instance.directory $destination)
+    }
+    $quarantine = Join-Path $Instance.directory '.scriptsaber-harness-quarantine'
+    Assert-LocalPath $quarantine
+    [IO.File]::WriteAllText($quarantine, 'Deployment incomplete.', $utf8)
+    foreach ($entry in $deployment.GetEnumerator()) {
+        $destination = Join-Path $Instance.directory $entry.Key
+        Publish-File (Join-Path $Bundle.directory $entry.Value) $destination
+        if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -cne $Bundle.hashes[$entry.Value]) {
+            throw "Deployed file does not match the bundle: $($entry.Key)"
+        }
+    }
+    Publish-File (Join-Path $Bundle.directory 'profile.txt') (Join-Path $LogDirectory 'profile.txt')
+    $Instance.seedPath = Join-Path $Bundle.fixtures 'player-data-seed.json'
+    if ($InputSnapshot) {
+        Assert-LocalPath $Instance.activeInputPath
+        Publish-File $InputSnapshot $Instance.activeInputPath
+    }
+
     $adjusted = Join-Path $Instance.directory 'UserData\ScriptSaber\adjusted'
     Assert-LocalPath $adjusted
     if (-not $PreserveSelection) {
@@ -1304,19 +1394,14 @@ function Install-Harness($Instance, [string] $LogDirectory, [string] $InputSnaps
         [IO.File]::WriteAllText($trialState, $state, $utf8)
         Publish-File $trialState $selection
     }
-    foreach ($entry in $deployment.GetEnumerator()) {
-        $destination = Join-Path $Instance.directory $entry.Key
-        Publish-File $entry.Value $destination
-        if ($entry.Key.EndsWith('.dll') -and
-            (Get-FileHash -LiteralPath $entry.Value -Algorithm SHA256 -ErrorAction Stop).Hash -cne
-            (Get-FileHash -LiteralPath $destination -Algorithm SHA256 -ErrorAction Stop).Hash) {
-            throw "Deployed DLL does not match its build output: $($entry.Key)"
-        }
-    }
-    return $version
+    [IO.File]::Delete($quarantine)
+    return $Bundle.version
 }
 
 function New-HarnessStartInfo($Instance, [string] $UnityLog) {
+    if ([IO.File]::Exists((Join-Path $Instance.directory '.scriptsaber-harness-quarantine'))) {
+        throw 'The instance must complete a full bundle deployment before launch.'
+    }
     $persistentDir = Join-Path $Instance.directory 'UserData\ScriptSaber.TestHarness\PersistentData'
     Assert-LocalPath $persistentDir
     $canonicalPersistentDir = Resolve-CanonicalWindowsPath $persistentDir
@@ -1327,7 +1412,7 @@ function New-HarnessStartInfo($Instance, [string] $UnityLog) {
     }
     $null = [IO.Directory]::CreateDirectory($canonicalPersistentDir)
     [ScriptSaber.TestHarness.Execution.LocalPathGuard]::AssertSafeDirectoryTree($canonicalPersistentDir)
-    $seedPath = Join-Path $PSScriptRoot 'fixtures\player-data-seed.json'
+    $seedPath = $Instance.seedPath
     $playerDataPath = Join-Path $canonicalPersistentDir 'PlayerData.dat'
     $fileStorageDll = Join-Path $Instance.directory 'Beat Saber_Data\Managed\BGLib.FileStorage.dll'
     Assert-LocalPath $fileStorageDll
@@ -1364,7 +1449,7 @@ function Get-HarnessArtifacts([string] $Directory) {
     foreach ($artifact in (@(
         'input.scriptsaber', 'cargo.log', 'dotnet.log', 'profile.txt', 'unity.log', 'bsipa.log', 'harness.log',
         'game.stdout.log', 'game.stderr.log', 'ready.json', 'request.json', 'result.json',
-        'done.json', 'error.json', 'session.json', 'stop.json', 'shutdown.json'
+        'done.json', 'error.json', 'diagnostics.json', 'session.json', 'stop.json', 'shutdown.json'
     ) + @(Get-CapturedImages $Directory))) {
         $artifactPath = Join-Path $Directory $artifact
         if ([IO.File]::Exists($artifactPath)) {
