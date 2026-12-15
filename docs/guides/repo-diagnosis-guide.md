@@ -32,7 +32,7 @@
 
 ## 実行ステップ
 
-1. **前提確認**：[恒久ルール](../../AGENTS.md)・[最終ビジョン](../vision.md)・[タスク一覧](../tasks/README.md) を読み、現在の確定スコープと「近く全面置換予定の領域（対象外）」を把握する。
+1. **前提確認**：[恒久ルール](../../AGENTS.md)・[最終ビジョン](../vision.md)・[タスク運用](../tasks/README.md) を読み、`./tools/Status.ps1` で未完了タスク一覧を導出して該当する `docs/tasks/*.md` を確認し、現在の確定スコープと「近く全面置換予定の領域（対象外）」を把握する。
 2. **概観スナップショット生成**：`powershell -NoProfile -File tools/RepoOverview.ps1 -NoDocs` を実行し、`target/repo-overview/` に最新の全体像を出力する（約 1〜2 秒）。
    - まず軽量な `00-summary.md`（肥大化ファイル Top 20）・`01-tree.txt`・`02-dependencies.md`（依存方向・`InternalsVisibleTo`・コア外部依存ゼロ）・`04-ffi-boundary.md`（Rust ↔ C# / WASM 対照）で当たりをつける。
    - `03-public-api.md`（公開 API サーフェス）と `05-tests.md`（テスト名一覧）は丸読みせず、対象領域を検索・部分読みして重複や死蔵候補を拾う。
