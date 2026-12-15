@@ -17,6 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+try { [Console]::InputEncoding = $utf8NoBom } catch {}
 try { [Console]::OutputEncoding = $utf8NoBom } catch {}
 $OutputEncoding = $utf8NoBom
 
@@ -43,22 +44,53 @@ function Strip-InlineMarkdown([string]$text) {
     return $s
 }
 
-function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections.Generic.List[string]]$issues) {
-    $lines = [System.IO.File]::ReadAllLines($fullPath, $utf8NoBom)
-    if ($lines.Length -eq 0 -or $lines[0].Trim() -ne '---') {
-        $issues.Add("${relPath}: missing YAML frontmatter starting with '---'")
-        return $null
-    }
-
-    $fmEnd = -1
+function Get-FrontmatterEnd([string[]]$lines) {
+    if ($lines.Length -eq 0 -or $lines[0].Trim() -ne '---') { return -1 }
     for ($i = 1; $i -lt $lines.Length; $i++) {
-        if ($lines[$i].Trim() -eq '---') {
-            $fmEnd = $i
+        if ($lines[$i].Trim() -eq '---') { return $i }
+    }
+    return -1
+}
+
+$fencePattern = '^ {0,3}(`{3,}|~{3,})(.*)$'
+
+function Get-TaskHeadingNumber([string[]]$lines, [ref]$heading) {
+    $fence = ''
+    for ($i = (Get-FrontmatterEnd $lines) + 1; $i -lt $lines.Length; $i++) {
+        $line = $lines[$i]
+        if ($line -match $fencePattern) {
+            $fence = Update-TaskFence $fence $Matches[1] $Matches[2]
+            continue
+        }
+        if ($fence -eq '' -and $line -match '^#\s+(.+?)\s*$') {
+            $h1 = $Matches[1].Trim()
+            if ($null -ne $heading) { $heading.Value = $h1 }
+            $number = 0
+            if ($h1 -cmatch '^T(\d+):' -and [int]::TryParse($Matches[1], [ref]$number) -and $number -gt 0) {
+                return $number
+            }
             break
         }
     }
+    return $null
+}
+
+function Update-TaskFence([string]$fence, [string]$marker, [string]$suffix) {
+    if ($fence -eq '') { return $marker }
+    if ($marker[0] -eq $fence[0] -and $marker.Length -ge $fence.Length -and $suffix.Trim() -eq '') {
+        return ''
+    }
+    return $fence
+}
+
+function Parse-TaskFile([string[]]$lines, [string]$fullPath, [string]$relPath, $headingNumber, $h1, [System.Collections.Generic.List[string]]$issues) {
+    $fmEnd = Get-FrontmatterEnd $lines
     if ($fmEnd -lt 0) {
-        $issues.Add("${relPath}: unterminated YAML frontmatter")
+        if ($lines.Length -eq 0 -or $lines[0].Trim() -ne '---') {
+            $issues.Add("${relPath}: missing YAML frontmatter starting with '---'")
+        } else {
+            $issues.Add("${relPath}: unterminated YAML frontmatter")
+        }
         return $null
     }
 
@@ -106,19 +138,31 @@ function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections
     }
 
     $orderVal = $null
-    if ($meta.ContainsKey('order') -and -not [string]::IsNullOrWhiteSpace($meta['order'])) {
+    if ($meta.ContainsKey('order')) {
         $parsedOrder = 0
-        if ([int]::TryParse($meta['order'], [ref]$parsedOrder)) {
+        if ([int]::TryParse($meta['order'], [ref]$parsedOrder) -and $parsedOrder -ge 1) {
             $orderVal = $parsedOrder
         } else {
-            $issues.Add("${relPath}: 'order' must be an integer, got '$($meta['order'])'")
+            $issues.Add("${relPath}: 'order' must be a positive integer, got '$($meta['order'])'")
         }
     }
 
     $id = $null
     $num = $null
     $title = $null
-    $inFence = $false
+    if ($null -eq $h1) {
+        $issues.Add("${relPath}: missing '# T<num>: <title>' heading")
+    } elseif ($null -ne $headingNumber -and $h1 -cmatch '^T(0[1-9]|[1-9]\d+):\s*(.+)$') {
+        $id = "T$($Matches[1])"
+        $num = $headingNumber
+        $title = $Matches[2].Trim()
+    } else {
+        $issues.Add("${relPath}: H1 heading must match '# T<num>: <title>' with IDs T01-T09 or T10 and above, got '$h1'")
+        $title = $h1
+    }
+
+    $fence = ''
+    $seenHeading = $false
     $checked = 0
     $total = 0
     $inPurpose = $false
@@ -127,22 +171,14 @@ function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections
 
     for ($i = $fmEnd + 1; $i -lt $lines.Length; $i++) {
         $line = $lines[$i]
-        if ($line -match '^\s*(```|~~~)') {
-            $inFence = -not $inFence
+        if ($line -match $fencePattern) {
+            $fence = Update-TaskFence $fence $Matches[1] $Matches[2]
             continue
         }
-        if ($inFence) { continue }
+        if ($fence -ne '') { continue }
 
-        if ($null -eq $title -and $line -match '^#\s+(.+?)\s*$') {
-            $h1 = $Matches[1].Trim()
-            if ($h1 -match '^T(\d+):\s*(.+)$') {
-                $num = [int]$Matches[1]
-                $id = "T$($Matches[1])"
-                $title = $Matches[2].Trim()
-            } else {
-                $issues.Add("${relPath}: H1 heading must match '# T<num>: <title>', got '$h1'")
-                $title = $h1
-            }
+        if (-not $seenHeading -and $line -match '^#\s+(.+?)\s*$') {
+            $seenHeading = $true
             continue
         }
 
@@ -162,14 +198,10 @@ function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections
         if ($trimmed -ne '' -and -not $trimmed.StartsWith('#') -and -not $trimmed.StartsWith('-') -and -not $trimmed.StartsWith('|')) {
             if ($inPurpose -and $purposeSummary -eq '') {
                 $purposeSummary = Strip-InlineMarkdown $trimmed
-            } elseif ($null -ne $title -and $fallbackSummary -eq '') {
+            } elseif ($seenHeading -and $fallbackSummary -eq '') {
                 $fallbackSummary = Strip-InlineMarkdown $trimmed
             }
         }
-    }
-
-    if ($null -eq $title) {
-        $issues.Add("${relPath}: missing '# T<num>: <title>' heading")
     }
 
     $summary = if ($purposeSummary -ne '') { $purposeSummary } else { $fallbackSummary }
@@ -185,6 +217,7 @@ function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections
         phase_rank = $phaseRank
         owner      = $owner
         order      = $effectiveOrder
+        explicit_order = $orderVal
         label      = if ($meta.ContainsKey('label') -and $meta['label'] -ne '') { $meta['label'] } else { $null }
         title      = $title
         summary    = $summary
@@ -196,13 +229,34 @@ function Parse-TaskFile([string]$fullPath, [string]$relPath, [System.Collections
 $issues = [System.Collections.Generic.List[string]]::new()
 $tasksDir = Join-Path $root 'docs/tasks'
 $taskList = [System.Collections.Generic.List[object]]::new()
+$maxTaskNum = 0
+$seenOrders = @{}
 
 if (Test-Path -LiteralPath $tasksDir -PathType Container) {
-    $files = Get-ChildItem -LiteralPath $tasksDir -Filter '*.md' -File | Where-Object { $_.Name -cne 'README.md' } | Sort-Object Name
+    $files = Get-ChildItem -LiteralPath $tasksDir -Filter '*.md' -Force -Recurse -File | Sort-Object FullName
     foreach ($file in $files) {
-        $rel = "docs/tasks/$($file.Name)"
-        $parsed = Parse-TaskFile $file.FullName $rel $issues
+        $relativeName = $file.FullName.Substring($tasksDir.Length + 1).Replace('\', '/')
+        $rel = "docs/tasks/$relativeName"
+        if ($file.DirectoryName -ne $tasksDir -or $file.Name.StartsWith('.') -or ($file.Attributes -band [IO.FileAttributes]::Hidden)) {
+            $issues.Add("${rel}: task Markdown files must be visible and directly under docs/tasks")
+            continue
+        }
+        if ($relativeName -ceq 'README.md') { continue }
+        $lines = [IO.File]::ReadAllLines($file.FullName, $utf8NoBom)
+        $heading = $null
+        $number = Get-TaskHeadingNumber $lines ([ref]$heading)
+        if ($number -gt $maxTaskNum) { $maxTaskNum = $number }
+        $parsed = Parse-TaskFile $lines $file.FullName $rel $number $heading $issues
         if ($null -ne $parsed) {
+            if ($null -ne $parsed.explicit_order -and $parsed.phase_rank -ne 99) {
+                $key = "$($parsed.phase):$($parsed.explicit_order)"
+                if ($seenOrders.ContainsKey($key)) {
+                    $issues.Add("${rel}: duplicate explicit order $($parsed.explicit_order) in phase '$($parsed.phase)' (also in $($seenOrders[$key]))")
+                } else {
+                    $seenOrders[$key] = $rel
+                }
+            }
+            $parsed.PSObject.Properties.Remove('explicit_order')
             $taskList.Add($parsed)
         }
     }
@@ -234,30 +288,81 @@ if ($Check) {
     exit 0
 }
 
-# Compute next task ID from open tasks + git history of docs/tasks
-$maxTaskNum = 0
-foreach ($t in $sortedTasks) {
-    if ($null -ne $t.num -and $t.num -gt $maxTaskNum) { $maxTaskNum = $t.num }
+function Get-HistoricalTaskMaximum([System.Collections.Generic.HashSet[string]]$blobIds) {
+    $maximum = 0
+    if ($blobIds.Count -eq 0) { return $maximum }
+
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo.FileName = 'git'
+    $process.StartInfo.Arguments = 'cat-file --batch'
+    $process.StartInfo.WorkingDirectory = $root
+    $process.StartInfo.UseShellExecute = $false
+    $process.StartInfo.RedirectStandardInput = $true
+    $process.StartInfo.RedirectStandardOutput = $true
+    $process.StartInfo.RedirectStandardError = $true
+    try {
+        $null = $process.Start()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $outputStream = [IO.MemoryStream]::new()
+        $stdout = $process.StandardOutput.BaseStream.CopyToAsync($outputStream)
+        $inputBytes = [Text.Encoding]::ASCII.GetBytes(($blobIds -join "`n") + "`n")
+        # Drain stdout/stderr concurrently while writing and closing stdin so pipes never deadlock.
+        $process.StandardInput.BaseStream.Write($inputBytes, 0, $inputBytes.Length)
+        $process.StandardInput.BaseStream.Flush()
+        $process.StandardInput.BaseStream.Close()
+        $null = $stdout.GetAwaiter().GetResult()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw $stderr.GetAwaiter().GetResult() }
+
+        $outputStream.Position = 0
+        $reader = [IO.BinaryReader]::new($outputStream)
+        foreach ($sha in $blobIds) {
+            $header = [Text.StringBuilder]::new()
+            while (($byte = $reader.ReadByte()) -ne 10) {
+                $null = $header.Append([char]$byte)
+            }
+            if ($header.ToString() -cnotmatch "^$sha blob ([0-9]+)$") {
+                throw "unexpected git cat-file header: $header"
+            }
+            $size = [int]$Matches[1]
+            $bytes = $reader.ReadBytes($size)
+            if ($bytes.Length -ne $size -or $reader.ReadByte() -ne 10) {
+                throw "incomplete git cat-file response for $sha"
+            }
+            $lines = $utf8NoBom.GetString($bytes).TrimStart([char]0xFEFF) -split '\r?\n|\r'
+            $number = Get-TaskHeadingNumber $lines
+            if ($number -gt $maximum) { $maximum = $number }
+        }
+        return $maximum
+    } finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $outputStream) { $outputStream.Dispose() }
+        if (-not $process.HasExited) { $process.Kill() }
+        $process.Dispose()
+    }
 }
+
+# Use both sides of every task change, including deleted tasks.
 $gitHistoryAvailable = $false
 try {
     $shallowRaw = ((& git -C $root rev-parse --is-shallow-repository 2>$null) -join '').Trim()
     if ($LASTEXITCODE -eq 0 -and $shallowRaw -eq 'false') {
-        $histLines = & git -C $root log -p --unified=0 -- docs/tasks 2>$null
+        $histLines = & git -C $root -c core.quotepath=false log --raw --no-abbrev --no-renames --format= -- docs/tasks 2>$null
         if ($LASTEXITCODE -eq 0) {
-            $gitHistoryAvailable = $true
-            if ($histLines) {
-                foreach ($hl in $histLines) {
-                    if ($hl -match '^[+-]#\s+T(\d+):') {
-                        $n = [int]$Matches[1]
-                        if ($n -gt $maxTaskNum) { $maxTaskNum = $n }
+            $blobIds = [System.Collections.Generic.HashSet[string]]::new()
+            foreach ($line in $histLines) {
+                if ($line -cmatch '^:\d{6} \d{6} ([0-9a-f]{40}) ([0-9a-f]{40}) [A-Z]\tdocs/tasks/([^/]+(?i:\.md))$' -and $Matches[3] -cne 'README.md') {
+                    foreach ($sha in $Matches[1], $Matches[2]) {
+                        if ($sha -match '[1-9a-f]') { $null = $blobIds.Add($sha) }
                     }
                 }
             }
+            $maxTaskNum = [Math]::Max($maxTaskNum, (Get-HistoricalTaskMaximum $blobIds))
+            $gitHistoryAvailable = $true
         }
     }
 } catch {}
-$nextTaskId = if ($gitHistoryAvailable) { "T$($maxTaskNum + 1)" } else { $null }
+$nextTaskId = if ($gitHistoryAvailable) { 'T{0:D2}' -f ($maxTaskNum + 1) } else { $null }
 
 # Canonical public docs (SSoT entrypoints)
 $canonicalSpecs = @(
@@ -387,6 +492,9 @@ $nextDisplay = if ($null -ne $nextTaskId) { $nextTaskId } else { 'unknown (shall
 $prOwnedCount = @($sortedTasks | Where-Object { $_.owner -eq 'pr' }).Count
 $prSuffix = if ($prOwnedCount -gt 0) { " (PR: $prOwnedCount)" } else { '' }
 Write-Output ("Tasks: {0} open{1} | Next ID: {2}" -f $sortedTasks.Count, $prSuffix, $nextDisplay)
+if ($issues.Count -gt 0) {
+    Write-Output "WARNING: $($issues.Count) task issue(s) found (see Task Issues below)"
+}
 foreach ($pKey in $phaseOrder.Keys) {
     $group = @($sortedTasks | Where-Object { $_.phase -eq $pKey })
     if ($group.Count -eq 0) { continue }
