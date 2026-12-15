@@ -38,7 +38,7 @@ Windows DLL（`scriptsaber.dll`）と WebAssembly（`scriptsaber.wasm`）が共�
 ### 非同期 I/O キューとコマンド操作
 
 - `poll_action` は FIFO で要求を取り出し、`Ok` の時点でキューから消費する。各要求 ID は 1 回だけ `complete_io`（`Success` / `Canceled` / `Failed`）で完了できる。未受領＋未完了の上限は **128 件**。完了データが入出力上限を超える場合は受領前に拒否する。受領後に本文の構文エラーなどが判明した場合は ID を消費済みなので、再試行には新しい要求が必要。
-- `SaveSource` は `id` と `source` を持つ JSON。Web だけは `intent` が必須で、編集元 ID と保存先が完全一致するときは `update`、それ以外は `create`。元 ID を渡さない `scriptsaber_save_source_v1` は Web では常に `create` になる。確定時に新規の同名衝突・更新先の消失を検出した場合は `Failed` を返す。
+- `SaveSource` は `id` と `source` を持つ JSON。Web だけは `intent` が必須で、編集元 ID と保存先が完全一致するときは `update`、それ以外は `create`。`update` には下書き作成時の比較元ソースを文字列 `base` として含める。元 ID を渡さない `scriptsaber_save_source_v1` は Web では常に `create` になる。確定時に新規の同名衝突・更新先の消失・別タブによる更新競合を検出した場合は `Failed` を返す。
 - `scriptsaber_studio_command_v1` は UTF-8 JSON（`{"ok":true,"result":...}` / `{"ok":false,"error":...}`）を返す。`BufferTooSmall` ではワークスペース状態を変えない。
 - `sync_catalog` は派生版を保持する。Desktop・Web は派生ファイルの一覧を最後まで取得できた場合に `scriptsaber_sync_adjusted_v1(handle, json, length)` へ現存する親 Content ID の JSON 配列（最大 2 MiB）を渡す。本文が読めない項目も ID を含める。一覧から消えた派生版だけを解除し、選択中なら親に戻す。空配列は全解除。不正な ID は変更前に拒否する。
 - 状態 JSON（`load_state`）は省略フィールドに既定値を適用し、未知フィールドは `InvalidArgument` で拒否する。ソース登録・保存の本文上限は 65,536 バイト、カタログ JSON・クリップボードテキストは 2 MiB。

@@ -263,6 +263,188 @@ fn late_copy_does_not_report_to_a_replacement_studio() {
 }
 
 #[test]
+fn web_draft_keeps_its_update_base_across_catalog_refresh_until_revert() {
+    check_web_draft_base(false);
+}
+
+#[test]
+fn web_adjusted_draft_compares_with_parent_until_revert() {
+    check_web_draft_base(true);
+}
+
+fn check_web_draft_base(adjusted: bool) {
+    let mut app = App::new().unwrap();
+    app.set_host(HostKind::Web);
+    let other = app.settings.selected.clone();
+    let id = "X.scriptsaber";
+    let latest = format!("// v2\n{SECTION}");
+    app.sync_catalog(br#"[{"id":"X.scriptsaber","name":"X"}]"#)
+        .unwrap();
+    let select = |app: &mut App, source: &str| {
+        app.register_catalog_source(id, source.as_bytes()).unwrap();
+        app.select_source(id).unwrap();
+        complete(app, ActionKind::SaveState, IoResult::Success, &[]);
+        complete(
+            app,
+            ActionKind::ReadSource,
+            IoResult::Success,
+            source.as_bytes(),
+        );
+        open_source(app);
+    };
+    let edit = |app: &mut App| {
+        input(
+            app,
+            [
+                Input::Key(Key::SelectAll),
+                Input::Text(format!("// draft\n{SECTION}")),
+            ],
+        );
+    };
+    let save = |app: &mut App, base: &str, result| {
+        hit(app, StudioAction::Save);
+        let bytes = complete(app, ActionKind::SaveSource, result, &[]);
+        let request: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(request["intent"], "update");
+        assert_eq!(request["base"], base);
+    };
+    let derived = adjusted.then(|| {
+        app.register_catalog_source(id, SECTION.as_bytes()).unwrap();
+        let parent = app.known_work(id).unwrap();
+        let cid = &parent.content_id;
+        let source = format!("meta {{\"adjustedFrom\":\"{cid}\"}}\n{SECTION}");
+        app.register_adjusted_source(cid, source.as_bytes())
+            .unwrap();
+        source
+    });
+    select(&mut app, SECTION);
+    assert_eq!(
+        session(&app).current(),
+        derived.as_deref().unwrap_or(SECTION)
+    );
+    edit(&mut app);
+    if let Some(derived_source) = derived.as_deref() {
+        file_menu(&mut app, UiAction::ExportSession);
+        let initial_snapshot =
+            complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+        // Another tab promotes the adjusted derivative text to become the parent file.
+        let mut reloaded = App::new().unwrap();
+        reloaded.set_host(HostKind::Web);
+        reloaded
+            .sync_catalog(br#"[{"id":"X.scriptsaber","name":"X"}]"#)
+            .unwrap();
+        select(&mut reloaded, derived_source);
+        file_menu(&mut reloaded, UiAction::ImportSession);
+        complete(
+            &mut reloaded,
+            ActionKind::ReadClipboard,
+            IoResult::Success,
+            &initial_snapshot,
+        );
+        assert!(reloaded.studio.as_ref().unwrap().origin().is_empty());
+        hit(&mut reloaded, StudioAction::Save);
+        assert!(reloaded.next_action().is_none());
+        assert!(
+            reloaded
+                .studio
+                .as_ref()
+                .unwrap()
+                .view_model(reloaded.settings.language, reloaded.host, true)
+                .status
+                .contains("already exists")
+        );
+        // Restoring into a fresh session without a prior Studio still reverts to the derived text.
+        let mut fresh_adjusted = App::new().unwrap();
+        fresh_adjusted.set_host(HostKind::Web);
+        file_menu(&mut fresh_adjusted, UiAction::ImportSession);
+        complete(
+            &mut fresh_adjusted,
+            ActionKind::ReadClipboard,
+            IoResult::Success,
+            &initial_snapshot,
+        );
+        assert!(fresh_adjusted.studio.as_ref().unwrap().dirty());
+        hit(&mut fresh_adjusted, StudioAction::Revert);
+        assert_eq!(session(&fresh_adjusted).current(), derived_source);
+    }
+    save(&mut app, SECTION, IoResult::Failed);
+    app.select_source(&other).unwrap();
+    complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+    select(&mut app, &latest);
+    assert!(session(&app).current().starts_with("// draft"));
+    save(&mut app, SECTION, IoResult::Failed);
+    // Editing the draft back to the original base text A over newer catalog B must remain dirty
+    // across a session TOML round-trip and survive switching away and back.
+    input(
+        &mut app,
+        [Input::Key(Key::SelectAll), Input::Text(SECTION.into())],
+    );
+    assert!(app.studio.as_ref().unwrap().dirty());
+    file_menu(&mut app, UiAction::ExportSession);
+    let base_text_snapshot = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+    // Restoring into a fresh App (no previous Studio) preserves dirty state and reverts to B.
+    let mut fresh = App::new().unwrap();
+    fresh.set_host(HostKind::Web);
+    file_menu(&mut fresh, UiAction::ImportSession);
+    complete(
+        &mut fresh,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        &base_text_snapshot,
+    );
+    assert_eq!(session(&fresh).current(), SECTION);
+    assert!(fresh.studio.as_ref().unwrap().dirty());
+    assert!(fresh.source_replacement_error().is_some());
+    hit(&mut fresh, StudioAction::Revert);
+    assert_eq!(session(&fresh).current(), latest);
+    file_menu(&mut app, UiAction::ImportSession);
+    complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        &base_text_snapshot,
+    );
+    assert_eq!(session(&app).current(), SECTION);
+    assert!(app.studio.as_ref().unwrap().dirty());
+    app.select_source(&other).unwrap();
+    complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+    select(&mut app, &latest);
+    assert_eq!(session(&app).current(), SECTION);
+    assert!(app.studio.as_ref().unwrap().dirty());
+    edit(&mut app);
+    file_menu(&mut app, UiAction::ExportSession);
+    let stale_snapshot = complete(&mut app, ActionKind::WriteClipboard, IoResult::Success, &[]);
+    hit(&mut app, StudioAction::Revert);
+    assert_eq!(session(&app).current(), latest);
+    file_menu(&mut app, UiAction::ImportSession);
+    complete(
+        &mut app,
+        ActionKind::ReadClipboard,
+        IoResult::Success,
+        &stale_snapshot,
+    );
+    assert!(session(&app).current().starts_with("// draft"));
+    assert!(app.studio.as_ref().unwrap().origin().is_empty());
+    hit(&mut app, StudioAction::Save);
+    assert!(app.next_action().is_none());
+    assert!(
+        app.studio
+            .as_ref()
+            .unwrap()
+            .view_model(app.settings.language, app.host, true)
+            .status
+            .contains("already exists")
+    );
+    hit(&mut app, StudioAction::Revert);
+    app.select_source(&other).unwrap();
+    complete(&mut app, ActionKind::SaveState, IoResult::Success, &[]);
+    select(&mut app, &latest);
+    assert_eq!(session(&app).current(), latest);
+    edit(&mut app);
+    save(&mut app, &latest, IoResult::Success);
+}
+
+#[test]
 fn unsaved_source_drafts_survive_switches_and_revert_to_saved_text() {
     let mut app = App::new().unwrap();
     let first = app.settings.selected.clone();

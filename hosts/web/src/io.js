@@ -5,6 +5,8 @@ import {
   IO_CANCELED, IO_FAILED, IO_SUCCESS, MAX_CATALOG_ENTRIES, MAX_IO_BYTES, MAX_SOURCE_BYTES,
 } from "./abi.generated.js";
 
+// IndexedDB "files" keys: "" for settings JSON, adjusted/<64 lowercase hex
+// parent Content ID>.scriptsaber for derivatives, and <name>.scriptsaber for sources.
 const EMPTY = new Uint8Array();
 const SETTINGS = "";
 const SOURCE_NAME = /^[^/\\\p{Cc}]+\.scriptsaber$/iu;
@@ -17,7 +19,10 @@ function transaction(db, mode, operation) {
     const tx = db.transaction("files", mode);
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error("Browser storage transaction aborted"));
+    let failed = false;
     const fail = error => {
+      if (failed) return;
+      failed = true;
       tx.abort();
       reject(error);
     };
@@ -29,8 +34,12 @@ function transaction(db, mode, operation) {
   });
 }
 
-function catalogEntries(ids) {
-  const entries = Array.from(ids, id => ({ id, name: id }));
+function sourceKeys(keys) {
+  return keys.filter(key => typeof key === "string" && SOURCE_NAME.test(key));
+}
+
+function catalogEntries(names) {
+  const entries = Array.from(names, name => ({ id: name, name }));
   if (entries.length > MAX_CATALOG_ENTRIES) throw new Error("The browser catalog exceeds 4096 scripts");
   if (encode.encode(JSON.stringify(entries)).length > MAX_IO_BYTES) throw new Error("The browser catalog exceeds 2 MiB");
   return entries;
@@ -121,7 +130,7 @@ export class BrowserIo {
   async sync(db = this.db) {
     const { files, adjusted, settings } = await readAll(db);
     this.runtime.catalog(catalogEntries(files.keys()), [...adjusted.keys()]);
-    for (const [id, bytes] of files) this.runtime.register(id, bytes);
+    for (const [name, bytes] of files) this.runtime.register(name, bytes);
     for (const [parent, bytes] of adjusted) this.runtime.register(parent, bytes, true);
     this.files = files;
     return settings;
@@ -129,40 +138,63 @@ export class BrowserIo {
 
   // The in-memory catalog may be stale. Read the committed keys, write and check
   // the resulting catalog in one transaction so another tab cannot interleave.
-  async write(operation) {
+  async write(operation, expected) {
     if (!this.db) throw new Error("Browser storage is unavailable");
     await transaction(this.db, "readwrite", (store, fail) => {
-      const keys = store.getAllKeys();
-      keys.onsuccess = () => {
-        try {
-          const existing = new Set(keys.result.filter(key => SOURCE_NAME.test(key)));
-          operation(store, existing);
-          catalogEntries(existing);
-        } catch (error) {
-          fail(error);
-        }
+      const watch = (request, onSuccess) => {
+        request.onerror = event => {
+          event.preventDefault();
+          fail(request.error);
+        };
+        if (!onSuccess) return;
+        request.onsuccess = () => {
+          try {
+            onSuccess(request.result);
+          } catch (error) {
+            fail(error);
+          }
+        };
       };
+      watch(store.getAllKeys(), keys => {
+        const existing = new Set(sourceKeys(keys));
+        const writeAndCheck = () => {
+          operation(store, existing, watch);
+          watch(store.getAllKeys(), keys => catalogEntries(sourceKeys(keys)));
+        };
+        if (!expected) {
+          writeAndCheck();
+          return;
+        }
+        const { name, bytes } = expected;
+        if (!existing.has(name)) throw new Error("The original file is missing. Save under another filename.");
+        watch(store.get(name), stored => {
+          if (!(stored instanceof Uint8Array) || !(bytes instanceof Uint8Array)
+              || stored.length !== bytes.length || !stored.every((byte, index) => byte === bytes[index]))
+            throw new Error("This file was updated in another tab. Save under another filename.");
+          writeAndCheck();
+        });
+      });
     });
   }
 
-  async saveSource({ id, source, intent }) {
-    if (typeof id !== "string" || !SOURCE_NAME.test(id) || id.length > MAX_FILENAME_UNITS
-        || typeof source !== "string" || (intent !== "create" && intent !== "update"))
+  async saveSource({ id: name, source, intent, base }) {
+    if (typeof name !== "string" || !SOURCE_NAME.test(name) || name.length > MAX_FILENAME_UNITS
+        || typeof source !== "string" || (intent !== "create" && intent !== "update")
+        || (intent === "create" ? base !== undefined : typeof base !== "string"))
       throw new Error("Invalid source save request");
     const data = encode.encode(source);
     if (data.length > MAX_SOURCE_BYTES) throw new Error("Source exceeds 64 KiB");
-    await this.write((store, existing) => {
-      if (intent === "create") {
-        if (existing.has(id)) throw new Error("That file already exists. Choose another filename and try again.");
-        existing.add(id);
-        store.add(data, id);
-      } else {
-        if (!existing.has(id)) throw new Error("The original file is missing. Save under another filename.");
-        store.put(data, id);
-      }
-    });
-    this.files.set(id, data);
-    download(id, data);
+    if (intent === "create") {
+      await this.write((store, existing, watch) => {
+        if (existing.has(name)) throw new Error("That file already exists. Choose another filename and try again.");
+        watch(store.add(data, name));
+      });
+    } else {
+      const expectedBytes = encode.encode(base);
+      await this.write((store, existing, watch) => watch(store.put(data, name)), { name, bytes: expectedBytes });
+    }
+    this.files.set(name, data);
+    download(name, data);
   }
 
   async import(files) {
@@ -182,16 +214,16 @@ export class BrowserIo {
     if (!sources.length && warnings.length) throw new Error(warnings[0]);
     if (!sources.length) return;
     let first;
-    await this.write((store, existing) => {
-      for (const [name, bytes] of sources) {
+    await this.write((store, existing, watch) => {
+      for (const [originalName, bytes] of sources) {
         if (existing.size >= MAX_CATALOG_ENTRIES) {
           warnings.push("The browser catalog already contains 4096 scripts");
           break;
         }
-        const id = importName(name, existing);
-        existing.add(id);
-        first ??= id;
-        store.add(bytes, id);
+        const name = importName(originalName, existing);
+        existing.add(name);
+        first ??= name;
+        watch(store.add(bytes, name));
       }
     });
     if (first) {
@@ -235,13 +267,13 @@ export class BrowserIo {
         return EMPTY;
       }
       case ACTION_READ_SOURCE: {
-        const id = utf8.decode(bytes);
-        const source = this.files.get(id);
-        if (!source) throw new Error(`File not found in this browser (${id})`);
+        const name = utf8.decode(bytes);
+        const source = this.files.get(name);
+        if (!source) throw new Error(`File not found in this browser (${name})`);
         return source;
       }
       case ACTION_SAVE_STATE:
-        await this.write(store => store.put(bytes, SETTINGS));
+        await this.write((store, existing, watch) => watch(store.put(bytes, SETTINGS)));
         return EMPTY;
       case ACTION_READ_CLIPBOARD: {
         const text = clipboard?.type === "paste"
@@ -270,8 +302,8 @@ export class BrowserIo {
         if (typeof parentContentId !== "string" || !PARENT_ID.test(parentContentId) || typeof source !== "string") {
           throw new Error("Invalid adjusted source");
         }
-        const id = `adjusted/${parentContentId}.scriptsaber`;
-        await this.write(store => source ? store.put(encode.encode(source), id) : store.delete(id));
+        const key = `adjusted/${parentContentId}.scriptsaber`;
+        await this.write((store, existing, watch) => watch(source ? store.put(encode.encode(source), key) : store.delete(key)));
         return EMPTY;
       }
       case ACTION_CAPTURE_PREVIEW: {

@@ -14,8 +14,8 @@ export async function checkCatalogLimits(browser, url, check) {
         await io.restore();
         window.saveTest = {
           io,
-          save: async (id, source, intent) => {
-            const bytes = new TextEncoder().encode(JSON.stringify({ id, source, intent }));
+          save: async (id, source, intent, base) => {
+            const bytes = new TextEncoder().encode(JSON.stringify({ id, source, intent, base }));
             try {
               await io.perform({ kind: ACTION_SAVE_SOURCE, bytes });
               return "saved";
@@ -30,6 +30,7 @@ export async function checkCatalogLimits(browser, url, check) {
       tab.evaluate(i => saveTest.save("race.scriptsaber", String(i), "create"), i)));
     const winner = race.indexOf("saved");
     assert(winner >= 0 && race[1 - winner].includes("already exists"), JSON.stringify(race));
+    const staleTab = tabs[1];
     const observed = await tabs[0].evaluate(async () => {
       const { io, save } = saveTest;
       const db = io.db;
@@ -55,17 +56,31 @@ export async function checkCatalogLimits(browser, url, check) {
       const large = name(4095, 246), fits = name(4095, 245);
       const sizeError = await save(large, "over", "create");
       const created = await save(fits, "first", "create");
-      const updated = await save(fits, "second", "update");
+      const missingBase = await save(fits, "invalid", "update");
+      const updated = await save(fits, "second", "update", "first");
       const countError = await save("one-more.scriptsaber", "over", "create");
       const unknown = await save(fits, "invalid");
-      return { storedWinner, sizeError, created, updated, countError, unknown,
+      return { fits, storedWinner, sizeError, created, missingBase, updated, countError, unknown,
         over: await read(large), extra: await read("one-more.scriptsaber"), kept: await read(fits) };
     });
     check("simultaneous-create-and-catalog-boundaries", { race, ...observed },
       observed.storedWinner === String(winner) && observed.sizeError.includes("2 MiB")
       && observed.created === "saved" && observed.updated === "saved" && observed.countError.includes("4096")
+      && observed.missingBase.includes("Invalid source")
       && observed.unknown.includes("Invalid source") && observed.over === null && observed.extra === null
       && observed.kept === "second");
+    await staleTab.evaluate(() => saveTest.io.sync());
+    const freshUpdate = await tabs[0].evaluate(name => saveTest.save(name, "latest", "update", "second"), observed.fits);
+    const stale = await staleTab.evaluate(async name => {
+      const { io, save } = saveTest;
+      const error = await save(name, "stale!", "update", "second");
+      const cached = new TextDecoder().decode(io.files.get(name));
+      await io.sync();
+      return { error, cached, stored: new TextDecoder().decode(io.files.get(name)) };
+    }, observed.fits);
+    check("stale-source-update", { freshUpdate, ...stale },
+      freshUpdate === "saved" && stale.error.includes("updated in another tab")
+      && stale.cached === "second" && stale.stored === "latest");
     const recovery = await tabs[0].evaluate(async () => {
       const { BrowserIo } = await import("./src/io.js");
       const { Runtime, encode, utf8 } = await import("./src/abi.js");
@@ -95,7 +110,18 @@ export async function checkCatalogLimits(browser, url, check) {
       try {
         await seed(store => store.add(prior, id));
         await refuse();
-        const staleWrite = await attempt(() => write(saveTest.io));
+        const staleWrite = await attempt(() => saveTest.io.perform({
+          kind: ACTION_SAVE_STATE, bytes: encode.encode('{"version":99}'),
+        }));
+        const staleAdjusted = await attempt(() => saveTest.io.perform({ kind: ACTION_SAVE_ADJUSTED,
+          bytes: encode.encode(JSON.stringify({ parentContentId: "0".repeat(64), source: "changed" })) }));
+        const read = key => new Promise((resolve, reject) => {
+          const request = db.transaction("files").objectStore("files").get(key);
+          request.onsuccess = () => resolve(utf8.decode(request.result));
+          request.onerror = () => reject(request.error);
+        });
+        const settingsKept = await read("");
+        const adjustedKept = await read(`adjusted/${"0".repeat(64)}.scriptsaber`);
         await seed(store => {
           store.delete(id);
           store.delete('測"' + "4095".padStart(245 - 17, "a") + ".scriptsaber");
@@ -113,7 +139,7 @@ export async function checkCatalogLimits(browser, url, check) {
         const failures = [];
         for (const io of blocked) {
           failures.push(await attempt(() => write(io)));
-          failures.push(await attempt(() => io.saveSource({ id, intent: "update", source: "overwrite" })));
+          failures.push(await attempt(() => io.saveSource({ id, intent: "update", source: "overwrite", base: utf8.decode(prior) })));
           failures.push(await attempt(() => io.import([new File([prior], "new.scriptsaber")])));
           failures.push(await attempt(() => io.perform({ kind: ACTION_SAVE_ADJUSTED,
             bytes: encode.encode(JSON.stringify({ parentContentId: "0".repeat(64), source: "changed" })) })));
@@ -136,7 +162,8 @@ export async function checkCatalogLimits(browser, url, check) {
         }
         const restoredParent = viewer().contentId === parent;
         fresh.db.close();
-        return { reasons, staleWrite, failures, count: fresh.files.size, kept: utf8.decode(fresh.files.get(id)), adjusted, restoredParent };
+        return { reasons, staleWrite, staleAdjusted, settingsKept, adjustedKept, failures,
+          count: fresh.files.size, kept: utf8.decode(fresh.files.get(id)), adjusted, restoredParent };
       } finally {
         runtime.dispose();
       }
@@ -146,6 +173,8 @@ export async function checkCatalogLimits(browser, url, check) {
     check("restore-rejection-blocks-writes-until-reload", recovery,
       recovery.reasons[0].includes("4096") && recovery.reasons[1].includes("2 MiB")
       && recovery.reasons[2].includes("load state") && recovery.staleWrite.includes("4096")
+      && recovery.staleAdjusted.includes("4096") && recovery.settingsKept === '{"version":1}'
+      && recovery.adjustedKept === "adjusted"
       && recovery.failures.every(message => message.includes("unavailable"))
       && recovery.count === 1 && recovery.kept === "blade {} grip {} trail {}");
   } finally {
@@ -201,6 +230,19 @@ export async function checkSaveConflicts({
   const id = (await state()).viewer.source.file;
   const draft = await edit(" // unsaved");
   const other = await context.newPage();
+  const changeStored = (name, source = null) => other.evaluate(({ name, source }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open(`ScriptSaber ${location.pathname}`, 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("files", "readwrite");
+      const store = tx.objectStore("files");
+      if (source === null) store.delete(name);
+      else store.put(new TextEncoder().encode(source), name);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }), { name, source });
   const prior = "// other tab\n" + draft;
   try {
     await other.goto(page.url());
@@ -214,27 +256,95 @@ export async function checkSaveConflicts({
     await save(copy, draft);
     const updated = await edit(" // update");
     await save(copy, updated);
+    const otherUpdate = "// other tab updated\n" + updated;
+    await changeStored(copy, otherUpdate);
+    const staleDraft = await edit(" // stale update");
+    await conflict("updated in another tab", staleDraft);
+    assert.equal(await stored(copy), otherUpdate);
+    const renamed = await prefixName("Renamed-");
+    await save(renamed, staleDraft);
+    await waitForStorage("", value => value && JSON.parse(value).selected === renamed);
+    await reload();
+    await selected(renamed);
+    await tab("source");
+    await wait(source => scriptSaberTest.read().viewer.source.source === source, staleDraft);
     const next = await edit(" // missing");
-    await other.evaluate(name => new Promise((resolve, reject) => {
-      const open = indexedDB.open(`ScriptSaber ${location.pathname}`, 1);
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const db = open.result;
-        const tx = db.transaction("files", "readwrite");
-        tx.objectStore("files").delete(name);
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onabort = () => { db.close(); reject(tx.error); };
-      };
-    }), copy);
+    await changeStored(renamed);
     await conflict("original file is missing", next);
-    assert.equal(await stored(copy), null);
+    assert.equal(await stored(renamed), null);
     const recovered = await prefixName("Recovered-");
     await save(recovered, next);
     await waitForStorage("", value => value && JSON.parse(value).selected === recovered);
     await reload();
     await selected(recovered);
-    check("save-collision-missing-update-and-retry", { id, copy, recovered },
-      await stored(id) === prior && await stored(copy) === null && await stored(recovered) === next);
+    check("save-collision-stale-or-missing-update-and-retry", { id, copy, renamed, recovered },
+      await stored(id) === prior && await stored(copy) === otherUpdate
+      && await stored(renamed) === null && await stored(recovered) === next);
+
+    await tab("source");
+    const archived = await edit(" // archived draft");
+    await tab("sabers");
+    const x = left + 0.3 * (right - left);
+    const rowCenter = index => 60 + 59 * index + 27.5;
+    const builtin = (await state()).catalog[0].id;
+    await page.mouse.click(x, rowCenter(0));
+    await selected(builtin);
+    const latest = "// changed while archived\n" + next;
+    await changeStored(recovered, latest);
+    const imported = "RefreshCatalog.scriptsaber";
+    await drop(imported, Buffer.from("// unrelated import\n" + next));
+    await selected(imported);
+    await tab("sabers");
+    const catalog = await state();
+    const index = catalog.catalog.findIndex(item => item.id === recovered);
+    assert(index >= 0);
+    const y = rowCenter(index);
+    const { height } = page.viewportSize();
+    const scroll = catalog.viewer.scroll;
+    if (y - scroll >= height - 30 || y - scroll < 60) {
+      await page.mouse.move(x, height - 54);
+      await page.mouse.wheel(0, y - scroll - height / 2);
+      await wait(previous => scriptSaberTest.read().viewer.scroll !== previous, scroll);
+    }
+    await page.mouse.click(x, y - (await state()).viewer.scroll);
+    await selected(recovered);
+    await tab("source");
+    await wait(text => scriptSaberTest.read().viewer.source?.source === text, archived);
+    await conflict("updated in another tab", archived);
+    assert.equal(await stored(recovered), latest);
+    const rescued = await prefixName("Archived-");
+    await save(rescued, archived);
+    await waitForStorage("", value => value && JSON.parse(value).selected === rescued);
+    await reload();
+    await selected(rescued);
+    await tab("source");
+    await wait(text => scriptSaberTest.read().viewer.source?.source === text, archived);
+    check("archived-draft-conflict-after-import", { recovered, rescued },
+      await stored(recovered) === latest && await stored(rescued) === archived
+      && !(await state()).viewer.source.dirty);
+
+    const openAdjusted = async () => {
+      const { contentId } = (await state()).viewer;
+      const source = `// adjusted\nmeta {"adjustedFrom":"${contentId}"} blade { let body = box(1mm,2mm,3mm) } grip {} trail {}`;
+      await changeStored(`adjusted/${contentId}.scriptsaber`, source);
+      await reload();
+      await selected(rescued);
+      await wait(() => scriptSaberTest.read().viewer.adjusted === true);
+      await tab("source");
+      await wait(text => scriptSaberTest.read().viewer.source?.source === text, source);
+      return contentId;
+    };
+    const firstParent = await openAdjusted();
+    const saved = await edit(" // adjusted save");
+    await save(rescued, saved);
+    const secondParent = await openAdjusted();
+    assert.notEqual(secondParent, firstParent);
+    const external = "// other tab changed parent\n" + saved;
+    await changeStored(rescued, external);
+    const adjustedDraft = await edit(" // adjusted conflict");
+    await conflict("updated in another tab", adjustedDraft);
+    check("adjusted-source-save-and-parent-conflict", { rescued, firstParent, secondParent },
+      await stored(rescued) === external);
   } finally {
     await other.close();
   }

@@ -115,6 +115,12 @@ pub enum Intent {
 }
 
 pub struct Draft {
+    base: Arc<str>,
+    source: Arc<str>,
+    file: String,
+}
+
+struct Saved {
     source: Arc<str>,
     file: String,
 }
@@ -128,7 +134,8 @@ struct Pointer {
 pub struct Studio {
     session: Session,
     origin: String,
-    saved: Draft,
+    saved: Saved,
+    base: Arc<str>,
     file: Editor,
     source: SourceEditor,
     step_scroll_pending: bool,
@@ -153,9 +160,12 @@ impl Studio {
         origin: String,
         file: String,
         input: Arc<str>,
+        base: Arc<str>,
         draft: Option<&Draft>,
     ) -> Result<Self> {
+        let base = draft.map_or(base, |draft| draft.base.clone());
         let mut session = Session::new(&file, input.clone())?;
+        session.set_base(base.clone());
         if let Some(draft) = draft {
             session.replace(draft.source.clone())?;
         }
@@ -170,7 +180,8 @@ impl Studio {
         Ok(Self::from_session(
             origin,
             session,
-            Draft {
+            base,
+            Saved {
                 source: input,
                 file,
             },
@@ -178,7 +189,13 @@ impl Studio {
         ))
     }
 
-    fn from_session(origin: String, session: Session, saved: Draft, filename: String) -> Self {
+    fn from_session(
+        origin: String,
+        session: Session,
+        base: Arc<str>,
+        saved: Saved,
+        filename: String,
+    ) -> Self {
         let mut editor = Editor::default();
         editor.replace(filename);
         let mut source = SourceEditor::default();
@@ -187,6 +204,7 @@ impl Studio {
             session,
             origin,
             saved,
+            base,
             file: editor,
             source,
             step_scroll_pending: false,
@@ -215,20 +233,37 @@ impl Studio {
         &self.origin
     }
 
+    pub fn base_source(&self) -> &str {
+        &self.base
+    }
+
     pub fn filename(&self) -> &str {
         &self.file.text
     }
 
     pub fn draft(&self) -> Option<Draft> {
         self.dirty().then(|| Draft {
+            base: self.base.clone(),
             source: self.session.current_source(),
             file: self.file.text.clone(),
         })
     }
 
-    pub fn reverted(&self, source: Option<Arc<str>>, status: &str) -> Result<Self> {
+    pub fn reverted(
+        &self,
+        source: Option<Arc<str>>,
+        base: Option<Arc<str>>,
+        status: &str,
+    ) -> Result<Self> {
         let source = source.unwrap_or_else(|| self.saved.source.clone());
-        let mut clean = Self::new(self.origin.clone(), self.saved.file.clone(), source, None)?;
+        let base = base.unwrap_or_else(|| self.base.clone());
+        let mut clean = Self::new(
+            self.origin.clone(),
+            self.saved.file.clone(),
+            source,
+            base,
+            None,
+        )?;
         clean.status = status.to_owned();
         Ok(clean)
     }
@@ -245,13 +280,17 @@ impl Studio {
         session.set_view_settings(view)?;
         let file = session.name().to_owned();
         let saved = session.saved_source();
+        let base = session.base_source();
         let origin = previous
-            .filter(|studio| studio.saved.file == file && studio.saved.source == saved)
+            .filter(|studio| {
+                studio.saved.file == file && studio.saved.source == saved && studio.base == base
+            })
             .map_or_else(String::new, |studio| studio.origin.clone());
         let studio = Self::from_session(
             origin,
             session,
-            Draft {
+            base,
+            Saved {
                 source: saved,
                 file: file.clone(),
             },
@@ -289,10 +328,11 @@ impl Studio {
     }
 
     pub fn mark_saved(&mut self, id: String, status: &str) {
-        self.saved = Draft {
+        self.saved = Saved {
             source: self.session.current_source(),
             file: id.clone(),
         };
+        self.base = self.saved.source.clone();
         self.session.mark_saved(self.saved.source.clone());
         self.file.replace(id.clone());
         self.session

@@ -71,7 +71,7 @@ impl App {
                 return Err("Wait for the Studio save to complete".into());
             }
             let name = self.studio_copy_name("saber.scriptsaber");
-            let studio = Studio::new(String::new(), name, source.into(), None)?;
+            let studio = super::unsaved_studio(name, source.into())?;
             publish(studio.open_reply())?;
             self.install_studio(studio);
             return Ok(());

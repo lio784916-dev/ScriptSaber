@@ -43,7 +43,11 @@ impl Session {
         let document = table(&state, "document")?;
         let sources = table(&state, "sources")?;
         let cursor = table(&state, "cursor")?;
-        require_known_fields(document, &["name", "saved", "current"], "[document]")?;
+        require_known_fields(
+            document,
+            &["name", "saved", "base", "current"],
+            "[document]",
+        )?;
         require_known_fields(cursor, &["line", "column"], "[cursor]")?;
         let name = document
             .get("name")
@@ -51,6 +55,11 @@ impl Session {
             .filter(|name| !name.is_empty())
             .ok_or("state requires a document name")?;
         let saved_ref = referenced_source(document, sources, "document", "saved")?;
+        let base_ref = if document.contains_key("base") {
+            referenced_source(document, sources, "document", "base")?
+        } else {
+            saved_ref
+        };
         let current_ref = referenced_source(document, sources, "document", "current")?;
         let view = if state.contains_key("view") {
             restore_view(table(&state, "view")?)?
@@ -78,12 +87,25 @@ impl Session {
         let revision = 1;
         let execution = table(&state, "execution")?;
         let evaluation = Evaluation::new(current.clone(), revision, 0);
-        let (preview, last_revision) =
-            restore_preview(execution, sources, saved_ref, current_ref, evaluation)?;
+        let (preview, last_revision) = restore_preview(
+            execution,
+            sources,
+            saved_ref,
+            base_ref,
+            current_ref,
+            evaluation,
+        )?;
+        let saved: Arc<str> = saved_ref.text.into();
+        let base = if base_ref.key == saved_ref.key {
+            saved.clone()
+        } else {
+            base_ref.text.into()
+        };
         let mut session = Self {
             name: name.to_owned(),
             document_id: revision,
-            saved: saved_ref.text.into(),
+            saved,
+            base,
             current,
             line: 1,
             column: 1,
@@ -115,10 +137,16 @@ impl Session {
         let displayed_stop = preview.displayed.stop();
         let mut sources = Vec::new();
         let saved_ref = remember_source(&mut sources, &self.saved);
+        let base_line = if self.base != self.saved {
+            let base_ref = remember_source(&mut sources, &self.base);
+            format!("base = \"source_{base_ref}\"\n")
+        } else {
+            String::new()
+        };
         let current_ref = remember_source(&mut sources, &self.current);
         let mut out = format!(
             "format = \"{FORMAT}\"\nversion = {VERSION}\n\n\
-             {events}[document]\nname = {}\nsaved = \"source_{saved_ref}\"\ncurrent = \"source_{current_ref}\"\n\n\
+             {events}[document]\nname = {}\nsaved = \"source_{saved_ref}\"\n{base_line}current = \"source_{current_ref}\"\n\n\
              [cursor]\nline = {}\ncolumn = {}\n\n",
             toml_string(&self.name),
             self.line,
@@ -272,6 +300,7 @@ fn restore_preview(
     execution: &Table,
     sources: &Table,
     saved_ref: Source<'_>,
+    base_ref: Source<'_>,
     current_ref: Source<'_>,
     current: Evaluation,
 ) -> Result<(Preview, u64)> {
@@ -306,7 +335,12 @@ fn restore_preview(
     let origin_ref = requested
         .map(|request| referenced_source(request, sources, "execution.requested", "source"))
         .transpose()?;
-    let mut keys = vec![saved_ref.key, current_ref.key, displayed_ref.key];
+    let mut keys = vec![
+        saved_ref.key,
+        base_ref.key,
+        current_ref.key,
+        displayed_ref.key,
+    ];
     keys.extend(origin_ref.map(|origin| origin.key));
     require_known_fields(sources, &keys, "[sources]")?;
     let mut bodies = HashSet::new();

@@ -4,12 +4,9 @@ use scriptsaber_preview::{PreviewCamera, uses_world_preview};
 use scriptsaber_views::Page;
 use serde_json::{Value, json};
 
-use scriptsaber_studio::{
-    Studio,
-    ai::{
-        CaptureOutput, Controls,
-        protocol::{self, Activity, Command, Origin, ai_filename},
-    },
+use scriptsaber_studio::ai::{
+    CaptureOutput, Controls,
+    protocol::{self, Activity, Command, Origin, ai_filename},
 };
 
 use crate::App;
@@ -80,7 +77,7 @@ impl App {
                 || Ok(self.studio_copy_name("saber.scriptsaber")),
                 ai_filename,
             )?;
-            let studio = Studio::new(String::new(), file, NEW_SOURCE_TEMPLATE.into(), None)?;
+            let studio = super::unsaved_studio(file, NEW_SOURCE_TEMPLATE.into())?;
             let mut reply = json!({"file": studio.filename(), "created": true});
             if self
                 .studio

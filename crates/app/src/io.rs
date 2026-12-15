@@ -80,14 +80,14 @@ impl App {
     }
 
     pub fn save_source(&mut self, id: &str, bytes: &[u8]) -> Result<u32, AppError> {
-        self.request_source_save(id, bytes, false)
+        self.request_source_save(id, bytes, None)
     }
 
     pub(crate) fn request_source_save(
         &mut self,
         id: &str,
         bytes: &[u8],
-        update: bool,
+        base: Option<&str>,
     ) -> Result<u32, AppError> {
         if !valid_catalog_id(id) || id.starts_with("builtin/") || bytes.len() > MAX_SOURCE_BYTES {
             return Err(AppError::InvalidArgument);
@@ -95,7 +95,12 @@ impl App {
         let source = std::str::from_utf8(bytes).map_err(|_| AppError::InvalidArgument)?;
         let mut request = serde_json::json!({ "id": id, "source": source });
         if self.host == HostKind::Web {
-            request["intent"] = if update { "update" } else { "create" }.into();
+            if let Some(base) = base {
+                request["intent"] = "update".into();
+                request["base"] = base.into();
+            } else {
+                request["intent"] = "create".into();
+            }
         }
         let payload = serde_json::to_vec(&request).map_err(|_| AppError::Internal)?;
         self.actions.request(ActionKind::SaveSource, payload)

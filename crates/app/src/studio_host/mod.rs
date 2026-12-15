@@ -15,6 +15,16 @@ use scriptsaber_studio::{self as studio, Intent, Studio, source_filename};
 
 use crate::{App, AppError, Input, viewer::catalog_label};
 
+struct StudioSource<'a> {
+    entry: Option<&'a Entry>,
+    source: Option<Arc<str>>,
+    base: Option<Arc<str>>,
+}
+
+fn unsaved_studio(name: String, source: Arc<str>) -> Result<Studio> {
+    Studio::new(String::new(), name, source.clone(), source, None)
+}
+
 impl App {
     pub(crate) fn source_is_saving(&self) -> bool {
         self.studio.as_ref().is_some_and(Studio::is_saving)
@@ -31,7 +41,11 @@ impl App {
 
     fn current_studio(&self) -> Result<Studio> {
         let id = self.settings.selected.clone();
-        let (entry, source) = self.studio_saved_source(&id);
+        let StudioSource {
+            entry,
+            source,
+            base,
+        } = self.studio_saved_source(&id);
         let source = source.ok_or("No source loaded")?;
         let name = entry.map_or("saber.scriptsaber", |entry| entry.name.as_str());
         let name = if entry.is_some_and(|entry| !entry.builtin) {
@@ -40,7 +54,7 @@ impl App {
             self.studio_copy_name(name)
         };
         let draft = self.drafts.get(&id);
-        Studio::new(id, name, source, draft)
+        Studio::new(id, name, source, base.ok_or("No source loaded")?, draft)
     }
 
     pub(crate) fn source_replacement_error(&self) -> Option<&'static str> {
@@ -69,12 +83,7 @@ impl App {
             return Err(error.into());
         }
         let name = self.studio_copy_name("saber.scriptsaber");
-        self.install_studio(Studio::new(
-            String::new(),
-            name,
-            NEW_SOURCE_TEMPLATE.into(),
-            None,
-        )?);
+        self.install_studio(unsaved_studio(name, NEW_SOURCE_TEMPLATE.into())?);
         Ok(())
     }
 
@@ -94,17 +103,26 @@ impl App {
         };
     }
 
-    fn studio_saved_source(&self, id: &str) -> (Option<&Entry>, Option<Arc<str>>) {
+    fn studio_saved_source(&self, id: &str) -> StudioSource<'_> {
         let entry = self
             .catalog
             .index(id)
             .map(|index| &self.catalog.entries[index]);
-        let source = entry.and_then(|entry| entry.invalid.clone()).or_else(|| {
-            self.assembly.work.as_ref().map(|work| {
-                Arc::from(std::str::from_utf8(&work.source).expect("validated UTF-8 source"))
-            })
-        });
-        (entry, source)
+        let text = |work: &Work| {
+            Arc::<str>::from(std::str::from_utf8(&work.source).expect("validated UTF-8 source"))
+        };
+        let invalid = entry.and_then(|entry| entry.invalid.clone());
+        let source = invalid
+            .clone()
+            .or_else(|| self.assembly.work.as_deref().map(text));
+        let base = invalid
+            .or_else(|| self.parent.as_deref().map(text))
+            .or_else(|| source.clone());
+        StudioSource {
+            entry,
+            source,
+            base,
+        }
     }
 
     fn install_studio(&mut self, studio: Studio) {
@@ -180,13 +198,15 @@ impl App {
 
     fn reverted_source(&self) -> Result<Studio> {
         let studio = self.studio.as_ref().ok_or("No source loaded")?;
-        let source = if studio.origin() == self.settings.selected {
-            self.studio_saved_source(studio.origin()).1
+        let (source, base) = if studio.origin() == self.settings.selected {
+            let saved = self.studio_saved_source(studio.origin());
+            (saved.source, saved.base)
         } else {
-            None
+            (None, None)
         };
         studio.reverted(
             source,
+            base,
             self.settings
                 .language
                 .text("Changes reverted", "変更を破棄しました"),
@@ -346,9 +366,10 @@ impl App {
     }
 
     fn queue_source_save(&mut self, id: String, work: Arc<Work>) -> Result<u32> {
-        let update = self.studio.as_ref().unwrap().origin() == id;
+        let studio = self.studio.as_ref().unwrap();
+        let base = (studio.origin() == id).then(|| studio.base_source().to_owned());
         let action = self
-            .request_source_save(&id, &work.source, update)
+            .request_source_save(&id, &work.source, base.as_deref())
             .map_err(|_| "Could not queue the source save.")?;
         let studio = self.studio.as_mut().unwrap();
         studio.begin_save(

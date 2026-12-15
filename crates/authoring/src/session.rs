@@ -33,6 +33,7 @@ pub struct Session {
     name: String,
     document_id: u64,
     saved: Arc<str>,
+    base: Arc<str>,
     current: Arc<str>,
     line: usize,
     column: usize,
@@ -103,6 +104,7 @@ impl Session {
             name,
             document_id: revision,
             saved: text.clone(),
+            base: text.clone(),
             current: text.clone(),
             line: 1,
             column: 1,
@@ -174,7 +176,13 @@ impl Session {
 
     /// Record the text after the host has successfully saved it.
     pub fn mark_saved(&mut self, text: Arc<str>) {
-        self.saved = text;
+        self.saved = text.clone();
+        self.base = text;
+    }
+
+    /// Record the parent source used as the optimistic concurrency base.
+    pub fn set_base(&mut self, text: Arc<str>) {
+        self.base = text;
     }
 
     /// Update the document name after a host has saved it to a new file.
@@ -237,6 +245,10 @@ impl Session {
 
     pub fn saved_source(&self) -> Arc<str> {
         self.saved.clone()
+    }
+
+    pub fn base_source(&self) -> Arc<str> {
+        self.base.clone()
     }
 
     pub(super) fn apply_ranges(&mut self, base: u64, edits: Vec<Replacement>) -> Result<Json> {
