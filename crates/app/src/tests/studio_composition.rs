@@ -33,7 +33,10 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
         assert_eq!(app.preview_scene().mesh_count, counts.iter().sum::<u32>());
         for hand in [FrameHand::Left, FrameHand::Right] {
             let hand_index = hand as usize;
-            let paints: Vec<_> = app.evaluate(Preview, hand, 0.0, 0.0).unwrap().collect();
+            let paints: Vec<_> = app
+                .evaluate(Preview, hand, 0.0, 0.0, usize::MAX)
+                .unwrap()
+                .collect();
             for index in 0..counts[hand_index] {
                 let local = app.saber_mesh(Preview, hand, index).unwrap();
                 let placed_index = if hand == FrameHand::Right {
@@ -68,7 +71,7 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
     assert_eq!(app.saber_trail(Preview, 0), app.saber_trail(Active, 0));
     app.notify(0.0, FrameNotification::Combo(10)).unwrap();
     assert_eq!(
-        app.evaluate(Active, FrameHand::Right, 0.0, 0.0)
+        app.evaluate(Active, FrameHand::Right, 0.0, 0.0, usize::MAX)
             .unwrap()
             .next()
             .unwrap()
@@ -78,7 +81,7 @@ trail { let ribbon = plane(bottom = 0mm, top = 500mm, color = #112233) }
         0xff0000ff
     );
     assert_eq!(
-        app.evaluate(Preview, FrameHand::Right, 0.0, 0.0)
+        app.evaluate(Preview, FrameHand::Right, 0.0, 0.0, usize::MAX)
             .unwrap()
             .next()
             .unwrap()

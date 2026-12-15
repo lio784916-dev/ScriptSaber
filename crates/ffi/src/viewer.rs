@@ -65,8 +65,10 @@ pub(super) unsafe extern "C" fn scriptsaber_catalog_list_v1(
     capacity: u32,
     count: *mut u32,
 ) -> Status {
-    session(handle, |app| unsafe {
-        copy_count(bytes, capacity, count, &app.catalog_json()?)
+    session(handle, |app| {
+        let count = unsafe { Output::new(count, 1)? };
+        let output = unsafe { Output::new(bytes, capacity)? };
+        output.copy_results(count, &app.catalog_json()?)
     })
 }
 
@@ -77,8 +79,10 @@ pub(super) unsafe extern "C" fn scriptsaber_viewer_state_v1(
     capacity: u32,
     count: *mut u32,
 ) -> Status {
-    session(handle, |app| unsafe {
-        copy_count(bytes, capacity, count, &app.viewer_json()?)
+    session(handle, |app| {
+        let count = unsafe { Output::new(count, 1)? };
+        let output = unsafe { Output::new(bytes, capacity)? };
+        output.copy_results(count, &app.viewer_json()?)
     })
 }
 
@@ -99,9 +103,11 @@ pub(super) unsafe extern "C" fn scriptsaber_studio_command_v1(
             buffer::bytes(source, source_length, MAX_SOURCE_BYTES as u32)?
         })
         .map_err(|_| Status::InvalidArgument)?;
+        let count = unsafe { Output::new(count, 1)? };
+        let output = unsafe { Output::new(json, capacity)? };
         let mut result = Ok(());
         app.studio_command(command, source, |reply| {
-            result = unsafe { copy_count(json, capacity, count, reply.to_string().as_bytes()) };
+            result = output.copy_results(count, reply.to_string().as_bytes());
             result.is_ok()
         });
         result
@@ -310,14 +316,16 @@ pub(super) unsafe extern "C" fn scriptsaber_evaluate_frame_v1(
 ) -> Status {
     session(handle, |app| {
         let frame = unsafe { buffer::read(frame)? };
+        let count = unsafe { Output::new(count, 1)? };
+        let output = unsafe { Output::new(paints, capacity)? };
         let paints_data = app.evaluate(
             content_kind(kind)?,
             hand(frame.hand)?,
             frame.time_s,
             frame.speed_mps,
+            output.capacity,
         )?;
-        let output = unsafe { Output::new(paints, capacity)? };
-        output.write_results(unsafe { Output::new(count, 1)? }, paints_data)
+        output.write_results(count, paints_data)
     })
 }
 
@@ -394,9 +402,17 @@ pub(super) unsafe extern "C" fn scriptsaber_trail_colors_v1(
         };
         let ages = unsafe { buffer::read_slice(ages, age_count, MAX_TRAIL_AGES)? };
         let [r, g, b, _] = player_color.to_le_bytes();
-        let colors_data = app.trail_colors(content_kind(kind)?, index, frame, [r, g, b], ages)?;
+        let count = unsafe { Output::new(count, 1)? };
         let output = unsafe { Output::new(colors, capacity)? };
-        output.write_results(unsafe { Output::new(count, 1)? }, colors_data)
+        let colors_data = app.trail_colors(
+            content_kind(kind)?,
+            index,
+            frame,
+            [r, g, b],
+            ages,
+            output.capacity,
+        )?;
+        output.write_results(count, colors_data)
     })
 }
 

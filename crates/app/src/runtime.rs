@@ -31,6 +31,7 @@ pub(crate) struct Assembly {
     programs: [Option<SelectedProgram>; 3],
     active_sample: Option<(FrameHand, f64, f32)>,
     active_paints: Vec<ContentPaint>,
+    pending_paints: Vec<ContentPaint>,
     song: SongEventHistory,
     trial_time: Option<f64>,
     trial_combo: u32,
@@ -155,8 +156,10 @@ impl Assembly {
         }
         self.active_sample = None;
         self.active_paints.clear();
+        self.pending_paints.clear();
         if let Some(program) = program {
             self.active_paints.reserve(program.update_count());
+            self.pending_paints.reserve(program.update_count());
         }
         self.work = work;
         self.enabled = enabled;
@@ -308,19 +311,28 @@ impl Assembly {
         hand: FrameHand,
         time: f64,
         speed: f32,
+        cache_capacity: Option<usize>,
     ) -> Result<&[ContentPaint], AppError> {
         let sample = (hand, time, speed);
-        if self.active_sample != Some(sample) {
-            // The mesh and each trail request the same sample separately.
-            self.active_sample = None;
-            let mut paints = std::mem::take(&mut self.active_paints);
-            paints.clear();
-            let result = self.write_paints(hand, time, speed, false, &mut paints);
-            self.active_paints = paints;
-            result?;
-            self.active_sample = Some(sample);
+        if self.active_sample == Some(sample) {
+            return Ok(&self.active_paints);
         }
-        Ok(&self.active_paints)
+
+        let mut paints = std::mem::take(&mut self.pending_paints);
+        paints.clear();
+        let result = self.write_paints(hand, time, speed, false, &mut paints);
+        self.pending_paints = paints;
+        result?;
+
+        // A short output buffer may need the new sample's size while the
+        // mesh and trails still reuse a previously committed sample.
+        if cache_capacity.is_some_and(|capacity| self.pending_paints.len() <= capacity) {
+            std::mem::swap(&mut self.active_paints, &mut self.pending_paints);
+            self.active_sample = Some(sample);
+            Ok(&self.active_paints)
+        } else {
+            Ok(&self.pending_paints)
+        }
     }
 
     pub fn preview_paints(
@@ -388,6 +400,55 @@ mod tests {
     use scriptsaber_abi::Pane;
     use scriptsaber_model::FramePaint;
     use scriptsaber_views::{Page, UiAction};
+
+    #[test]
+    fn insufficient_frame_and_trail_outputs_preserve_the_active_sample() {
+        use crate::ContentKind::Active;
+
+        let mut app = App::new().unwrap();
+        let hand = FrameHand::Left;
+        assert_eq!(app.evaluate(Active, hand, 0.0, 0.0, 0).unwrap().len(), 0);
+        assert_eq!(app.assembly.active_sample, Some((hand, 0.0, 0.0)));
+
+        app.select_source("builtin/pulse-reactor").unwrap();
+        let request = (hand, 2.0, 3.0);
+        let ages = [0.0, 0.5, 1.0];
+        for previous in [None, Some((hand, 1.0, 3.0))] {
+            if let Some((hand, time, speed)) = previous {
+                assert_eq!(app.evaluate(Active, hand, time, speed, 3).unwrap().len(), 3);
+            }
+            let previous_paints = app.assembly.active_paints.clone();
+            for capacity in [0, 2] {
+                assert_eq!(
+                    app.evaluate(Active, hand, 2.0, 3.0, capacity)
+                        .unwrap()
+                        .len(),
+                    3
+                );
+                assert_eq!(app.assembly.active_sample, previous);
+                assert_eq!(app.assembly.active_paints, previous_paints);
+                assert_eq!(
+                    app.trail_colors(Active, 0, Some(request), [0; 3], &ages, capacity)
+                        .unwrap()
+                        .len(),
+                    3
+                );
+                assert_eq!(app.assembly.active_sample, previous);
+                assert_eq!(app.assembly.active_paints, previous_paints);
+            }
+        }
+        assert_eq!(app.evaluate(Active, hand, 2.0, 3.0, 3).unwrap().len(), 3);
+        assert_eq!(app.assembly.active_sample, Some(request));
+
+        app.assembly.pending_paints.clear();
+        assert_eq!(
+            app.trail_colors(Active, 0, Some(request), [0; 3], &ages, 3)
+                .unwrap()
+                .len(),
+            3
+        );
+        assert!(app.assembly.pending_paints.is_empty());
+    }
 
     #[test]
     fn event_rows_and_paints_target_parts_of_the_loaded_work() {

@@ -106,10 +106,16 @@ fn derived_source_round_trips_by_normalized_parent_content() {
     assert!((ribbon.top_m - 0.9).abs() < 1e-6);
     assert_eq!((ribbon.duration_s, ribbon.opacity), (0.4, 1.0));
     assert!(
-        app.evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
-            .unwrap()
-            .next()
-            .is_none()
+        app.evaluate(
+            crate::ContentKind::Active,
+            FrameHand::Right,
+            0.0,
+            0.0,
+            usize::MAX
+        )
+        .unwrap()
+        .next()
+        .is_none()
     );
 
     let mut restored = App::new().unwrap();

@@ -270,3 +270,148 @@ fn short_and_invalid_frame_requests_leave_output_arrays_untouched() {
         assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
     }
 }
+
+#[test]
+fn frame_and_trail_outputs_validate_pointers_and_allow_retry() {
+    fn check<T: Copy + Default + PartialEq + std::fmt::Debug>(
+        call: impl Fn(&FrameSample, *mut T, u32, *mut u32) -> Status,
+    ) {
+        let requested = FrameSample {
+            hand: HAND_LEFT,
+            time_s: 2.0,
+            speed_mps: 3.0,
+        };
+        let previous = FrameSample {
+            time_s: 1.0,
+            ..requested
+        };
+        let mut direct = [T::default(); 3];
+        let mut count = 0;
+        assert_eq!(
+            call(&requested, direct.as_mut_ptr(), 3, &mut count),
+            Status::Ok
+        );
+        assert_eq!(count, 3);
+
+        let mut output = [T::default(); 3];
+        assert_eq!(
+            call(&previous, output.as_mut_ptr(), 3, &mut count),
+            Status::Ok
+        );
+        let previous_output = output;
+        count = 99;
+        let (_, allocations) = measure(|| {
+            assert_eq!(
+                call(&requested, output.as_mut_ptr(), 3, ptr::null_mut()),
+                Status::InvalidArgument,
+            );
+            assert_eq!(
+                call(&requested, ptr::null_mut(), 3, &mut count),
+                Status::InvalidArgument,
+            );
+            assert_eq!(count, 99);
+            for (data, capacity) in [(ptr::null_mut(), 0), (output.as_mut_ptr(), 2)] {
+                count = 99;
+                assert_eq!(
+                    call(&requested, data, capacity, &mut count),
+                    Status::BufferTooSmall,
+                );
+                assert_eq!(count, 3);
+                assert_eq!(output, previous_output);
+            }
+        });
+        assert_eq!(allocations, 0);
+        assert_eq!(
+            call(&requested, output.as_mut_ptr(), 3, &mut count),
+            Status::Ok
+        );
+        assert_eq!(count, 3);
+        assert_eq!(output, direct);
+    }
+
+    let mut handle = 0;
+    let id = b"builtin/pulse-reactor";
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(HOST_VR_SOLO, &mut handle), Status::Ok);
+        assert_eq!(
+            scriptsaber_select_source_v1(handle, id.as_ptr(), id.len() as u32),
+            Status::Ok
+        );
+        check(|frame, paints, capacity, count| {
+            scriptsaber_evaluate_frame_v1(handle, CONTENT_ACTIVE, frame, paints, capacity, count)
+        });
+        let ages = [0.0, 0.5, 1.0];
+        check(|frame, colors, capacity, count| {
+            scriptsaber_trail_colors_v1(
+                handle,
+                CONTENT_ACTIVE,
+                0,
+                frame,
+                0xff112233,
+                ages.as_ptr(),
+                3,
+                colors,
+                capacity,
+                count,
+            )
+        });
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+}
+
+#[test]
+fn invalid_output_pointers_skip_preview_frame_evaluation() {
+    fn check<T: Default>(call: impl Fn(*mut T, u32, *mut u32) -> Status) {
+        let mut output = [T::default(), T::default(), T::default()];
+        let mut count = 0;
+        // Preview evaluation allocates its paint list. A valid call verifies
+        // that allocation can distinguish evaluation from early rejection.
+        let (status, evaluated_allocations) = measure(|| call(output.as_mut_ptr(), 3, &mut count));
+        assert_eq!(status, Status::Ok);
+        assert_eq!(count, 3);
+        assert!(evaluated_allocations > 0);
+
+        for (data, count) in [
+            (output.as_mut_ptr(), ptr::null_mut()),
+            (ptr::null_mut(), &mut count as *mut u32),
+        ] {
+            let (status, allocations) = measure(|| call(data, 3, count));
+            assert_eq!(status, Status::InvalidArgument);
+            assert_eq!(allocations, 0);
+        }
+    }
+
+    let mut handle = 0;
+    let id = b"builtin/pulse-reactor";
+    unsafe {
+        assert_eq!(scriptsaber_create_v1(HOST_VR_SOLO, &mut handle), Status::Ok);
+        assert_eq!(
+            scriptsaber_select_source_v1(handle, id.as_ptr(), id.len() as u32),
+            Status::Ok
+        );
+        let frame = FrameSample {
+            hand: HAND_LEFT,
+            time_s: 2.0,
+            speed_mps: 3.0,
+        };
+        check(|paints, capacity, count| {
+            scriptsaber_evaluate_frame_v1(handle, CONTENT_PREVIEW, &frame, paints, capacity, count)
+        });
+        let ages = [0.0, 0.5, 1.0];
+        check(|colors, capacity, count| {
+            scriptsaber_trail_colors_v1(
+                handle,
+                CONTENT_PREVIEW,
+                0,
+                &frame,
+                0xff112233,
+                ages.as_ptr(),
+                3,
+                colors,
+                capacity,
+                count,
+            )
+        });
+        assert_eq!(scriptsaber_destroy_v1(handle), Status::Ok);
+    }
+}

@@ -62,12 +62,18 @@ fn event_switches_persist_and_trial_fire_is_isolated_from_gameplay() {
         assert!(app.next_action().is_none());
         assert_eq!(app.song_time(), 0.0);
         assert_eq!(
-            app.evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
-                .unwrap()
-                .next()
-                .unwrap()
-                .paint
-                .stops[0]
+            app.evaluate(
+                crate::ContentKind::Active,
+                FrameHand::Right,
+                0.0,
+                0.0,
+                usize::MAX
+            )
+            .unwrap()
+            .next()
+            .unwrap()
+            .paint
+            .stops[0]
                 .color,
             0xff332211
         );
@@ -231,7 +237,13 @@ fn combo_trial_lights_blade_and_trail_and_keeps_the_studio_and_song_separate() {
     );
     assert_eq!(app.song_time(), 0.0);
     let game = app
-        .evaluate(crate::ContentKind::Active, FrameHand::Right, 0.0, 0.0)
+        .evaluate(
+            crate::ContentKind::Active,
+            FrameHand::Right,
+            0.0,
+            0.0,
+            usize::MAX,
+        )
         .unwrap()
         .next()
         .unwrap();

@@ -186,7 +186,7 @@ adjust { length = 1.5 }
     );
     assert_eq!(app.song_time(), 1.0);
     let paint = app
-        .evaluate(crate::ContentKind::Active, right, 1.0, 0.0)
+        .evaluate(crate::ContentKind::Active, right, 1.0, 0.0, usize::MAX)
         .unwrap()
         .next()
         .unwrap();

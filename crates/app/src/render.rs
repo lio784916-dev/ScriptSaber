@@ -290,6 +290,7 @@ impl App {
         hand: FrameHand,
         time: f64,
         speed: f32,
+        cache_capacity: Option<usize>,
     ) -> Result<Cow<'_, [ContentPaint]>, AppError> {
         if !time.is_finite() || !speed.is_finite() || speed < 0.0 {
             return Err(AppError::InvalidArgument);
@@ -297,7 +298,7 @@ impl App {
         match kind {
             ContentKind::Active => self
                 .assembly
-                .active_paints(hand, time, speed)
+                .active_paints(hand, time, speed, cache_capacity)
                 .map(Cow::Borrowed),
             ContentKind::Preview if self.preview_is_studio => self
                 .studio
@@ -319,8 +320,9 @@ impl App {
         hand: FrameHand,
         time: f64,
         speed: f32,
+        capacity: usize,
     ) -> Result<impl ExactSizeIterator<Item = EvaluatedPaint> + '_, AppError> {
-        let paints = self.paints(kind, hand, time, speed)?;
+        let paints = self.paints(kind, hand, time, speed, Some(capacity))?;
         Ok((0..paints.len()).map(move |index| evaluated(paints[index])))
     }
 
@@ -352,6 +354,7 @@ impl App {
         frame: Option<(FrameHand, f64, f32)>,
         player: [u8; 3],
         ages: &'a [f32],
+        capacity: usize,
     ) -> Result<impl ExactSizeIterator<Item = TrailColorSample> + 'a, AppError> {
         self.content(kind).trail(index).ok_or(AppError::NotFound)?;
         if !ages.iter().all(|age| age.is_finite()) {
@@ -359,7 +362,11 @@ impl App {
         }
         let paint = match frame {
             Some((hand, time, speed)) => {
-                trail_frame_paint(&self.paints(kind, hand, time, speed)?, index)
+                let cache_capacity = (ages.len() <= capacity).then_some(usize::MAX);
+                trail_frame_paint(
+                    &self.paints(kind, hand, time, speed, cache_capacity)?,
+                    index,
+                )
             }
             None => None,
         };

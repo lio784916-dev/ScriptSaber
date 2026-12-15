@@ -28,20 +28,34 @@ impl<T: Copy> Output<T> {
         self.copy(slice::from_ref(&value));
     }
 
+    fn check_capacity(&self, count: Output<u32>, required: usize) -> Result<(), Status> {
+        count.write(required as u32);
+        if self.capacity < required {
+            return Err(Status::BufferTooSmall);
+        }
+        Ok(())
+    }
+
+    pub fn copy_results(&self, count: Output<u32>, data: &[T]) -> Result<(), Status> {
+        self.check_capacity(count, data.len())?;
+        self.copy(data);
+        Ok(())
+    }
+
     pub fn write_results(
         &self,
         count: Output<u32>,
         data: impl ExactSizeIterator<Item = T>,
     ) -> Result<(), Status> {
         let required = data.len();
-        count.write(required as u32);
-        if self.capacity < required {
-            return Err(Status::BufferTooSmall);
-        }
+        self.check_capacity(count, required)?;
         // Bound writes independently of the iterator's length guarantee.
+        let mut written = 0;
         for (index, value) in (0..required).zip(data) {
             unsafe { self.ptr.add(index).write(value) };
+            written += 1;
         }
+        assert_eq!(written, required);
         Ok(())
     }
 }
@@ -57,12 +71,7 @@ pub unsafe fn copy_count<T: Copy>(
 ) -> Result<(), Status> {
     let count = unsafe { Output::new(count, 1)? };
     let output = unsafe { Output::new(ptr, capacity)? };
-    count.write(data.len() as u32);
-    if output.capacity < data.len() {
-        return Err(Status::BufferTooSmall);
-    }
-    output.copy(data);
-    Ok(())
+    output.copy_results(count, data)
 }
 
 pub unsafe fn read<'a, T>(ptr: *const T) -> Result<&'a T, Status> {
@@ -94,4 +103,45 @@ fn valid_span<T>(ptr: *const T, count: usize) -> bool {
         && ptr.is_aligned()
         && bytes <= isize::MAX as usize
         && ptr.addr().checked_add(bytes).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn result_writes_respect_the_declared_iterator_length() {
+        struct Miscount<I>(I);
+
+        impl<I: Iterator> Iterator for Miscount<I> {
+            type Item = I::Item;
+
+            fn next(&mut self) -> Option<Self::Item> {
+                self.0.next()
+            }
+
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                (1, Some(1))
+            }
+        }
+
+        impl<I: Iterator> ExactSizeIterator for Miscount<I> {}
+
+        let mut data = [0, 0];
+        let mut required = 0;
+        let output = unsafe { Output::new(data.as_mut_ptr(), 1).unwrap() };
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let count = unsafe { Output::new(&mut required, 1).unwrap() };
+                output.write_results(count, Miscount(std::iter::empty()))
+            }))
+            .is_err()
+        );
+
+        let count = unsafe { Output::new(&mut required, 1).unwrap() };
+        output
+            .write_results(count, Miscount([3, 4].into_iter()))
+            .unwrap();
+        assert_eq!(data, [3, 0]);
+    }
 }

@@ -374,7 +374,7 @@ fn handheld_controls_use_the_dedicated_vr_session_and_current_preview_clock() {
     let trial = app.step(0.125).unwrap();
     assert_eq!(trial.preview_time_s, 0.125);
     let mut color = |content, hand| {
-        app.evaluate(content, hand, trial.preview_time_s, 0.0)
+        app.evaluate(content, hand, trial.preview_time_s, 0.0, usize::MAX)
             .unwrap()
             .next()
             .unwrap()
