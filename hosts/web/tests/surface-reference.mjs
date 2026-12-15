@@ -2,7 +2,7 @@ const referenceBase = [0.19, 0.12, 0.08];
 
 // Black and white meet in the center pixel. Reversing the intensity ramp catches
 // early premultiplication, and the bright case catches saturation before blending.
-export async function measureTrailBlend(page) {
+async function measureTrailBlend(page) {
   return page.evaluate(async () => {
     const { trailVertex, trailFragment } = await import(new URL("src/shaders.js", location.href));
     const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
@@ -234,4 +234,61 @@ export async function measurePcOptics(page, result) {
       && pairs.every(sample => sample.linearError <= linearTolerance(sample) && sample.pcReferenceError <= linearTolerance(sample)
         && sample.bloomWeightError <= 0.003 && (sample.srgbError === null || sample.srgbError <= 2 / 255)),
   };
+}
+
+async function measureFinalTrails(page) {
+  return page.evaluate(async () => {
+    const { Renderer } = await import(new URL("src/renderer.js", location.href));
+    const { BLEND_ALPHA, BLEND_ADDITIVE, PreviewTrailVertex: vertex } =
+      await import(new URL("src/abi.generated.js", location.href));
+    const renderer = new Renderer(new OffscreenCanvas(16, 16));
+    const gl = renderer.gl;
+    const vertices = new ArrayBuffer(4 * vertex.size);
+    const data = new DataView(vertices);
+    const linear = byte => ((byte / 255 + 0.055) / 1.055) ** 2.4;
+    const color = [170, 128, 96];
+    const samples = [];
+    for (const background of [[0, 0, 0], [64, 96, 128]]) {
+      for (const [blend, intensity, bloom] of [
+        [BLEND_ALPHA, 0.5, 0], [BLEND_ADDITIVE, 0.5, 0], [BLEND_ALPHA, 0, 0], [BLEND_ALPHA, 0.5, 1],
+      ]) {
+        for (let i = 0; i < 4; i++) {
+          const base = i * vertex.size;
+          data.setFloat32(base + vertex.position, i & 1 ? 2 : -2, true);
+          data.setFloat32(base + vertex.position + 4, i & 2 ? 2 : -2, true);
+          new Uint8Array(vertices, base + vertex.color, 4).set([...color, 255]);
+          data.setFloat32(base + vertex.intensity, intensity, true);
+          data.setFloat32(base + vertex.bloom_alpha, bloom, true);
+        }
+        renderer.updateScene({
+          scene: () => ({ eyeM: [0, 0, 1], targetM: [0, 0, 0], up: [0, 1, 0],
+            fov: 1, nearM: 0.1, farM: 10, meshes: 0, trails: 1 }),
+          grid: () => [],
+          trail: () => ({ vertices, indices: new Uint32Array([0, 1, 2, 2, 1, 3]), blend, emission: 1 }),
+        });
+        gl.clearColor(...background.map(byte => byte / 255), 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        renderer.drawPreview([0, 0, 16, 16]);
+        const pixel = new Uint8Array(4);
+        gl.readPixels(8, 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        if (gl.getError() !== gl.NO_ERROR) throw new Error("Final trail readback failed");
+        const expected = color.map((byte, i) => {
+          const bg = background[i] ? linear(background[i]) : 0;
+          const value = linear(byte) * intensity * (1 + bloom / 2)
+            + bg * (blend === BLEND_ALPHA ? 1 - intensity : 1);
+          return Math.round(255 * (value ? 1.055 * value ** (1 / 2.4) - 0.055 : 0));
+        });
+        samples.push({ background, blend, intensity, bloom, expected, actual: [...pixel.slice(0, 3)] });
+      }
+    }
+    return samples;
+  });
+}
+
+export async function checkTrails(page, check) {
+  const trails = await measureTrailBlend(page);
+  check("trail-linear-blend", trails, trails.length === 8 && trails.every(test => test.error <= 2 / 255));
+  const finalTrails = await measureFinalTrails(page);
+  check("trail-final-composite", finalTrails, finalTrails.every(({ actual, expected }) =>
+    actual.every((byte, i) => Math.abs(byte - expected[i]) <= 2)));
 }

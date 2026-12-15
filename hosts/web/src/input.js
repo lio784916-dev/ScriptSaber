@@ -11,7 +11,7 @@ import {
 
 const keys = new Map([
   ["Backspace", KEY_BACKSPACE], ["Delete", KEY_DELETE], ["ArrowLeft", KEY_LEFT], ["ArrowRight", KEY_RIGHT], ["Home", KEY_HOME],
-  ["End", KEY_END], ["Enter", KEY_ENTER], ["Escape", KEY_ESCAPE], ["ArrowUp", KEY_UP], ["ArrowDown", KEY_DOWN], ["Tab", KEY_TAB],
+  ["End", KEY_END], ["Enter", KEY_ENTER], ["ArrowUp", KEY_UP], ["ArrowDown", KEY_DOWN], ["Tab", KEY_TAB],
 ]);
 const selectKeys = new Map([
   ["ArrowLeft", KEY_SELECT_LEFT], ["ArrowRight", KEY_SELECT_RIGHT], ["ArrowUp", KEY_SELECT_UP], ["ArrowDown", KEY_SELECT_DOWN], ["Home", KEY_SELECT_HOME], ["End", KEY_SELECT_END],
@@ -193,5 +193,13 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
     textarea.blur();
   }
 
-  return { focus, suspend };
+  return {
+    focus, suspend,
+    get composing() { return composing; },
+    get pointerActive() { return pointer !== null; },
+    escape() {
+      key(KEY_ESCAPE);
+      update();
+    },
+  };
 }

@@ -283,9 +283,18 @@ export async function checkStudio({
 
   await clickEditor();
   await page.keyboard.press("End");
+  const escapes = () => page.evaluate(() => scriptSaberTest.escapes);
+  const previous = await escapes();
+  await page.keyboard.press("Escape");
+  assert.equal(await escapes(), previous + 1);
   const cdp = await context.newCDPSession(page);
   await cdp.send("Input.imeSetComposition", { text: "// にほん", selectionStart: 6, selectionEnd: 6 });
   await wait(() => scriptSaberTest.text.some(event => event.preedit && event.size > 0));
+  await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  })));
+  assert.equal(await escapes(), previous + 1);
+  await waitForFullscreen();
   check("ime-preedit-leaves-source-intact", (await state()).text, (await state()).viewer.source.source === fixture);
   await cdp.send("Input.insertText", { text: suffix });
   await wait(text => scriptSaberTest.read().viewer.source?.source.includes(text), suffix);
@@ -346,6 +355,46 @@ export async function checkStudio({
   await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "section");
   check("source-section-hides-3d", (await state()).scene, !(await state()).scene.visible);
   const section = await state();
+  const [left, top, right, bottom] = section.clip;
+  // The first path2 step contains just the origin.
+  const x = (left + right) / 2, y = (top + bottom) / 2;
+  const snapshot = () => page.screenshot({ clip: {
+    x: left + 2, y: top + 2, width: right - left - 4, height: bottom - top - 4,
+  } });
+  const sourceIs = text => wait(value => scriptSaberTest.read().viewer.source.source === value, text);
+  const drag = async dx => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y - 24);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  const history = index => workClick(index ? 0.75 : 0.25, bodyTop + 34 + 4 + 6 + 16);
+  await drag(32);
+  await page.mouse.up();
+  await wait(value => scriptSaberTest.read().viewer.source.source !== value, edited.source);
+  const committed = (await state()).viewer.source.source;
+  await history(0);
+  await sourceIs(edited.source);
+  await page.mouse.move(0, 0);
+  const originalSection = await snapshot();
+  await drag(-32);
+  const movedSection = await snapshot();
+  assert.equal(await page.evaluate(() => document.activeElement.tagName === "TEXTAREA"), false);
+  const beforeCancel = await escapes();
+  await page.keyboard.press("Escape");
+  await sourceIs(edited.source);
+  assert.equal(await escapes(), beforeCancel + 1);
+  assert.ok((await snapshot()).equals(originalSection));
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  const cancelled = await snapshot();
+  check("section-escape-restores-preview", { clip: section.clip },
+    !originalSection.equals(movedSection) && originalSection.equals(cancelled)
+    && (await state()).viewer.source.source === edited.source);
+  await history(1);
+  await sourceIs(committed);
+  await history(0);
+  await sourceIs(edited.source);
   const clickMode = x => page.mouse.click(section.clip[0] + x, section.clip[1] - 12);
   await clickMode(42);
   await wait(() => scriptSaberTest.read().viewer.source?.displayMode === "preview");

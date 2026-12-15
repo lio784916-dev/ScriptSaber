@@ -1,7 +1,7 @@
 // The probe is injected by Playwright. The production page exposes no test API.
 export function installProbe(abi) {
   const { ActionInfo, InputEvent, MeshInfo, PreviewScene, OK, BUFFER_TOO_SMALL } = abi;
-  const probe = window.scriptSaberTest = { calls: {}, draws: {}, text: [], bufferSizes: [] };
+  const probe = window.scriptSaberTest = { escapes: 0, calls: {}, draws: {}, text: [], bufferSizes: [] };
   function instrument(result) {
     const exports = result.instance.exports;
     const wrapped = Object.fromEntries(Object.entries(exports).map(([name, original]) => {
@@ -17,6 +17,7 @@ export function installProbe(abi) {
         if (key === "create" && status === OK) probe.handle = word(args[1]);
         if (key === "push_input") {
           const kind = word(args[1] + InputEvent.kind);
+          if (kind === abi.INPUT_KEY && word(args[1] + InputEvent.code) === abi.KEY_ESCAPE) probe.escapes++;
           if (kind === abi.INPUT_TEXT || kind === abi.INPUT_PREEDIT) {
             probe.text.push({ preedit: kind === abi.INPUT_PREEDIT, size: args[3] });
           }
@@ -214,4 +215,24 @@ export async function measureSphereSrgb(page, desktop, web) {
     const delta = desktopMean.map((value, channel) => Math.abs(value - webMean[channel]));
     return { count, desktopMean, webMean, delta };
   }, [desktop, web].map(png => png.toString("base64")));
+}
+
+export async function checkStartupEscape(page, url, check) {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/scriptsaber.wasm", async route => {
+    await pending;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-action="fullscreen"]').click();
+    const active = () => page.locator(".studio-frame.is-fullscreen").count();
+    const entered = await active();
+    await page.keyboard.press("Escape");
+    const remaining = await active();
+    check("fullscreen-escape-before-wasm", { entered, remaining }, entered === 1 && remaining === 0);
+  } finally {
+    release();
+  }
 }

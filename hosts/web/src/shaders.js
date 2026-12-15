@@ -365,20 +365,18 @@ export const compositeFragment = `#version 300 es
 precision highp float;
 in vec2 vUv;
 uniform highp sampler2D uScene;
+uniform highp sampler2D uBackground;
 uniform highp sampler2D uBloom;
 uniform bool uHasBloom;
 out vec4 fragment;
 ${linearToSrgb}
+${srgbToLinear}
 void main() {
   vec4 scene = texture(uScene, vUv);
   vec3 glow = uHasBloom ? texture(uBloom, vUv).rgb * 0.5 : vec3(0.0);
   float coverage = clamp(scene.a, 0.0, 1.0);
-  vec3 surface = coverage > 0.0 ? scene.rgb / coverage : vec3(0.0);
-  vec3 backgroundGlow = glow;
-  if (coverage <= 0.0) backgroundGlow += scene.rgb;
-  vec3 litSurface = clamp(linearToSrgb(surface + glow), 0.0, 1.0);
-  vec3 halo = clamp(linearToSrgb(backgroundGlow), 0.0, 1.0);
-  float haloAlpha = max(halo.r, max(halo.g, halo.b));
-  fragment = vec4(mix(halo, litSurface, coverage), mix(haloAlpha, 1.0, coverage));
+  vec3 background = srgbToLinear(texture(uBackground, vUv).rgb);
+  vec3 rgb = scene.rgb + background * (1.0 - coverage) + glow;
+  fragment = vec4(linearToSrgb(rgb), 1.0);
 }
 `;

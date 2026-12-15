@@ -118,6 +118,9 @@ class PreviewTarget {
     this.framebuffers = [];
     this.renderbuffers = [];
 
+    this.background = texture(gl, gl.NEAREST);
+    this.textures.push(this.background);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGB8, width, height);
     this.scene = this.framebuffer();
     this.color = this.attachTexture(gl.COLOR_ATTACHMENT0, width, height, gl.NEAREST, sceneFormat);
     this.bloom = this.attachTexture(gl.COLOR_ATTACHMENT1, width, height, gl.LINEAR);
@@ -438,9 +441,12 @@ export class Renderer {
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(...rect);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const c = this.composite.use();
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, target.background);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ...rect);
+    gl.uniform1i(c.uBackground, 2);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, target.color);
     gl.uniform1i(c.uScene, 0);
     gl.activeTexture(gl.TEXTURE1);

@@ -7,11 +7,11 @@ import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import * as abi from "../src/abi.generated.js";
-import { installProbe, measureScreenshot, measureSphereSrgb } from "./probe.mjs";
+import { checkStartupEscape, installProbe, measureScreenshot, measureSphereSrgb } from "./probe.mjs";
 import { checkImports, checkStudio, fixtureName } from "./studio.mjs";
 import { checkCatalogLimits, checkSaveConflicts } from "./save.mjs";
 import { checkDownloads, checkStaticDownloads, checkHistory } from "./downloads.mjs";
-import { measureOptics, measurePcOptics, measureTrailBlend } from "./surface-reference.mjs";
+import { measureOptics, measurePcOptics, checkTrails } from "./surface-reference.mjs";
 import { spheres, sphereView } from "./desktop-surfaces.mjs";
 
 const prefix = "/preview/scriptsaber/";
@@ -191,7 +191,7 @@ try {
   };
 
   stage = "distribution-landing-frame";
-  await page.goto(origin + prefix);
+  await checkStartupEscape(page, origin + prefix, check);
   await ready();
   const framed = await canvas.boundingBox();
   const headerVisible = await page.getByRole("heading", { name: "ScriptSaber", exact: true }).isVisible();
@@ -240,9 +240,14 @@ try {
   assert.ok(await page.getByRole("button", { name: "Fullscreen", exact: true }).isVisible());
   await fullscreen.click();
   await waitForFullscreen();
+  const escapes = () => page.evaluate(() => scriptSaberTest.escapes);
+  const beforeExit = await escapes();
   await page.keyboard.press("Escape");
+  assert.equal(await escapes(), beforeExit);
   await page.setViewportSize({ width: 1280, height: 720 });
   const restoredFrame = await canvas.boundingBox();
+  await page.keyboard.press("Escape");
+  assert.equal(await escapes(), beforeExit + 1);
   const expectedModUrl = "https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.2.0/ScriptSaber-0.2.0-BeatSaber-1.40.8-win-x64.zip";
   const expectedDesktopUrl = "https://github.com/lio784916-dev/ScriptSaber/releases/download/v0.2.0/ScriptSaber-0.2.0-Desktop-win-x64.zip";
   check("distribution-landing-frame", {
@@ -439,8 +444,7 @@ trail {}
   await reload();
 
   stage = "surface-reference";
-  const trails = await measureTrailBlend(page);
-  check("trail-linear-blend", trails, trails.length === 8 && trails.every(test => test.error <= 2 / 255));
+  await checkTrails(page, check);
   const optics = await measureOptics(page);
   const pc = [];
   for (const filename of (process.env.SCRIPTSABER_PC_SURFACE_RESULTS ?? "").split(delimiter).filter(Boolean)) {

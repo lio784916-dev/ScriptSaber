@@ -70,11 +70,19 @@ languageButton.addEventListener("click", () => {
 fullscreenButton.addEventListener("click", () => {
   setFullscreen(!frame.classList.contains("is-fullscreen"));
 });
+
+// Fullscreen is available even while the runtime is loading or if startup fails.
+let input;
 window.addEventListener("keydown", event => {
-  if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing
-      && event.keyCode !== 229 && frame.classList.contains("is-fullscreen")) {
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing
+      || event.keyCode === 229 || input?.composing) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (event.target !== textarea && !input?.pointerActive && frame.classList.contains("is-fullscreen")) {
     setFullscreen(false);
     fullscreenButton.focus({ preventScroll: true });
+  } else {
+    input?.escape();
   }
 });
 
@@ -121,7 +129,7 @@ async function main() {
     invalidated = true;
   }
 
-  const input = connectInput(canvas, textarea, runtime, io, advance, report);
+  input = connectInput(canvas, textarea, runtime, io, advance, report);
 
   function capturePreview(rect, size) {
     if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) {
