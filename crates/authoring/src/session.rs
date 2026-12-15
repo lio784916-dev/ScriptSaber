@@ -41,7 +41,7 @@ pub struct Session {
     revision: u64,
     last_revision: u64,
     last_edit_id: u64,
-    drag: Option<Drag>,
+    edit: Option<ActiveEdit>,
     undo: Vec<HistoryEdit>,
     redo: Vec<HistoryEdit>,
     view: ViewSettings,
@@ -59,16 +59,36 @@ enum HistoryEdit {
     Ranges(Vec<Replacement>),
 }
 
-struct Drag {
+/// Session-local capability. Copies become stale after each accepted update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Edit {
     id: u64,
-    handle_index: usize,
-    axes: [char; 2],
+    revision: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditState {
+    Unchanged,
+    Committable,
+    Invalid,
+}
+
+enum Target {
+    Section {
+        handle_index: usize,
+        axes: [char; 2],
+    },
+    Range(std::ops::Range<usize>),
+}
+
+struct ActiveEdit {
+    key: Edit,
+    target: Target,
     draft: Option<Draft>,
     selection: Option<Preview>,
 }
 
 struct Draft {
-    sequence: u64,
     preview: Preview,
     replacements: Vec<Replacement>,
     inverse: Vec<Replacement>,
@@ -112,7 +132,7 @@ impl Session {
             revision,
             last_revision: revision,
             last_edit_id: 0,
-            drag: None,
+            edit: None,
             undo: Vec::new(),
             redo: Vec::new(),
             view: ViewSettings::default(),
@@ -225,9 +245,9 @@ impl Session {
         }
         let revision = self.next_revision()?;
         let base = self
-            .drag
+            .edit
             .as_ref()
-            .and_then(|drag| drag.selection.as_ref())
+            .and_then(|edit| edit.selection.as_ref())
             .unwrap_or(&self.preview);
         let mut preview = self.whole_preview(base, &text, revision);
         if show_last && preview.current.geometry.halt.is_none() {
@@ -235,7 +255,7 @@ impl Session {
         }
         publish(&preview.displayed.geometry)?;
         let reverse = self.apply_whole(text, 1, 1, preview);
-        self.drag = None;
+        self.edit = None;
         self.revision = revision;
         self.last_revision = revision;
         self.undo.push(reverse);
@@ -367,8 +387,8 @@ impl Session {
         &self.active_preview().current.geometry.steps
     }
 
-    pub fn is_dragging(&self) -> bool {
-        self.drag.is_some()
+    pub fn is_editing(&self) -> bool {
+        self.edit.is_some()
     }
 
     pub fn step_current_with(
@@ -376,7 +396,7 @@ impl Session {
         stop: usize,
         publish: impl FnOnce(&PartialGeometry) -> Result<()>,
     ) -> Result<()> {
-        if self.is_dragging() {
+        if self.is_editing() {
             return Err("Finish the section edit before selecting a committed step".into());
         }
         let count = self.current_steps().len();
@@ -396,9 +416,11 @@ impl Session {
     ) -> Result<()> {
         let visible = self.active_preview();
         let selected = visible.navigate(requested)?;
-        let cancel = self.drag.as_ref().is_some_and(|drag| {
+        let cancel = self.edit.as_ref().is_some_and(|edit| {
             selected.displayed.stop() != visible.displayed.stop()
-                && !has_control(&selected, self.drag_handle(drag))
+                && self
+                    .control_for(edit)
+                    .is_some_and(|handle| !has_control(&selected, handle))
         });
         let selected = if cancel {
             self.preview.select_current(selected.displayed.stop())
@@ -407,21 +429,21 @@ impl Session {
         };
         publish(&selected, self.revision)?;
         if cancel {
-            self.drag = None;
+            self.edit = None;
         }
-        match &mut self.drag {
-            Some(drag) => {
+        match &mut self.edit {
+            Some(edit) => {
                 let committed_stop = if selected.is_stale() {
-                    drag.selection
+                    edit.selection
                         .as_ref()
                         .map(|selection| selection.current.stop())
                 } else {
                     Some(selected.current.stop())
                 };
                 if let Some(stop) = committed_stop {
-                    drag.selection = Some(self.preview.select_current(stop));
+                    edit.selection = Some(self.preview.select_current(stop));
                 }
-                if let Some(draft) = &mut drag.draft {
+                if let Some(draft) = &mut edit.draft {
                     draft.preview = selected;
                 }
             }
@@ -459,9 +481,9 @@ impl Session {
         stop: usize,
         step: usize,
         role: &str,
-    ) -> Result<Json> {
+    ) -> Result<Edit> {
         self.require_revision(base_revision)?;
-        if self.drag.is_some() {
+        if self.edit.is_some() {
             return Err("an edit is already active".into());
         }
         if self.preview.is_stale() {
@@ -489,38 +511,83 @@ impl Session {
         if handle.coordinates.iter().all(Option::is_none) {
             return Err(editing::readonly_control_details(handle, axes).into());
         }
+        self.start_edit(Target::Section { handle_index, axes })
+    }
+
+    pub fn begin_range(&mut self, revision: u64, range: std::ops::Range<usize>) -> Result<Edit> {
+        self.require_revision(revision)?;
+        self.current
+            .get(range.clone())
+            .ok_or("invalid UTF-8 range")?;
+        self.start_edit(Target::Range(range))
+    }
+
+    fn start_edit(&mut self, target: Target) -> Result<Edit> {
+        if self.is_editing() {
+            return Err("an edit is already active".into());
+        }
         let id = self
             .last_edit_id
             .checked_add(1)
             .ok_or("edit identifiers exhausted")?;
         self.last_edit_id = id;
-        self.drag = Some(Drag {
+        let key = Edit {
             id,
-            handle_index,
-            axes,
+            revision: self.revision,
+        };
+        self.edit = Some(ActiveEdit {
+            key,
+            target,
             draft: None,
             selection: None,
         });
-        Ok(json!({ "editId": id }))
+        Ok(key)
+    }
+
+    pub fn edit_state(&self, key: Edit) -> Result<EditState> {
+        Ok(match &self.require_edit(key)?.draft {
+            None => EditState::Unchanged,
+            Some(d) if d.replacements.is_empty() => EditState::Unchanged,
+            Some(d) if d.can_commit => EditState::Committable,
+            Some(_) => EditState::Invalid,
+        })
+    }
+
+    pub fn preview_range(&mut self, key: &mut Edit, text: String) -> Result<EditState> {
+        let Target::Range(range) = &self.require_edit(*key)?.target else {
+            return Err("expected a range edit".into());
+        };
+        let replacements = if self.current[range.clone()] == text {
+            vec![]
+        } else {
+            vec![Replacement {
+                range: range.clone(),
+                text,
+            }]
+        };
+        self.update_edit(key, replacements)
     }
 
     pub fn preview_drag(
         &mut self,
-        id: u64,
-        sequence: u64,
+        key: &mut Edit,
         position_mm: [Option<f64>; 2],
-    ) -> Result<Json> {
-        let drag = self.require_drag(id)?;
-        if drag
-            .draft
-            .as_ref()
-            .is_some_and(|draft| sequence <= draft.sequence)
-        {
-            return Err("preview sequence must be newer than the latest accepted preview".into());
-        }
-        let handle = self.drag_handle(drag);
-        let replacements =
-            editing::drag_replacements(&self.current, handle, position_mm, drag.axes)?;
+    ) -> Result<EditState> {
+        let edit = self.require_edit(*key)?;
+        let Target::Section { axes, .. } = edit.target else {
+            return Err("expected a section edit".into());
+        };
+        let replacements = editing::drag_replacements(
+            &self.current,
+            self.control_for(edit).unwrap(),
+            position_mm,
+            axes,
+        )?;
+        self.update_edit(key, replacements)
+    }
+
+    fn update_edit(&mut self, key: &mut Edit, replacements: Vec<Replacement>) -> Result<EditState> {
+        let edit = self.require_edit(*key)?;
         let (text, inverse) = editing::apply(&self.current, &replacements);
         validate_source(&text)?;
         let changes = Changes {
@@ -528,44 +595,57 @@ impl Session {
             inverse: &inverse,
         };
         let revision = self.next_revision()?;
-        let base = drag.selection.as_ref().unwrap_or(&self.preview);
+        let base = edit.selection.as_ref().unwrap_or(&self.preview);
         let preview = base.changed(
             text.into(),
             revision,
             changes,
             &self.active_preview().displayed,
         );
-        let edited_path = &base.current.geometry.steps[handle.step - 1].target;
-        let can_commit =
-            !preview.is_stale()
-                && has_control(&preview, handle)
-                && preview.current.geometry.halt.as_ref().is_none_or(|halt| {
-                    changes.can_commit_past_halt(&base.current, halt, edited_path)
-                });
-        let mut result = preview.displayed_stop(self.revision);
-        result["editId"] = json!(id);
-        result["sequence"] = json!(sequence);
-        if !can_commit {
-            result["committable"] = json!(false);
-        }
+        let can_commit = !preview.is_stale()
+            && self.control_for(edit).is_none_or(|handle| {
+                let edited_path = &base.current.geometry.steps[handle.step - 1].target;
+                has_control(&preview, handle)
+                    && preview.current.geometry.halt.as_ref().is_none_or(|halt| {
+                        changes.can_commit_past_halt(&base.current, halt, edited_path)
+                    })
+            });
         self.last_revision = revision;
-        self.drag.as_mut().expect("active drag was validated").draft = Some(Draft {
-            sequence,
+        key.revision = revision;
+        let active = self.edit.as_mut().unwrap();
+        active.key = *key;
+        active.draft = Some(Draft {
             preview,
             replacements,
             inverse,
             can_commit,
         });
-        Ok(result)
+        self.edit_state(*key)
     }
 
-    pub fn commit_edit(&mut self, id: u64, sequence: u64) -> Result<Json> {
-        let draft = self
-            .require_drag(id)?
-            .draft
-            .as_ref()
-            .filter(|draft| draft.sequence == sequence)
-            .ok_or("commit requires the latest accepted preview sequence")?;
+    /// Finish a gesture atomically, including its optional final movement.
+    pub fn finish_drag(&mut self, mut key: Edit, position: Option<[Option<f64>; 2]>) -> Result<()> {
+        self.require_edit(key)?;
+        if let Some(position) = position
+            && let Err(error) = self.preview_drag(&mut key, position)
+        {
+            self.discard_edit();
+            return Err(error);
+        }
+        self.commit_edit(key)
+    }
+
+    pub fn commit_edit(&mut self, key: Edit) -> Result<()> {
+        self.require_edit(key)?;
+        let result = self.commit_active();
+        self.discard_edit();
+        result
+    }
+
+    fn commit_active(&mut self) -> Result<()> {
+        let Some(draft) = self.draft() else {
+            return Ok(());
+        };
         if !draft.can_commit {
             let diagnostic = draft
                 .preview
@@ -584,9 +664,9 @@ impl Session {
         } else {
             self.allocate_revision()?
         };
-        let drag = self.drag.take().expect("active drag was validated");
-        let draft = drag.draft.expect("draft was validated");
-        if let Some(selection) = drag.selection {
+        let edit = self.edit.take().expect("active edit was validated");
+        let draft = edit.draft.expect("draft was validated");
+        if let Some(selection) = edit.selection {
             self.preview = selection;
         }
         if !draft.replacements.is_empty() {
@@ -597,17 +677,17 @@ impl Session {
                 draft.inverse,
             );
         }
-        Ok(self.preview.displayed_stop(self.revision))
+        Ok(())
     }
 
-    pub fn cancel_edit(&mut self, id: u64) -> Result<Json> {
-        self.require_drag(id)?;
-        self.cancel_drag();
-        Ok(self.preview.displayed_stop(self.revision))
+    pub fn cancel_edit(&mut self, key: Edit) -> Result<()> {
+        self.require_edit(key)?;
+        self.discard_edit();
+        Ok(())
     }
 
-    fn cancel_drag(&mut self) {
-        if let Some(selection) = self.drag.take().and_then(|drag| drag.selection) {
+    fn discard_edit(&mut self) {
+        if let Some(selection) = self.edit.take().and_then(|edit| edit.selection) {
             self.preview = selection;
         }
     }
@@ -643,14 +723,14 @@ impl Session {
         edits: &[Replacement],
         inverse: Vec<Replacement>,
     ) {
-        self.cancel_drag();
+        self.discard_edit();
         self.replace_current(text, revision, edits, &inverse);
         self.undo.push(HistoryEdit::Ranges(inverse));
         self.redo.clear();
     }
 
     fn apply_edit(&mut self, edit: HistoryEdit, revision: u64) -> HistoryEdit {
-        self.cancel_drag();
+        self.discard_edit();
         match edit {
             HistoryEdit::Whole { text, line, column } => {
                 self.revision = revision;
@@ -723,23 +803,28 @@ impl Session {
         Ok(())
     }
 
-    fn require_drag(&self, id: u64) -> Result<&Drag> {
-        self.drag
+    fn require_edit(&self, key: Edit) -> Result<&ActiveEdit> {
+        self.edit
             .as_ref()
-            .filter(|drag| drag.id == id)
-            .ok_or_else(|| format!("edit ID {id} is not active").into())
+            .filter(|edit| edit.key == key)
+            .ok_or_else(|| "stale edit".into())
     }
 
-    fn drag_handle(&self, drag: &Drag) -> &SceneHandle {
-        &self
-            .preview
-            .displayed
-            .geometry
-            .scene
-            .section
-            .as_ref()
-            .expect("the committed display retains the drag handle")
-            .handles[drag.handle_index]
+    fn control_for(&self, edit: &ActiveEdit) -> Option<&SceneHandle> {
+        let Target::Section { handle_index, .. } = edit.target else {
+            return None;
+        };
+        Some(
+            &self
+                .preview
+                .displayed
+                .geometry
+                .scene
+                .section
+                .as_ref()
+                .expect("the committed display retains the edit handle")
+                .handles[handle_index],
+        )
     }
 
     fn next_revision(&self) -> Result<u64> {
@@ -755,15 +840,15 @@ impl Session {
     }
 
     fn draft(&self) -> Option<&Draft> {
-        self.drag.as_ref().and_then(|drag| drag.draft.as_ref())
+        self.edit.as_ref().and_then(|edit| edit.draft.as_ref())
     }
 
     fn active_preview(&self) -> &Preview {
-        if let Some(drag) = &self.drag {
-            if let Some(draft) = &drag.draft {
+        if let Some(edit) = &self.edit {
+            if let Some(draft) = &edit.draft {
                 return &draft.preview;
             }
-            if let Some(selection) = &drag.selection {
+            if let Some(selection) = &edit.selection {
                 return selection;
             }
         }

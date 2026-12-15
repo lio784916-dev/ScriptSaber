@@ -46,37 +46,42 @@ fn stale_commands_and_failed_changes_preserve_the_active_drag() {
     assert!(session.begin_drag(0, 1, 18, 18, "control1").is_err());
     assert!(session.begin_drag(1, 1, 19, 18, "control1").is_err());
     assert!(session.begin_drag(1, 2, 18, 18, "control1").is_err());
-    let begin = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-    assert_eq!(begin["editId"], 1);
-    let preview = session.preview_drag(1, 2, [Some(-12.0), None]).unwrap();
+    let mut key = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
+    let mut stale = key;
+    session.preview_drag(&mut key, [Some(-12.0), None]).unwrap();
     let controls = session.controls().unwrap();
     assert!(session.begin_drag(1, 1, 18, 18, "control2").is_err());
-    assert!(session.preview_drag(1, 1, [Some(-14.0), None]).is_err());
-    assert!(session.preview_drag(1, 3, [Some(f64::NAN), None]).is_err());
-    assert!(session.commit_edit(1, 1).is_err());
-    assert!(session.cancel_edit(2).is_err());
+    assert!(
+        session
+            .preview_drag(&mut stale, [Some(-14.0), None])
+            .is_err()
+    );
+    assert!(
+        session
+            .preview_drag(&mut key, [Some(f64::NAN), None])
+            .is_err()
+    );
+    assert!(session.commit_edit(stale).is_err());
+    assert!(session.cancel_edit(stale).is_err());
     assert!(session.undo(1).is_err());
     assert!(session.redo(1).is_err());
     assert!(session.snapshot().is_err());
     assert_eq!(session.controls().unwrap(), controls);
-    assert_eq!(
-        session.status()["displayedStop"]["revision"],
-        preview["revision"]
-    );
+    assert_eq!(session.status()["displayedStop"]["revision"], key.revision);
 
     select(&mut session, 17);
     assert_eq!(
         session.status()["displayedStop"],
         json!({"revision": 1, "stop": 17})
     );
-    assert!(session.commit_edit(1, 2).is_err());
+    assert!(session.commit_edit(key).is_err());
 
     select(&mut session, 18);
-    let begin = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-    assert_eq!(begin["editId"], 2);
-    session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
+    let mut key = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
+    assert_ne!(key, stale);
+    session.preview_drag(&mut key, [Some(-12.0), None]).unwrap();
     session.replace("replacement body").unwrap();
-    assert!(session.commit_edit(2, 1).is_err());
+    assert!(session.commit_edit(key).is_err());
     assert_eq!(session.current(), "replacement body");
     assert_eq!(session.undo(4).unwrap(), json!({"revision": 5, "stop": 18}));
     assert_eq!(session.current(), ETCHED);
@@ -90,14 +95,14 @@ fn drag_history_tracks_the_live_cursor_and_noop_keeps_redo() {
     let column = cubic.find("control2").unwrap() + 1;
     session.move_cursor(line as i64, column as i64).unwrap();
     select(&mut session, 18);
-    session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-    session.preview_drag(1, 1, [Some(-12.5), None]).unwrap();
+    let mut key = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
+    session.preview_drag(&mut key, [Some(-12.5), None]).unwrap();
     let draft_cursor = session.editor_cursor();
     assert_eq!(draft_cursor, session.cursor_byte() + 2);
     session.move_cursor_byte(0);
     assert_eq!(session.editor_cursor(), 0);
     session.move_cursor(line as i64, column as i64).unwrap();
-    session.commit_edit(1, 1).unwrap();
+    session.commit_edit(key).unwrap();
     assert_eq!(session.cursor_byte(), draft_cursor);
     assert_eq!((session.line, session.column), (line, column + 2));
     select(&mut session, 19);
@@ -105,10 +110,13 @@ fn drag_history_tracks_the_live_cursor_and_noop_keeps_redo() {
     assert_eq!((session.line, session.column), (line, column));
     assert_eq!(session.current(), ETCHED);
 
-    session.begin_drag(4, 4, 19, 18, "control1").unwrap();
-    session.preview_drag(2, 1, [Some(-15.0), None]).unwrap();
+    let mut key = session.begin_drag(4, 4, 19, 18, "control1").unwrap();
+    session.preview_drag(&mut key, [Some(-15.0), None]).unwrap();
     assert_eq!(
-        session.commit_edit(2, 1).unwrap(),
+        {
+            session.commit_edit(key).unwrap();
+            session.displayed_stop()
+        },
         json!({"revision": 4, "stop": 19})
     );
     assert_eq!(session.redo(4).unwrap(), json!({"revision": 6, "stop": 19}));
@@ -159,8 +167,8 @@ fn drag_cancellation_and_interruption_keep_independent_step_navigation() {
     let mut session = Session::new("etched.scriptsaber", ETCHED).unwrap();
 
     select(&mut session, 18);
-    session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-    session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
+    let mut key = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
+    session.preview_drag(&mut key, [Some(-12.0), None]).unwrap();
     assert!(
         session
             .step_current_with(0, |_| panic!("draft is active"))
@@ -168,13 +176,16 @@ fn drag_cancellation_and_interruption_keep_independent_step_navigation() {
     );
     select(&mut session, 19);
     assert_eq!(
-        session.cancel_edit(1).unwrap(),
+        {
+            session.cancel_edit(key).unwrap();
+            session.displayed_stop()
+        },
         json!({"revision": 1, "stop": 19})
     );
 
     select(&mut session, 18);
-    session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-    session.preview_drag(2, 1, [Some(-12.0), None]).unwrap();
+    let mut key = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
+    session.preview_drag(&mut key, [Some(-12.0), None]).unwrap();
     select(&mut session, 19);
     let offset = ETCHED.find("40mm").unwrap();
     let edit = session
@@ -189,7 +200,7 @@ fn drag_cancellation_and_interruption_keep_independent_step_navigation() {
     assert_eq!(edit["currentRevision"], 4);
     assert_eq!(edit["revision"], 1);
     assert_eq!(edit["stop"], 19);
-    assert!(session.commit_edit(2, 1).is_err());
+    assert!(session.commit_edit(key).is_err());
     assert_eq!(
         session.controls().unwrap()["controls"][1]["positionMm"],
         json!([-15.0, 8.0])
@@ -205,8 +216,8 @@ fn rejected_ranges_and_xy_motion_leave_the_latest_draft_commit_eligible() {
     );
     let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
     select(&mut session, 18);
-    session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-    session.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
+    let mut key = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
+    session.preview_drag(&mut key, [Some(-12.0), None]).unwrap();
     let controls = session.controls().unwrap();
 
     assert!(
@@ -216,7 +227,7 @@ fn rejected_ranges_and_xy_motion_leave_the_latest_draft_commit_eligible() {
     );
     assert!(session.apply_ranges(2, Vec::new()).is_err());
     let error = session
-        .preview_drag(1, 2, [Some(-11.0), Some(8.0)])
+        .preview_drag(&mut key, [Some(-11.0), Some(8.0)])
         .unwrap_err();
     assert!(
         error
@@ -227,7 +238,10 @@ fn rejected_ranges_and_xy_motion_leave_the_latest_draft_commit_eligible() {
     assert_eq!(session.current(), text);
     assert!(session.undo(1).is_err());
     assert_eq!(
-        session.commit_edit(1, 1).unwrap(),
+        {
+            session.commit_edit(key).unwrap();
+            session.displayed_stop()
+        },
         json!({"revision": 3, "stop": 18})
     );
     assert_eq!(session.current(), text.replacen("-15mm", "-12mm", 1));
@@ -241,24 +255,22 @@ fn a_candidate_that_breaks_the_section_cannot_be_committed() {
     let mut session = Session::new("working.scriptsaber", text).unwrap();
     select(&mut session, 3);
     let controls = session.controls().unwrap();
-    session.begin_drag(1, 1, 3, 3, "end").unwrap();
-    session.preview_drag(1, 1, [None, Some(4.0)]).unwrap();
-    let invalid = session.preview_drag(1, 2, [None, Some(0.0)]).unwrap();
-    assert_eq!(invalid["committable"], false);
-    assert!(session.commit_edit(1, 1).is_err());
+    let mut key = session.begin_drag(1, 1, 3, 3, "end").unwrap();
+    session.preview_drag(&mut key, [None, Some(4.0)]).unwrap();
+    let stale = key;
+    let invalid = session.preview_drag(&mut key, [None, Some(0.0)]).unwrap();
+    assert_eq!(invalid, super::EditState::Invalid);
+    assert!(session.commit_edit(stale).is_err());
     assert!(
         session
-            .commit_edit(1, 2)
+            .commit_edit(key)
             .unwrap_err()
             .to_string()
             .contains("nonzero area")
     );
 
     assert_eq!(session.current(), text);
-    assert_eq!(
-        session.cancel_edit(1).unwrap(),
-        json!({"revision": 1, "stop": 3})
-    );
+    assert_eq!(session.displayed_stop(), json!({"revision": 1, "stop": 3}));
     assert_eq!(session.controls().unwrap(), controls);
     assert!(session.undo(1).is_err());
 }
@@ -285,11 +297,15 @@ fn a_repaired_control_can_commit_with_an_independent_diagnostic_beyond_it() {
         let text = format!("blade {{ {path} {rest} }}\ngrip {{}}\ntrail {{}}");
         let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
         select(&mut session, 3);
-        session.begin_drag(1, 1, 3, 3, "end").unwrap();
-        let preview = session.preview_drag(1, 1, [None, Some(2.0)]).unwrap();
-        assert_ne!(preview["committable"], false, "{rest}: {preview}");
-        assert_eq!(preview["evaluationStopped"]["operation"]["name"], operation);
-        let committed = session.commit_edit(1, 1).unwrap();
+        let mut key = session.begin_drag(1, 1, 3, 3, "end").unwrap();
+        let state = session.preview_drag(&mut key, [None, Some(2.0)]).unwrap();
+        assert_eq!(state, super::EditState::Committable);
+        assert_eq!(
+            session.displayed_stop()["evaluationStopped"]["operation"]["name"],
+            operation
+        );
+        session.commit_edit(key).unwrap();
+        let committed = session.displayed_stop();
         assert_eq!(committed["revision"], 3);
         assert_eq!(committed["stop"], 3);
         assert_eq!(
@@ -309,15 +325,22 @@ fn a_repair_cannot_commit_geometry_that_breaks_a_dependent_mesh() {
         let text = format!("blade {{ {path} let body = {mesh} }}\ngrip {{}}\ntrail {{}}");
         let mut session = Session::new("working.scriptsaber", text.as_str()).unwrap();
         select(&mut session, 3);
-        session.begin_drag(1, 1, 3, 3, "end").unwrap();
-        let preview = session.preview_drag(1, 1, [None, Some(1e-42)]).unwrap();
-        assert_eq!(preview["evaluationStopped"]["operation"]["name"], operation);
-        assert_eq!(preview["committable"], false, "{mesh}: {preview}");
-        assert!(session.commit_edit(1, 1).is_err());
-        assert_eq!(session.current(), text);
-        session.preview_drag(1, 2, [None, Some(2.0)]).unwrap();
+        let mut key = session.begin_drag(1, 1, 3, 3, "end").unwrap();
+        let state = session.preview_drag(&mut key, [None, Some(1e-42)]).unwrap();
         assert_eq!(
-            session.commit_edit(1, 2).unwrap(),
+            session.displayed_stop()["evaluationStopped"]["operation"]["name"],
+            operation
+        );
+        assert_eq!(state, super::EditState::Invalid);
+        assert!(session.commit_edit(key).is_err());
+        assert_eq!(session.current(), text);
+        let mut key = session.begin_drag(1, 1, 3, 3, "end").unwrap();
+        session.preview_drag(&mut key, [None, Some(2.0)]).unwrap();
+        assert_eq!(
+            {
+                session.commit_edit(key).unwrap();
+                session.displayed_stop()
+            },
             json!({"revision": 4, "stop": 3})
         );
     }
@@ -440,4 +463,52 @@ fn record(out: &mut Vec<Json>) -> impl FnOnce(Json) -> Result<()> + '_ {
         out.push(view);
         Ok(())
     }
+}
+
+#[test]
+fn range_edits_validate_candidates_and_preserve_history() {
+    let source = "// 刀\nblade {} grip {} trail {}";
+    let mut session = Session::new("test.scriptsaber", source).unwrap();
+    assert!(session.begin_range(2, 3..6).is_err());
+    assert!(session.begin_range(1, 4..6).is_err());
+    let mut key = session.begin_range(1, 3..6).unwrap();
+    assert!(session.begin_range(1, 0..0).is_err());
+    session.preview_range(&mut key, "A".into()).unwrap();
+    let stale = key;
+    session.preview_range(&mut key, "B".into()).unwrap();
+    assert!(session.commit_edit(stale).is_err());
+    assert_eq!(session.editor_source(), source.replace("刀", "B"));
+    assert!(
+        session
+            .preview_range(&mut key, " ".repeat(scriptsaber_abi::MAX_SOURCE_BYTES))
+            .is_err()
+    );
+    assert_eq!(
+        session.edit_state(key).unwrap(),
+        super::EditState::Committable
+    );
+    session.commit_edit(key).unwrap();
+    assert_eq!(session.current(), source.replace("刀", "B"));
+    session.undo(session.revision()).unwrap();
+    let rev = session.revision();
+    let before = session.displayed_stop();
+    for cancel in [true, false] {
+        let mut key = session.begin_range(rev, 3..6).unwrap();
+        session.preview_range(&mut key, "C".into()).unwrap();
+        if cancel {
+            session.cancel_edit(key).unwrap()
+        } else {
+            session.preview_range(&mut key, "刀".into()).unwrap();
+            session.commit_edit(key).unwrap()
+        }
+        assert_eq!(session.current(), source);
+        assert_eq!(session.displayed_stop(), before);
+        assert!(session.undo(rev).is_err());
+    }
+    session.redo(rev).unwrap();
+    assert_eq!(session.current(), source.replace("刀", "B"));
+    let key = session.begin_range(session.revision(), 0..0).unwrap();
+    session.replace(source).unwrap();
+    assert!(session.commit_edit(key).is_err());
+    assert!(!session.is_editing());
 }

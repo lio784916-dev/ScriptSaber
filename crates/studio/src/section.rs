@@ -5,7 +5,7 @@ use scriptsaber_ui::{
     theme::THEME,
 };
 
-use scriptsaber_authoring::Session;
+use scriptsaber_authoring::Edit;
 
 #[derive(Clone, Copy)]
 pub(super) struct Plane {
@@ -126,22 +126,19 @@ impl Plane {
 }
 
 pub(super) struct Drag {
-    pub id: u64,
+    pub key: Edit,
     pub plane: Plane,
     pub press: [f32; 2],
     pub coordinates: [Option<f32>; 2],
-    pub sequence: u64,
+    pub moved: bool,
 }
 
 impl Drag {
-    pub fn preview(
-        &mut self,
-        session: &mut Session,
-        point: [f32; 2],
-    ) -> scriptsaber_authoring::Result<()> {
-        if self.sequence == 0 && self.press == point {
-            return Ok(());
+    pub fn position(&mut self, point: [f32; 2]) -> Option<[Option<f64>; 2]> {
+        if !self.moved && self.press == point {
+            return None;
         }
+        self.moved = true;
         let delta = [
             (point[0] - self.press[0]) / self.plane.scale,
             (self.press[1] - point[1]) / self.plane.scale,
@@ -154,8 +151,6 @@ impl Drag {
                     (mm * 1000.0).round() / 1000.0
                 })
         });
-        session.preview_drag(self.id, self.sequence + 1, position)?;
-        self.sequence += 1;
-        Ok(())
+        Some(position)
     }
 }

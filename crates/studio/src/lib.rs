@@ -304,8 +304,8 @@ impl Studio {
     }
 
     pub fn save_work(&self) -> Result<Arc<Work>> {
-        if self.is_dragging() {
-            return Err("Finish the section edit before saving".into());
+        if self.is_editing() {
+            return Err("Finish the active edit before saving".into());
         }
         Ok(Work::read(self.session.current().as_bytes())?)
     }
@@ -380,7 +380,7 @@ impl Studio {
         if target == self.paste_target()
             && self.file.preedit.is_empty()
             && self.source.composing.is_empty()
-            && !self.is_dragging()
+            && !self.is_editing()
         {
             if let Err(error) = text.and_then(|text| self.paste(paste, text, layout, atlas)) {
                 self.status = error.to_string();
@@ -409,6 +409,9 @@ impl Studio {
         self.invalidate_preview();
     }
 
+    pub fn is_editing(&self) -> bool {
+        self.session.is_editing()
+    }
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
@@ -555,7 +558,7 @@ impl Studio {
 
     fn cancel_preview_pointer(&mut self) {
         if let Some(drag) = self.drag.take() {
-            let _ = self.session.cancel_edit(drag.id);
+            let _ = self.session.cancel_edit(drag.key);
             self.refresh_preview = true;
         }
         self.texture.pointer = None;
@@ -599,7 +602,7 @@ impl Studio {
     }
 
     fn update_analysis(&mut self, select_completion: bool) {
-        let source_focused = self.focus == Some(StudioAction::Source) && self.drag.is_none();
+        let source_focused = self.focus == Some(StudioAction::Source) && !self.is_editing();
         self.source
             .update_analysis(&self.session, source_focused, select_completion);
     }
@@ -711,23 +714,16 @@ impl Studio {
                     );
                 }
                 if preview && let Some(drag) = &mut self.drag {
-                    let outcome = drag.preview(&mut self.session, point);
+                    let position = drag.position(point);
                     self.refresh_preview = true;
                     if matches!(input, Input::Release(_)) {
                         let drag = self.drag.take().unwrap();
-                        let outcome = if drag.sequence == 0 {
-                            self.session.cancel_edit(drag.id)
-                        } else {
-                            outcome.and_then(|()| self.session.commit_edit(drag.id, drag.sequence))
-                        };
-                        if outcome.is_err() {
-                            let _ = self.session.cancel_edit(drag.id);
-                        }
+                        let outcome = self.session.finish_drag(drag.key, position);
                         self.source.anchor = None;
                         self.source_changed(layout, atlas);
                         outcome?;
-                    } else {
-                        outcome?;
+                    } else if let Some(position) = position {
+                        self.session.preview_drag(&mut drag.key, position)?;
                     }
                     return Ok(Intent::None);
                 }
@@ -1077,7 +1073,7 @@ impl Studio {
     }
 
     fn step_changed(&mut self, layout: &Layout, atlas: &Atlas) {
-        if !self.session.is_dragging() {
+        if !self.session.is_editing() {
             self.drag = None;
         }
         self.preview.view = preview::PreviewView::Automatic;
@@ -1133,11 +1129,11 @@ impl Studio {
             .session
             .begin_drag(revision, revision, stop, step, &role)?;
         self.drag = Some(Drag {
-            id: result["editId"].as_u64().expect("engine edit ID"),
+            key: result,
             plane,
             press: point,
             coordinates,
-            sequence: 0,
+            moved: false,
         });
         Ok(())
     }

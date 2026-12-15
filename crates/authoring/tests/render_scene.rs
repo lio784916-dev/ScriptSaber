@@ -283,8 +283,8 @@ fn control_ranges_and_highlight_follow_the_displayed_revision() {
     let source = ETCHED.replace("saber.speed / (8m / 1s)", "events.noteCut.count");
     let mut session = Session::new("etched.scriptsaber", source).unwrap();
     step(&mut session, 18);
-    session.begin_drag(1, 1, 18, 18, "control1").unwrap();
-    session.preview_drag(1, 1, [Some(-12.5), None]).unwrap();
+    let mut key = session.begin_drag(1, 1, 18, 18, "control1").unwrap();
+    session.preview_drag(&mut key, [Some(-12.5), None]).unwrap();
     let draft = session.render_scene();
     assert_eq!(draft.source.current_revision, 1);
     assert_eq!(draft.source.draft_revision, Some(2));
@@ -299,7 +299,7 @@ fn control_ranges_and_highlight_follow_the_displayed_revision() {
     assert_eq!(control["coordinates"][0]["unit"], "mm");
     assert_eq!(control["readOnly"], false);
 
-    session.cancel_edit(1).unwrap();
+    session.cancel_edit(key).unwrap();
     session.replace("blade { delete missing }").unwrap();
     let stale = session.render_scene();
     assert!(stale.source.stale);
@@ -315,9 +315,11 @@ fn control_ranges_and_highlight_follow_the_displayed_revision() {
 fn restores_three_distinct_sources_and_resumes_the_current_source_after_repair() {
     let mut original = Session::new("etched.scriptsaber", ETCHED).unwrap();
     step(&mut original, 18);
-    original.begin_drag(1, 1, 18, 18, "control1").unwrap();
-    original.preview_drag(1, 1, [Some(-12.0), None]).unwrap();
-    original.commit_edit(1, 1).unwrap();
+    let mut key = original.begin_drag(1, 1, 18, 18, "control1").unwrap();
+    original
+        .preview_drag(&mut key, [Some(-12.0), None])
+        .unwrap();
+    original.commit_edit(key).unwrap();
     let displayed = ETCHED.replacen("-15mm", "-12mm", 1);
     assert_eq!(original.current(), displayed);
     let current = displayed.replacen("box(40mm", "box(0mm", 1);

@@ -113,7 +113,7 @@ impl Session {
             revision,
             last_revision,
             last_edit_id: 0,
-            drag: None,
+            edit: None,
             undo: Vec::new(),
             redo: Vec::new(),
             view,
@@ -130,7 +130,7 @@ impl Session {
     }
 
     pub fn snapshot(&self) -> Result<String> {
-        if self.drag.is_some() {
+        if self.edit.is_some() {
             return Err("commit or cancel the active edit before dumping the session".into());
         }
         let preview = &self.preview;

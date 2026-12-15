@@ -162,8 +162,18 @@ fn section_drag_rejects_save_and_preserves_stationary_axes_and_redo() {
     let viewport = app.views[Pane::Main as usize];
     let from = [x / viewport.width, y / viewport.height];
     let to = [from[0], (y + 20.0) / viewport.height];
+    let layout = source_layout(&app);
+    app.studio
+        .as_mut()
+        .unwrap()
+        .begin_paste(42, scriptsaber_studio::Paste::Source);
     input(&mut app, [Input::Press(from), Input::Move(to)]);
-    assert!(app.studio.as_ref().unwrap().is_dragging());
+    let studio = app.studio.as_mut().unwrap();
+    assert!(studio.is_dragging());
+    assert!(!studio.complete_paste(42, Ok("discard"), &layout, &app.atlas));
+    studio.begin_paste(43, scriptsaber_studio::Paste::Source);
+    assert!(studio.complete_paste(43, Ok("discard"), &layout, &app.atlas));
+    assert_eq!(reply(&mut app, "ai swing play", "")["ok"], false);
     assert_eq!(reply(&mut app, "save", "")["ok"], false);
     assert!(app.next_action().is_none());
     input(&mut app, [Input::Release(to)]);
@@ -222,4 +232,35 @@ fn clicking_a_path_line_in_section_mode_selects_its_operation() {
         DisplayMode::Section
     );
     assert!(session(&app).scene().section.is_some());
+}
+
+#[test]
+fn pending_paste_save_and_ai_observe_the_session_without_a_pointer() {
+    use super::studio_support::reply;
+    let mut app = App::new().unwrap();
+    assert_eq!(reply(&mut app, "open", SECTION)["ok"], true);
+    app.step(0.0).unwrap();
+    let layout = source_layout(&app);
+    let studio = app.studio.as_mut().unwrap();
+    studio.begin_paste(42, scriptsaber_studio::Paste::Source);
+    let session_mut = studio.session_for_test_mut();
+    let mut key = session_mut
+        .begin_range(session_mut.revision(), 0..0)
+        .unwrap();
+    session_mut
+        .preview_range(&mut key, "// candidate\n".into())
+        .unwrap();
+    assert!(!studio.is_dragging());
+    assert!(studio.complete_paste(42, Ok("discard"), &layout, &app.atlas));
+    assert_eq!(reply(&mut app, "save", "")["ok"], false);
+    assert_eq!(reply(&mut app, "ai swing play", "")["ok"], false);
+    assert_eq!(session(&app).current(), SECTION);
+    app.studio
+        .as_mut()
+        .unwrap()
+        .session_for_test_mut()
+        .cancel_edit(key)
+        .unwrap();
+    assert_eq!(reply(&mut app, "ai swing play", "")["ok"], true);
+    assert_eq!(reply(&mut app, "save", "")["ok"], true);
 }

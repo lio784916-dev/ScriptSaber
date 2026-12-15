@@ -44,7 +44,7 @@ impl App {
             && self
                 .studio
                 .as_ref()
-                .is_some_and(|studio| studio.is_saving() || studio.is_dragging())
+                .is_some_and(|studio| studio.is_saving() || studio.is_editing())
         {
             return Err(
                 "Finish the active source edit or save before running an AI command".into(),

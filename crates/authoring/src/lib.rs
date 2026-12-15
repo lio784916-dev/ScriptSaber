@@ -17,9 +17,9 @@ mod view;
 
 pub use geometry::{Steps, millimeters};
 pub use session::{
-    Example, NEW_SOURCE_TEMPLATE, RenderHand, RenderMesh, RenderScene, RenderTrail, SceneHalt,
-    SceneOperation, SceneSource, Session, TrailVertex, blade_length, builtin_examples,
-    diagnostic_value,
+    Edit, EditState, Example, NEW_SOURCE_TEMPLATE, RenderHand, RenderMesh, RenderScene,
+    RenderTrail, SceneHalt, SceneOperation, SceneSource, Session, TrailVertex, blade_length,
+    builtin_examples, diagnostic_value,
 };
 pub use view::{
     MIN_TEMPO, Rotation, SWING_HALF_ANGLE_DEG, SaberSide, SaberView, Swing, SwingCycle,
