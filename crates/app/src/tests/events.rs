@@ -152,17 +152,21 @@ trail {
 
 #[test]
 fn failed_trial_reports_the_error_and_preserves_history() {
-    let source = b"blade {
+    let tiny = format!("0.{}1", "0".repeat(308));
+    let source = format!(
+        "blade {{
         event edge = when events.combo > 0
-        event safe = when events.combo == 0 || events.noteCut.elapsed / 1s % 2 == 0
-        let body = box(1mm, 1mm, 1mm).onFrame {
-            self.color(if edge.count == 1 && safe.count == 1 { #FFFFFF } else { #000000 })
-        }
-    } grip {} trail {}";
+        event safe = when events.combo == 0 || events.combo / {tiny} == 0
+        let body = box(1mm, 1mm, 1mm).onFrame {{
+            self.color(if edge.count == 1 && safe.count == 1 {{ #FFFFFF }} else {{ #000000 }})
+        }}
+    }} grip {{}} trail {{}}"
+    );
     let mut app = App::new().unwrap();
     app.sync_catalog(br#"[{"id":"trial","name":"Trial"}]"#)
         .unwrap();
-    app.register_catalog_source("trial", source).unwrap();
+    app.register_catalog_source("trial", source.as_bytes())
+        .unwrap();
     app.load_state(br#"{"selected":"trial"}"#).unwrap();
     click_control(&mut app, UiAction::Page(Page::Events));
     click_control(&mut app, UiAction::TrialCombo(1));

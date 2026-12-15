@@ -2,7 +2,7 @@ use scriptsaber_abi::MAX_GRADIENT_STOPS;
 use std::{collections::HashSet, ops::Range};
 
 use scriptsaber_frame::ops::{binary_arithmetic, clamp};
-use scriptsaber_lang::editor::{Token, TokenKind, subdivision_error};
+use scriptsaber_lang::editor::{EventHistory, Token, TokenKind, subdivision_error};
 use scriptsaber_model::{
     Binary, Dimension, FrameEvent, MAX_FRAME_DEPTH, ValueType,
     catalog::{Operation, ParameterForm, ParameterHint, REMOVED_MATCAP, operation},
@@ -236,12 +236,18 @@ impl<'a, 's> Infer<'a, 's> {
             if value.ty == ValueType::Material && member.text == "matcap" {
                 return Err(Problem::new(member.range.clone(), REMOVED_MATCAP));
             }
-            let op = operation(Some(value.ty), member.text).ok_or_else(|| {
-                Problem::new(
-                    member.range.clone(),
-                    format!("{} has no `{}` operation", value.ty.label(), member.text),
-                )
-            })?;
+            let op = if value.ty == ValueType::EventHistory {
+                EventHistory::BuiltIn
+                    .property(self.scope == Scope::Condition, member.text)
+                    .map_err(|error| Problem::new(member.range.clone(), error))?
+            } else {
+                operation(Some(value.ty), member.text).ok_or_else(|| {
+                    Problem::new(
+                        member.range.clone(),
+                        format!("{} has no `{}` operation", value.ty.label(), member.text),
+                    )
+                })?
+            };
             if value.ty == ValueType::Material && !seen.insert(member.text) {
                 return Err(Problem::new(
                     member.range.clone(),
@@ -364,13 +370,11 @@ impl<'a, 's> Infer<'a, 's> {
             });
             return if binding.value_type == ValueType::Unknown {
                 Err(Problem::cascade(token.range.clone()))
-            } else if self.scope == Scope::Condition
-                && binding.value_type == ValueType::EventHistory
+            } else if binding.value_type == ValueType::EventHistory
+                && let Some(error) =
+                    EventHistory::Author.access_error(self.scope == Scope::Condition)
             {
-                Err(Problem::new(
-                    token.range.clone(),
-                    "`when` cannot read part events",
-                ))
+                Err(Problem::new(token.range.clone(), error))
             } else if self.scope.is_frame_expression()
                 && matches!(binding.value_type, ValueType::Number(d) if !d.usable_in_frame())
             {

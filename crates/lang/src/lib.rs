@@ -12,6 +12,7 @@
 //!   実行時と同じデコーダーで検証してから定義に格納する。
 //! - ワークスペース外のクレートに依存せず、入力上限は ABI と共有する。
 
+mod event_history;
 mod lexical;
 mod metadata;
 mod syntax;
@@ -26,6 +27,7 @@ pub use syntax::{
 
 /// ワークスペース内の編集解析が共有する字句走査と構文照会。
 pub mod editor {
+    pub use crate::event_history::EventHistory;
     pub use crate::lexical::{Token, TokenKind, token_span, tokens};
     pub use crate::metadata::{JsonError, object_prefix};
     pub use crate::syntax::{

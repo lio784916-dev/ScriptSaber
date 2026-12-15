@@ -1,5 +1,7 @@
 //! Context-sensitive completions and argument hints for authoring source.
 
+use scriptsaber_lang::editor::EventHistory as HistoryOrigin;
+
 use std::ops::Range;
 
 use scriptsaber_model::{
@@ -192,7 +194,10 @@ impl Analysis<'_> {
                     let ty = declaration.value_type;
                     if matches!(ty, Number(d) if d.usable_in_frame())
                         || matches!(ty, Color | Event | ValueType::Bool)
-                        || (scope == Scope::Frame && ty == EventHistory)
+                        || (ty == EventHistory
+                            && HistoryOrigin::Author
+                                .access_error(scope == Scope::Condition)
+                                .is_none())
                     {
                         candidates.push(
                             &declaration.name,
@@ -384,6 +389,10 @@ impl Analysis<'_> {
         for operation in OPERATIONS.iter().filter(|operation| {
             operation.receiver == Some(receiver)
                 && (receiver != Context || !scope.is_frame_expression())
+                && (receiver != EventHistory
+                    || HistoryOrigin::BuiltIn
+                        .property(scope == Scope::Condition, operation.name)
+                        .is_ok())
         }) {
             candidates.push(
                 operation.name,

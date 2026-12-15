@@ -47,7 +47,7 @@ fn importing_a_playing_session_saves_its_tempo() {
 fn importing_a_session_restores_its_trial_event_clock() {
     use scriptsaber_views::TempoChange::{Faster, Slower};
     const SOURCE: &str = r#"blade {
-    event pulse = when events.noteCut.elapsed == 0ms
+    event pulse = when events.noteCut.count > 0
     let body = box(10mm, 10mm, 1000mm).move(z = 500mm).onFrame {
         self.color(if pulse.count > 1 { #FF0000 } else {
             if pulse.elapsed < 300ms { #FFFFFF } else { #112233 }

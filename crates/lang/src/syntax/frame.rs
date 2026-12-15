@@ -14,6 +14,8 @@ use self::bytecode::{
 
 use scriptsaber_model::catalog::frame_reserved;
 
+use crate::event_history::EventHistory;
+
 use super::{Diagnostic, GlobalValue, Parser, static_scene::LocalValue};
 
 mod bytecode;
@@ -728,15 +730,21 @@ impl<'a> FrameCompiler<'_, 'a> {
             return Ok(*value);
         }
         if let Some(&event) = self.parser.frames.events.get(&(self.part, name)) {
-            if self.condition {
-                return Err(self.parser.error(start, "`when` cannot read part events"));
+            if let Some(error) = EventHistory::Author.access_error(self.condition) {
+                return Err(self.parser.error(start, error));
             }
             self.parser.punctuation('.')?;
             let (property, at) = self.parser.identifier()?;
-            let (dimension, instruction) = match property {
-                "elapsed" => (Dimension::Time, Instruction::PartElapsed(event)),
-                "count" => (Dimension::Scalar, Instruction::PartCount(event)),
-                _ => return Err(self.parser.error(at, "expected event `elapsed` or `count`")),
+            let property = EventHistory::Author
+                .property(self.condition, property)
+                .map_err(|error| self.parser.error(at, error))?;
+            let ValueType::Number(dimension) = property.result else {
+                unreachable!("event history properties must be numeric");
+            };
+            let instruction = match property.name {
+                "elapsed" => Instruction::PartElapsed(event),
+                "count" => Instruction::PartCount(event),
+                _ => unreachable!("missing event history instruction"),
             };
             return Ok(Expression::number(dimension, self.register(instruction)));
         }
@@ -809,14 +817,16 @@ impl<'a> FrameCompiler<'_, 'a> {
                     .ok_or_else(|| self.parser.error(start, "unknown event kind or query"))?;
                 self.parser.punctuation('.')?;
                 let (property, start) = self.parser.identifier()?;
-                let (dimension, instruction) = match property {
-                    "elapsed" => (Dimension::Time, Instruction::EventElapsed(kind)),
-                    "count" => (Dimension::Scalar, Instruction::EventCount(kind)),
-                    _ => {
-                        return Err(self
-                            .parser
-                            .error(start, "expected event `elapsed` or `count`"));
-                    }
+                let property = EventHistory::BuiltIn
+                    .property(self.condition, property)
+                    .map_err(|error| self.parser.error(start, error))?;
+                let ValueType::Number(dimension) = property.result else {
+                    unreachable!("event history properties must be numeric");
+                };
+                let instruction = match property.name {
+                    "elapsed" => Instruction::EventElapsed(kind),
+                    "count" => Instruction::EventCount(kind),
+                    _ => unreachable!("missing event history instruction"),
                 };
                 self.event_kinds |= kind.kind_mask();
                 Ok(Expression::number(dimension, self.register(instruction)))

@@ -496,6 +496,11 @@ fn offers_handlers_and_only_the_part_events_visible_at_the_cursor() {
             .is_empty()
     );
     expect_labels("blade { event pulse = wh| }", &["when"]);
+    expect_labels("blade { event pulse = when events.noteCut.| }", &["count"]);
+    expect_labels(
+        "blade { event pulse = when true event next = when pulse.| }",
+        &[],
+    );
     let condition = complete("blade { event pulse = when events.| }");
     assert_eq!(
         labels(&condition),
@@ -524,6 +529,10 @@ fn offers_handlers_and_only_the_part_events_visible_at_the_cursor() {
     trail {}";
     expect_labels(source, &["pulse"]);
     expect_labels(&source.replace("p|", "pulse.|"), &["count", "elapsed"]);
+    expect_labels(
+        &source.replace("p|", "events.noteCut.|"),
+        &["count", "elapsed"],
+    );
     assert!(
         complete(&source.replace("p|", "private.|"))
             .candidates

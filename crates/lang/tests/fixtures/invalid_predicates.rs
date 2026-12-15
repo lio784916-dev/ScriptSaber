@@ -1,4 +1,5 @@
 [
+    ("events.noteCut.elapsed < 1s", "cannot read event elapsed"),
     ("events.combo", "boolean"),
     ("saber.speed > 1m / 1s", "cannot read"),
     ("future.count > 0", "unknown frame"),

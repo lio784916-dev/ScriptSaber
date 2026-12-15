@@ -463,3 +463,25 @@ fn recovers_an_unclosed_handler_at_the_next_object_and_part() {
         );
     }
 }
+
+#[test]
+fn diagnoses_elapsed_in_conditions_during_error_recovery() {
+    let source = "blade {
+        event rejected = when events.noteCut.elapsed < 1s
+        let body = box(1mm, 1mm, 1mm).onFrame { let age = events.noteCut.elapsed }
+    } grip {} trail {}";
+    for source in [
+        source.to_owned(),
+        source.replace("let age", "let broken =\n let age"),
+    ] {
+        assert!(scriptsaber_lang::open(source.as_bytes()).is_err());
+        let analysis = analyze(&source);
+        assert_diagnostic_count(&analysis, if source.contains("broken") { 2 } else { 1 });
+        assert!(format!("{:?}", analysis.diagnostics()).contains("cannot read event elapsed"));
+        assert!(has_type(
+            &analysis,
+            "age",
+            ValueType::Number(Dimension::Time)
+        ));
+    }
+}

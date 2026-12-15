@@ -270,20 +270,21 @@ fn records_intermediate_combo_edges_and_resets_at_song_start() {
 
 #[test]
 fn selects_independent_parts_from_different_programs_and_preserves_hand_scope() {
-    let blade_work = open(
-        b"blade {
+    let tiny = format!("0.{}1", "0".repeat(308));
+    let source = format!(
+        "blade {{
         event pulse = when events.noteCut.count > 0
-        let body = box(1mm, 1mm, 1mm).onFrame {
-            self.color(if pulse.count > 0 { #FFFFFF } else { #000000 })
-        }
-    }
-    grip {
-        event failed = when events.combo > 0 && events.bombCut.elapsed / 1s % 2 == 0
-        let grip = box(1mm, 1mm, 1mm).onFrame { self.color(#AA00BB) }
-    }
-    trail {}",
-    )
-    .unwrap();
+        let body = box(1mm, 1mm, 1mm).onFrame {{
+            self.color(if pulse.count > 0 {{ #FFFFFF }} else {{ #000000 }})
+        }}
+    }}
+    grip {{
+        event failed = when events.combo > 0 && events.combo / {tiny} == 0
+        let grip = box(1mm, 1mm, 1mm).onFrame {{ self.color(#AA00BB) }}
+    }}
+    trail {{}}"
+    );
+    let blade_work = open(source.as_bytes()).unwrap();
     let trail_work = open(
         b"blade { let body = box(1mm, 1mm, 1mm) }
     grip {}
@@ -305,6 +306,15 @@ fn selects_independent_parts_from_different_programs_and_preserves_hand_scope() 
         .unwrap()
         .history_for(FramePart::Trail)
         .unwrap();
+    let mut grip = blade_work
+        .frame_program()
+        .unwrap()
+        .history_for(FramePart::Grip)
+        .unwrap();
+    assert_eq!(
+        grip.notify(1.0, FrameNotification::Combo(100)),
+        Err(FrameEvaluationError::UnrepresentableNumber)
+    );
     for history in [&mut blade, &mut trail] {
         history
             .notify(
@@ -330,16 +340,17 @@ fn selects_independent_parts_from_different_programs_and_preserves_hand_scope() 
 
 #[test]
 fn rejects_failed_notifications_without_publishing_any_of_the_changes() {
-    let definition = open(
-        b"blade {
+    let tiny = format!("0.{}1", "0".repeat(308));
+    let source = format!("blade {{
         event edge = when events.combo > 0
-        event safe = when events.combo == 0 || events.noteCut.elapsed / 1s % 2 == 0
-        let body = box(1mm, 1mm, 1mm).onFrame {
-            self.color(if edge.count == 1 && safe.count == 1 { #FFFFFF } else { #000000 })
-        }
-    } grip {} trail {}",
-    )
-    .unwrap();
+        event safe = when events.combo > 0 && (events.noteCut.count > 0 || events.combo / {tiny} == 0)
+        let body = box(1mm, 1mm, 1mm).onFrame {{
+            self.color(if edge.count == 1 && safe.count == 1 {{ #FFFFFF }} else {{
+                if edge.count == 2 && safe.count == 2 {{ #FF0000 }} else {{ #000000 }}
+            }})
+        }}
+    }} grip {{}} trail {{}}");
+    let definition = open(source.as_bytes()).unwrap();
     let mut history = definition.frame_program().unwrap().history().unwrap();
     assert_eq!(
         history.notify(1.0, FrameNotification::Combo(100)),
@@ -368,6 +379,16 @@ fn rejects_failed_notifications_without_publishing_any_of_the_changes() {
         Ok(1)
     );
     assert_eq!(updates[0].paint, FramePaint::Solid([255; 3]));
+    for (time, combo) in [(2.5, 0), (3.0, 1), (3.5, 2)] {
+        history
+            .notify(time, FrameNotification::Combo(combo))
+            .unwrap();
+    }
+    assert_eq!(
+        history.evaluate(3.5, FrameHand::Right, 0.0, &mut updates),
+        Ok(1)
+    );
+    assert_eq!(updates[0].paint, FramePaint::Solid([255, 0, 0]));
 }
 
 #[test]
