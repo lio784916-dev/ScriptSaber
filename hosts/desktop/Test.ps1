@@ -36,6 +36,36 @@ function Click {
     'click ' + ($X / $Width).ToString('R', $culture) + ' ' + ($Y / $Height).ToString('R', $culture)
 }
 
+function Invoke-DesktopJsonSaveFailure {
+    param([string]$HostOptions, [string]$Name, [string]$Commands)
+    $path = "$output/missing-json-folder/$Name.json"
+    $stdout = "$output/$Name.stdout.txt"
+    $process = Start-Process -FilePath $exe -ArgumentList "$HostOptions --json $path $Commands" `
+        -RedirectStandardOutput $stdout -WindowStyle Hidden -Wait -PassThru
+    $reply = Get-Content -LiteralPath $stdout -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($process.ExitCode -ne 1 -or !$reply.jsonError -or (Test-Path -LiteralPath $path)) {
+        throw "Expected JSON save failure with exit code 1 in $stdout"
+    }
+    $reply
+}
+
+function Test-JsonSaveFailures {
+    param([string]$HostOptions, [string]$Label)
+    $savedName = "$Label-json-save"
+    $commands = "studio open $original --then ai save $savedName"
+    $success = Invoke-DesktopJsonSaveFailure $HostOptions "$Label-json-success" $commands
+    if ($success.ok -ne $true -or $success.results.Count -ne 2 -or !$success.results[1].result.saved -or
+        !(Test-Path -LiteralPath "$fixture/$savedName.scriptsaber" -PathType Leaf)) {
+        throw "$Label lost the successful command results or the saved file after JSON save failure"
+    }
+    $failure = Invoke-DesktopJsonSaveFailure $HostOptions "$Label-json-failure" `
+        'status --then key unknown --then ai save JsonNotReached'
+    if ($failure.ok -ne $false -or $failure.results.Count -ne 1 -or $failure.results[0].command -ne 'status' -or
+        $failure.error -notlike '*Unknown key*' -or (Test-Path -LiteralPath "$fixture/JsonNotReached.scriptsaber")) {
+        throw "$Label lost the partial command results or the command error after JSON save failure"
+    }
+}
+
 $targets = Get-Content -Raw -LiteralPath "$repo/tools/TestHarness/fixtures/workspace-targets.json" | ConvertFrom-Json
 
 function Tab-Centers {
@@ -379,6 +409,7 @@ try {
                     Test-AiCommands "live --pipe $pipe" 'live-ai'
                     Test-LiveTextFile $pipe
                     Test-LiveResults $pipe
+                    Test-JsonSaveFailures "live --pipe $pipe" 'live'
                 }
                 if ($window.HasExited) { throw "$pipe exited before quit" }
                 $commands = if ($width -eq 960 -and $language -eq 'en') {
@@ -397,6 +428,7 @@ try {
             }
         }
     }
+    Test-JsonSaveFailures $batch 'batch'
     Write-Output (Join-Path $repo $output)
 } finally {
     Pop-Location

@@ -501,20 +501,21 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR, int) {
             bool quit = false;
             response = desktop.execute(options.commands, quit);
         }
-        if (!options.json.empty()) write_bytes(options.json, utf8(response.Stringify()) + "\n");
     } catch (...) {
         response = error_response(failure_message());
-        if (!options.json.empty()) {
-            try {
-                write_bytes(options.json, utf8(response.Stringify()) + "\n");
-            } catch (...) {
-                response.SetNamedValue(L"jsonError", JsonValue::CreateStringValue(utf16(failure_message())));
-            }
+    }
+    bool json_saved = true;
+    if (!options.json.empty()) {
+        try {
+            write_bytes(options.json, utf8(response.Stringify()) + "\n");
+        } catch (...) {
+            response.SetNamedValue(L"jsonError", JsonValue::CreateStringValue(utf16(failure_message())));
+            json_saved = false;
         }
     }
     const bool ok = response.GetNamedBoolean(L"ok");
     if (!emit(std::wstring(response.Stringify()) + L"\n") && !ok && options.mode == Mode::Gui && !options.hidden) {
         MessageBoxW(nullptr, response.GetNamedString(L"error").c_str(), L"ScriptSaber", MB_ICONERROR | MB_OK);
     }
-    return ok ? 0 : 1;
+    return ok && json_saved ? 0 : 1;
 }
