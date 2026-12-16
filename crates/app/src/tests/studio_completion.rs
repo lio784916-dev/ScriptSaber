@@ -84,6 +84,7 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
         hints(&app, Language::En, HostKind::Web),
         [
             "Ctrl+Space Complete",
+            "F2 Edit value",
             "Ctrl/Cmd+Z/Y Undo/Redo",
             "Ctrl/Cmd+A Select all"
         ]
@@ -92,6 +93,7 @@ fn automatic_completion_selects_candidates_only_after_typing_on_wrapped_rows() {
         hints(&app, Language::Ja, HostKind::Vr),
         [
             "Ctrl+Space 補完",
+            "F2 値編集",
             "Ctrl+Z/Y 取り消し/やり直し",
             "Ctrl+A 全選択"
         ]

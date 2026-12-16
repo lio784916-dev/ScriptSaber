@@ -230,7 +230,12 @@ impl App {
         }
     }
 
-    pub(crate) fn studio_input(&mut self, input: Input, workspace: &Layout) {
+    pub(crate) fn studio_input(
+        &mut self,
+        input: Input,
+        modifiers: scriptsaber_ui::Modifiers,
+        workspace: &Layout,
+    ) {
         let editor_pane = self.catalog_pane();
         let studio = self.studio.as_mut().expect("source input has a workspace");
         let pane = workspace.pane;
@@ -253,7 +258,7 @@ impl App {
             Input::FocusLost => studio::Input::FocusLost,
             Input::RotationAxis { .. } | Input::ZoomAxis { .. } => return,
         };
-        let outcome = studio.input(input, workspace, &self.atlas, editor_pane);
+        let outcome = studio.input(input, modifiers, workspace, &self.atlas, editor_pane);
         if studio.preview_needs_refresh() {
             self.pane_ui_dirty |= Pane::Main.flag();
         }

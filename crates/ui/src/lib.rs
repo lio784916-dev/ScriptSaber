@@ -14,6 +14,7 @@ pub mod editor;
 pub mod engine;
 pub mod font;
 pub mod painter;
+pub mod popover;
 pub mod theme;
 
 /// Viewport dimensions in host pixels.
@@ -54,6 +55,7 @@ pub enum Key {
     Complete,
     Tab,
     Cut,
+    EditValue,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,4 +66,10 @@ pub enum Direction {
     Down,
     Home,
     End,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub shift: bool,
 }

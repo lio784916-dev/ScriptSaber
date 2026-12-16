@@ -165,6 +165,9 @@ namespace ScriptSaber.Interop
         internal const uint KEY_SELECT_DOWN = 22;
         internal const uint KEY_SELECT_HOME = 23;
         internal const uint KEY_SELECT_END = 24;
+        internal const uint KEY_EDIT_VALUE = 25;
+        internal const uint POINTER_CTRL = 1;
+        internal const uint POINTER_SHIFT = 2;
         internal const uint ACTION_CHOOSE_FOLDER = 1;
         internal const uint ACTION_READ_SOURCE = 2;
         internal const uint ACTION_SAVE_STATE = 3;

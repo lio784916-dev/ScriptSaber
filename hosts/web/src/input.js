@@ -6,10 +6,11 @@ import {
   KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_PASTE,
   KEY_REDO, KEY_RIGHT, KEY_SELECT_ALL, KEY_SELECT_DOWN, KEY_SELECT_END,
   KEY_SELECT_HOME, KEY_SELECT_LEFT, KEY_SELECT_RIGHT, KEY_SELECT_UP, KEY_TAB,
-  KEY_UNDO, KEY_UP, MAX_SOURCE_BYTES,
+  KEY_UNDO, KEY_UP, MAX_SOURCE_BYTES, KEY_EDIT_VALUE, POINTER_CTRL, POINTER_SHIFT,
 } from "./abi.generated.js";
 
 const keys = new Map([
+  ["F2", KEY_EDIT_VALUE],
   ["Backspace", KEY_BACKSPACE], ["Delete", KEY_DELETE], ["ArrowLeft", KEY_LEFT], ["ArrowRight", KEY_RIGHT], ["Home", KEY_HOME],
   ["End", KEY_END], ["Enter", KEY_ENTER], ["ArrowUp", KEY_UP], ["ArrowDown", KEY_DOWN], ["Tab", KEY_TAB],
 ]);
@@ -52,7 +53,8 @@ export function connectInput(canvas, textarea, runtime, io, update, report) {
   function point(event, kind, value = 0) {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    queue(kind, 0, (event.clientX - rect.left) / rect.width,
+    const modifiers = (event.ctrlKey || event.metaKey ? POINTER_CTRL : 0) | (event.shiftKey ? POINTER_SHIFT : 0);
+    queue(kind, modifiers, (event.clientX - rect.left) / rect.width,
       (event.clientY - rect.top) / rect.height, value);
   }
 

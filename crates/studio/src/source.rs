@@ -29,6 +29,7 @@ pub(crate) struct SourceEditor {
     upstream: bool,
     pub diagnostics: Vec<AnalysisDiagnostic>,
     analysis_revision: u64,
+    pub literals: Vec<scriptsaber_analysis::EditableLiteral>,
     completion_at: Option<(u64, usize)>,
     dismissed_at: Option<(u64, usize)>,
     pub completion: Option<Completion>,
@@ -46,8 +47,8 @@ impl SourceEditor {
         source_focused: bool,
         select_completion: bool,
     ) {
-        let revision = session.revision();
-        let position = (revision, session.cursor_byte());
+        let revision = session.editor_revision();
+        let position = (revision, session.editor_cursor());
         if self.dismissed_at != Some(position) {
             self.dismissed_at = None;
         }
@@ -63,8 +64,9 @@ impl SourceEditor {
             return;
         }
 
-        let analysis = analyze(session.current());
+        let analysis = analyze(session.editor_source());
         if refresh {
+            self.literals = analysis.editable_literals().to_vec();
             self.analysis_revision = revision;
             self.diagnostics = analysis.diagnostics().to_vec();
             self.detail_scroll = 0.0;

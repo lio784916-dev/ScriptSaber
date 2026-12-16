@@ -251,6 +251,7 @@ constexpr Key keys[]{
     {L"end", SCRIPTSABER_KEY_END},
     {L"enter", SCRIPTSABER_KEY_ENTER},
     {L"escape", SCRIPTSABER_KEY_ESCAPE},
+    {L"f2", SCRIPTSABER_KEY_EDIT_VALUE},
     {L"copy", SCRIPTSABER_KEY_COPY},
     {L"paste", SCRIPTSABER_KEY_PASTE},
     {L"up", SCRIPTSABER_KEY_UP},
@@ -534,7 +535,9 @@ void Desktop::input(uint32_t kind, uint32_t code, float x, float y, float value,
 }
 
 void Desktop::pointer(uint32_t kind, int x, int y, float value) {
-    input(kind, 0, static_cast<float>(x) / width_, static_cast<float>(y) / height_, value);
+    const uint32_t modifiers = (GetKeyState(VK_CONTROL) < 0 ? SCRIPTSABER_POINTER_CTRL : 0)
+        | (GetKeyState(VK_SHIFT) < 0 ? SCRIPTSABER_POINTER_SHIFT : 0);
+    input(kind, modifiers, static_cast<float>(x) / width_, static_cast<float>(y) / height_, value);
 }
 
 void Desktop::draw_frame() {

@@ -128,7 +128,7 @@ pub struct App {
     views: [Viewport; 3],
     main_view_set: bool,
     host: HostKind,
-    inputs: VecDeque<(Pane, Input)>,
+    inputs: VecDeque<(Pane, Input, scriptsaber_ui::Modifiers)>,
     actions: Actions,
     catalog: Catalog,
     settings: Settings,

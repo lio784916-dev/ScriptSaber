@@ -250,6 +250,35 @@ export async function checkStudio({
     await page.keyboard.insertText(suffix);
     await wait(text => scriptSaberTest.read().viewer.source?.source.includes(text), suffix);
   };
+  await clickEditor();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < "    let body = box(".length; ++i) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("F2");
+  await wait(() => scriptSaberTest.read().viewer.source?.editing);
+  await page.keyboard.insertText("75");
+  await page.screenshot({ path: fileURLToPath(new URL("value-editor.png", output)) });
+  result.screenshots.push("value-editor.png");
+  assert.equal((await state()).viewer.source.source, fixture);
+  await page.keyboard.press("Enter");
+  await wait(text => scriptSaberTest.read().viewer.source?.source === text, fixture.replace("68mm", "75mm"));
+  await page.keyboard.press("Control+z");
+  await wait(text => scriptSaberTest.read().viewer.source?.source === text, fixture);
+  check("inline-value-undo", { editing: (await state()).viewer.source.editing }, !(await state()).viewer.source.editing);
+
+  // The first HEX value wraps to the fourth display row at 1280 px.
+  await page.keyboard.down("Control");
+  await workClick(0.31, bodyTop + 34 + 4 + 6 + 34 + 4 + 3.5 * 23);
+  await page.keyboard.up("Control");
+  await wait(() => scriptSaberTest.read().viewer.source?.editing);
+  await page.keyboard.insertText("#2AD498");
+  await page.screenshot({ path: fileURLToPath(new URL("value-color.png", output)) });
+  result.screenshots.push("value-color.png");
+  await page.keyboard.press("Escape");
+  await wait(() => !scriptSaberTest.read().viewer.source?.editing);
+  check("inline-color-cancel", {}, (await state()).viewer.source.source === fixture);
   const suffix = " // 日本語 🟦";
   await edit(suffix);
   let edited = (await state()).viewer.source;
@@ -368,7 +397,7 @@ export async function checkStudio({
     await page.mouse.move(x + dx, y - 24);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
-  const history = index => workClick(index ? 0.75 : 0.25, bodyTop + 34 + 4 + 6 + 16);
+  const history = index => workClick((index + 0.5) / 3, bodyTop + 34 + 4 + 6 + 16);
   await drag(32);
   await page.mouse.up();
   await wait(value => scriptSaberTest.read().viewer.source.source !== value, edited.source);

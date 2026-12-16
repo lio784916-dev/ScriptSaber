@@ -92,6 +92,7 @@ impl DisplayMode {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum StudioAction {
+    ValueMode,
     Revert,
     Save,
     Source,

@@ -289,6 +289,7 @@ uint32_t key_code(WPARAM virtual_key) {
     case VK_HOME: return shift ? SCRIPTSABER_KEY_SELECT_HOME : SCRIPTSABER_KEY_HOME;
     case VK_END: return shift ? SCRIPTSABER_KEY_SELECT_END : SCRIPTSABER_KEY_END;
     case VK_RETURN: return SCRIPTSABER_KEY_ENTER;
+    case VK_F2: return SCRIPTSABER_KEY_EDIT_VALUE;
     case VK_ESCAPE: return SCRIPTSABER_KEY_ESCAPE;
     case VK_SPACE: return control ? SCRIPTSABER_KEY_COMPLETE : 0;
     case VK_TAB: return SCRIPTSABER_KEY_TAB;

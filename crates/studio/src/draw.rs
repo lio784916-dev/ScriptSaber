@@ -102,6 +102,7 @@ impl Studio {
             )
         };
         SourceView {
+            value_mode: self.value_mode,
             display: self.display_mode(),
             available_modes: DisplayMode::ALL.map(|mode| self.has_mode_data(mode)),
             section_is_rz: self
@@ -161,6 +162,9 @@ impl Studio {
             self.reveal_step(code, painter.atlas);
             if let Some(caret) = self.draw_source(painter, code) {
                 self.draw_signature(painter, code, caret);
+            }
+            if let Some(edit) = &self.literal {
+                edit.ui.draw(painter, code, language == Language::En);
             }
         }
         let filename = layout.slot(SlotId::FileInput);
@@ -229,7 +233,17 @@ impl Studio {
         host: HostKind,
     ) -> impl Iterator<Item = &'static str> + use<> {
         let tr = |en, ja| language.text(en, ja);
-        let hints = if !self.source.composing.is_empty() {
+        let hints = if self.literal.is_some() {
+            tr(
+                "Enter Apply\tEsc Cancel\tShift Fine",
+                "Enter 確定\tEsc 取消\tShift 微調整",
+            )
+        } else if self.value_mode {
+            tr(
+                "Text locked\tClick a value\tDrag numbers",
+                "本文ロック中\t値をクリック\t数値をドラッグ",
+            )
+        } else if !self.source.composing.is_empty() {
             tr("Esc Cancel composition", "Esc 変換取り消し")
         } else if self.source.keyboard_completion {
             tr(
@@ -243,13 +257,13 @@ impl Studio {
             )
         } else if matches!(host, HostKind::Web) {
             tr(
-                "Ctrl+Space Complete\tCtrl/Cmd+Z/Y Undo/Redo\tCtrl/Cmd+A Select all",
-                "Ctrl+Space 補完\tCtrl/Cmd+Z/Y 取り消し/やり直し\tCtrl/Cmd+A 全選択",
+                "Ctrl+Space Complete\tF2 Edit value\tCtrl/Cmd+Z/Y Undo/Redo\tCtrl/Cmd+A Select all",
+                "Ctrl+Space 補完\tF2 値編集\tCtrl/Cmd+Z/Y 取り消し/やり直し\tCtrl/Cmd+A 全選択",
             )
         } else {
             tr(
-                "Ctrl+Space Complete\tCtrl+Z/Y Undo/Redo\tCtrl+A Select all",
-                "Ctrl+Space 補完\tCtrl+Z/Y 取り消し/やり直し\tCtrl+A 全選択",
+                "Ctrl+Space Complete\tF2 Edit value\tCtrl+Z/Y Undo/Redo\tCtrl+A Select all",
+                "Ctrl+Space 補完\tF2 値編集\tCtrl+Z/Y 取り消し/やり直し\tCtrl+A 全選択",
             )
         };
         hints.split('\t')
@@ -331,6 +345,21 @@ impl Studio {
                 x + Editor::measure(&source[start..offset], painter.atlas)
             };
             painter.clip = content;
+            if self.value_mode && self.drag.is_none() {
+                let literals = &self.source.literals;
+                let first = literals.partition_point(|lit| lit.range.end <= start);
+                for lit in literals[first..]
+                    .iter()
+                    .take_while(|lit| lit.range.start < end)
+                {
+                    let left = x_at(painter, lit.range.start.max(start));
+                    let right = x_at(painter, lit.range.end.min(end));
+                    painter.fill(
+                        Rect::new(left, y + TEXT_ROW - 2., right, y + TEXT_ROW),
+                        ACCENT,
+                    );
+                }
+            }
             let selected_start = selection.start.max(start);
             let selected_end = selection.end.min(end);
             let newline_selected = row.newline && selection.start <= end && selection.end > end;

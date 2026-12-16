@@ -123,6 +123,9 @@ fn edit(vm: &ViewModel) -> Node {
     let history = row([
         action(vm, Undo, vm.tr("Undo", "元に戻す")),
         action(vm, Redo, vm.tr("Redo", "やり直す")),
+        toggle(vm.tr("Values", "値編集"), source.value_mode)
+            .action(UiAction::Studio(ValueMode))
+            .disabled(vm.saving),
     ])
     .gap(s.xs)
     .height(34.0);

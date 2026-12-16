@@ -9,6 +9,14 @@ use scriptsaber_views::{Language, Layout, Page, SlotId, TempoChange, UiAction};
 
 impl App {
     pub fn push_input(&mut self, pane: Pane, input: Input) -> Result<(), AppError> {
+        self.push_modified_input(pane, input, Default::default())
+    }
+    pub fn push_modified_input(
+        &mut self,
+        pane: Pane,
+        input: Input,
+        modifiers: scriptsaber_ui::Modifiers,
+    ) -> Result<(), AppError> {
         let valid = match &input {
             Input::Move(point) | Input::Press(point) | Input::Release(point) => valid_point(point),
             Input::Scroll { position, delta_y } => valid_point(position) && delta_y.is_finite(),
@@ -24,14 +32,14 @@ impl App {
         if self.inputs.len() >= 1024 {
             return Err(AppError::InvalidState);
         }
-        self.inputs.push_back((pane, input));
+        self.inputs.push_back((pane, input, modifiers));
         Ok(())
     }
 
     pub(crate) fn process_inputs(&mut self, dt: f32) {
         let mut rotation_axis = None;
         let mut zoom_axis = None;
-        while let Some((pane, input)) = self.inputs.pop_front() {
+        while let Some((pane, input, modifiers)) = self.inputs.pop_front() {
             if let Input::RotationAxis { position, axis } = input {
                 if pane == Pane::Main {
                     rotation_axis = Some((position, axis));
@@ -67,7 +75,7 @@ impl App {
                             Input::Move(_) | Input::Press(_) | Input::Release(_) | Input::FocusLost
                         )))
             {
-                self.studio_input(input, &layout);
+                self.studio_input(input, modifiers, &layout);
             }
             self.ensure_source_workspace();
         }

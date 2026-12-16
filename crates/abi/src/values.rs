@@ -59,6 +59,11 @@ abi_values! {
         SelectDown: KEY_SELECT_DOWN = 22,
         SelectHome: KEY_SELECT_HOME = 23,
         SelectEnd: KEY_SELECT_END = 24,
+        EditValue: KEY_EDIT_VALUE = 25,
+    }
+    enum PointerModifier {
+        Ctrl: POINTER_CTRL = 1,
+        Shift: POINTER_SHIFT = 2,
     }
     enum ActionKind as ActionKind {
         ChooseFolder: ACTION_CHOOSE_FOLDER = 1,

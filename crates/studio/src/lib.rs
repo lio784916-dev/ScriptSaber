@@ -22,6 +22,7 @@ use scriptsaber_preview::{
 pub mod ai;
 mod command;
 mod draw;
+mod literal;
 mod preview;
 mod section;
 mod source;
@@ -138,6 +139,8 @@ pub struct Studio {
     base: Arc<str>,
     file: Editor,
     source: SourceEditor,
+    value_mode: bool,
+    literal: Option<literal::Editing>,
     step_scroll_pending: bool,
     isolate_step: bool,
     preview: Preview,
@@ -207,6 +210,8 @@ impl Studio {
             base,
             file: editor,
             source,
+            value_mode: false,
+            literal: None,
             step_scroll_pending: false,
             isolate_step: false,
             preview: Preview::default(),
@@ -381,6 +386,7 @@ impl Studio {
             && self.file.preedit.is_empty()
             && self.source.composing.is_empty()
             && !self.is_editing()
+            && !(paste == Paste::Source && self.value_mode)
         {
             if let Err(error) = text.and_then(|text| self.paste(paste, text, layout, atlas)) {
                 self.status = error.to_string();
@@ -403,9 +409,11 @@ impl Studio {
     }
 
     pub fn page_changed(&mut self, editor_focused: bool) {
+        self.cancel_literal();
         self.cancel_pointer();
         self.pending_clipboard = None;
         self.set_editor_focus(editor_focused);
+        self.update_analysis(false);
         self.invalidate_preview();
     }
 
@@ -491,6 +499,8 @@ impl Studio {
             "dirty": self.dirty(),
             "status": self.status,
             "saving": self.pending_save.is_some(),
+            "valueMode":self.value_mode,
+            "editing":self.is_editing(),
             "diagnostics": self.source.diagnostics.len(),
             "candidates": self.source.completion.as_ref().map_or(0, |list| list.candidates.len()),
             "stop": stop, "steps": count, "stale": stale,
@@ -602,7 +612,8 @@ impl Studio {
     }
 
     fn update_analysis(&mut self, select_completion: bool) {
-        let source_focused = self.focus == Some(StudioAction::Source) && !self.is_editing();
+        let source_focused =
+            self.focus == Some(StudioAction::Source) && !self.is_editing() && !self.value_mode;
         self.source
             .update_analysis(&self.session, source_focused, select_completion);
     }
@@ -610,24 +621,31 @@ impl Studio {
     pub fn input(
         &mut self,
         input: Input,
+        modifiers: scriptsaber_ui::Modifiers,
         layout: &Layout,
         atlas: &Atlas,
         editor_pane: Pane,
     ) -> Result<Intent> {
         let typed = matches!(&input, Input::Text(text) if !text.is_empty());
-        let outcome = self.edit_input(input, layout, atlas, editor_pane);
-        self.update_analysis(typed && outcome.is_ok());
+        let outcome = self.edit_input(input, modifiers, layout, atlas, editor_pane);
+        if self.drag.is_none() || self.session.editor_revision() == self.session.revision() {
+            self.update_analysis(typed && outcome.is_ok());
+        }
         outcome
     }
 
     fn edit_input(
         &mut self,
         input: Input,
+        modifiers: scriptsaber_ui::Modifiers,
         layout: &Layout,
         atlas: &Atlas,
         editor_pane: Pane,
     ) -> Result<Intent> {
         if self.pending_save.is_some() {
+            return Ok(Intent::None);
+        }
+        if self.literal_input(&input, modifiers, layout, atlas, editor_pane)? {
             return Ok(Intent::None);
         }
         let pane = layout.pane as usize;
@@ -1012,6 +1030,11 @@ impl Studio {
         let revision = self.session.revision();
         let (stop, count, stale) = self.session.selected_step();
         match control {
+            ValueMode => {
+                self.value_mode = !self.value_mode;
+                self.pending_clipboard = None;
+                self.change_focus(Some(Source));
+            }
             Revert => return Ok(Intent::Revert),
             Save => return Ok(Intent::Save),
             Undo => self.history(true, revision, layout, atlas)?,

@@ -10,6 +10,7 @@ mod studio_ai_query;
 mod studio_camera;
 mod studio_completion;
 mod studio_composition;
+mod studio_literal;
 mod studio_playback;
 mod studio_preview_modes;
 mod studio_section;

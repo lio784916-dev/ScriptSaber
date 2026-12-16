@@ -53,6 +53,7 @@ pub struct EventRow {
 }
 
 pub struct SourceView {
+    pub value_mode: bool,
     pub display: DisplayMode,
     pub available_modes: [bool; DisplayMode::ALL.len()],
     pub section_is_rz: bool,

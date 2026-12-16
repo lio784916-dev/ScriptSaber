@@ -275,6 +275,7 @@ unsafe extern "C" fn scriptsaber_push_input_v1(
                 KEY_END => Input::Key(Key::End),
                 KEY_ENTER => Input::Key(Key::Enter),
                 KEY_ESCAPE => Input::Key(Key::Escape),
+                KEY_EDIT_VALUE => Input::Key(Key::EditValue),
                 KEY_COPY => Input::Key(Key::Copy),
                 KEY_PASTE => Input::Key(Key::Paste),
                 KEY_UP => Input::Key(Key::Up),
@@ -315,7 +316,22 @@ unsafe extern "C" fn scriptsaber_push_input_v1(
             },
             _ => return Err(Status::InvalidArgument),
         };
-        app.push_input(pane, input)?;
+        let flags = if matches!(
+            event.kind,
+            INPUT_MOVE | INPUT_PRESS | INPUT_RELEASE | INPUT_SCROLL
+        ) {
+            event.code
+        } else {
+            0
+        };
+        app.push_modified_input(
+            pane,
+            input,
+            scriptsaber_ui::Modifiers {
+                ctrl: flags & POINTER_CTRL != 0,
+                shift: flags & POINTER_SHIFT != 0,
+            },
+        )?;
         Ok(())
     })
 }

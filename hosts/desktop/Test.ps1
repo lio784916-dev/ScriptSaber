@@ -103,7 +103,7 @@ function Test-DesktopHelp {
     $help = Get-Content -LiteralPath $path -Raw -Encoding UTF8
     $keys = (($help -split 'Keys: ')[-1].Trim() -split ', ')
     if ($process.ExitCode -ne 0 -or !$help.Contains('[hand both|left|right]') -or
-        ($keys | Sort-Object -Unique).Count -ne 24 -or 'select-end' -notin $keys) {
+        ($keys | Sort-Object -Unique).Count -ne 25 -or 'f2' -notin $keys -or 'select-end' -notin $keys) {
         throw "Incomplete capture or keyboard help in $path"
     }
 }
@@ -320,6 +320,16 @@ try {
         (Test-Path -LiteralPath $derived) -or $restored[-1].saved.events -contains $false) {
         throw 'Adjusted reload or Reset failed'
     }
+    $literalFile = "$output/value.scriptsaber"
+    $literalSource = 'let a = 2mm blade { let body = box(a, 4mm, 5mm) } grip {} trail {}'
+    Set-Content -LiteralPath $literalFile -Value $literalSource -Encoding Ascii -NoNewline
+    $operations = @("studio open $literalFile", 'key home') + @('key right') * $literalSource.IndexOf('2mm') +
+        @('key f2', 'text 8', "capture $output/value.png", 'key enter', 'key undo')
+    $values = @(Invoke-Desktop $batch 'value' ($operations -join ' --then '))
+    if (!$values[-3].status.viewer.source.editing -or $values[-3].status.viewer.source.source -ne $literalSource -or
+        $values[-2].status.viewer.source.source -ne $literalSource.Replace('2mm','8mm') -or
+        $values[-1].status.viewer.source.source -ne $literalSource) { throw 'Inline value preview, commit or undo failed' }
+
     $commands = "studio open $studioFixture --then studio diagnostics --then studio steps " +
         '--then studio step 1 --then studio step 2 --then studio step 17 --then studio step last ' +
         "--then capture $output/source-preview.png"

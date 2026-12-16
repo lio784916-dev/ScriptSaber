@@ -35,6 +35,10 @@ Windows DLL（`scriptsaber.dll`）と WebAssembly（`scriptsaber.wasm`）が共�
 
 ## 4. サブシステム別の契約要点
 
+### ソースの値編集入力
+
+Desktop と Web は F2 を `KEY_EDIT_VALUE` として渡す。移動・押下・解放・スクロール時の `InputEvent.code` はイベント時点の修飾キーを表し、`POINTER_CTRL` と `POINTER_SHIFT` のビット和とする。修飾なしは 0 とする。
+
 ### 非同期 I/O キューとコマンド操作
 
 - `poll_action` は FIFO で要求を取り出し、`Ok` の時点でキューから消費する。各要求 ID は 1 回だけ `complete_io`（`Success` / `Canceled` / `Failed`）で完了できる。未受領＋未完了の上限は **128 件**。完了データが入出力上限を超える場合は受領前に拒否する。受領後に本文の構文エラーなどが判明した場合は ID を消費済みなので、再試行には新しい要求が必要。
