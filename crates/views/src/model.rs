@@ -10,6 +10,7 @@ pub struct ViewModel {
     pub status: String,
     pub playback: &'static str,
     pub tempo: String,
+    pub preview_marks: bool,
     pub preview_hand: scriptsaber_preview::HandSelection,
     pub preview_handheld: bool,
     pub file_menu: bool,

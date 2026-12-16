@@ -106,14 +106,15 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
     let swing_text = match vm.host {
         HostKind::VrSolo => 10.5,
         HostKind::Vr => THEME.text.small,
-        HostKind::Desktop | HostKind::Web => 12.5,
+        HostKind::Desktop | HostKind::Web => 11.0,
     };
     let tempo_text = if vm.host == HostKind::VrSolo {
         swing_text
     } else {
         THEME.text.small
     };
-    let swing = row([
+    let vr = uses_world_preview(vm.host);
+    let mut controls = vec![
         button(vm.language.text("Slower", "遅く"))
             .grow(0.85)
             .control_text_size(swing_text)
@@ -135,19 +136,33 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
             HandSelection::Right => vm.tr("Right", "右"),
             HandSelection::Left => vm.tr("Left", "左"),
         })
-        .grow(0.85)
+        .grow(if vr { 0.85 } else { 1.05 })
         .control_text_size(swing_text)
         .action(UiAction::CyclePreviewHand),
+    ];
+    if !vr {
+        controls.push(
+            button(vm.tr("Marks", "目印"))
+                .grow(0.75)
+                .selected(vm.preview_marks)
+                .disabled(
+                    vm.source
+                        .as_ref()
+                        .is_some_and(|source| source.display != DisplayMode::Preview),
+                )
+                .control_text_size(swing_text)
+                .action(UiAction::TogglePreviewMarks),
+        );
+    }
+    controls.push(
         button(vm.tr("Reset view", "視点リセット"))
-            .grow(1.5)
+            .grow(if vr { 1.5 } else { 1.37 })
             .control_text_size(swing_text)
             .action(UiAction::ResetPreviewView),
-    ])
-    .gap(s.xs)
-    .height(36.0);
+    );
+    let swing = row(controls).gap(if vr { s.xs } else { 2.0 }).height(36.0);
     let mut content = Vec::new();
     let mut field = field(SlotId::Preview, THEME.palette.preview_bg).below(SlotId::FileMenu);
-    let vr = uses_world_preview(vm.host);
     if vm.page.uses_studio() {
         content.push(source::preview_controls(vm));
         let mut surface = slot(SlotId::SourcePreviewContent);

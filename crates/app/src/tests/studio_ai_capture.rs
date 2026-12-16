@@ -61,6 +61,19 @@ fn ai_capture_sizes_are_optional_and_restore_the_normal_layout() {
     }
     let default_size = reply(&mut app, "ai capture", "");
     assert!(default_size["result"].get("captureSize").is_none());
+    workspace_hit(&mut app, UiAction::TogglePreviewMarks);
+    let marked = reply(&mut app, "ai capture", "");
+    assert_eq!(
+        marked["result"]["capturePreviewRect"],
+        default_size["result"]["capturePreviewRect"]
+    );
+    let layout = app.layout(Pane::Main);
+    let crop = layout.slot(SlotId::Preview);
+    let toggle = layout.action_rect(UiAction::TogglePreviewMarks).unwrap();
+    assert_eq!(marked["result"]["capturePreviewRect"], json!(crop.0));
+    assert!(!crop.intersect(toggle).has_area());
+    assert_eq!(app.preview_scene().grid_count, 0);
+    assert!(app.projected_grid.is_none());
     for invalid in [
         "128",
         "2049",
@@ -89,6 +102,19 @@ fn ai_capture_sizes_are_optional_and_restore_the_normal_layout() {
     let frame = Rect::new(0.0, 0.0, 1280.0, 720.0);
     assert_eq!(app.layout(Pane::Main).viewport, frame);
     assert_eq!(app.preview_scene().clip_rect, frame.0);
+    assert_eq!(app.preview_scene().grid_count, 0);
+    assert!(
+        app.ui_mesh(Pane::Main)
+            .unwrap()
+            .vertices
+            .iter()
+            .any(|v| v.color == scriptsaber_ui::painter::rgba(0xc73343))
+    );
+    assert!(
+        app.layout(Pane::Main)
+            .action_rect(UiAction::TogglePreviewMarks)
+            .is_none()
+    );
     assert!(!app.layout(Pane::Main).slot(SlotId::AiCommand).has_area());
 
     assert_eq!(reply(&mut app, "ai-capture-done", "")["ok"], true);

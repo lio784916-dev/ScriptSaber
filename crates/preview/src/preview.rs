@@ -21,6 +21,7 @@ pub struct PlacedPreview {
     pub scene: PreviewScene,
     pub meshes: Vec<PreviewMesh>,
     pub trails: Vec<PreviewTrail>,
+    pub saber_visible: bool,
     pub grid: Vec<PreviewGridLine>,
     bounds: SweepBounds,
     fit: PreviewFit,
@@ -125,6 +126,7 @@ impl PlacedPreview {
         };
         let focused = *focus != Focus::All;
         let visible = clip.has_area() && !matches!(display, Display::Studio { visible: false });
+        self.saber_visible = visible && material.is_none();
         let model = visible && world_preview && material.is_none();
         let still = AxialDrag::default();
         let axial_drag = if world_preview && material.is_some() {

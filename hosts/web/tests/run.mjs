@@ -11,7 +11,7 @@ import { checkStartupEscape, installProbe, measureScreenshot, measureSphereSrgb 
 import { checkImports, checkStudio, fixtureName } from "./studio.mjs";
 import { checkCatalogLimits, checkSaveConflicts } from "./save.mjs";
 import { checkDownloads, checkStaticDownloads, checkHistory } from "./downloads.mjs";
-import { measureOptics, measurePcOptics, checkTrails } from "./surface-reference.mjs";
+import { measureOptics, measurePcOptics, checkTrails, checkTrailBlends } from "./surface-reference.mjs";
 import { spheres, sphereView } from "./desktop-surfaces.mjs";
 
 const prefix = "/preview/scriptsaber/";
@@ -379,22 +379,7 @@ try {
   await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
 
   stage = "single-trail-blends";
-  for (const blend of ["alpha", "additive"]) {
-    const name = `trail-${blend}.scriptsaber`;
-    await drop(name, Buffer.from(`blade { let body = box(52mm, 32mm, 700mm) }
-grip {}
-trail { let ribbon = plane(bottom = 0mm, top = 700mm, blend = ${blend}) }`));
-    await selected(name);
-    await page.evaluate(() => { scriptSaberTest.draws = {}; });
-    await swingButton("play");
-    await wait(() => scriptSaberTest.draws.alpha || scriptSaberTest.draws.additive);
-    const { draws } = await state();
-    check(`webgl2-trail-${blend}-only`, draws, !draws.invalid && draws.surface > 0
-      && (blend === "alpha" ? draws.alpha > 0 && draws.alpha === draws.bloomOnly && !draws.additive
-        : draws.additive > 0 && !draws.alpha && !draws.bloomOnly));
-    await swingButton("play");
-    await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
-  }
+  await checkTrailBlends({ page, check, wait, drop, selected, state, screenshot, swingButton, previewWidth, swingY });
 
   stage = "surface-textures-and-halo";
   const surface = (material, color = "#808080") => `let finish = material().color(${color})${material}

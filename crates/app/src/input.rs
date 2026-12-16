@@ -379,6 +379,11 @@ impl App {
                 }
             }
             UiAction::ResetPreviewView => self.reset_preview_view(),
+            UiAction::TogglePreviewMarks => {
+                self.preview_marks = !self.preview_marks;
+                self.scene_dirty = true;
+                self.ui_dirty = true;
+            }
             UiAction::CyclePreviewHand => self.set_preview_hand(self.preview_hand.next()),
             UiAction::FileMenu => self.set_file_menu(true),
             UiAction::ExportSession => self.export_session(),

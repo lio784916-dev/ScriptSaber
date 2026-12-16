@@ -69,6 +69,7 @@ fn view_model(app: &App, pane: Pane, page: Page) -> ViewModel {
         } else {
             tr("Stop", "停止")
         },
+        preview_marks: app.preview_marks,
         preview_hand: app.preview_hand,
         preview_handheld: app.preview_handheld,
         tempo: tempo_label(app.swing.bpm().unwrap_or(app.settings.swing_bpm)),
@@ -273,12 +274,22 @@ impl App {
         } else {
             None
         };
+        let marks = (pane == Pane::Main && self.preview_marks)
+            .then(|| {
+                self.active_source()
+                    .map_or(&self.preview, Studio::placed_preview)
+            })
+            .filter(|preview| preview.saber_visible)
+            .map(|preview| Rect(preview.scene.clip_rect));
         let mut painter = Painter {
             mesh: UiMesh::default(),
             atlas: &mut self.atlas,
             clip: layout.viewport,
         };
         let tip = layout.paint_base(&mut painter, target);
+        if let Some(clip) = marks {
+            draw_marks(&mut painter, clip);
+        }
         if pane == Pane::Main
             && let Some(grid) = self.projected_grid
         {
@@ -314,6 +325,26 @@ impl App {
         }
         layout.paint_overlay(&mut painter);
         self.meshes[pane as usize] = painter.mesh;
+    }
+}
+
+fn draw_marks(painter: &mut Painter<'_>, clip: Rect) {
+    use scriptsaber_ui::painter::rgba;
+    let r = clip.width().min(clip.height()) * 0.105;
+    let x = clip.left() + clip.width() * 0.5;
+    painter.fill(clip, rgba(0x151c26));
+    for (side, color) in [(-1.0, 0xc73343), (1.0, 0x236bd0)] {
+        let cx = x + side * 1.45 * r;
+        let cy = clip.center_y();
+        painter.fill(Rect::new(cx - r, cy - r, cx + r, cy + r), rgba(color));
+        for edge in [-1.0, 1.0] {
+            painter.line(
+                [cx + edge * r * 0.61, cy - side * r * 0.27],
+                [cx - edge * r * 0.085, cy + side * r * 0.425],
+                r * 0.24,
+                rgba(0xffffff),
+            );
+        }
     }
 }
 

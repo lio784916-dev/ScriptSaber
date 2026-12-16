@@ -465,6 +465,16 @@ trail { let ribbon = plane(bottom = 0mm, top = 1m, duration = 150ms) }",
         (both.mesh_count, both.trail_count, both.grid_count),
         (2, 2, 18)
     );
+    click_control(&mut app, UiAction::TogglePreviewMarks);
+    let marked = app.preview_scene();
+    assert_eq!(marked.grid_count, 0);
+    assert!(app.projected_grid.is_none());
+    assert_eq!(marked.eye_m, both.eye_m);
+    assert_eq!(marked.target_m, both.target_m);
+    assert_eq!(marked.hand, both.hand);
+    assert_eq!(marked.trail_count, both.trail_count);
+    click_control(&mut app, UiAction::TogglePreviewMarks);
+    assert_eq!(app.preview_scene().grid_count, both.grid_count);
     for (hand, y, [min, max]) in [
         (HandSelection::Right, -0.12, [-0.3, 0.0]),
         (HandSelection::Left, 0.12, [0.0, 0.3]),

@@ -155,7 +155,9 @@ impl App {
         let mut scene = self
             .active_source()
             .map_or(self.preview.scene, studio::Studio::scene);
-        if uses_world_preview(self.host) && scene.mesh_count == 0 && scene.trail_count == 0 {
+        if self.preview_marks
+            || (uses_world_preview(self.host) && scene.mesh_count == 0 && scene.trail_count == 0)
+        {
             scene.grid_count = 0;
         }
         scene
