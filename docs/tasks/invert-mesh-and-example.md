@@ -18,6 +18,6 @@ order: 10
 ## やること・受け入れ条件
 
 - [x] 複製・膨張・裏返しの構文、継承範囲、幾何仕様を合意する
-- [ ] `crates/model`・`crates/geometry`・`crates/lang`・`crates/analysis` に実装と単体テストを追加する
+- [x] `crates/model`・`crates/geometry`・`crates/lang`・`crates/analysis` に実装と単体テストを追加する
 - [ ] 3 操作を組み合わせたインバート作例を `examples/` へ追加し、Desktop / Web / PC Mod の左右両手で背面カリングと輪郭発光が一致することを確認する
-- [ ] [言語仕様](../spec/language.md) と [README](../../README.md)（内蔵作例一覧）を同期し、精読予算・全テストを通す
+- [x] [言語仕様](../spec/language.md) と [README](../../README.md)（内蔵作例一覧）を同期し、精読予算・全テストを通す

@@ -1,5 +1,5 @@
 use scriptsaber_model::{
-    EvaluatedMesh, Mesh, MeshDefinition, MeshKind, MeshSource, SaberDefinition,
+    EvaluatedMesh, Mesh, MeshDefinition, MeshKind, MeshPart, MeshSource, SaberDefinition,
     catalog::{DEFAULT_ROUND_ROWS, DEFAULT_ROUND_SEGMENTS},
 };
 
@@ -44,6 +44,11 @@ pub fn build_mesh(definition: &MeshDefinition) -> Mesh {
 
 fn evaluated_mesh(mesh: Mesh) -> EvaluatedMesh {
     EvaluatedMesh {
+        parts: vec![MeshPart {
+            vertices: mesh.positions.len(),
+            indices: mesh.indices.len(),
+            inverted: false,
+        }],
         positions: mesh
             .positions
             .into_iter()
@@ -62,6 +67,10 @@ pub trait EvaluatedMeshGeometry {
     fn rotate(&mut self, degrees: [f64; 3], about_center: bool);
     fn bend(&mut self, degrees: f64, axis: usize) -> bool;
     fn twist(&mut self, degrees: f64);
+    /// 正の有限距離だけ各立体を外側へ広げる。結果は valid_transform で検査する。
+    fn inflate(&mut self, distance: f64);
+    /// すべての部品で法線と巻き順を反転する。
+    fn invert(&mut self);
     fn flat_vertex_count(&self) -> usize;
     fn output_positions(&self, adjust: [f32; 3]) -> impl Iterator<Item = [f32; 3]> + '_;
     fn valid_transform(&self, adjust: [f32; 3]) -> bool;
@@ -77,6 +86,7 @@ trait MeshCopies {
 impl MeshCopies for EvaluatedMesh {
     fn append(&mut self, other: &Self) {
         let offset = self.positions.len() as u32;
+        self.parts.extend_from_slice(&other.parts);
         self.positions.extend_from_slice(&other.positions);
         self.normals.extend_from_slice(&other.normals);
         self.uvs.extend_from_slice(&other.uvs);
@@ -86,6 +96,7 @@ impl MeshCopies for EvaluatedMesh {
 
     fn repeat(&mut self, count: usize, mut transform: impl FnMut(&mut Self, usize)) {
         let mut result = Self {
+            parts: Vec::with_capacity(self.parts.len() * count),
             positions: Vec::with_capacity(self.positions.len() * count),
             normals: Vec::with_capacity(self.normals.len() * count),
             uvs: Vec::with_capacity(self.uvs.len() * count),
@@ -212,6 +223,41 @@ impl EvaluatedMeshGeometry for EvaluatedMesh {
         }
     }
 
+    fn invert(&mut self) {
+        for part in &mut self.parts {
+            part.inverted = !part.inverted;
+        }
+        for triangle in self.indices.as_chunks_mut::<3>().0 {
+            triangle.swap(1, 2);
+        }
+        for n in &mut self.normals {
+            *n = n.map(|x| -x);
+        }
+    }
+
+    fn inflate(&mut self, distance: f64) {
+        // UV や陰影用の分割を位置で束ねる。別の立体との接触は継ぎ目に含めない。
+        let mut start = 0;
+        for part in &self.parts {
+            let end = start + part.vertices;
+            let mut groups = std::collections::HashMap::new();
+            for (i, point) in self.positions[start..end].iter().enumerate() {
+                let key = point.map(|x| if x == 0.0 { 0 } else { x.to_bits() });
+                groups.entry(key).or_insert_with(Vec::new).push(start + i);
+            }
+            for group in groups.values() {
+                let offset = corner_offset(group, &self.normals);
+                let d = if part.inverted { -distance } else { distance };
+                let point = self.positions[group[0]];
+                let moved = std::array::from_fn(|i| point[i] + d * offset[i]);
+                for &index in group {
+                    self.positions[index] = moved;
+                }
+            }
+            start = end;
+        }
+    }
+
     fn flat_vertex_count(&self) -> usize {
         self.indices.len()
     }
@@ -242,25 +288,65 @@ impl EvaluatedMeshGeometry for EvaluatedMesh {
             return false;
         }
 
-        let origin = positions[0].map(f64::from);
-        let mut volume = 0.0;
-        for triangle in self.indices.as_chunks::<3>().0 {
-            let [a, b, c] = triangle.map(|index| positions[index as usize].map(f64::from));
-            let ab = std::array::from_fn(|axis| b[axis] - a[axis]);
-            let ac = std::array::from_fn(|axis| c[axis] - a[axis]);
-            let outward = cross(ab, ac);
-            if !triangle.iter().all(|&index| {
-                let normal = normals[index as usize].map(f64::from);
-                normal.iter().all(|value| value.is_finite()) && dot(outward, normal) > 0.0
-            }) {
+        let mut indices = self.indices.as_slice();
+        for part in &self.parts {
+            let (current, rest) = indices.split_at(part.indices);
+            indices = rest;
+            let origin = positions[current[0] as usize].map(f64::from);
+            let mut volume = 0.0;
+            for triangle in current.as_chunks::<3>().0 {
+                let [a, b, c] = triangle.map(|index| positions[index as usize].map(f64::from));
+                let ab = std::array::from_fn(|axis| b[axis] - a[axis]);
+                let ac = std::array::from_fn(|axis| c[axis] - a[axis]);
+                let outward = cross(ab, ac);
+                if !triangle.iter().all(|&index| {
+                    let normal = normals[index as usize].map(f64::from);
+                    normal.iter().all(|value| value.is_finite()) && dot(outward, normal) > 0.0
+                }) {
+                    return false;
+                }
+                volume += dot(outward, std::array::from_fn(|axis| a[axis] - origin[axis]));
+            }
+            // A rounded solid (e.g. a cone with its apex in the cap plane) can
+            // lose all volume while retaining non-degenerate individual triangles.
+            let signed_volume = if part.inverted { -volume } else { volume };
+            if signed_volume <= 0.0 {
                 return false;
             }
-            volume += dot(outward, std::array::from_fn(|axis| a[axis] - origin[axis]));
         }
-        // A rounded solid (e.g. a cone with its apex in the cap plane) can
-        // lose all volume while retaining non-degenerate individual triangles.
-        volume > 0.0
+        true
     }
+}
+
+// 単位距離だけ平行移動した各面の交点を求める。変位 v は n・v = 1 を
+// 満たすので、法線の差すべてに直交する。差の長いものから基底を選ぶ。
+fn corner_offset(group: &[usize], normals: &[[f64; 3]]) -> [f64; 3] {
+    let directions = || group.iter().map(|&i| normalized(normals[i]));
+    let a = normalized(normals[group[0]]);
+    if group.len() == 1 {
+        return a;
+    }
+    let differences = || directions().map(|n| std::array::from_fn(|i| n[i] - a[i]));
+    let longest = |x: &[f64; 3], y: &[f64; 3]| dot(*x, *x).total_cmp(&dot(*y, *y));
+    let u = differences().max_by(longest).unwrap();
+    if dot(u, u) < 1e-24 {
+        return a;
+    }
+    let axis = differences().map(|v| cross(u, v)).max_by(longest).unwrap();
+    let direction = if dot(axis, axis) < 1e-24 * dot(u, u) {
+        // 2 面の二等分線。鋭角でも 1 + cos の桁落ちを避ける。
+        normalized(cross(u, cross(a, u)))
+    } else {
+        normalized(axis)
+    };
+    let height = dot(direction, a);
+    if directions().all(|n| (dot(direction, n) - height).abs() <= 1e-6 * height.abs()) {
+        return direction.map(|x| x / height);
+    }
+    // 多数の面が集まり共通の交点がない場合は平均法線方向に近似する。
+    let sum = directions().fold([0.0; 3], |s, n| std::array::from_fn(|i| s[i] + n[i]));
+    let scale = group.len() as f64 / dot(sum, sum);
+    sum.map(|x| x * scale)
 }
 
 fn z_range(mesh: &EvaluatedMesh) -> [f64; 2] {
@@ -280,10 +366,13 @@ fn flatten_normals(mesh: &mut EvaluatedMesh) {
         let [a, b, c] = indices.map(|index| mesh.positions[index]);
         let ab = std::array::from_fn(|axis| b[axis] - a[axis]);
         let ac = std::array::from_fn(|axis| c[axis] - a[axis]);
-        // This cross product follows the outward index order used by Unity.
+        // 裏返した部品も現在の巻き順に合わせて面法線を求める。
         normals.extend([normalized(cross(ab, ac)); 3]);
         positions.extend([a, b, c]);
         uvs.extend(indices.map(|index| mesh.uvs[index]));
+    }
+    for part in &mut mesh.parts {
+        part.vertices = part.indices;
     }
     mesh.positions = positions;
     mesh.normals = normals;

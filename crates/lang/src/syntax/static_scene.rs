@@ -190,6 +190,27 @@ impl<'a> Parser<'a> {
                                     meshes,
                                 )?;
                                 (mesh, "merge", value_start, None)
+                            } else if head == "copy" && self.rest().starts_with('(') {
+                                self.punctuation('(')?;
+                                let (source, at) = self.identifier()?;
+                                self.punctuation(')')?;
+                                let Some(original) =
+                                    meshes[block_start..].iter().find(|m| m.name() == source)
+                                else {
+                                    return Err(self.error(
+                                        at,
+                                        format!("unknown live mesh `{source}` in this part"),
+                                    ));
+                                };
+                                self.reserve_mesh(
+                                    budget,
+                                    value_start,
+                                    original.mesh.vertex_count(),
+                                )?;
+                                self.inherit_mesh_paths(kind, source);
+                                let mut mesh = original.clone();
+                                mesh.name = name.into();
+                                (mesh, "copy", value_start, None)
                             } else {
                                 let (geometry, operation, start) = self.mesh_geometry(
                                     head,
@@ -794,6 +815,23 @@ impl<'a> Parser<'a> {
                     outline_affects_depth |= degrees != 0.0;
                     MeshEffect::Transform
                 }
+                "inflate" => {
+                    self.skip_trivia();
+                    let at = self.offset;
+                    let distance = self.number_expression(&resolve)?.number;
+                    if distance.dimension != Dimension::Length
+                        || !distance.value.is_finite()
+                        || distance.value <= 0.0
+                    {
+                        return Err(self.error(at, "inflate requires a positive finite length"));
+                    }
+                    mesh.mesh.inflate(distance.value);
+                    MeshEffect::Transform
+                }
+                "invert" => {
+                    mesh.mesh.invert();
+                    MeshEffect::Transform
+                }
                 "twist" => {
                     let degrees = self.deformation_angle(&resolve, "twist", MAX_TWIST_DEGREES)?;
                     mesh.mesh.twist(degrees);
@@ -910,7 +948,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(self.error(
                         start,
-                        "expected `scale`, `move`, `rotate`, `bend`, `twist`, `flat`, `radial`, `linear`, `mirror`, `material`, `color`, `emission`, or `unlit`",
+                        "expected `scale`, `move`, `rotate`, `bend`, `twist`, `inflate`, `invert`, `flat`, `radial`, `linear`, `mirror`, `material`, `color`, `emission`, or `unlit`",
                     ));
                 }
             };

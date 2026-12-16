@@ -57,7 +57,7 @@ docs/                        ビジョン・タスク・仕様・開発手順
 tools/                       ビルド・梱包・検証用スクリプト
 ```
 
-内蔵作例の本文は [examples/](examples/) で読めます。
+[内蔵作例一覧](examples/) の [Invert](examples/invert.scriptsaber) は、黒い刀身を複製して膨らませ、裏返した背面だけで輪郭を光らせる例です。
 
 ## ビルド・テスト・配布
 

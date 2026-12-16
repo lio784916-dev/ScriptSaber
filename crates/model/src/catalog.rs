@@ -406,6 +406,7 @@ pub const OPERATIONS: &[Operation] = &[
     property(EventHistory, "elapsed", TIME),
     property(EventHistory, "count", SCALAR),
     call(None, "path2", Path2, XY),
+    call(None, "copy", Mesh, &[positional("mesh", Mesh)]),
     call(
         None,
         "merge",
@@ -558,6 +559,13 @@ pub const OPERATIONS: &[Operation] = &[
             MAX_TWIST_DEGREES,
         )],
     ),
+    call(
+        Some(Mesh),
+        "inflate",
+        Mesh,
+        &[positive(positional("distance", LENGTH), None)],
+    ),
+    call(Some(Mesh), "invert", Mesh, &[]),
     call(Some(Mesh), "flat", Mesh, &[]),
     call(
         Some(Mesh),
@@ -878,4 +886,20 @@ pub fn frame_reserved(name: &str) -> bool {
             | "true"
             | "false"
     ) || FrameEvent::from_name(name).is_some()
+}
+
+#[test]
+fn copy_and_shell_signatures() {
+    assert_eq!(
+        mesh_constructor("copy").unwrap().parameters,
+        &[positional("mesh", Mesh)]
+    );
+    let inflate = operation(Some(Mesh), "inflate").unwrap();
+    assert_eq!(
+        inflate.parameters,
+        &[positive(positional("distance", LENGTH), None)]
+    );
+    let invert = operation(Some(Mesh), "invert").unwrap();
+    assert!(invert.parameters.is_empty());
+    assert_eq!(invert.result, Mesh);
 }

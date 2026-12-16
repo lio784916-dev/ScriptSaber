@@ -10,7 +10,8 @@
 //!   メッシュとトレイルは生成順、パラメーターと解決済みの値は宣言順で対応する。
 //!   長さはメートル、時間は秒、速度はメートル毎秒で保持する。
 //! - メッシュの位置・法線・UV は頂点ごとに対応し、インデックスは頂点配列を
-//!   参照する。固定色は sRGB。トレイルのグラデーションは新しい断面を 0、
+//!   参照する。静的評価中の部品境界と表裏は結合・配列化を経ても保持する。
+//!   固定色は sRGB。トレイルのグラデーションは新しい断面を 0、
 //!   古い断面を 1 とし、範囲内の停止点を位置順で保持する。
 //! - フレームプログラムのバイトコードとその集計値はコンパイラが検証済みで
 //!   あることを前提とする。更新対象の番号は定義内の各配列を参照する。
@@ -25,7 +26,7 @@ mod surface;
 
 pub use catalog::{Binary, Dimension, ValueType};
 pub use definition::{
-    BladeColor, EvaluatedMesh, GradientStop, Mesh, MeshDefinition, MeshKind, MeshSource,
+    BladeColor, EvaluatedMesh, GradientStop, Mesh, MeshDefinition, MeshKind, MeshPart, MeshSource,
     ParameterDefinition, SaberAdjustments, SaberDefinition, TrailBlend, TrailColor,
     TrailDefinition, TrailKind, TrailSample,
 };

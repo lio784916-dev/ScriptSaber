@@ -535,11 +535,11 @@ impl Analysis<'_> {
                 candidates.push("gradient", "gradient", CompletionKind::Operation, Color);
             }
         }
-        if expected_type == Mesh && call.operation.name == "merge" {
+        if expected_type == Mesh && matches!(call.operation.name, "merge" | "copy") {
             let used = &call.starts[..call.starts.len() - 1];
             for declaration in self.visible_declarations(candidates.replacement.start) {
                 if declaration.value_type == Mesh
-                    && !declaration.on_frame
+                    && (call.operation.name == "copy" || !declaration.on_frame)
                     && !used.iter().any(|&index| {
                         tokens
                             .get(index)

@@ -345,14 +345,17 @@ impl<'a, 's> Infer<'a, 's> {
             return self.gradient(depth + 1);
         }
         if self.next_symbol('(') {
-            if token.text == "merge" {
+            if matches!(token.text, "copy" | "merge") {
                 if !matches!(self.scope, Scope::Blade | Scope::Grip) || self.index != 1 {
                     return Err(Problem::new(
                         token.range.clone(),
-                        "merge must start a mesh declaration in blade or grip",
+                        format!(
+                            "{} must start a mesh declaration in blade or grip",
+                            token.text
+                        ),
                     ));
                 }
-                return self.merge();
+                return self.mesh_sources(token.text == "copy");
             }
             if token.text == "matcap" {
                 return Err(Problem::new(token.range.clone(), REMOVED_MATCAP));
@@ -428,7 +431,7 @@ impl<'a, 's> Infer<'a, 's> {
         }
     }
 
-    fn merge(&mut self) -> Result<Value, Problem> {
+    fn mesh_sources(&mut self, copy: bool) -> Result<Value, Problem> {
         self.punctuation('(')?;
         let mut sources = Vec::new();
         if !self.next_symbol(')') {
@@ -455,6 +458,10 @@ impl<'a, 's> Infer<'a, 's> {
                     range: token.range.clone(),
                     declaration: binding.range.clone(),
                 });
+                if copy {
+                    self.punctuation(')')?;
+                    return Ok(Value::typed(ValueType::Mesh));
+                }
                 if binding.on_frame {
                     return Err(Problem::new(
                         token.range.clone(),
@@ -472,6 +479,9 @@ impl<'a, 's> Infer<'a, 's> {
                     break;
                 }
             }
+        }
+        if copy {
+            return Err(self.expected("copy requires one mesh binding"));
         }
         if sources.len() < 2 && self.next_symbol(')') {
             return Err(self.expected("merge requires at least two mesh bindings"));
@@ -1103,6 +1113,7 @@ pub(super) fn accepts_static_expression(
                 | "rotate"
                 | "bend"
                 | "twist"
+                | "inflate"
                 | "radial"
                 | "linear"
                 | "scale"

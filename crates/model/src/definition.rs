@@ -187,7 +187,7 @@ impl TrailDefinition {
 }
 
 /// A validated named mesh in the blade or grip block.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MeshDefinition {
     pub name: String,
     kind: MeshKind,
@@ -340,9 +340,18 @@ pub struct Mesh {
     pub indices: Vec<u32>,
 }
 
+/// 結合・配列化の前の立体。頂点列とインデックス列を同じ順序で区切る。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshPart {
+    pub vertices: usize,
+    pub indices: usize,
+    pub inverted: bool,
+}
+
 /// Evaluated source geometry, before the final adjustment multipliers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EvaluatedMesh {
+    pub parts: Vec<MeshPart>,
     pub positions: Vec<[f64; 3]>,
     pub normals: Vec<[f64; 3]>,
     pub uvs: Vec<[f32; 2]>,

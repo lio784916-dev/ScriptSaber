@@ -73,6 +73,80 @@ fn inverse_placement_recovers_mirrored_noise_positions_and_normals() {
 }
 
 #[test]
+fn invert_example_exposes_the_far_shell_around_an_opaque_blade_for_both_hands() {
+    use scriptsaber_model::FrameHand;
+    use scriptsaber_preview::PreviewMesh;
+
+    // Cast parallel rays from +X. The signed area in YZ determines facing,
+    // and the greatest surviving X is the fragment that passes the depth test.
+    fn visible_x(mesh: &PreviewMesh, y: f32, z: f32) -> Option<f32> {
+        let edge =
+            |a: [f32; 3], b: [f32; 3]| (b[1] - a[1]) * (z - a[2]) - (b[2] - a[2]) * (y - a[1]);
+        mesh.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter_map(|triangle| {
+                let [a, b, c] = triangle.map(|i| mesh.vertices[i as usize]);
+                let weights = [
+                    edge(b.position, c.position),
+                    edge(c.position, a.position),
+                    edge(a.position, b.position),
+                ];
+                let area: f32 = weights.iter().sum();
+                if area <= 0.0 || weights.iter().any(|&weight| weight < 0.0) {
+                    return None;
+                }
+                let x = weights
+                    .into_iter()
+                    .zip([a, b, c])
+                    .map(|(weight, vertex)| {
+                        assert!(
+                            vertex.normal[0] > 0.0,
+                            "front-facing triangle has a reversed normal: {:?}",
+                            vertex.normal
+                        );
+                        weight * vertex.position[0]
+                    })
+                    .sum::<f32>();
+                Some(x / area)
+            })
+            .max_by(f32::total_cmp)
+    }
+
+    let source = include_str!("../../../../examples/invert.scriptsaber");
+    let mut app = App::new().unwrap();
+    app.sync_catalog(br#"[{"id":"invert","name":"Invert"}]"#)
+        .unwrap();
+    app.select_source("invert").unwrap();
+    app.register_catalog_source("invert", source.as_bytes())
+        .unwrap();
+    app.step(0.0).unwrap();
+
+    for kind in [ContentKind::Active, ContentKind::Preview] {
+        for hand in [FrameHand::Left, FrameHand::Right] {
+            let blade = app.saber_mesh(kind, hand, 0).unwrap();
+            let shell = app.saber_mesh(kind, hand, 1).unwrap();
+            assert_eq!(blade.material.color, 0xff000000);
+            assert_eq!(blade.material.unlit, 1);
+            assert_eq!(shell.material.unlit, 1);
+            assert_eq!(shell.material.emission, 3.0);
+            assert_eq!(shell.material.bloom, 1.0);
+            assert_ne!(shell.material.color_source, 0);
+
+            let blade_center = visible_x(blade, 0.001, 0.5).unwrap();
+            let shell_center = visible_x(shell, 0.001, 0.5).unwrap();
+            assert!(
+                shell_center < 0.0 && blade_center > 0.0,
+                "{kind:?} {hand:?}: expected blade in front of shell, got {blade_center} and {shell_center}"
+            );
+            assert!(visible_x(blade, 0.006, 0.5).is_none());
+            assert!(visible_x(shell, 0.006, 0.5).is_some());
+        }
+    }
+}
+
+#[test]
 fn placed_preview_keeps_the_other_hands_paint_after_a_frame_failure() {
     let divisor = format!("0.{}1", "0".repeat(299));
     let source = format!(

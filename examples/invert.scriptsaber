@@ -1,0 +1,26 @@
+meta {
+    "title": "Invert",
+    "author": "ScriptSaber",
+    "description": "A black blade outlined in player color by an inverted shell"
+}
+
+let ink = material().unlit().color(#000000)
+let neon = material().unlit().color(context.playerColor).emission(3).bloom(1)
+
+blade {
+    let section = path2(-18mm, 0mm).lineTo(0mm, -7mm)
+        .lineTo(18mm, 0mm).lineTo(0mm, 7mm).close()
+    let body = section.extrude(1m, endScale = 0.35).material(ink)
+    // 外殻の手前側をカリングし、黒い刀身からはみ出す背面だけを光らせる。
+    let outline = copy(body).inflate(2mm).invert().material(neon)
+}
+
+grip {
+    let handle = cylinder(12mm, 190mm).move(z = -95mm).material(ink)
+    let bands = cylinder(13mm, 3mm).move(z = -181mm).linear(3, z = 8mm).material(neon)
+    let guard = torus(27mm, 2mm).move(z = -4mm).material(neon)
+}
+
+trail {
+    let edge = plane(duration = 80ms, bottom = 0mm, top = 1m, color = context.playerColor, opacity = 0.1)
+}

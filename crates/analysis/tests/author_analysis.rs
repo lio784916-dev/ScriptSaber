@@ -485,3 +485,26 @@ fn diagnoses_elapsed_in_conditions_during_error_recovery() {
         ));
     }
 }
+
+#[test]
+fn copy_references_without_consuming_and_checks_inflation() {
+    let source = "blade { let a = box(1mm, 2mm, 3mm).onFrame {}
+        let b = copy(a).inflate(1mm + 1mm).invert()
+        let c = copy(a).onFrame {}
+        let d = copy(b).inflate(0mm)
+        let e = copy(b).inflate(1deg)
+        let f = copy(a, b)
+        delete b let g = copy(b)
+    } grip { let h = copy(a) } trail {}";
+    let analysis = analyze(source);
+    assert_diagnostic_count(&analysis, 5);
+    assert!(binding(&analysis, "a").deleted_at.is_none());
+    assert!(has_type(&analysis, "c", ValueType::Mesh));
+    assert!(
+        analysis
+            .references()
+            .iter()
+            .any(|r| r.range.start == source.find("copy(a)").unwrap() + 5
+                && r.declaration == binding(&analysis, "a").range)
+    );
+}

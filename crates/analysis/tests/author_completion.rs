@@ -246,7 +246,7 @@ fn lathe_and_deformations_offer_operation_names_and_argument_hints() {
 
 #[test]
 fn cone_and_rotation_completion_respect_the_active_axis_and_dimension() {
-    expect_labels("blade { let part = co| }", &["cone"]);
+    expect_labels("blade { let part = co| }", &["cone", "copy"]);
     expect_labels("blade { let part = cone(2mm, 4mm).ro| }", &["rotate"]);
     let source = "let tilt = 30deg\nlet size = 2mm\nblade { let part = cone(size * 2, 4mm).rotate(y = tilt, x = | }";
     let completion = expect_labels(source, &["tilt"]);
@@ -635,4 +635,16 @@ fn tessellation_hints_offer_named_scalar_parameters_at_their_declared_ranges() {
         assert_eq!((range.min, range.max), (Some(min), Some(max)));
         assert!(range.min_inclusive && range.max_inclusive);
     }
+}
+
+#[test]
+fn copy_completes_live_meshes_including_animated_ones() {
+    let start =
+        "blade { let a = box(1mm, 2mm, 3mm).onFrame {} let b = copy(a) delete b let c = copy(";
+    expect_labels(&format!("{start}|) }}"), &["a"]);
+    expect_labels(&format!("{start}a).in| }}"), &["inflate", "invert"]);
+    expect_labels(
+        "grip { let width = 2mm let angle = 2deg let b = sphere(2mm).inflate(|) }",
+        &["width"],
+    );
 }

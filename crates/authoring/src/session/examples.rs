@@ -34,6 +34,7 @@ pub fn builtin_examples() -> &'static [Example] {
         example!("pro"),
         example!("astral-hilt"),
         example!("crimson-katana"),
+        example!("invert"),
         example!("moonflower"),
         example!("pulse-reactor"),
     ]
