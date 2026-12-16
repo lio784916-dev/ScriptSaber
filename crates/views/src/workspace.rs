@@ -142,16 +142,16 @@ pub(super) fn preview(vm: &ViewModel) -> Node {
     ];
     if !vr {
         controls.push(
-            button(vm.tr("Marks", "目印"))
+            button(vm.tr("Checks", "市松"))
                 .grow(0.75)
-                .selected(vm.preview_marks)
+                .selected(vm.preview_checker)
                 .disabled(
                     vm.source
                         .as_ref()
                         .is_some_and(|source| source.display != DisplayMode::Preview),
                 )
-                .control_text_size(swing_text)
-                .action(UiAction::TogglePreviewMarks),
+                .control_text_size(9.0)
+                .action(UiAction::TogglePreviewChecker),
         );
     }
     controls.push(

@@ -285,10 +285,34 @@ async function measureFinalTrails(page) {
   });
 }
 
+export async function measureChecker(page, png, clip, scale, origin = [0, 0]) {
+  return page.evaluate(async ({ png, clip, scale, origin }) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const [left, top, right, bottom] = clip;
+    const column = Math.floor((right - left) / 24) - 1;
+    const row = Math.floor((bottom - top) / 24) - 1;
+    return [[0, 0], [1, 0], [0, 1], [1, 1], [column, 0], [0, row], [column, row]].map(([x, y]) => {
+      const px = Math.floor((left + 12 + 24 * x) * scale) - Math.floor(origin[0] * scale);
+      const py = Math.floor((top + 12 + 24 * y) * scale) - Math.floor(origin[1] * scale);
+      const actual = [...ctx.getImageData(px, py, 1, 1).data];
+      const shade = (x + y) % 2 ? 0x48 : 0x38;
+      return { x, y, actual, matches: actual.every((byte, i) => byte === (i === 3 ? 255 : shade)) };
+    });
+  }, { png: png.toString("base64"), clip, scale, origin });
+}
+
 export async function checkTrailBlends({ page, check, wait, drop, selected, state, screenshot, swingButton, previewWidth, swingY }) {
-  const toggleMarks = () => page.mouse.click(22 + 0.735 * (previewWidth() - 20), swingY);
-  await toggleMarks();
+  const toggleChecker = () => page.mouse.click(22 + 0.735 * (previewWidth() - 20), swingY);
+  const grid = await state();
+  await toggleChecker();
   await wait(() => scriptSaberTest.read().gridCount === 0);
+  const checker = await state();
+  check("checker-keeps-framing", checker.framing,
+    JSON.stringify(checker.framing) === JSON.stringify(grid.framing));
   for (const blend of ["alpha", "additive"]) {
     const name = `trail-${blend}.scriptsaber`;
     await drop(name, Buffer.from(`blade { let body = box(52mm, 32mm, 700mm) }
@@ -298,9 +322,10 @@ trail { let ribbon = plane(bottom = 0mm, top = 700mm, blend = ${blend}) }`));
     await page.evaluate(() => { scriptSaberTest.draws = {}; });
     await swingButton("play");
     await wait(() => scriptSaberTest.draws.alpha || scriptSaberTest.draws.additive);
-    await screenshot(`marks-${blend}.png`);
-    const { draws, gridCount } = await state();
-    check(`marks-${blend}`, gridCount, gridCount === 0);
+    const png = await screenshot(`checker-${blend}.png`);
+    const { draws, gridCount, clip } = await state();
+    const pixels = await measureChecker(page, png, clip, 1.25);
+    check(`checker-${blend}`, { gridCount, pixels }, gridCount === 0 && pixels.every(pixel => pixel.matches));
     check(`webgl2-trail-${blend}-only`, draws, !draws.invalid && draws.surface > 0
       && (blend === "alpha" ? draws.alpha > 0 && draws.alpha === draws.bloomOnly && !draws.additive
         : draws.additive > 0 && !draws.alpha && !draws.bloomOnly));
@@ -308,7 +333,7 @@ trail { let ribbon = plane(bottom = 0mm, top = 700mm, blend = ${blend}) }`));
     await wait(() => scriptSaberTest.read().viewer.swingPlayback === null);
   }
 
-  await toggleMarks();
+  await toggleChecker();
   await wait(() => scriptSaberTest.read().gridCount > 0);
 }
 

@@ -1,3 +1,4 @@
+import { measureChecker } from "./surface-reference.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -527,6 +528,27 @@ export async function checkStudio({
     && dims.width < page.viewportSize().width * dpr && dims.height < page.viewportSize().height * dpr);
   await writeFile(new URL("chat-ai-preview.png", output), png);
   result.screenshots.push("chat-ai-preview.png");
+
+  setStage("checker-captures");
+  await tab("sabers");
+  await wait(() => scriptSaberTest.read().gridCount > 0);
+  await page.mouse.click(22 + 0.735 * (previewWidth() - 20), page.viewportSize().height - 36);
+  await wait(() => scriptSaberTest.read().gridCount === 0);
+  await tab("ai");
+  for (const [name, options, size] of [
+    ["checker-preview.png", "mode 3d", null],
+    ["checker-preview-640x480.png", "mode 3d size 640x480", [640, 480]],
+  ]) {
+    const { rect, png } = await captureChatPreview(options);
+    const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+    const clip = size ? [0, 0, ...size] : (await state()).clip;
+    const pixels = await measureChecker(page, png, clip, size ? 1 : dpr, size ? [0, 0] : rect);
+    check(name, { width, height, pixels }, pixels.every(pixel => pixel.matches)
+      && (!size || (width === size[0] && height === size[1])));
+    await writeFile(new URL(name, output), png);
+    result.screenshots.push(name);
+  }
+  await page.mouse.click(22 + 0.735 * (previewWidth() - 20), page.viewportSize().height - 36);
 
   setStage("session-toml");
   await fileMenu();

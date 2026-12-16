@@ -132,7 +132,7 @@ pub enum UiAction {
     SwingPlayback,
     ResetPreviewView,
     CyclePreviewHand,
-    TogglePreviewMarks,
+    TogglePreviewChecker,
     PreviewHandheld(bool),
     Trial(usize),
     TrialCombo(i32),

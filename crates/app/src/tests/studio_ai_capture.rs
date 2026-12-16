@@ -61,16 +61,16 @@ fn ai_capture_sizes_are_optional_and_restore_the_normal_layout() {
     }
     let default_size = reply(&mut app, "ai capture", "");
     assert!(default_size["result"].get("captureSize").is_none());
-    workspace_hit(&mut app, UiAction::TogglePreviewMarks);
-    let marked = reply(&mut app, "ai capture", "");
+    workspace_hit(&mut app, UiAction::TogglePreviewChecker);
+    let checker = reply(&mut app, "ai capture", "");
     assert_eq!(
-        marked["result"]["capturePreviewRect"],
+        checker["result"]["capturePreviewRect"],
         default_size["result"]["capturePreviewRect"]
     );
     let layout = app.layout(Pane::Main);
     let crop = layout.slot(SlotId::Preview);
-    let toggle = layout.action_rect(UiAction::TogglePreviewMarks).unwrap();
-    assert_eq!(marked["result"]["capturePreviewRect"], json!(crop.0));
+    let toggle = layout.action_rect(UiAction::TogglePreviewChecker).unwrap();
+    assert_eq!(checker["result"]["capturePreviewRect"], json!(crop.0));
     assert!(!crop.intersect(toggle).has_area());
     assert_eq!(app.preview_scene().grid_count, 0);
     assert!(app.projected_grid.is_none());
@@ -103,16 +103,15 @@ fn ai_capture_sizes_are_optional_and_restore_the_normal_layout() {
     assert_eq!(app.layout(Pane::Main).viewport, frame);
     assert_eq!(app.preview_scene().clip_rect, frame.0);
     assert_eq!(app.preview_scene().grid_count, 0);
-    assert!(
-        app.ui_mesh(Pane::Main)
-            .unwrap()
-            .vertices
-            .iter()
-            .any(|v| v.color == scriptsaber_ui::painter::rgba(0xc73343))
-    );
+    let mesh = app.ui_mesh(Pane::Main).unwrap();
+    for (color, pos) in [(0x383838, [1280.0, 720.0]), (0x484848, [24.0, 0.0])] {
+        assert!(mesh.vertices.iter().any(|vertex| {
+            vertex.color == scriptsaber_ui::painter::rgba(color) && vertex.pos == pos
+        }));
+    }
     assert!(
         app.layout(Pane::Main)
-            .action_rect(UiAction::TogglePreviewMarks)
+            .action_rect(UiAction::TogglePreviewChecker)
             .is_none()
     );
     assert!(!app.layout(Pane::Main).slot(SlotId::AiCommand).has_area());

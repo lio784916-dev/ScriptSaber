@@ -379,8 +379,8 @@ impl App {
                 }
             }
             UiAction::ResetPreviewView => self.reset_preview_view(),
-            UiAction::TogglePreviewMarks => {
-                self.preview_marks = !self.preview_marks;
+            UiAction::TogglePreviewChecker => {
+                self.preview_checker = !self.preview_checker;
                 self.scene_dirty = true;
                 self.ui_dirty = true;
             }

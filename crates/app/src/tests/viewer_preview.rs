@@ -465,16 +465,28 @@ trail { let ribbon = plane(bottom = 0mm, top = 1m, duration = 150ms) }",
         (both.mesh_count, both.trail_count, both.grid_count),
         (2, 2, 18)
     );
-    click_control(&mut app, UiAction::TogglePreviewMarks);
-    let marked = app.preview_scene();
-    assert_eq!(marked.grid_count, 0);
+    let has_checker = |app: &App| {
+        app.ui_mesh(Pane::Main)
+            .unwrap()
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == scriptsaber_ui::painter::rgba(0x484848))
+    };
+    assert!(!has_checker(&app));
+    click_control(&mut app, UiAction::TogglePreviewChecker);
+    assert!(has_checker(&app));
+    let checker = app.preview_scene();
+    assert_eq!(checker.grid_count, 0);
     assert!(app.projected_grid.is_none());
-    assert_eq!(marked.eye_m, both.eye_m);
-    assert_eq!(marked.target_m, both.target_m);
-    assert_eq!(marked.hand, both.hand);
-    assert_eq!(marked.trail_count, both.trail_count);
-    click_control(&mut app, UiAction::TogglePreviewMarks);
+    assert_eq!(checker.eye_m, both.eye_m);
+    assert_eq!(checker.target_m, both.target_m);
+    assert_eq!(checker.fit_center_m, both.fit_center_m);
+    assert_eq!(checker.fit_half_size_m, both.fit_half_size_m);
+    assert_eq!(checker.hand, both.hand);
+    assert_eq!(checker.trail_count, both.trail_count);
+    click_control(&mut app, UiAction::TogglePreviewChecker);
     assert_eq!(app.preview_scene().grid_count, both.grid_count);
+    assert!(!has_checker(&app));
     for (hand, y, [min, max]) in [
         (HandSelection::Right, -0.12, [-0.3, 0.0]),
         (HandSelection::Left, 0.12, [0.0, 0.3]),
