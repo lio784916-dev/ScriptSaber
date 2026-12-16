@@ -12,6 +12,19 @@ pub struct Rotation {
 }
 
 impl Rotation {
+    /// Quaternion (x, y, z, w) for the same Rz * Ry * Rx preview pose.
+    pub(crate) fn quaternion(degrees: [f64; 3]) -> [f32; 4] {
+        let [(sx, cx), (sy, cy), (sz, cz)] =
+            degrees.map(|angle| (angle.to_radians() * 0.5).sin_cos());
+        [
+            cz * cy * sx - sz * sy * cx,
+            cz * sy * cx + sz * cy * sx,
+            sz * cy * cx - cz * sy * sx,
+            cz * cy * cx + sz * sy * sx,
+        ]
+        .map(|v| v as f32)
+    }
+
     /// Rows of Rz * Ry * Rx: the local point rotates around X, then Y, then Z.
     pub fn new(degrees: [f64; 3]) -> Self {
         let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|angle| angle.to_radians().sin_cos());

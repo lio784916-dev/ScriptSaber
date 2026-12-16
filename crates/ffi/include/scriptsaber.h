@@ -427,7 +427,7 @@ typedef struct ScriptSaberSongContext {
 typedef struct ScriptSaberTrailFrame {
     float time;
     float bottom[3];
-    float tip[3];
+    float rotation[4];
 } ScriptSaberTrailFrame;
 
 typedef struct ScriptSaberTrailProjection {
@@ -622,10 +622,10 @@ SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberSongContext, latest) == 4, "Script
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberSongContext, combo) == 8, "ScriptSaberSongContext.combo offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberSongContext, reserved) == 12, "ScriptSaberSongContext.reserved offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberSongContext, events) == 16, "ScriptSaberSongContext.events offset");
-SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberTrailFrame) == 28, "ScriptSaberTrailFrame size");
+SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberTrailFrame) == 32, "ScriptSaberTrailFrame size");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberTrailFrame, time) == 0, "ScriptSaberTrailFrame.time offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberTrailFrame, bottom) == 4, "ScriptSaberTrailFrame.bottom offset");
-SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberTrailFrame, tip) == 16, "ScriptSaberTrailFrame.tip offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberTrailFrame, rotation) == 16, "ScriptSaberTrailFrame.rotation offset");
 SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberTrailProjection) == 72, "ScriptSaberTrailProjection size");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberTrailProjection, matrix) == 0, "ScriptSaberTrailProjection.matrix offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberTrailProjection, width) == 64, "ScriptSaberTrailProjection.width offset");

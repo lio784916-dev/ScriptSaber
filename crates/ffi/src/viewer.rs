@@ -443,7 +443,7 @@ mod tests {
         let frame = |time, x| TrailFrame {
             time,
             bottom: [x, 0.0, 0.0],
-            tip: [x, 0.0, 1.0],
+            rotation: [0., 0., 0., 1.],
         };
         let geometry = |frame: TrailFrame, samples, capacity, count| unsafe {
             scriptsaber_trail_geometry_v1(
@@ -504,7 +504,7 @@ mod tests {
             let frame = TrailFrame {
                 time,
                 bottom: [time, 0.0, 0.0],
-                tip: [time, 0.0, 1.0],
+                rotation: [0., 0., 0., 1.],
             };
             let mut sections = [TrailSection::default(); 32];
             let mut count = 0;

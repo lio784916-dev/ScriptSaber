@@ -13,12 +13,34 @@ fn gameplay_trail_uses_prepared_storage_from_first_pose_to_maximum_subdivision()
         let mut sections = vec![TrailSection::default(); MAX_TRAIL_SECTIONS];
         let mut count = 0;
         let (_, allocations) = measure(|| {
-            for i in 0..MAX_TRAIL_SAMPLES {
+            for i in 0..=MAX_TRAIL_SAMPLES {
                 let pose = TrailFrame {
                     time: i as f32 * 0.0001,
                     bottom: [0.; 3],
-                    tip: [[1., 0., 0.], [0., 1., 0.], [-1., 0., 0.], [0., -1., 0.]][i % 4],
+                    rotation: [
+                        [0., 0., 0., 1.],
+                        [0., 1., 0., 1.],
+                        [0., 1., 0., 0.],
+                        [0., 1., 0., -1.],
+                    ][i % 4],
                 };
+                if i == MAX_TRAIL_SAMPLES {
+                    assert_eq!(
+                        scriptsaber_trail_geometry_v1(
+                            handle,
+                            CONTENT_ACTIVE,
+                            HAND_LEFT,
+                            0,
+                            &pose,
+                            ptr::null(),
+                            ptr::null_mut(),
+                            0,
+                            &mut count,
+                        ),
+                        Status::BufferTooSmall
+                    );
+                    assert_eq!(count as usize, MAX_TRAIL_SECTIONS);
+                }
                 assert_eq!(
                     scriptsaber_trail_geometry_v1(
                         handle,

@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use scriptsaber_geometry::trail::{
     MAX_TRAIL_SAMPLES, MAX_TRAIL_SECTIONS, TrailGeometryError, TrailHistorySample, TrailSettings,
-    TrailState, sample_frame_color, sample_trail_color, update_trail_geometry,
+    TrailState, sample_frame_color, sample_trail_color, stage_trail_geometry,
+    update_trail_geometry,
 };
 use scriptsaber_model::{
     BladeColor, FrameHand, FramePaint, FrameProgram, SaberAdjustments, TrailColor, TrailDefinition,
@@ -86,19 +87,18 @@ impl SaberTrail {
         for step in 0..=intervals {
             let relative = span * step as f64 / intervals as f64;
             let theta_deg = cycle.angle_deg(relative - span);
-            let axis = Rotation::new([
+            let rotation = Rotation::quaternion([
                 saber.rotation_deg[0] + theta_deg,
                 saber.rotation_deg[1],
                 saber.rotation_deg[2],
-            ])
-            .apply([0.0, 0.0, 1.0]);
+            ]);
             count = update_trail_geometry(
                 &mut state,
                 &mut history,
                 TrailFrame {
                     time: relative as f32,
                     bottom: [0.0; 3],
-                    tip: axis.map(|v| v as f32),
+                    rotation,
                 },
                 settings,
                 TrailProjection::default(),
@@ -177,7 +177,7 @@ pub(crate) fn frame_trail_color(paint: &FramePaint) -> TrailColor {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(Default)]
 struct TrailBuffer {
     state: TrailState,
     poses: Vec<TrailHistorySample>,
@@ -197,7 +197,9 @@ pub enum TrailPlaybackError {
 
 impl TrailPlayback {
     pub fn replace(&mut self, trails: &[SaberTrail], previous: Option<&[SaberTrail]>) {
-        let mut poses = vec![Default::default(); trails.len()];
+        let mut poses: Vec<[TrailBuffer; 2]> = std::iter::repeat_with(Default::default)
+            .take(trails.len())
+            .collect();
         if let Some(previous) = previous {
             for (((new, old), slot), previous_slot) in trails
                 .iter()
@@ -263,20 +265,14 @@ impl TrailPlayback {
             .poses
             .get_mut(index as usize)
             .ok_or(TrailPlaybackError::NotFound)?[hand as usize];
-        let mut staged;
-        let history = if commit {
-            history
-        } else {
-            staged = history.clone();
-            &mut staged
-        };
-        match update_trail_geometry(
+        match stage_trail_geometry(
             &mut history.state,
             &mut history.poses,
             frame,
             trail.preview_settings(0.0),
             projection,
             &mut self.geometry_scratch[..capacity.min(MAX_TRAIL_SECTIONS)],
+            commit,
         ) {
             Ok(count) => Ok(Ok(&self.geometry_scratch[..count])),
             Err(TrailGeometryError::BufferTooSmall { sections, .. }) => Ok(Err(sections)),

@@ -140,7 +140,7 @@ namespace ScriptSaber.Sabers
             renderer.enabled = false;
         }
 
-        internal unsafe void Update(Vector3 bottom, Vector3 tip, float time, Camera? camera, FrameSample? sample)
+        internal unsafe void Update(Vector3 bottom, Quaternion rotation, float time, Camera? camera, FrameSample? sample)
         {
             var pose = new TrailFrame
             {
@@ -148,9 +148,10 @@ namespace ScriptSaber.Sabers
                 BottomX = bottom.x,
                 BottomY = bottom.y,
                 BottomZ = bottom.z,
-                TipX = tip.x,
-                TipY = tip.y,
-                TipZ = tip.z,
+                RotationX = rotation.x,
+                RotationY = rotation.y,
+                RotationZ = rotation.z,
+                RotationW = rotation.w,
             };
             TrailProjection projection = default;
             if (camera != null)

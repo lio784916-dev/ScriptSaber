@@ -297,14 +297,17 @@ internal sealed unsafe class Program
 
         const int sectionCapacity = 64;
         TrailSection* sections = stackalloc TrailSection[sectionCapacity];
-        var pose = new TrailFrame { Time = 1, TipZ = 1 };
+        var pose = new TrailFrame { Time = 1, RotationW = 1 };
         Check(native.TrailGeometry(handle, ContentKind.Active, RightHand, 0, pose, null, sections, sectionCapacity, out uint count));
         Require(count == 0, "first trail pose has no geometry");
         pose.Time = 1.05f;
-        pose.BottomX = pose.TipX = 0.15f;
+        pose.BottomX = 0.15f;
+        pose.RotationY = 1;
         Check(native.TrailGeometry(handle, ContentKind.Active, RightHand, 0, pose, null, sections, sectionCapacity, out count));
         Check(native.TrailPoseCount(handle, ContentKind.Active, RightHand, 0, out uint poses));
-        Require(count >= 2 && poses == 2, "trail sections");
+        Require(count > 2 && poses == 2 && Near(sections[0].SecondZ, 0.6f)
+            && Near(sections[count - 1].SecondX, 0.75f) && Near(sections[count - 1].SecondZ, 0),
+            "trail rotation maps local +Z to world +X");
         float* ages = stackalloc float[] { 0f, 1f };
         TrailColorSample* colors = stackalloc TrailColorSample[2];
         Check(native.TrailColors(handle, ContentKind.Active, 0, &sample, 0xff0000ff, ages, 2, colors, 2, out count));

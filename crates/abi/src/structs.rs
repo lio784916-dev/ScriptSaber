@@ -251,7 +251,7 @@ abi_structs! {
     struct TrailFrame {
         time: f32,
         bottom: [f32; 3] => "BottomX BottomY BottomZ",
-        tip: [f32; 3] => "TipX TipY TipZ",
+        rotation: [f32; 4] => "RotationX RotationY RotationZ RotationW",
     }
 
     #[derive(Clone, Copy, Debug, Default)]

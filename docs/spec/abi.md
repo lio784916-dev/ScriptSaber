@@ -57,4 +57,4 @@ Desktop と Web は F2 を `KEY_EDIT_VALUE` として渡す。移動・押下・
 
 - セイバー参照 API は `content_kind`（`Active=0`：プレイ用選択作品＋曲履歴、`Preview=1`：画面表示ステップ＋試射履歴）で両者を厳格に分離する。`Active` で `enabled=0` のとき PC Mod は標準モデルを維持しゲームイベントを購読しない。
 - `scriptsaber_notify_game_v1` は非負の曲内秒と到着順をそのまま渡す（コンボ更新は中間値も省略せず渡す）。リスタート・シーク時は `scriptsaber_reset_song_v1` でイベント履歴とトレイル姿勢履歴を初期化する。`evaluate_frame` は履歴を進めない。
-- `scriptsaber_trail_geometry_v1` は `(content_kind, hand, trail_index)` ごとに姿勢履歴を保持する。描画時刻が逆行すると履歴を破棄し、非有限時刻は次帯を分離する。サイズ照会（`NULL`・容量 0）および容量不足時は履歴を更新しない（初回姿勢の記録には有効ポインターを渡す）。
+- `scriptsaber_trail_geometry_v1` は `(content_kind, hand, trail_index)` ごとに姿勢履歴を保持する。`TrailFrame` は観測秒、ワールド座標の刃元（m）、ローカル +Z を刃方向へ写すワールド回転の四元数（x, y, z, w）を渡す。描画時刻が逆行すると履歴を破棄し、非有限時刻は次帯を分離する。サイズ照会（`NULL`・容量 0）および容量不足時は履歴を更新しない（初回姿勢の記録には有効ポインターを渡す）。

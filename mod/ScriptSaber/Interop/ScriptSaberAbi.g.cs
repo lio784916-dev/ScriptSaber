@@ -554,16 +554,17 @@ namespace ScriptSaber.Interop
         [FieldOffset(80)] internal FrameEventState FullCombo;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 28, Pack = 4)]
+    [StructLayout(LayoutKind.Explicit, Size = 32, Pack = 4)]
     internal partial struct TrailFrame
     {
         [FieldOffset(0)] internal float Time;
         [FieldOffset(4)] internal float BottomX;
         [FieldOffset(8)] internal float BottomY;
         [FieldOffset(12)] internal float BottomZ;
-        [FieldOffset(16)] internal float TipX;
-        [FieldOffset(20)] internal float TipY;
-        [FieldOffset(24)] internal float TipZ;
+        [FieldOffset(16)] internal float RotationX;
+        [FieldOffset(20)] internal float RotationY;
+        [FieldOffset(24)] internal float RotationZ;
+        [FieldOffset(28)] internal float RotationW;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 72, Pack = 4)]

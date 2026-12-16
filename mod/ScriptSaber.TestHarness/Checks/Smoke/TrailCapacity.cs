@@ -25,10 +25,11 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
             mesh = trail.Mesh;
             material = trail.Material;
             small = material.GetTexture("_Sections");
-            var directions = new[] { Vector3.right, Vector3.up, Vector3.left, Vector3.down };
+            var rotations = new[] { Quaternion.identity, Quaternion.AngleAxis(90f, Vector3.up),
+                Quaternion.AngleAxis(180f, Vector3.up), Quaternion.AngleAxis(270f, Vector3.up) };
             long? start = TrailTiming.Allocated?.Invoke();
             for (int i = 0; i < 256; i++)
-                trail.Update(Vector3.zero, directions[i % 4], i * 0.0001f, null, null);
+                trail.Update(Vector3.zero, rotations[i % 4], i * 0.0001f, null, null);
             ManagedBytes = TrailTiming.Allocated?.Invoke() - start;
             large = material.GetTexture("_Sections");
             PeakSections = trail.SampleCount;
@@ -37,15 +38,15 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
             FullBytes = Profiler.GetRuntimeMemorySizeLong(large);
             var full = new TrailBuffer(trail.Renderer);
             Complete = full.Vertices.Length == PeakSections * 2 && full.Triangles.Length == (PeakSections - 1) * 6;
-            trail.Update(Vector3.zero, Vector3.right, 0.14f, null, null);
-            trail.Update(Vector3.zero, Vector3.up, 0.141f, null, null);
+            trail.Update(Vector3.zero, rotations[0], 0.14f, null, null);
+            trail.Update(Vector3.zero, rotations[1], 0.141f, null, null);
             var split = new TrailBuffer(trail.Renderer);
             Split = split.Triangles.Length == (trail.SampleCount - 2) * 6;
             trail.Clear();
             Cleared = !trail.Renderer.enabled && trail.SampleCount == 0;
             runtime.ResetTrails();
-            trail.Update(Vector3.zero, Vector3.right, 0f, null, null);
-            trail.Update(Vector3.zero, Vector3.right, 0.01f, null, null);
+            trail.Update(Vector3.zero, rotations[0], 0f, null, null);
+            trail.Update(Vector3.zero, rotations[0], 0.01f, null, null);
             Reused = trail.Mesh == mesh && material.GetTexture("_Sections") == small
                 && new TrailBuffer(trail.Renderer).Triangles.Length == 6;
         }

@@ -221,10 +221,10 @@ export const SongContext = Object.freeze({ size: 96,
   events: 16,
 });
 
-export const TrailFrame = Object.freeze({ size: 28,
+export const TrailFrame = Object.freeze({ size: 32,
   time: 0,
   bottom: 4,
-  tip: 16,
+  rotation: 16,
 });
 
 export const TrailProjection = Object.freeze({ size: 72,

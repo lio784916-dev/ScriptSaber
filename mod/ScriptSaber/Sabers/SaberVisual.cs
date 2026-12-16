@@ -176,9 +176,17 @@ namespace ScriptSaber.Sabers
             }
 
             Camera? camera = trails.Count == 0 ? null : TrailCamera;
-            if (!float.IsNaN(trailTime))
+            if (trails.Count > 0 && !float.IsNaN(trailTime))
+            {
+                // Match the observed blade axis while retaining the model's roll.
+                Vector3 axis = top - bottom;
+                Quaternion model = root.transform.rotation;
+                Quaternion rotation = axis.sqrMagnitude > 1e-8f && !float.IsInfinity(axis.sqrMagnitude)
+                    ? Quaternion.FromToRotation(model * Vector3.forward, axis) * model
+                    : default;
                 foreach (var trail in trails)
-                    trail.Update(bottom, top, trailTime, camera, trailFrame);
+                    trail.Update(bottom, rotation, trailTime, camera, trailFrame);
+            }
             AppliedFrame = frame;
         }
 
