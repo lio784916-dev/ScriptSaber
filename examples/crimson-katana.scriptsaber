@@ -33,6 +33,8 @@ let edgeGlow = material()
     .emission(2.5)
     .bloom(0.95)
 
+let rootTilt = -1.4deg
+
 blade {
     // 鎬（しのぎ）付きの日本刀断面を 1m 押し出して緩やかに反らせる
     // +Y が刃（は）、-Y が棟（むね）
@@ -44,8 +46,9 @@ blade {
         .lineTo(-3.6mm, 2mm)
         .close()
     let steelBody = bladeSection
-        .extrude(1009mm, endScale = 0.24, segments = 32)
-        .bend(-14deg, axis = y)
+        .extrude(1009mm, endScale = 0.32, segments = 32)
+        .bend(-3deg, axis = y)
+        .rotate(x = rootTilt)
         .material(steel)
 
     // 刃縁（+Y 側）に沿って走るプレイヤーカラー発光エッジ（左右識別＋斬撃の華）
@@ -55,8 +58,9 @@ blade {
         .lineTo(-1.7mm, 9.5mm)
         .close()
     let glowingEdge = hamonSection
-        .extrude(1009mm, endScale = 0.22, segments = 32)
-        .bend(-14deg, axis = y)
+        .extrude(1009mm, endScale = 0.30, segments = 32)
+        .bend(-3deg, axis = y)
+        .rotate(x = rootTilt)
         .material(edgeGlow)
 
     // 鎺（はばき：刃元の金金具）
@@ -67,7 +71,7 @@ blade {
         .lineTo(-4.6mm, -12mm)
         .lineTo(-5.8mm, 2mm)
         .close()
-    let habaki = habakiSection.extrude(26mm, endScale = 0.94).material(gold)
+    let habaki = habakiSection.extrude(26mm, endScale = 0.94).rotate(x = rootTilt).material(gold)
 }
 
 grip {
@@ -75,6 +79,7 @@ grip {
     let tsubaCore = cylinder(34mm, 5.5mm, segments = 32)
         .scale(x = 0.82, y = 1.0, z = 1.0)
         .move(z = -3mm)
+        .rotate(x = rootTilt)
         .material(darkIron)
 
     let tsubaRim = torus(34mm, 2.2mm, axialRadius = 3.2mm, segments = 36, tubeSegments = 10)
@@ -97,12 +102,13 @@ grip {
         .radial(8)
         .scale(x = 0.82, y = 1.0, z = 1.0)
         .material(gold)
-    let fittings = merge(tsubaRim, fuchi, kashira, tsubaPetals)
+    let fittings = merge(tsubaRim, fuchi, kashira, tsubaPetals).rotate(x = rootTilt)
 
     // 柄（つか）：楕円断面の黒鉄芯
     let tsukaCore = cylinder(12.5mm, 206mm, segments = 24)
         .scale(x = 0.7, y = 1.0, z = 1.0)
         .move(z = -120mm)
+        .rotate(x = rootTilt)
         .material(darkIron)
 
     // 柄巻き（いとまき）：斜め帯を交互に並べて菱目を表現
@@ -118,7 +124,7 @@ grip {
         .move(z = -205mm)
         .linear(9, z = 20mm)
         .material(silkWrap)
-    let tsukaWrap = merge(wrapA, wrapB)
+    let tsukaWrap = merge(wrapA, wrapB).rotate(x = rootTilt)
 
     // 目貫（めぬき）と鍔内側の発光アクセント
     let menuki = sphere(4.2mm, segments = 12, rings = 8)
@@ -130,7 +136,7 @@ grip {
         .scale(x = 0.82, y = 1.0, z = 1.0)
         .move(z = -3mm)
         .material(edgeGlow)
-    let accents = merge(menuki, tsubaGlow)
+    let accents = merge(menuki, tsubaGlow).rotate(x = rootTilt)
 }
 
 trail {
