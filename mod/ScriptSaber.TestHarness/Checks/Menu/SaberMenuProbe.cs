@@ -160,10 +160,10 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             public float Radius { get; set; }
             public float CurveError { get; set; }
             public float MaxPointerError { get; set; }
-            public float? ModelDistanceMetres { get; set; }
-            public float? ModelBaseHeightMetres { get; set; }
-            public float? BladeTipHeightMetres { get; set; }
-            public float? ModelProjectionGap { get; set; }
+            public float? ModelCenterErrorMetres { get; set; }
+            public float? ModelFitFraction { get; set; }
+            public float? PanelClearanceMetres { get; set; }
+            public float? ModelProjectionMargin { get; set; }
             public bool? GridActive { get; set; }
             public float? GridExhibitClearanceMetres { get; set; }
             public float[] PanelCenter { get; set; } = Array.Empty<float>();
@@ -735,6 +735,8 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             screen.SwingTravel = travel;
             if (!(travel > 0.00001f))
                 throw new InvalidDataException($"Viewer playback did not move the selected mesh: {travel}.");
+            screen.PanelClearanceMetres = Mathf.Min(screen.PanelClearanceMetres!.Value,
+                PanelClearance(panel, ExhibitRenderers(panel)));
             screen.GridExhibitClearanceMetres = Mathf.Min(screen.GridExhibitClearanceMetres!.Value,
                 MeasureGrid(panel, ExhibitRenderers(panel)));
             foreach (object? step in Click(panel, faster, y)) yield return step;
@@ -797,7 +799,9 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             yield return null;
             yield return null;
             Vector3[] rotated = mesh.vertices;
-            Vector3 anchor = ModelBase(main, baseline);
+            Vector3 anchor = ModelCenter(main, baseline);
+            float initialScale = Exhibit(main).lossyScale.x;
+            Vector3 normal = Exhibit(main).TransformDirection(Vector3.right);
             if (baseline.ModelZoomMin != 0.5f || baseline.ModelZoomMax != 4f)
                 throw new InvalidDataException("The runtime did not supply the VR zoom limits.");
 
@@ -818,17 +822,19 @@ namespace ScriptSaber.TestHarness.Checks.Menu
 
                     yield return null;
                     PreviewScene zoomed = main.Runtime.Preview();
-                    ratio = Exhibit(main).lossyScale.x / baseline.ModelScale;
+                    ratio = Exhibit(main).lossyScale.x / initialScale;
                     float travel = MeshTravel(rotated, mesh.vertices);
-                    float shift = Vector3.Distance(anchor, ModelBase(main, zoomed));
+                    float shift = Vector3.ProjectOnPlane(ModelCenter(main, zoomed) - anchor, normal).magnitude;
                     if (Mathf.Abs(ratio - limit) > 0.00001f || zoomed.GridCount != baseline.GridCount
                         || !Grid(main).gameObject.activeInHierarchy || travel > 0.00001f || shift > 0.00001f)
                         throw new InvalidDataException(
-                            $"Stick zoom did not stop at {limit} with a fixed pivot and rotation " +
+                            $"Stick zoom did not stop at {limit} with a centered pivot and rotation " +
                             $"(ratio={ratio}, shift={shift}, travel={travel}, gridLines={zoomed.GridCount}).");
                     if (axis > 0) result.ZoomScaleRatio = ratio;
                     else result.MinZoomScaleRatio = ratio;
-                    MeasureGrid(main, ExhibitRenderers(main));
+                    var parts = ExhibitRenderers(main);
+                    MeasureGrid(main, parts);
+                    PanelClearance(main, parts);
                 }
                 finally
                 {
@@ -838,9 +844,9 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             }
             foreach (object? step in Click(main, SwingControlX(main, "reset"), Height(main) - 36f)) yield return step;
             PreviewScene reset = main.Runtime.Preview();
-            if (reset.ModelScale != baseline.ModelScale || Mathf.Abs(Exhibit(main).lossyScale.x - baseline.ModelScale) > 0.00001f
+            if (reset.ModelScale != baseline.ModelScale || Mathf.Abs(Exhibit(main).lossyScale.x - initialScale) > 0.00001f
                 || !Grid(main).gameObject.activeInHierarchy || MeshTravel(before, mesh.vertices) > 0.00001f
-                || Vector3.Distance(anchor, ModelBase(main, reset)) > 0.00001f)
+                || Vector3.Distance(anchor, ModelCenter(main, reset)) > 0.00001f)
                 throw new InvalidDataException("Reset view did not restore the model's starting scale, position and rotation.");
         }
 
@@ -1063,7 +1069,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
                 () => camera.transform.rotation = Quaternion.LookRotation(center - camera.transform.position, panel.Bounds.up),
                 () => record(Capture(panel, main, camera, pointerError, image, write))))
                 yield return step;
-            if (image == "viewer-main.png" || image == "viewer-solo.png")
+            if (panel == main)
                 foreach (object? step in CaptureModel(panel, camera, image.Replace(".png", "-model.png"), write))
                     yield return step;
         }
@@ -1121,8 +1127,8 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             return result;
         }
 
-        private static Vector3 ModelBase(ViewerPanel panel, PreviewScene scene) => Exhibit(panel).TransformPoint(
-            new Vector3(scene.FitCenterXM, scene.FitCenterYM, scene.FitCenterZM - scene.FitHalfSizeZM));
+        private static Vector3 ModelCenter(ViewerPanel panel, PreviewScene scene) => Exhibit(panel).TransformPoint(
+            new Vector3(scene.FitCenterXM, scene.FitCenterYM, scene.FitCenterZM));
 
         private static IEnumerable<Vector3> WorldVertices(MeshRenderer part) =>
             part.GetComponent<MeshFilter>().sharedMesh.vertices.Select(part.transform.TransformPoint);
@@ -1133,54 +1139,66 @@ namespace ScriptSaber.TestHarness.Checks.Menu
         private static void MeasureModel(ViewerPanel panel, MeshRenderer[] parts, Camera camera, ScreenMeasurement result)
         {
             PreviewScene scene = panel.Runtime.Preview();
-            var player = Object.FindObjectOfType<MenuPlayerController>();
-            Vector3 origin = player != null ? player.transform.position : Vector3.zero;
-            Vector3 head = player != null ? player.headPos : camera.transform.position;
-            Vector3 center = World(panel, 0.5f, 0.5f);
-            Vector3 forward = Vector3.ProjectOnPlane(center - origin, Vector3.up).normalized;
-            Vector3 anchor = ModelBase(panel, scene);
-            Vector3 offset = anchor - origin;
-            Vector3 flat = Vector3.ProjectOnPlane(offset, Vector3.up);
-            float height = 2f * scene.FitHalfSizeZM;
-            float expectedScale = Mathf.Min(1f / 3f, 0.5f / height);
+            float u = (scene.Left + scene.Right) / (2f * Width(panel));
+            float v = (scene.Top + scene.Bottom) / (2f * Height(panel));
+            Vector3 center = World(panel, u, v);
+            Rect rect = panel.Bounds.rect;
+            float radius = panel.Surface.Radius;
+            float angle = radius > 0f ? (rect.xMin + u * rect.width) / radius : 0f;
+            Vector3 normal = panel.Bounds.TransformDirection(new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)));
+            Vector3 offset = ModelCenter(panel, scene) - center;
+            float error = Vector3.ProjectOnPlane(offset, normal).magnitude;
             var model = Exhibit(panel);
-            if (Mathf.Abs(flat.magnitude - 0.55f) > 0.001f || Mathf.Abs(offset.y - 1f) > 0.001f
-                || Vector3.Angle(flat, forward) > 0.1f
-                || Vector3.Angle(model.TransformDirection(Vector3.forward), Vector3.up) > 0.1f
-                || Vector3.Angle(model.TransformDirection(Vector3.right), forward) > 0.1f
-                || Mathf.Abs(model.lossyScale.x - expectedScale) > 0.00001f
-                || parts.Length == 0)
-                throw new InvalidDataException($"The upright model in {panel.name} has the wrong position, orientation or scale.");
+            float width = rect.width * panel.Bounds.lossyScale.x * (scene.Right - scene.Left) / Width(panel);
+            float height = rect.height * panel.Bounds.lossyScale.y * (scene.Bottom - scene.Top) / Height(panel);
+            float fraction = 2f * model.lossyScale.x * Mathf.Max(scene.FitHalfSizeYM / width, scene.FitHalfSizeZM / height);
+            if (parts.Length == 0 || scene.ModelScale != 1f || !(error <= 0.001f)
+                || !(Mathf.Abs(fraction - 0.84f) <= 0.001f)
+                || Vector3.Angle(model.TransformDirection(Vector3.forward), panel.Bounds.up) > 0.1f
+                || Vector3.Angle(model.TransformDirection(Vector3.right), normal) > 0.1f)
+                throw new InvalidDataException($"Invalid exhibit in {panel.name}: center error={error}, fit={fraction}.");
 
-            Vector3[] vertices = parts.SelectMany(WorldVertices).ToArray();
-            float tip = vertices.Max(point => point.y) - origin.y;
-            if (tip > 1.50001f)
-                throw new InvalidDataException($"The model in {panel.name} reaches {tip} m above the floor.");
-
-            Quaternion view = Quaternion.Inverse(Quaternion.LookRotation(center - head));
-            Vector2 Project(Vector3 point)
+            float margin = float.PositiveInfinity;
+            foreach (Vector3 point in parts.SelectMany(WorldVertices).Concat(WorldVertices(Grid(panel).GetComponent<MeshRenderer>())))
             {
-                Vector3 ray = view * (point - head);
-                if (ray.z <= 0f) throw new InvalidDataException($"Cannot project {panel.name} from the player's head.");
-                return new Vector2(ray.x / ray.z, ray.y / ray.z);
+                var ray = new Ray(camera.transform.position, point - camera.transform.position);
+                if (!panel.Surface.Intersect(panel.Bounds, ray, out float distance, out _))
+                    throw new InvalidDataException($"Cannot project exhibit onto {panel.name}.");
+                Vector2 local = panel.Surface.Unbend(panel.Bounds.InverseTransformPoint(ray.GetPoint(distance)));
+                float x = ((local.x - rect.xMin) / rect.width * Width(panel) - scene.Left) / (scene.Right - scene.Left);
+                float y = ((rect.yMax - local.y) / rect.height * Height(panel) - scene.Top) / (scene.Bottom - scene.Top);
+                margin = Mathf.Min(margin, Mathf.Min(Mathf.Min(x, 1f - x), Mathf.Min(y, 1f - y)));
             }
-
-            Vector2[] panelProjection = PanelEdges(panel).Select(Project).ToArray();
-            Vector2[] modelProjection = vertices.Select(Project).ToArray();
-            float gap = Mathf.Max(
-                panelProjection.Min(point => point.x) - modelProjection.Max(point => point.x),
-                modelProjection.Min(point => point.x) - panelProjection.Max(point => point.x),
-                panelProjection.Min(point => point.y) - modelProjection.Max(point => point.y),
-                modelProjection.Min(point => point.y) - panelProjection.Max(point => point.y));
-            if (!(gap > 0f))
-                throw new InvalidDataException($"The model overlaps {panel.name} from the player's head (gap {gap}).");
-
-            result.ModelDistanceMetres = flat.magnitude;
-            result.ModelBaseHeightMetres = offset.y;
-            result.BladeTipHeightMetres = tip;
-            result.ModelProjectionGap = gap;
+            if (!(margin >= 0f) || float.IsInfinity(margin))
+                throw new InvalidDataException($"Exhibit projects outside {panel.name} (margin={margin}).");
+            result.ModelCenterErrorMetres = error;
+            result.ModelFitFraction = fraction;
+            result.ModelProjectionMargin = margin;
+            result.PanelClearanceMetres = PanelClearance(panel, parts);
             result.GridExhibitClearanceMetres = MeasureGrid(panel, parts);
             result.GridActive = true;
+        }
+
+        private static float PanelClearance(ViewerPanel panel, MeshRenderer[] parts)
+        {
+            float radius = panel.Surface.Radius;
+            float clearance = parts.SelectMany(WorldVertices).Concat(WorldVertices(Grid(panel).GetComponent<MeshRenderer>()))
+                .Min(point =>
+                {
+                    Vector3 local = panel.Bounds.InverseTransformPoint(point);
+                    if (radius <= 0f) return -local.z * panel.Bounds.lossyScale.z;
+                    // Zoom can extend beyond the finite arc. Only the actual panel can occlude it.
+                    float x = panel.Surface.Unbend(local).x;
+                    Rect rect = panel.Bounds.rect;
+                    if (x < rect.xMin || x > rect.xMax)
+                    {
+                        Vector3 edge = panel.Surface.Bend(Mathf.Clamp(x, rect.xMin, rect.xMax), local.y);
+                        return Vector3.Distance(point, panel.Bounds.TransformPoint(edge));
+                    }
+                    return (radius - new Vector2(local.x, local.z + radius).magnitude) * panel.Bounds.lossyScale.x;
+                });
+            if (!(clearance > 0f)) throw new InvalidDataException($"Exhibit intersects {panel.name}: {clearance} m.");
+            return clearance;
         }
 
         private static float MeasureGrid(ViewerPanel panel, MeshRenderer[] parts)

@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(Mod)/Interop/*.cs" Link="Interop/%(Filename)%(Extension)" />
-    <Compile Include="$(Mod)/Host/SourceFiles.cs;$(Mod)/Viewer/ViewerIo.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="$(Mod)/Host/SourceFiles.cs;$(Mod)/Viewer/ViewerIo.cs;$(Mod)/Viewer/ExhibitFit.cs" Link="%(Filename)%(Extension)" />
     <Reference Include="Newtonsoft.Json" HintPath="$(BeatSaberDir)/Beat Saber_Data/Managed/Newtonsoft.Json.dll" />
     <None Include="../../../target/x86_64-pc-windows-msvc/release/scriptsaber.dll" Link="scriptsaber.dll" CopyToOutputDirectory="Always" />
   </ItemGroup>

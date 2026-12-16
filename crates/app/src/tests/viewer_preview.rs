@@ -284,7 +284,7 @@ trail { let ribbon = plane(bottom = 0mm, top = 1.5m, duration = 150ms) }",
         let scene = app.preview_scene();
         let height = 2.0 * scene.fit_half_size_m[2];
         assert!(height > 1.5);
-        assert!((scene.model_scale * height - 0.5).abs() < 1e-6);
+        assert_eq!(scene.model_scale, 1.0);
         assert_eq!(app.preview_scene().grid_count, 18);
         assert_eq!(app.preview_scene().trail_count, 0);
 

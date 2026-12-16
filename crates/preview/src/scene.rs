@@ -401,8 +401,8 @@ impl OrbitFit {
         let distance = self.distance(camera.zoom);
         let eye: [f64; 3] = std::array::from_fn(|axis| target[axis] + back[axis] * distance);
         let model_scale = if model {
-            let height = 2.0 * self.half_size[2];
-            ((1.0_f64 / 3.0).min(0.5 / height) * f64::from(drag.camera().zoom)) as f32
+            // Only the VR host knows the physical size and curvature of the clip.
+            drag.camera().zoom
         } else {
             0.0
         };

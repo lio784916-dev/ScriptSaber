@@ -1,6 +1,6 @@
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $menuImages = @('menu-left.png', 'menu-mods.png', 'viewer-left.png', 'viewer-main.png', 'viewer-right.png',
-    'viewer-solo.png', 'viewer-main-model.png', 'viewer-solo-model.png', 'source-main.png', 'source-right.png')
+    'viewer-solo.png', 'viewer-main-model.png', 'viewer-solo-model.png', 'source-main.png', 'source-main-model.png', 'source-right.png')
 $menuPaneModes = @('section', 'texture', 'material')
 $menuPaneImages = @($menuPaneModes | ForEach-Object { "source-$_.png" })
 $menuOffImage = 'gameplay-mod-off.png'
@@ -977,11 +977,11 @@ function Assert-MenuMeasurements($Result, [string] $Check, [string] $InputSnapsh
     }
     foreach ($name in @('main', 'solo', 'sourceMain')) {
         $screen = $menu.$name
-        if (-not (Test-FiniteNumber $screen.modelDistanceMetres) -or [Math]::Abs($screen.modelDistanceMetres - 0.55) -gt 0.001 -or
-            -not (Test-FiniteNumber $screen.modelBaseHeightMetres) -or [Math]::Abs($screen.modelBaseHeightMetres - 1.0) -gt 0.001 -or
-            -not (Test-FiniteNumber $screen.bladeTipHeightMetres) -or $screen.bladeTipHeightMetres -gt 1.50001 -or
-            -not (Test-FiniteNumber $screen.modelProjectionGap) -or $screen.modelProjectionGap -le 0) {
-            throw "The initial model position, tip height or projected separation is invalid: $name."
+        if (-not (Test-FiniteNumber $screen.modelCenterErrorMetres) -or $screen.modelCenterErrorMetres -lt 0 -or $screen.modelCenterErrorMetres -gt 0.001 -or
+            -not (Test-FiniteNumber $screen.modelFitFraction) -or [Math]::Abs($screen.modelFitFraction - 0.84) -gt 0.001 -or
+            -not (Test-FiniteNumber $screen.panelClearanceMetres) -or $screen.panelClearanceMetres -le 0 -or
+            -not (Test-FiniteNumber $screen.modelProjectionMargin) -or $screen.modelProjectionMargin -lt 0 -or $screen.modelProjectionMargin -gt 0.5) {
+            throw "The model is off center, incorrectly fitted, outside the preview or behind the panel: $name."
         }
         if ($screen.gridActive -cne $true -or
             -not (Test-FiniteNumber $screen.gridExhibitClearanceMetres) -or $screen.gridExhibitClearanceMetres -le 0.01) {

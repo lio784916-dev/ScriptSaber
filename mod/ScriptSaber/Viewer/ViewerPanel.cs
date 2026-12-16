@@ -25,14 +25,13 @@ namespace ScriptSaber.Viewer
         private GameObject drawRoot = null!, exhibit = null!;
         private PreviewGridVisual? exhibitGrid;
         private PreviewMaterialVisual? materialPreview;
-        private MenuPlayerController? menuPlayer;
         private PreviewGridLine[] gridLines = Array.Empty<PreviewGridLine>();
         private Mesh mesh = null!;
         private MeshRenderer renderer = null!;
         private CanvasGroup? menuGroup;
         private Vector2 logicalSize;
         private Rect renderedBounds;
-        private Vector3 modelBottom;
+        private PreviewScene modelScene;
         private uint meshGeneration, sceneGeneration;
         private bool layoutReady, viewportSet, pressed, hovered;
         private Vector2 last;
@@ -235,14 +234,12 @@ namespace ScriptSaber.Viewer
             else materialPreview?.Hide();
             if (!model) return;
 
-            modelBottom = new Vector3(scene.FitCenterXM, scene.FitCenterYM, scene.FitCenterZM - scene.FitHalfSizeZM);
-            exhibit.transform.localScale = Vector3.one * scene.ModelScale;
+            modelScene = scene;
             if (scene.GridCount != 0)
             {
                 exhibitGrid ??= new PreviewGridVisual(exhibit.transform, shaders);
                 runtime.PreviewGrid(scene.GridCount, ref gridLines);
-                float depth = scene.FitCenterXM + scene.FitHalfSizeXM + GridClearanceMetres / scene.ModelScale;
-                exhibitGrid.Show(gridLines, depth);
+                exhibitGrid.Show(gridLines);
             }
             else exhibitGrid?.Hide();
 
@@ -297,16 +294,31 @@ namespace ScriptSaber.Viewer
 
         private void PositionExhibit()
         {
-            if (menuPlayer == null) menuPlayer = FindObjectOfType<MenuPlayerController>();
-            Vector3 origin = menuPlayer != null ? menuPlayer.transform.position : Vector3.zero;
-            Vector3 forward = Vector3.ProjectOnPlane(bounds.TransformPoint(bounds.rect.center) - origin, Vector3.up).normalized;
-            if (forward == Vector3.zero) forward = Vector3.forward;
-            Quaternion rotation = Quaternion.LookRotation(forward, Vector3.up) * UprightModel;
-            Vector3 anchor = origin + forward * 0.55f + Vector3.up;
-            exhibit.transform.SetPositionAndRotation(anchor - rotation * Vector3.Scale(modelBottom, exhibit.transform.localScale), rotation);
+            var scene = modelScene;
+            Rect rect = bounds.rect;
+            var (x, y, width, height) = ExhibitFit.Frame(scene, rect.xMin, rect.yMax,
+                rect.width / logicalSize.x, rect.height / logicalSize.y);
+            float angle = Surface.Radius > 0f ? x / Surface.Radius : 0f;
+            Quaternion tangent = bounds.rotation * Quaternion.Euler(0f, angle * Mathf.Rad2Deg, 0f);
+            float sx = bounds.lossyScale.x;
+            float scale = ExhibitFit.Scale(width * sx, height * bounds.lossyScale.y,
+                scene.FitHalfSizeYM, scene.FitHalfSizeZM, scene.ModelScale);
+            float curve = ExhibitFit.Inset(Surface.Radius * sx, scene.FitHalfSizeYM * scale,
+                Mathf.Max(x - rect.xMin, rect.xMax - x) * sx);
+            float depth = scene.FitHalfSizeXM * scale;
+            if (scene.GridCount != 0)
+            {
+                depth += GridClearanceMetres;
+                exhibitGrid!.SetDepth(scene.FitCenterXM + depth / scale);
+            }
+            Vector3 anchor = bounds.TransformPoint(Surface.Bend(x, y)) - tangent * Vector3.forward * (depth + curve + 0.003f);
+            Quaternion rotation = tangent * UprightModel;
+            Vector3 center = new Vector3(scene.FitCenterXM, scene.FitCenterYM, scene.FitCenterZM);
+            exhibit.transform.localScale = Vector3.one * scale;
+            exhibit.transform.SetPositionAndRotation(anchor - rotation * (center * scale), rotation);
             if (exhibitTrails.Count == 0) return;
             var camera = Camera.main;
-            var eye = camera != null ? camera.transform.position : origin;
+            var eye = camera != null ? camera.transform.position : anchor - tangent * Vector3.forward;
             foreach (var ribbon in exhibitTrails) ribbon.MeasureDistance(eye);
             // Keep definition indices stable when the camera moves or two centers tie.
             for (int i = 0; i < exhibitTrails.Count; i++)
@@ -376,6 +388,7 @@ namespace ScriptSaber.Viewer
                     alpha = info.Blend == TrailBlend.Alpha;
                     material = shaders.CreateTrailMaterial("Preview", alpha);
                     material.EnableKeyword("EXHIBIT_RIBBON");
+                    material.renderQueue = 4000; // UI batches do not write depth.
                     target.sharedMaterial = material;
                 }
                 if (positions.Length != vertices.Length)

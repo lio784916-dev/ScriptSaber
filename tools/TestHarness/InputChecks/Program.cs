@@ -50,8 +50,31 @@ internal static class Program
         }
     }
 
+    private static void CheckExhibit()
+    {
+        var clip = new PreviewScene { Left = 10, Right = 410, Top = 80, Bottom = 380 };
+        var frame = ExhibitFit.Frame(clip, -42, 24, 0.1f, 0.1f);
+        Require(frame == (-21f, 1f, 40f, 30f), "off-center Solo frame");
+        clip.Right = 830;
+        clip.Top = 120;
+        var source = ExhibitFit.Frame(clip, -42, 24, 0.1f, 0.1f);
+        Require(source == (0f, -1f, 82f, 26f), "source strip changes center and height");
+        foreach (float zoom in new[] { 0.5f, 1f, 4f })
+        {
+            float wide = ExhibitFit.Scale(0.4f, 0.3f, 1f, 0.1f, zoom);
+            float tall = ExhibitFit.Scale(0.4f, 0.3f, 0.1f, 1f, zoom);
+            Require(Math.Abs(wide - 0.168f * zoom) < 1e-6f && Math.Abs(tall - 0.126f * zoom) < 1e-6f,
+                "uniform fit uses the limiting axis before zoom");
+        }
+        Require(ExhibitFit.Inset(0f, 0.6f, 1f) == 0f
+            && Math.Abs(ExhibitFit.Inset(1f, 0.6f, 1f) - 0.2f) < 1e-6f
+            && Math.Abs(ExhibitFit.Inset(1f, 2f, 0.5f) - (1 - Math.Cos(0.5))) < 1e-6,
+            "curved panel clearance stops at the panel edge");
+    }
+
     private static void Run()
     {
+        CheckExhibit();
         using var native = NativeMethods.Load(Path.Combine(AppContext.BaseDirectory, "scriptsaber.dll"));
         foreach (var host in new[] { HostKind.Vr, HostKind.VrSolo })
             foreach (bool viewer in new[] { true, false })

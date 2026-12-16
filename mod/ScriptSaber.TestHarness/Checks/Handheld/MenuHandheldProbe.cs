@@ -75,6 +75,7 @@ namespace ScriptSaber.TestHarness.Checks.Handheld
                 && visuals.Zip(controllers, (visual, controller) => visual.Parts.Count == 2
                     && visual.Parts.All(part => part.Renderer.enabled && part.Renderer.gameObject.activeInHierarchy
                         && !part.Renderer.forceRenderingOff
+                        && Vector3.Distance(part.Renderer.transform.lossyScale, controller.viewAnchorTransform.lossyScale) < 0.001f
                         && Vector3.Distance(part.Renderer.transform.position, controller.viewAnchorTransform.position) < 0.001f
                         && Quaternion.Angle(part.Renderer.transform.rotation, controller.viewAnchorTransform.rotation) < 0.1f))
                     .All(value => value);

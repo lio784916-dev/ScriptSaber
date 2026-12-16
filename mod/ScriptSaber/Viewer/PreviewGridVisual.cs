@@ -44,9 +44,10 @@ namespace ScriptSaber.Viewer
             }
         }
 
-        internal void Show(PreviewGridLine[] segments, float depth)
+        internal void SetDepth(float depth) => root.transform.localPosition = Vector3.right * depth;
+
+        internal void Show(PreviewGridLine[] segments)
         {
-            root.transform.localPosition = Vector3.right * depth;
             root.SetActive(true);
             float low = float.PositiveInfinity, high = float.NegativeInfinity;
             uint plain = 0, markedColor = 0;
