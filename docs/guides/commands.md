@@ -133,6 +133,8 @@ if ($LASTEXITCODE -ne 0) { return }
 
 文書も含める場合は `powershell -NoProfile -File tools/RepoOverview.ps1 -OutDir target/review-01` のように、毎回新しい専用フォルダーを指定する。原本の保護のため、既存の出力先、原本の `docs/` 配下、ジャンクションやシンボリックリンクを経由する出力先は書き込み前に拒否する。
 
+クローンまたは `git worktree` ごとに調査・実装・受け入れ・`--squash` 統合を実行する補助スクリプトは [tools/agents/README.md](../../tools/agents/README.md) にまとめている。
+
 ## 全体確認
 
 `full` では `doc-links`、`rust-test`、`rust-lint`、`web-build`、`web-harness`、`app-dll`、`cs-build`、`interop` を順に実行する。対象変更に応じてデスクトップのライブ・バッチ検証と `device` を加える。
