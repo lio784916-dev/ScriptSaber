@@ -105,3 +105,19 @@ lit = sum(direct) + (1 - metallic) * B * hemi(N) + env * (F0 * A + bias)
 - **市松背景（Desktop / Web）**：ビューワーと Studio の 3D 表示では、既定のグリッドと、無彩色の市松背景を切り替えられる。市松はプレビューの左上を起点に、約 24 論理ピクセル四方の #383838 と #484848 で 3D 表示領域全体を覆う。模様は画面に固定し、グリッドの線とラベルを隠してもフィットは変えない。選択はセッション内で共有し、通常の撮影とサイズ指定の撮影にも反映する。切替ボタンは撮影範囲の外に置き、通常撮影に含まれる既存の表示モード行は背景の選択によらず維持する。
 - **カメラとフィット（Desktop / Web）**：初期視点は `−X` 側から境界中心を見上げ `+Z` が上、垂直画角 `38°`、ニア面下限 `1 mm`。ピッチ 0° 基準距離は `hX + max(hY / a, hZ) / (0.84 * tan(19°))`（最低距離 30 mm）。横ドラッグは表示幅で 1 回転（局所 Z 回転を右合成）。
 - **VR 模型配置**：Main・Solo・ソースの `clip_rect` 中央で曲面に接する平面を基準に、フィット境界の中心を法線上に置く。初期は幅・高さの両方が枠の 84% 以内に収まる最大の一様縮尺とし、`model_scale` はこの縮尺に対する倍率を渡す。回転・スイング中も同じ境界を使い、ズーム時は中心を法線上に保つ。奥行きを保ったまま模型・トレイルとその背後のグリッドが曲面の手前に収まる分だけ離す。手持ちは引き続き実寸とする。
+
+---
+
+## 6. パーティクル描画と合成契約
+
+- **決定論シミュレーション（単一コア・演奏中ゼロ確保）**：`(content_kind, hand)` ごとに最大 256 粒の固定長リングバッファを事前確保し、満杯時は最古の粒を上書きする。連続放出は決定論的アキュムレータ、バーストは立ち上がり発火回数差分で行い、粒子ごとの発生位置・方向は 32 bit ハッシュ PRNG（エミッター `seed` と放出連番のみを入力とし OS 乱数不使用）で決定する。各粒子の位置と速度は生誕時刻からの経過秒 `u = t - birth_time`（正規化年齢 `age = clamp(u / lifetime, 0, 1)`）による閉形式解で評価する（`g = (0, -9.81 * gravity, 0)`）。
+  - `drag == 0`：`p(u) = p0 + v0 * u + 0.5 * g * u^2`、`v(u) = v0 + g * u`
+  - `drag > 0`：`v_term = g / drag`、`e = exp(-drag * u)`、`p(u) = p0 + (v0 - v_term) * (1 - e) / drag + v_term * u`、`v(u) = v_term + (v0 - v_term) * e`
+- **ビルボード展開と低ドローコール**：共通コアがカメラの右・上ベクトルと視線方向を受け取り、呼び出し側所有バッファへ四角形列（`additive`・`alpha` 別の最大 2 バッチ＝最大 2 ドローコール）を展開する。直径は `mix(size, endSize, age)`。`stretch > 0` のときはカメラ平面へ投影した速度方向へ長さ倍率 `clamp(1 + stretch * |v_proj| / max(diameter, 1e-4), 1, 16)` で引き伸ばす（速度が退化時は等方）。`alpha` バッチのみ固定配列内でカメラ距離降順ソートする。
+- **手続き型 SDF 5 形状**（四角形 UV `[-1, 1]^2`、`r = length(uv)`、`fw = max(fwidth(r), 0.01)`）：
+  - `soft`：`mask = max(1 - dot(uv, uv), 0)^2`
+  - `circle`：`mask = 1 - smoothstep(1 - fw, 1, r)`
+  - `diamond`：`d = |uv.x| + |uv.y|`、`dfw = max(fwidth(d), 0.01)`、`mask = 1 - smoothstep(1 - dfw, 1, d)`
+  - `spark`：`mask = max(1 - dot(uv, uv), 0)^1.5`
+  - `ring`：`mask = 1 - smoothstep(0.19 - fw, 0.19 + fw, |r - 0.81|)`
+- **色・Bloom・合成・深度**：年齢 `age` で単色または `gradient` を sRGB 補間して Linear 化し、`rgb = linear * emission`、`intensity = (1 - age) * opacity * mask` とする。`additive` は `rgb * intensity` をシーンへ、`rgb * intensity * bloom` を Bloom へ加算。`alpha` は `intensity` で source-over 合成し、Bloom は `bloom * intensity` を加算（PC Mod・WebGL2・D3D11 の 3 ホスト規則は第 2・4 章と同一）。深度テストあり・深度書き込みなし・両面描画。
