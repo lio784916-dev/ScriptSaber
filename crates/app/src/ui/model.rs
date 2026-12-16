@@ -143,15 +143,11 @@ fn view_model(app: &App, pane: Pane, page: Page) -> ViewModel {
                                 adjustment,
                                 value,
                                 default,
-                                range: [min, max],
+                                range,
                                 dimension,
                                 ..
                             } => {
-                                let amount = if max > min {
-                                    ((value - min) / (max - min)) as f32
-                                } else {
-                                    0.0
-                                };
+                                let amount = adjustment.slider_amount(value, range) as f32;
                                 let reset = default.map(|default| value != default);
                                 let value = if matches!(adjustment, Adjustment::Color(_)) {
                                     format!("{value:.0}")

@@ -140,7 +140,14 @@ impl<'a> Parser<'a> {
 
     fn adjust_trail(&self, trail: &mut TrailDefinition, at: usize) -> Result<(), Diagnostic> {
         let adjust = self.adjustments;
-        trail.visible = adjust.show_trail;
+        let collapsed = adjust.length == 0.0
+            || adjust.trail_length == 0.0
+            || (trail.kind == TrailKind::Line && adjust.thickness == 0.0);
+        trail.emission = (trail.emission * adjust.trail_emission).min(MAX_EMISSION as f32);
+        trail.visible = adjust.show_trail
+            && !collapsed
+            && adjust.trail_opacity != 0.0
+            && !(trail.blend == TrailBlend::Additive && trail.emission == 0.0);
         if let Some(color) = adjust.trail_color {
             trail.color = TrailColor::Solid(BladeColor::FixedSrgb(color));
             trail.has_color_override = true;
@@ -149,8 +156,9 @@ impl<'a> Parser<'a> {
             trail.bottom *= adjust.length;
             trail.top *= adjust.length;
             trail.z *= adjust.length;
-            trail.width *= adjust.thickness;
-            trail.duration *= adjust.trail_length;
+            trail.width = (trail.width * adjust.thickness).min(MAX_TRAIL_WIDTH_M as f32);
+            trail.duration =
+                (trail.duration * adjust.trail_length).min(MAX_TRAIL_DURATION_S as f32);
             trail.opacity = (trail.opacity * adjust.trail_opacity).min(1.0);
             if ![
                 trail.bottom,
@@ -161,9 +169,10 @@ impl<'a> Parser<'a> {
             ]
             .into_iter()
             .all(f32::is_finite)
-                || trail.kind == TrailKind::Plane && trail.bottom >= trail.top
-                || trail.kind == TrailKind::Line && trail.width == 0.0
-                || trail.duration == 0.0
+                || (!collapsed
+                    && (trail.kind == TrailKind::Plane && trail.bottom >= trail.top
+                        || trail.kind == TrailKind::Line && trail.width == 0.0
+                        || trail.duration == 0.0))
             {
                 return Err(self.error(at, "adjust makes the trail unrepresentable"));
             }

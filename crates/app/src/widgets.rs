@@ -12,7 +12,46 @@ pub(crate) enum Adjustment {
     Parameter(usize),
 }
 
+const WIDE_SLIDER_KNEE_PERCENT: f64 = 200.0;
+const WIDE_SLIDER_KNEE_AMOUNT: f64 = 0.7;
+
 impl Adjustment {
+    pub(crate) fn slider_amount(self, value: f64, [min, max]: [f64; 2]) -> f64 {
+        if self.wide_scale() {
+            let knee = WIDE_SLIDER_KNEE_PERCENT;
+            let amount = WIDE_SLIDER_KNEE_AMOUNT;
+            if value <= knee {
+                value / knee * amount
+            } else {
+                amount + (value - knee) / (max - knee) * (1.0 - amount)
+            }
+        } else if max > min {
+            (value - min) / (max - min)
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn wide_slider_value(self, amount: f64, [min, max]: [f64; 2]) -> Option<f64> {
+        self.wide_scale().then(|| {
+            let knee = WIDE_SLIDER_KNEE_PERCENT;
+            let split = WIDE_SLIDER_KNEE_AMOUNT;
+            let value = if amount <= split {
+                amount / split * knee
+            } else {
+                knee + (amount - split) / (1.0 - split) * (max - knee)
+            };
+            value.round().clamp(min, max)
+        })
+    }
+
+    fn wide_scale(self) -> bool {
+        matches!(
+            self,
+            Self::Scale(AdjustmentScale::Thickness | AdjustmentScale::TrailLength)
+        )
+    }
+
     fn default_percent(self) -> Option<f64> {
         match self {
             Self::Scale(scale) => Some(percent(scale.value(SaberAdjustments::default()))),
@@ -120,6 +159,7 @@ impl App {
                     AdjustmentScale::Length => tr("Length", "長さ"),
                     AdjustmentScale::TrailLength => tr("Trail length", "残像時間"),
                     AdjustmentScale::TrailOpacity => tr("Trail opacity", "軌跡の不透明度"),
+                    AdjustmentScale::TrailEmission => tr("Trail emission", "軌跡の発光"),
                 };
                 let [min, max] = scale.range();
                 rows.push(Row::slider(

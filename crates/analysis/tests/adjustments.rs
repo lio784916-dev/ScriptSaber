@@ -112,6 +112,7 @@ fn completes_adjustment_keys_forward_parameters_and_literal_values() {
             "showTrail",
             "thickness",
             "trailColor",
+            "trailEmission",
             "trailLength",
             "trailOpacity"
         ]

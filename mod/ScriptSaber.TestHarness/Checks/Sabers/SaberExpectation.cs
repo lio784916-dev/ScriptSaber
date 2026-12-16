@@ -26,16 +26,17 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
             this.runtime = runtime;
             RequiredPixels = requirePixels;
             SaberInfo saber = runtime.Saber(RuntimeSession.Right);
-            var parts = new PartExpectation[saber.MeshCount];
-            var leftParts = new PartExpectation[saber.MeshCount];
+            var parts = new List<PartExpectation>();
+            var leftParts = new List<PartExpectation>();
             var trails = new List<TrailDefinition>();
             int initialUpdates = runtime.Evaluate(new FrameSample { Hand = RuntimeSession.Right }, ref paints);
             HasFrame = initialUpdates != 0;
             for (uint index = 0; index < saber.MeshCount; index++)
             {
+                if (runtime.Mesh(RuntimeSession.Right, index).Info.IndexCount == 0) continue;
                 bool changes = paints.Take(initialUpdates).Any(paint => paint.Target == 0 && paint.Index == index);
-                parts[index] = new PartExpectation(runtime, RuntimeSession.Right, index, changes);
-                leftParts[index] = new PartExpectation(runtime, RuntimeSession.Left, index, changes);
+                parts.Add(new PartExpectation(runtime, RuntimeSession.Right, index, changes));
+                leftParts.Add(new PartExpectation(runtime, RuntimeSession.Left, index, changes));
             }
             for (uint index = 0; index < saber.TrailCount; index++)
             {
@@ -67,7 +68,7 @@ namespace ScriptSaber.TestHarness.Checks.Sabers
             var colors = new ColorStop?[Parts.Count];
             int count = Evaluate(speed, hand);
             for (int index = 0; index < count; index++)
-                if (paints[index].Target == 0)
+                if (paints[index].Target == 0 && paints[index].Index < colors.Length)
                     colors[paints[index].Index] = paints[index].Paint.First;
             return Parts.Select((part, index) => colors[index] is ColorStop stop
                 ? new MaterialExpectation(new TrailMaterial(stop, part.Material.Emission))

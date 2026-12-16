@@ -110,7 +110,7 @@ namespace ScriptSaber.TestHarness.Checks.Gameplay
         internal bool Matches(TrailInfo trail)
         {
             if (OriginalEnabled || !(DefaultDuration > 0f)
-                || !RenderedDuration.HasValue || Math.Abs(RenderedDuration.Value - DefaultDuration * trail.DurationScale) > 0.0001f
+                || !RenderedDuration.HasValue || Math.Abs(RenderedDuration.Value - Mathf.Min(2f, DefaultDuration * trail.DurationScale)) > 0.0001f
                 || RenderedColor == null || OriginalColor == null)
                 return false;
             float opacity = trail.OpacityScale;
@@ -118,9 +118,10 @@ namespace ScriptSaber.TestHarness.Checks.Gameplay
                 return false;
             if (trail.HasColorOverride == 0) return true;
             Color color = SaberShaders.ColorFromSrgb(trail.Paint.First.Color).linear;
-            return Math.Abs(RenderedColor[0] - color.r * opacity) <= 0.01f
-                && Math.Abs(RenderedColor[1] - color.g * opacity) <= 0.01f
-                && Math.Abs(RenderedColor[2] - color.b * opacity) <= 0.01f;
+            float rgbScale = opacity * trail.Emission;
+            return Math.Abs(RenderedColor[0] - color.r * rgbScale) <= 0.01f
+                && Math.Abs(RenderedColor[1] - color.g * rgbScale) <= 0.01f
+                && Math.Abs(RenderedColor[2] - color.b * rgbScale) <= 0.01f;
         }
 
         internal static T Read<T>(Component component, string name) =>

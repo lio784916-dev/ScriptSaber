@@ -19,6 +19,7 @@ pub struct SaberAdjustments {
     pub length: f32,
     pub trail_length: f32,
     pub trail_opacity: f32,
+    pub trail_emission: f32,
     pub trail_color: Option<[u8; 3]>,
     pub show_trail: bool,
 }
@@ -30,6 +31,7 @@ impl Default for SaberAdjustments {
             length: 1.0,
             trail_length: 1.0,
             trail_opacity: 1.0,
+            trail_emission: 1.0,
             trail_color: None,
             show_trail: true,
         }

@@ -11,6 +11,7 @@ fn derived_source_preserves_metadata_and_uses_normalized_parent_content() {
     values.length = 1.5;
     values.trail_length = 2.0;
     values.trail_opacity = 1.5;
+    values.trail_emission = 1.75;
     values.trail_color = Some([0x01, 0xab, 0xff]);
     values.show_trail = false;
     let text = adjusted::source(&parent, &alias, values, &[0.04, 0.2])
@@ -21,7 +22,7 @@ fn derived_source_preserves_metadata_and_uses_normalized_parent_content() {
     assert!(text.contains(r#""largeNumber":1e999"#));
     assert!(text.ends_with(concat!(
         "adjust {\n",
-        "    thickness = 1.2\n    length = 1.5\n    trailLength = 2\n    trailOpacity = 1.5\n",
+        "    thickness = 1.2\n    length = 1.5\n    trailLength = 2\n    trailOpacity = 1.5\n    trailEmission = 1.75\n",
         "    trailColor = #01ABFF\n    showTrail = false\n    param.width = 0.04m\n    param.life = 0.2s\n}\n",
     )));
     let derived = Work::read(text.as_bytes()).unwrap();

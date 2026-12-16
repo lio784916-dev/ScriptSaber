@@ -185,7 +185,7 @@ blade { let body = box(width, 30mm, 600mm).move(z = 300mm) }
 grip {}
 trail { let original = stock }
 adjust {
-    thickness = 1.004 length = 1.5 trailLength = 1.8 trailOpacity = 0.8
+    thickness = 1.004 length = 1.5 trailLength = 1.8 trailOpacity = 0.8 trailEmission = 1.4
     showTrail = false COLOR param.width = 40mm param.life = 200ms
 }
 "#
@@ -209,7 +209,7 @@ adjust {
             _ => None,
         })
         .collect();
-    assert_eq!(rows_with_reset.len(), 6);
+    assert_eq!(rows_with_reset.len(), 7);
     for host in [
         HostKind::Desktop,
         HostKind::Web,
@@ -328,8 +328,9 @@ fn last_default_adjustment_deletes_the_derived_source() {
     let mut app = App::new().unwrap();
     let parent = app.parent.clone().unwrap();
     click_control(&mut app, UiAction::Page(Page::Adjustments));
-    let thickness = app.widgets().remove(1).widget;
-    app.adjust_widget(&thickness, Some(0.5));
+    let row = thickness_row(&app);
+    let widget = app.widgets()[row].widget;
+    app.apply_widget_adjustment(&widget, Some(125.0));
     let saved = complete_action(&mut app, ActionKind::SaveAdjusted);
     assert_eq!(saved["parentContentId"], parent.content_id);
     assert!(
@@ -338,9 +339,29 @@ fn last_default_adjustment_deletes_the_derived_source() {
             .unwrap()
             .ends_with("adjust {\n    thickness = 1.25\n}\n")
     );
-    app.adjust_widget(&thickness, Some(1.0 / 3.0));
+    click_control(&mut app, UiAction::ResetRow(row));
     let deleted = complete_action(&mut app, ActionKind::SaveAdjusted);
     assert_eq!(deleted["source"], "");
     assert!(app.adjusted.is_empty());
     assert_eq!(viewer(&app)["contentId"], parent.content_id);
+}
+
+#[test]
+fn wide_adjustment_sliders_round_trip_each_percent() {
+    use scriptsaber_model::catalog::AdjustmentScale;
+
+    for scale in [AdjustmentScale::Thickness, AdjustmentScale::TrailLength] {
+        let adjustment = Adjustment::Scale(scale);
+        let range = [0.0, 500.0];
+        assert_eq!(adjustment.slider_amount(100.0, range), 0.35);
+        assert_eq!(adjustment.slider_amount(200.0, range), 0.7);
+        for percent in 0..=500 {
+            let percent = f64::from(percent);
+            let amount = adjustment.slider_amount(percent, range) as f32;
+            assert_eq!(
+                adjustment.wide_slider_value(f64::from(amount), range),
+                Some(percent)
+            );
+        }
+    }
 }

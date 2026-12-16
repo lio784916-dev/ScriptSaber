@@ -425,7 +425,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
             return meshIds.Concat(rightMeshIds).Distinct().Count() == expected.Count * 2;
         }
 
-        private static bool AllPartsPlaced(SaberObservation side) => side.Parts.Length > 0 && side.Parts.All(part =>
+        private static bool AllPartsPlaced(SaberObservation side) => side.Parts.All(part =>
             part.InViewport && part.OriginErrorMm.HasValue && part.OriginErrorMm <= PartObservation.OriginToleranceMm
             && part.DirectionErrorDegrees.HasValue
             && part.DirectionErrorDegrees <= PartObservation.DirectionToleranceDegrees

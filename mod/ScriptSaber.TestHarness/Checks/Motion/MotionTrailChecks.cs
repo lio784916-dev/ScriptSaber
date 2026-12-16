@@ -58,7 +58,7 @@ namespace ScriptSaber.TestHarness.Checks.Motion
                     && frames.All(frame => frame.Left.StockTrailRendererId == leftTrail
                         && frame.Right.StockTrailRendererId == rightTrail)));
             if (expectStock && expectedSaber?.StockTrail is TrailInfo stock && (stock.LengthScale != 1f
-                || stock.DurationScale != 1f || stock.OpacityScale != 1f || stock.HasColorOverride != 0))
+                || stock.DurationScale != 1f || stock.OpacityScale != 1f || stock.Emission != 1f || stock.HasColorOverride != 0))
                 stockFrames &= frames.All(frame => (frame.Left.StockTrailAdjustment as StockTrailObservation)?.Matches(stock) == true
                     && (frame.Right.StockTrailAdjustment as StockTrailObservation)?.Matches(stock) == true);
             else

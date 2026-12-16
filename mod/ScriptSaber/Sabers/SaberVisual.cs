@@ -46,6 +46,7 @@ namespace ScriptSaber.Sabers
                 for (uint index = 0; index < info.MeshCount; index++)
                 {
                     var mesh = runtime.Mesh(hand, index, content);
+                    if (mesh.Info.IndexCount == 0) continue;
                     var settings = runtime.Material(hand, index, content);
                     string name = runtime.Name(hand, AbiConstants.PAINT_MESH, index, content);
                     bool primaryBlade = mesh.Info.Part == MeshKind.Blade && Renderer == null;

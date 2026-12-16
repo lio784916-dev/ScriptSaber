@@ -797,13 +797,14 @@ pub enum AdjustmentScale {
     Length,
     TrailLength,
     TrailOpacity,
+    TrailEmission,
 }
 
 impl AdjustmentScale {
     pub fn range(self) -> [f64; 2] {
         match self {
-            Self::Thickness | Self::Length | Self::TrailLength => [0.5, 2.0],
-            Self::TrailOpacity => [0.0, 2.0],
+            Self::Thickness | Self::TrailLength => [0.0, 5.0],
+            Self::Length | Self::TrailOpacity | Self::TrailEmission => [0.0, 2.0],
         }
     }
 
@@ -813,6 +814,7 @@ impl AdjustmentScale {
             Self::Length => &mut values.length,
             Self::TrailLength => &mut values.trail_length,
             Self::TrailOpacity => &mut values.trail_opacity,
+            Self::TrailEmission => &mut values.trail_emission,
         }
     }
 
@@ -842,6 +844,10 @@ pub const ADJUSTMENT_FIELDS: &[(&str, AdjustmentKey<'static>)] = &[
     (
         "trailOpacity",
         AdjustmentKey::Scale(AdjustmentScale::TrailOpacity),
+    ),
+    (
+        "trailEmission",
+        AdjustmentKey::Scale(AdjustmentScale::TrailEmission),
     ),
     ("trailColor", AdjustmentKey::TrailColor),
     ("showTrail", AdjustmentKey::ShowTrail),

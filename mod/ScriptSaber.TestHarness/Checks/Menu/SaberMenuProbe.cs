@@ -91,8 +91,10 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             assertions["modOffPreservesStandard"] = disabled.Value.Passed;
             bool enabledEvents = GameplayEventsFor(solo.Scene) && left.AppliedEventFrame != null
                 && right.AppliedEventFrame != null;
-            assertions["modOnRestoresCustom"] = enabledEvents && left.ReplacementRendererCount > 0
-                && right.ReplacementRendererCount > 0;
+            assertions["modOnRestoresCustom"] = enabledEvents && expectedSaber != null
+                && left.StandardRenderersHidden && right.StandardRenderersHidden
+                && left.ReplacementRendererCount == expectedSaber.Parts.Count
+                && right.ReplacementRendererCount == expectedSaber.Parts.Count;
             return enabledEvents;
         }
 
@@ -323,7 +325,7 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             if (mode == "hide")
             {
                 foreach (object? step in SelectPage(compact, "adjustments")) yield return step;
-                foreach (object? step in Click(compact, 600f, RowCenter(compact, 5))) yield return step;
+                foreach (object? step in Click(compact, 600f, RowCenter(compact, ShowTrailRow))) yield return step;
                 applied = File.ReadAllBytes(derivative);
             }
             if (mode == "reset")
@@ -956,6 +958,13 @@ namespace ScriptSaber.TestHarness.Checks.Menu
         private static float RowCenter(ViewerPanel panel, int row) =>
             BodyTop(panel) + (panel.IsSoloTab ? 0f : 32f + 6f) + row * 42f + 19f - ScrollOffset(panel);
 
+        private const int ShowTrailRow = 6;
+        private const int TrailColorRow = 7;
+        private const int RedRow = 8;
+        private const int GreenRow = 9;
+        private const int BlueRow = 10;
+        private const int AuthorWidthRow = 12;
+
         private IEnumerable SetAdjustments(ViewerPanel panel, bool checkWidth)
         {
             foreach (object? step in SelectPage(panel, "adjustments")) yield return step;
@@ -964,24 +973,26 @@ namespace ScriptSaber.TestHarness.Checks.Menu
             float trackLeft = 28f + trackInset, trackRight = Width(panel) - 35f - trackInset;
             float SliderX(int row, float amount)
             {
-                float left = row >= 7 && row <= 9 ? trackLeft : trackLeft + 34f + 4f;
+                float left = row >= RedRow && row <= BlueRow ? trackLeft : trackLeft + 34f + 4f;
                 return left + (trackRight - left) * amount;
             }
             // Track center is 9 px above the fitted row's bottom, after the 1.5 px panel inset.
             IEnumerable SetSlider(int row, float amount, float? from = null) =>
                 Click(panel, SliderX(row, amount), RowCenter(panel, row) + 8.5f, from.HasValue ? SliderX(row, from.Value) : (float?)null);
-            foreach (object? step in SetSlider(1, 0.4f, 0.33f)) yield return step;
-            foreach (object? step in SetSlider(2, 0.4f)) yield return step;
-            foreach (object? step in SetSlider(3, 0.4f)) yield return step;
+            // The wide sliders map their first 70% to values from 0% to 200%.
+            const float wideAmount = 0.385f;
+            foreach (object? step in SetSlider(1, wideAmount, 0.35f)) yield return step;
+            foreach (object? step in SetSlider(2, 0.55f)) yield return step;
+            foreach (object? step in SetSlider(3, wideAmount)) yield return step;
             foreach (object? step in SetSlider(4, 0.45f)) yield return step;
-            foreach (object? step in Click(panel, 180f, RowCenter(panel, 6))) yield return step;
-            foreach (object? step in SetSlider(7, 74f / 255f)) yield return step;
-            foreach (object? step in SetSlider(8, 182f / 255f)) yield return step;
-            foreach (object? step in SetSlider(9, 222f / 255f)) yield return step;
+            foreach (object? step in Click(panel, 180f, RowCenter(panel, TrailColorRow))) yield return step;
+            foreach (object? step in SetSlider(RedRow, 74f / 255f)) yield return step;
+            foreach (object? step in SetSlider(GreenRow, 182f / 255f)) yield return step;
+            foreach (object? step in SetSlider(BlueRow, 222f / 255f)) yield return step;
             if (checkWidth)
             {
                 foreach (object? step in Scroll(panel, 0.5f, 0.5f, 64f)) yield return step;
-                foreach (object? step in SetSlider(11, 0.5f)) yield return step;
+                foreach (object? step in SetSlider(AuthorWidthRow, 0.5f)) yield return step;
             }
             foreach (object? step in SelectPage(panel, "events")) yield return step;
             foreach (object? step in Click(panel, 180f, BodyTop(panel) + 19f)) yield return step;

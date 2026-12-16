@@ -42,6 +42,7 @@ fn accepts_one_optional_block_at_each_top_level_boundary() {
         length: 0.5,
         trail_length: 2.0,
         trail_opacity: 0.0,
+        trail_emission: 1.0,
         trail_color: Some([0xab, 0xcd, 0xef]),
         show_trail: false,
     };
@@ -304,4 +305,82 @@ fn source_size_limit_includes_the_adjustment_block() {
         evaluate_geometry(too_long.as_bytes(), 1).unwrap_err(),
         strict
     );
+}
+
+#[test]
+fn common_adjustment_device_inputs_preserve_the_requested_visibility() {
+    let inputs = [
+        (
+            include_bytes!("../../../tools/TestHarness/fixtures/common-adjustments.scriptsaber")
+                .as_slice(),
+            true,
+            [true, true, true],
+        ),
+        (
+            include_bytes!(
+                "../../../tools/TestHarness/fixtures/common-adjustments-zero-duration.scriptsaber"
+            )
+            .as_slice(),
+            true,
+            [false, false, false],
+        ),
+        (
+            include_bytes!(
+                "../../../tools/TestHarness/fixtures/common-adjustments-zero-emission.scriptsaber"
+            )
+            .as_slice(),
+            true,
+            [false, true, false],
+        ),
+        (
+            include_bytes!(
+                "../../../tools/TestHarness/fixtures/common-adjustments-zero-length.scriptsaber"
+            )
+            .as_slice(),
+            false,
+            [false, false, false],
+        ),
+        (
+            include_bytes!(
+                "../../../tools/TestHarness/fixtures/common-adjustments-zero-opacity.scriptsaber"
+            )
+            .as_slice(),
+            true,
+            [false, false, false],
+        ),
+        (
+            include_bytes!(
+                "../../../tools/TestHarness/fixtures/common-adjustments-zero-thickness.scriptsaber"
+            )
+            .as_slice(),
+            false,
+            [true, true, false],
+        ),
+    ];
+    for (source, mesh_visible, trails_visible) in inputs {
+        let definition = open(source).unwrap();
+        assert!(definition.adjustments().show_trail);
+        for mesh in [build(&definition), build_handle(&definition).unwrap()] {
+            assert_eq!(!mesh.indices.is_empty(), mesh_visible);
+            assert!(mesh.normals.iter().flatten().all(|value| value.is_finite()));
+        }
+        for (trail, visible) in definition.trails().iter().zip(trails_visible) {
+            assert_eq!(trail.visible(), visible, "{}", trail.name());
+        }
+    }
+}
+
+#[test]
+fn adjusted_custom_trails_respect_rendering_limits() {
+    let source = b"blade { let body = box(10mm, 20mm, 40mm) } grip {}
+        trail { let edge = line(z = 10mm, width = 90mm, duration = 1s, opacity = 0.8, emission = 6) }
+        adjust { thickness = 5 trailLength = 5 trailOpacity = 2 trailEmission = 2 }";
+    let definition = open(source).unwrap();
+    let trail = &definition.trails()[0];
+    assert!(trail.visible());
+    near(trail.width_m(), 0.1);
+    near(trail.duration_s(), 2.0);
+    near(trail.opacity(), 1.0);
+    near(trail.emission(), 8.0);
+    near(extent(&build(&definition), 0), 0.05);
 }

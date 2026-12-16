@@ -52,7 +52,8 @@ impl SaberTrail {
             return TrailSettings {
                 kind: TrailKind::Plane as u32,
                 top: blade_length as f32,
-                duration: trail.duration * self.duration_scale,
+                duration: (trail.duration * self.duration_scale)
+                    .min(scriptsaber_model::catalog::MAX_TRAIL_DURATION_S as f32),
                 opacity: (trail.opacity * self.opacity_scale).min(1.0),
                 ..TrailSettings::default()
             };

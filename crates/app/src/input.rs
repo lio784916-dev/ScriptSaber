@@ -173,10 +173,16 @@ impl App {
                 };
                 if let Some(UiAction::Edit(index)) = dragging
                     && let Some(widget) = self.widgets().get(index)
-                    && matches!(widget.widget, Widget::Slider { .. })
+                    && let Widget::Slider {
+                        adjustment, range, ..
+                    } = widget.widget
                     && let Some(amount) = layout.amount(UiAction::Edit(index), point[0])
                 {
-                    self.adjust_widget(&widget.widget, Some(amount));
+                    if let Some(value) = adjustment.wide_slider_value(f64::from(amount), range) {
+                        self.apply_widget_adjustment(&widget.widget, Some(value));
+                    } else {
+                        self.adjust_widget(&widget.widget, Some(amount));
+                    }
                 }
                 match *input {
                     Input::Press(_) => {

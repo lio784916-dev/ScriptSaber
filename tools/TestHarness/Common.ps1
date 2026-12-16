@@ -320,8 +320,14 @@ function Assert-Stripes($Stripes, [string] $Name) {
 
 function Assert-Parts($Frames, $ExpectedParts, [string[]] $RequirePixels) {
     $expected = @($ExpectedParts)
-    if ($expected.Count -eq 0) {
-        throw 'The successful result does not identify any expected parts.'
+    foreach ($frame in $Frames) {
+        foreach ($side in @('left', 'right')) {
+            if ($frame.$side.parts -isnot [array] -or $frame.$side.parts.Count -ne $expected.Count -or
+                $frame.$side.replacementRendererCount -ne $expected.Count -or
+                $frame.$side.standardRenderersHidden -cne $true) {
+                throw "The observed renderers at $($frame.image).$side differ from the expected parts."
+            }
+        }
     }
     $firstLeft = @($Frames[0].left.parts)
     $firstRight = @($Frames[0].right.parts)
@@ -330,9 +336,6 @@ function Assert-Parts($Frames, $ExpectedParts, [string[]] $RequirePixels) {
             foreach ($side in @('left', 'right')) {
                 $name = "$($frame.image).$side.$($expected[$index].name)"
                 $parts = @($frame.$side.parts)
-                if ($parts.Count -ne $expected.Count) {
-                    throw "The successful result does not identify the expected parts at $($frame.image).$side."
-                }
                 $part = $parts[$index]
                 if ($part.name -cne $expected[$index].name -or $part.kind -cne $expected[$index].kind) {
                     throw "The observed part order differs from the core at $name."
@@ -473,7 +476,7 @@ function Assert-MotionFrames($Frames, $Observed) {
                     throw "The successful result has an invalid $name.$field."
                 }
             }
-            if (-not (Test-Integer $saber.replacementRendererCount) -or $saber.replacementRendererCount -le 0) {
+            if (-not (Test-Integer $saber.replacementRendererCount) -or $saber.replacementRendererCount -lt 0) {
                 throw "The successful result does not contain replacement renderers at $name."
             }
         }

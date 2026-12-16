@@ -362,6 +362,6 @@ fn slanted_buttons_hit_the_visible_overhang_and_sliders_hold_capture() {
             .definition
             .adjustments()
             .thickness,
-        2.0
+        5.0
     );
 }

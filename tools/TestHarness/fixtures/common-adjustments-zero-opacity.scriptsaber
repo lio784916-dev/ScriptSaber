@@ -1,0 +1,10 @@
+blade { let body = box(18mm, 22mm, 550mm) }
+grip { let handle = cylinder(17mm, 105mm) }
+trail {
+    let native = stock
+    let ribbon = plane(bottom = 60mm, top = 490mm, duration = 100ms, opacity = 0.6, blend = alpha,
+                       color = gradient(0 #6524E0, 1 #4D0013))
+    let edge = line(z = 530mm, width = 8mm, duration = 100ms, emission = 2)
+        .onFrame { self.color(#22AAFF) }
+}
+adjust { trailOpacity = 0 }

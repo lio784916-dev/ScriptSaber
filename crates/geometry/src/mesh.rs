@@ -306,11 +306,17 @@ fn output_normals(mesh: &EvaluatedMesh, adjust: [f32; 3]) -> impl Iterator<Item 
 }
 
 fn rounded(mesh: &EvaluatedMesh, adjust: [f32; 3]) -> Mesh {
+    let hidden = adjust.contains(&0.0);
+    let normal_scale = if hidden { [1.0; 3] } else { adjust };
     Mesh {
         positions: mesh.output_positions(adjust).collect(),
-        normals: output_normals(mesh, adjust).collect(),
+        normals: output_normals(mesh, normal_scale).collect(),
         uvs: mesh.uvs.clone(),
-        indices: mesh.indices.clone(),
+        indices: if hidden {
+            Vec::new()
+        } else {
+            mesh.indices.clone()
+        },
     }
 }
 
@@ -366,6 +372,13 @@ impl MeshDefinitionGeometry for MeshDefinition {
     }
 
     fn valid_adjusted_transform(&self) -> bool {
+        if self.adjust_scale.contains(&0.0) {
+            return self
+                .mesh
+                .output_positions(self.adjust_scale)
+                .flatten()
+                .all(f32::is_finite);
+        }
         self.adjust_scale == [1.0; 3] || self.mesh.valid_transform(self.adjust_scale)
     }
 }
