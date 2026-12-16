@@ -141,7 +141,7 @@ grip {
 
 trail {
     // 刀身の軌道を描く鋭い斬撃トレイル
-    let slash = plane(duration = 140ms, bottom = 30mm, top = 995mm, color = context.playerColor, opacity = 0.34, emission = 1.6, blend = additive)
-    let steelFlash = plane(duration = 45ms, bottom = 120mm, top = 998mm, color = #F0F6FF, opacity = 0.42, emission = 1.9, blend = additive)
+    let slash = plane(duration = 140ms, bottom = 30mm, top = 995mm, color = context.playerColor, opacity = 0.1, emission = 1.6, blend = additive)
+    let steelFlash = plane(duration = 45ms, bottom = 120mm, top = 998mm, color = #F0F6FF, opacity = 0.1, emission = 1.9, blend = additive)
     let kissaki = line(duration = 180ms, z = 995mm, width = 6mm, color = #FFFFFF, opacity = 0.9, emission = 2.2, blend = additive)
 }

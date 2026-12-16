@@ -128,7 +128,7 @@ grip {
 }
 
 trail {
-    let outer = plane(duration = 160ms, bottom = 20mm, top = 1000mm, color = context.playerColor, opacity = 0.28, emission = 1.4, blend = additive)
-    let coreTrail = plane(duration = 55ms, bottom = 40mm, top = 995mm, color = #EAF4FF, opacity = 0.45, emission = 1.8, blend = additive)
+    let outer = plane(duration = 160ms, bottom = 20mm, top = 1000mm, color = context.playerColor, opacity = 0.1, emission = 1.4, blend = additive)
+    let coreTrail = plane(duration = 55ms, bottom = 40mm, top = 995mm, color = #EAF4FF, opacity = 0.1, emission = 1.8, blend = additive)
     let tip = line(duration = 190ms, z = 998mm, width = 7mm, color = #FFFFFF, opacity = 0.85, emission = 2.0, blend = additive)
 }

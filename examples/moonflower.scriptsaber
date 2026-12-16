@@ -100,7 +100,7 @@ grip {
 }
 
 trail {
-    let petalVeil = plane(duration = 170ms, bottom = 20mm, top = 1000mm, color = context.playerColor, opacity = 0.24, emission = 1.5, blend = additive)
-    let pearlRibbon = plane(duration = 65ms, bottom = 0mm, top = 990mm, color = #F6EFFF, opacity = 0.3, emission = 1.4, blend = alpha)
+    let petalVeil = plane(duration = 170ms, bottom = 20mm, top = 1000mm, color = context.playerColor, opacity = 0.1, emission = 1.5, blend = additive)
+    let pearlRibbon = plane(duration = 65ms, bottom = 0mm, top = 990mm, color = #F6EFFF, opacity = 0.1, emission = 1.4, blend = alpha)
     let moonTip = line(duration = 210ms, z = 1000mm, width = 7mm, color = #FFF4D2, opacity = 0.9, emission = 2.0, blend = additive)
 }

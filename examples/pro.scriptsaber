@@ -29,7 +29,7 @@ grip {
 trail {
     // 根元から先端までのリボン（ノーツの色・不透明度0.1）
     let ribbon = plane(duration = 100ms, bottom = 0mm, top = 1000mm, color = context.playerColor, opacity = 0.1)
-    let ribbon2 = plane(duration = 30ms, bottom = 0mm, top = 1000mm, color = #CCCCCC, opacity = 0.3)
+    let ribbon2 = plane(duration = 30ms, bottom = 0mm, top = 1000mm, color = #CCCCCC, opacity = 0.1)
 
     // 先端の白いライン
     let tipLine = line(duration = 200ms, z = 1000mm, width = 6mm, color = #FFFFFF)

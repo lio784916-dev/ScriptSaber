@@ -120,7 +120,7 @@ grip {
 }
 
 trail {
-    let energyRibbon = plane(duration = trailDuration, bottom = 10mm, top = 1000mm, opacity = 0.42, emission = 1.8, blend = additive)
+    let energyRibbon = plane(duration = trailDuration, bottom = 10mm, top = 1000mm, opacity = 0.1, emission = 1.8, blend = additive)
         .onFrame {
             let split = (saber.speed / pulseSpeed).clamp(0.25, 0.85)
             self.color(gradient(0 context.playerColor, split context.playerColor, 1 #FFFFFF))
