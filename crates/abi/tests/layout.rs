@@ -81,6 +81,9 @@ fn gameplay_uses_documented_widths() {
     assert_eq!(size_of::<MaterialInfo>(), 84);
     assert_eq!(size_of::<EvaluatedPaint>(), 60);
     assert_eq!(size_of::<TrailInfo>(), 108);
+    assert_eq!(size_of::<ParticleVertex>(), 44);
+    assert_eq!(size_of::<ParticleCamera>(), 48);
+    assert_eq!(size_of::<ParticleCounts>(), 8);
     assert_eq!(size_of::<TrailFrame>(), 32);
     assert_eq!(size_of::<TrailProjection>(), 72);
     assert_eq!(size_of::<TrailSection>(), 52);

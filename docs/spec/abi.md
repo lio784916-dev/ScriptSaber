@@ -58,4 +58,6 @@ Desktop と Web は F2 を `KEY_EDIT_VALUE` として渡す。移動・押下・
 - セイバー参照 API は `content_kind`（`Active=0`：プレイ用選択作品＋曲履歴、`Preview=1`：画面表示ステップ＋試射履歴）で両者を厳格に分離する。`Active` で `enabled=0` のとき PC Mod は標準モデルを維持しゲームイベントを購読しない。
 - `scriptsaber_notify_game_v1` は非負の曲内秒と到着順をそのまま渡す（コンボ更新は中間値も省略せず渡す）。リスタート・シーク時は `scriptsaber_reset_song_v1` でイベント履歴とトレイル姿勢履歴を初期化する。`evaluate_frame` は履歴を進めない。
 - `scriptsaber_trail_geometry_v1` は `(content_kind, hand, trail_index)` ごとに姿勢履歴を保持する。`TrailFrame` は観測秒、ワールド座標の刃元（m）、ローカル +Z を刃方向へ写すワールド回転の四元数（x, y, z, w）を渡す。描画時刻が逆行すると履歴を破棄し、非有限時刻は次帯を分離する。サイズ照会（`NULL`・容量 0）および容量不足時は履歴を更新しない（初回姿勢の記録には有効ポインターを渡す）。
-- パーティクル描画 API（T162 で追加予定）もトレイルと同じ所有権・分離契約に従い、`(content_kind, hand)` ごとに 256 粒の固定長リングバッファを保持して演奏中ゼロ確保で呼び出し側バッファへ `additive` / `alpha` バッチを展開する。`scriptsaber_reset_song_v1`・時刻逆行・作品切替時はリングバッファと放出状態を初期化する。
+- `scriptsaber_particle_geometry_v1` は `(content_kind, hand)` ごとに最大 256 粒を保持する。`TrailFrame` に秒・原点・回転、`ParticleCamera` に同一空間の位置・右・上・視線の直交基底、`speed` にハンドラ用速度（m/s）、`player_color` にトレイルと同じ色を渡す。Preview で frame が null の場合、配置済みのスイング姿勢・速度・プレイヤー色とプレビュー時刻を使用し、非表示の手は 0 粒を返す。初回は連続放出の起点とし、未消費のバーストを反映する。曲リセット・時刻逆行・作品切替・Active 無効化で該当履歴を初期化する。
+- `ParticleCounts` は加算・透過の粒数を返す。合計 N 粒に対し呼び出し側が `ParticleVertex` 4N 個と先頭基準の u32 インデックス 6N 個を用意する。両方 null・容量 0 で照会し、不足時は `BufferTooSmall` と必要粒数を返す。照会・不足時は履歴も出力配列も変えない。0 粒でも両配列を渡して成功させると時刻を確定する。
+- 加算の後にカメラから遠い順で透過を格納する。頂点は位置、UV（±1）、発光倍率込み Linear RGB、マスク適用前の強度、Bloom 重み、形状 ID（soft / circle / diamond / spark / ring の順に 0〜4）。[合成契約](rendering-contract.md#6-パーティクル描画と合成契約)に従う。

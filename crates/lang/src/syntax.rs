@@ -339,7 +339,7 @@ impl<'a> Parser<'a> {
             Ok(())
         })();
         let frame = std::mem::take(&mut self.frames).compile(&meshes, &trails, &particles);
-        self.record_scene_frame(&meshes, &trails, frame.as_ref());
+        self.record_scene_frame(&meshes, &trails, &particles, frame.as_ref());
         result?;
         Ok(SaberDefinition::from_validated_parts(
             meshes,

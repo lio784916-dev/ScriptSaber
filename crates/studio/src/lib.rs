@@ -453,6 +453,21 @@ impl Studio {
         &self.preview.content
     }
 
+    /// Emitters for the displayed 3D evaluation, indexed by the preview content's frame program.
+    pub fn preview_particles(
+        &self,
+    ) -> Option<&Arc<[scriptsaber_model::ParticleEmitterDefinition]>> {
+        let particles = &self.session.preview_geometry().particles;
+        (self.preview.display_mode(&self.session) == DisplayMode::Preview && !particles.is_empty())
+            .then_some(particles)
+    }
+
+    pub fn preview_events(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (f64, scriptsaber_model::FrameNotification)> {
+        self.session.preview_events()
+    }
+
     pub fn preview_time_s(&self) -> f64 {
         self.session.preview_time_s()
     }

@@ -229,7 +229,7 @@ impl App {
             pending_session_import: None,
         };
         app.refresh_viewer_preview();
-        app.publish_preview_content();
+        app.publish_preview_content(false);
         Ok(app)
     }
 }

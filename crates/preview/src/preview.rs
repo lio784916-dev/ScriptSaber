@@ -23,8 +23,38 @@ pub struct PlacedPreview {
     pub trails: Vec<PreviewTrail>,
     pub saber_visible: bool,
     pub grid: Vec<PreviewGridLine>,
+    pub particle_poses: [Option<(scriptsaber_abi::TrailFrame, f32)>; 2],
     bounds: SweepBounds,
     fit: PreviewFit,
+}
+
+// Recover the forward quaternion from the inverse rows, choosing the largest
+// component so half-turns remain well conditioned.
+fn placement_rotation(inverse: scriptsaber_abi::PreviewRigidTransform) -> [f32; 4] {
+    let m = [inverse.row_x, inverse.row_y, inverse.row_z];
+    let [a, b, c] = [m[0][0], m[1][1], m[2][2]];
+    let mut q = [
+        1. + a - b - c,
+        1. - a + b - c,
+        1. - a - b + c,
+        1. + a + b + c,
+    ];
+    let i = (0..4).max_by(|&i, &j| q[i].total_cmp(&q[j])).unwrap();
+    if i == 3 {
+        for (j, component) in q[..3].iter_mut().enumerate() {
+            let k = (j + 1) % 3;
+            let l = (j + 2) % 3;
+            *component = m[k][l] - m[l][k];
+        }
+    } else {
+        let j = (i + 1) % 3;
+        let k = (i + 2) % 3;
+        q[j] = m[i][j] + m[j][i];
+        q[k] = m[i][k] + m[k][i];
+        q[3] = m[j][k] - m[k][j];
+    }
+    let scale = 0.5 / q[i].sqrt();
+    q.map(|x| x * scale)
 }
 
 pub enum Display {
@@ -158,6 +188,7 @@ impl PlacedPreview {
         let mut frame_error = None;
         self.meshes.clear();
         self.trails.clear();
+        self.particle_poses = [None; 2];
         let poses = hands.map(|saber| swing.pose(saber, blade_length));
         for hand in HANDS {
             let index = hand as usize;
@@ -181,6 +212,16 @@ impl PlacedPreview {
                 row_y: inverse_row([0.0, 1.0, 0.0]),
                 row_z: inverse_row([0.0, 0.0, 1.0]),
             };
+            if self.saber_visible && !isolate {
+                self.particle_poses[index] = Some((
+                    scriptsaber_abi::TrailFrame {
+                        time: 0.,
+                        bottom: pose.position_m.map(|x| x as f32),
+                        rotation: placement_rotation(inverse),
+                    },
+                    pose.speed_mps,
+                ));
+            }
             let place = |point: [f64; 3]| {
                 let point = rotation.apply(point);
                 std::array::from_fn(|axis| point[axis] + pose.position_m[axis])

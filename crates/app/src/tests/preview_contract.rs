@@ -295,3 +295,211 @@ fn trail_emission_is_shared_by_static_and_frame_paints_in_preview() {
         }
     }
 }
+
+pub(super) fn draw(app: &mut App, kind: ContentKind, hand: FrameHand, time: f32) -> u32 {
+    use scriptsaber_abi::{ParticleCamera, ParticleVertex, TrailFrame};
+    let mut v = [ParticleVertex::default(); 32];
+    let camera = ParticleCamera {
+        right: [1., 0., 0.],
+        up: [0., 1., 0.],
+        forward: [0., 0., 1.],
+        ..Default::default()
+    };
+    let pose = TrailFrame {
+        time,
+        rotation: [0., 0., 0., 1.],
+        ..Default::default()
+    };
+    let n = app
+        .particle_geometry(
+            kind,
+            hand,
+            (kind == ContentKind::Active).then_some(pose),
+            camera,
+            0.,
+            [255; 3],
+            &mut v,
+            &mut [0; 48],
+            true,
+        )
+        .unwrap();
+    if n.additive > 0 {
+        assert_eq!(v[0].rgb, [0., 1.5, 0.]);
+    }
+    n.additive
+}
+
+#[test]
+fn studio_particles_follow_retained_geometry_and_hide_on_the_material_sphere() {
+    use ContentKind::Preview;
+    use FrameHand::Right;
+
+    let source = "blade { let body=box(2mm,2mm,1m) }
+        grip {} trail {}
+        let paint = material().color(#FF0000)
+        particles {
+            let dust=point(rate=0,lifetime=2s).burst(on=events.noteCut,count=3).onFrame {
+                self.color(#00FF00)
+            }
+        }";
+    let mut app = App::new().unwrap();
+    run(&mut app, "ai write", source);
+    app.step(0.).unwrap();
+    let before = app.preview_mesh(0).unwrap().vertices.clone();
+    run(&mut app, "ai write", "blade { delete missing }");
+    app.step(0.).unwrap();
+    assert_eq!(app.preview_mesh(0).unwrap().vertices, before);
+    run(&mut app, "ai event note-cut right", "");
+    app.step(0.).unwrap();
+    assert_eq!(draw(&mut app, Preview, Right, 0.), 3);
+
+    run(&mut app, "ai write", source);
+    let material_stop = super::studio_support::session(&app)
+        .steps()
+        .entries()
+        .find(|step| step["operation"] == "material")
+        .unwrap()["stop"]
+        .as_u64()
+        .unwrap();
+    run(&mut app, &format!("step {material_stop}"), "");
+    app.step(0.).unwrap();
+    assert_eq!(
+        app.studio.as_ref().unwrap().status()["displayMode"],
+        "material"
+    );
+    assert!(!app.assembly.has_studio_particles());
+    assert_eq!(draw(&mut app, Preview, Right, 0.), 0);
+}
+
+#[test]
+fn studio_reedit_preserves_trial_count_without_replaying_bursts() {
+    use ContentKind::Preview;
+    use FrameHand::Left;
+    let source = "blade { let body=box(2mm,2mm,1m).onFrame {
+        self.color(if events.noteCut.count==1 {#00FF00} else {#FF0000})
+    }} grip {} trail {} particles {
+        event hit=when events.noteCut.count>0
+        let dust=point(rate=0,lifetime=2s).burst(on=hit,count=3).onFrame {
+            self.rate(if events.noteCut.count==1 {4} else {0}) self.color(#00FF00)
+        }
+    }";
+    let mut app = App::new().unwrap();
+    run(&mut app, "ai write", source);
+    run(&mut app, "ai capture swing 60 0.2 hand both", "");
+    run(&mut app, "ai event note-cut left", "");
+    app.step(0.).unwrap();
+    assert_eq!(draw(&mut app, Preview, Left, 0.), 3);
+    run(&mut app, "ai write", &source.replace("2mm", "3mm"));
+    app.step(0.).unwrap();
+    assert_eq!(
+        app.preview_mesh(Left as u32).unwrap().info.color,
+        0xff00ff00
+    );
+    assert_eq!(draw(&mut app, Preview, Left, 0.), 0);
+    app.step(0.5).unwrap();
+    assert_eq!(draw(&mut app, Preview, Left, 0.5), 2);
+}
+
+#[test]
+fn first_studio_burst_after_song_reset_does_not_require_an_intermediate_draw() {
+    use ContentKind::Preview;
+    use FrameHand::Left;
+    let source = "blade { let body=box(2mm,2mm,1m) } grip {} trail {} particles {
+        let dust=point(rate=0,lifetime=2s).burst(on=events.noteCut,count=3).onFrame {
+            self.color(#00FF00)
+        }
+    }";
+    let mut app = App::new().unwrap();
+    run(&mut app, "ai write", source);
+    run(&mut app, "ai capture swing 60 0.2 hand both", "");
+    run(&mut app, "ai event note-cut left", "");
+    app.step(0.).unwrap();
+    assert_eq!(draw(&mut app, Preview, Left, 0.), 3);
+
+    app.reset_song().unwrap();
+    run(&mut app, "ai event note-cut left", "");
+    app.step(0.).unwrap();
+    assert_eq!(draw(&mut app, Preview, Left, 0.), 3);
+}
+
+#[test]
+fn particle_trials_are_separate_from_active_and_reset_with_song() {
+    let source="blade {let body=box(2mm,2mm,1m)} grip {} trail {} particles {
+ event hit=when events.noteCut.count>0
+ let dust=point(rate=0,lifetime=2s).burst(on=hit,count=3).onFrame { self.rate(if events.noteCut.count==1 {4} else {0}) self.color(#00FF00) }
+ }";
+    let mut app = App::new().unwrap();
+    run(&mut app, "ai write", source);
+    run(&mut app, "ai capture swing 60 0.2 hand both", "");
+    run(&mut app, "ai event note-cut left", "");
+    app.step(0.).unwrap();
+    use ContentKind::{Active, Preview};
+    use FrameHand::{Left, Right};
+    assert_eq!(draw(&mut app, Preview, Left, 0.), 3);
+    assert_eq!(draw(&mut app, Preview, Right, 0.), 0);
+    assert_eq!(draw(&mut app, Active, Left, 0.), 0);
+    let step = app.step(0.5).unwrap();
+    assert_eq!(draw(&mut app, Preview, Left, step.preview_time_s as f32), 5);
+    app.reset_song().unwrap();
+    assert_eq!(draw(&mut app, Preview, Left, 1.), 0);
+    let step = app.step(0.5).unwrap();
+    assert_eq!(draw(&mut app, Preview, Left, step.preview_time_s as f32), 2);
+
+    let work = scriptsaber_authoring::catalog::Work::read(source.as_bytes()).unwrap();
+    let rebuild = |app: &mut App, enabled| {
+        app.assembly
+            .rebuild(Some(work.clone()), enabled, 31, true)
+            .unwrap()
+    };
+    rebuild(&mut app, true);
+    app.notify(
+        0.7,
+        scriptsaber_model::FrameNotification::Cut {
+            kind: scriptsaber_model::FrameEvent::NoteCut,
+            hand: Right,
+        },
+    )
+    .unwrap();
+    assert_eq!(draw(&mut app, Active, Right, 0.7), 3);
+    assert_eq!(draw(&mut app, Active, Left, 0.7), 0);
+    rebuild(&mut app, false);
+    assert_eq!(draw(&mut app, Active, Right, 1.), 0);
+    rebuild(&mut app, true);
+    assert_eq!(draw(&mut app, Active, Right, 1.), 0);
+}
+
+#[test]
+fn viewer_song_reset_clears_trials_and_allows_an_immediate_new_burst() {
+    use ContentKind::Preview;
+    use FrameHand::Right;
+    let source = "blade { let body=box(2mm,2mm,1m).onFrame {
+        self.color(if events.noteCut.count==1 {#00FF00} else {#FF0000})
+    }} grip {} trail {} particles {
+        let dust=point(rate=0,lifetime=2s).burst(on=events.noteCut,count=3).onFrame {
+            self.color(#00FF00)
+        }
+    }";
+    let mut app = App::new().unwrap();
+    app.sync_catalog(br#"[{"id":"trial","name":"Trial"}]"#)
+        .unwrap();
+    app.select_source("trial").unwrap();
+    app.register_catalog_source("trial", source.as_bytes())
+        .unwrap();
+    click_control(&mut app, UiAction::Page(Page::Events));
+    click_control(&mut app, UiAction::Trial(0));
+    app.step(0.5).unwrap();
+    assert_eq!(
+        app.preview_mesh(Right as u32).unwrap().info.color,
+        0xff00ff00
+    );
+    assert_eq!(draw(&mut app, Preview, Right, 0.5), 3);
+
+    app.reset_song().unwrap();
+    assert_eq!(app.assembly.trial_time(), 0.);
+    click_control(&mut app, UiAction::Trial(0));
+    assert_eq!(
+        app.preview_mesh(Right as u32).unwrap().info.color,
+        0xff00ff00
+    );
+    assert_eq!(draw(&mut app, Preview, Right, 0.), 3);
+}

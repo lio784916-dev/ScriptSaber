@@ -2,7 +2,7 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Vec3(pub [f64; 3]);
+pub(crate) struct Vec3(pub [f64; 3]);
 
 impl Vec3 {
     pub fn dot(self, other: Self) -> f64 {
@@ -95,13 +95,19 @@ impl Rotation {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Pose {
+pub(crate) struct Pose {
     pub time: f32,
     bottom: Vec3,
     rotation: Rotation,
 }
 
 impl Pose {
+    pub(crate) fn rotate(self, v: Vec3) -> Vec3 {
+        self.rotation.apply(v)
+    }
+    pub(crate) fn transform(self, v: Vec3) -> Vec3 {
+        self.bottom + self.rotate(v)
+    }
     pub fn read(frame: scriptsaber_abi::TrailFrame) -> Option<Self> {
         let [x, y, z, w] = frame.rotation.map(f64::from);
         let v = Vec3([x, y, z]);

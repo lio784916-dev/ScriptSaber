@@ -57,6 +57,8 @@ internal sealed unsafe class Program
             && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.BorderWidth)).ToInt32() == 40
             && Marshal.OffsetOf<UiVertex>(nameof(UiVertex.Reserved)).ToInt32() == 44
             && Marshal.SizeOf<UiBatch>() == 32 && Marshal.SizeOf<MeshMaterial>() == 84
+            && Marshal.SizeOf<ParticleCamera>() == 48 && Marshal.SizeOf<ParticleVertex>() == 44
+            && Marshal.OffsetOf<ParticleVertex>("Shape").ToInt32() == 40 && Marshal.SizeOf<ParticleCounts>() == 8
             && Marshal.SizeOf<FrameContext>() == 96 && Marshal.SizeOf<TrailSection>() == 52, "ABI layout");
 
         byte[] source = Utf8(Prism);
@@ -278,6 +280,7 @@ internal sealed unsafe class Program
             trail {
                 let ribbon = plane(bottom = 0mm, top = 600mm, color = gradient(0 context.playerColor, 1 #0000FF))
             }
+            particles { let p = point(rate=0, shape=ring).burst(on=events.noteCut,count=2) }
         "), verifySavedState: false);
         CheckName(handle, AbiConstants.PAINT_TRAIL, "ribbon");
         Check(native.NotifyGame(handle, new GameNotification { Time = 1, Kind = FrameEvent.NoteCut, Hand = LeftHand }));
@@ -294,6 +297,24 @@ internal sealed unsafe class Program
         Check(native.EvaluateFrame(handle, ContentKind.Active, sample, &right, 1, out _));
         Require(paintCount == 1 && left.Paint.First.Color == 0xffaa6600 && right.Paint.First.Color == 0xff332211,
             "frame paints use independent hand histories");
+
+        var camera = new ParticleCamera { RightX = 1, UpY = 1, ForwardZ = 1 };
+        var particlePose = new TrailFrame { Time = 1.25f, RotationW = 1 };
+        ParticleVertex* vertices = stackalloc ParticleVertex[8];
+        uint* indices = stackalloc uint[12];
+        Require(native.ParticleGeometry(handle, ContentKind.Active, LeftHand, &particlePose, camera, 0, 255,
+            null, 0, null, 0, out ParticleCounts particles) == Status.BufferTooSmall
+            && particles.Additive == 2 && particles.Alpha == 0, "particle probe");
+        Require(native.ParticleGeometry(handle, ContentKind.Active, LeftHand, &particlePose, camera, 0, 255,
+            vertices, 8, indices, 11, out particles) == Status.BufferTooSmall, "short particle index buffer");
+        particlePose.Time = 2;
+        Check(native.ParticleGeometry(handle, ContentKind.Active, LeftHand, &particlePose, camera, 0, 255,
+            vertices, 8, indices, 12, out particles));
+        Require(particles.Additive == 2 && vertices[0].Shape == 4 && vertices[0].R == 1.5f
+            && indices[11] == 7, "particle copy after uncommitted probe");
+        Check(native.ParticleGeometry(handle, ContentKind.Active, RightHand, &particlePose, camera, 0, 255,
+            vertices, 8, indices, 12, out particles));
+        Require(particles.Additive == 0, "independent particle hands");
 
         const int sectionCapacity = 64;
         TrailSection* sections = stackalloc TrailSection[sectionCapacity];

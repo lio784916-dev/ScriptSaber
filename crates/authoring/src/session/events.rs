@@ -108,20 +108,33 @@ impl EventTimeline {
         self.samples.partition_point(|sample| sample.time <= time)
     }
 
+    fn notifications(
+        &self,
+        time: f64,
+    ) -> impl DoubleEndedIterator<Item = (f64, FrameNotification)> {
+        self.samples[..self.through(time)]
+            .iter()
+            .map(|s| (s.time, s.notification))
+    }
+
     pub(super) fn frame_history<'a>(
         &self,
         program: &'a FrameProgram,
         time: f64,
     ) -> std::result::Result<FrameHistory<'a>, FrameEvaluationError> {
         let mut history = program.history()?;
-        for sample in &self.samples[..self.through(time)] {
-            history.notify(sample.time, sample.notification)?;
+        for (time, event) in self.notifications(time) {
+            history.notify(time, event)?;
         }
         Ok(history)
     }
 }
 
 impl Session {
+    pub fn preview_events(&self) -> impl DoubleEndedIterator<Item = (f64, FrameNotification)> {
+        self.events.notifications(self.preview_time_s)
+    }
+
     pub fn shoot(&mut self, notification: FrameNotification) -> Result<()> {
         self.shoot_with(notification, || Ok(()))
     }

@@ -36,7 +36,11 @@ impl App {
         if dt > 0.0 {
             self.scene_dirty |= self.swing.advance(f64::from(preview_dt));
             let trial_changed = self.assembly.advance_trials(f64::from(dt));
-            self.scene_dirty |= trial_changed && !self.page.uses_studio();
+            self.scene_dirty |= if self.page.uses_studio() {
+                self.assembly.has_studio_particles() && preview_dt > 0.
+            } else {
+                trial_changed
+            };
         }
         self.advance_source_preview(preview_dt);
         self.process_inputs(dt);
@@ -53,7 +57,7 @@ impl App {
     }
 
     fn render_step(&mut self) -> Step {
-        self.publish_preview_content();
+        self.publish_preview_content(false);
         let ui_dirty = std::mem::take(&mut self.ui_dirty);
         let pane_ui_dirty = std::mem::take(&mut self.pane_ui_dirty);
         let scene_changed = std::mem::take(&mut self.scene_dirty);
@@ -215,14 +219,29 @@ impl App {
         }
     }
 
-    pub(crate) fn publish_preview_content(&mut self) {
-        let studio = self.active_source();
-        let content = studio.map_or(&self.assembly.content, studio::Studio::preview_content);
-        let studio = studio.is_some();
-        if Arc::ptr_eq(content, &self.preview_content) && self.preview_is_studio == studio {
+    pub(crate) fn publish_preview_content(&mut self, pending_trial: bool) {
+        let source = self.active_source();
+        let content = source.map_or(&self.assembly.content, studio::Studio::preview_content);
+        let particles = source.and_then(studio::Studio::preview_particles);
+        let studio = source.is_some();
+        if Arc::ptr_eq(content, &self.preview_content)
+            && self.preview_is_studio == studio
+            && particles.is_some() == self.assembly.has_studio_particles()
+        {
             return;
         }
         let content = content.clone();
+        let particles = particles.cloned();
+        let mut events = self.studio.iter().flat_map(studio::Studio::preview_events);
+        if pending_trial {
+            // The caller delivers the newest shot after publication so it can burst.
+            events.next_back();
+        }
+        self.assembly.publish_particles(
+            particles,
+            content.frame.as_ref().map(|frame| &frame.program),
+            events,
+        );
         if *content != *self.preview_content || self.preview_content_generation == 0 {
             self.preview_content_generation =
                 self.preview_content_generation.wrapping_add(1).max(1);

@@ -249,6 +249,20 @@ macro_rules! abi_functions {
                 handle: u32,
                 content_kind: u32 => "ContentKind",
             ) -> Status;
+            [unsafe] fn scriptsaber_particle_geometry_v1 => ParticleGeometry(
+                handle: u32,
+                content_kind: u32 => "ContentKind",
+                hand: u32,
+                frame: *const TrailFrame,
+                camera: *const ParticleCamera => "in",
+                speed: f32,
+                player_color: u32,
+                vertices: *mut ParticleVertex,
+                vertex_capacity: u32,
+                indices: *mut u32,
+                index_capacity: u32,
+                counts: *mut ParticleCounts => "out",
+            ) -> Status;
             [unsafe] fn scriptsaber_trail_geometry_v1 => TrailGeometry(
                 handle: u32,
                 content_kind: u32 => "ContentKind",

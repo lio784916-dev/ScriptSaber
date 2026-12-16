@@ -221,6 +221,27 @@ export const SongContext = Object.freeze({ size: 96,
   events: 16,
 });
 
+export const ParticleCamera = Object.freeze({ size: 48,
+  position: 0,
+  right: 12,
+  up: 24,
+  forward: 36,
+});
+
+export const ParticleVertex = Object.freeze({ size: 44,
+  position: 0,
+  uv: 12,
+  rgb: 20,
+  intensity: 32,
+  bloom: 36,
+  shape: 40,
+});
+
+export const ParticleCounts = Object.freeze({ size: 8,
+  additive: 0,
+  alpha: 4,
+});
+
 export const TrailFrame = Object.freeze({ size: 32,
   time: 0,
   bottom: 4,
@@ -408,6 +429,7 @@ export const FUNCTIONS = Object.freeze({
   scriptsaber_song_context_v1: ["handle", "frame", "out"],
   scriptsaber_evaluate_frame_v1: ["handle", "content_kind", "frame", "paints", "capacity", "count"],
   scriptsaber_reset_trails_v1: ["handle", "content_kind"],
+  scriptsaber_particle_geometry_v1: ["handle", "content_kind", "hand", "frame", "camera", "speed", "player_color", "vertices", "vertex_capacity", "indices", "index_capacity", "counts"],
   scriptsaber_trail_geometry_v1: ["handle", "content_kind", "hand", "index", "frame", "projection", "sections", "capacity", "count"],
   scriptsaber_trail_colors_v1: ["handle", "content_kind", "index", "frame", "player_color", "ages", "age_count", "colors", "capacity", "count"],
 });

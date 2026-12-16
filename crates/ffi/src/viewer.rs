@@ -338,6 +338,59 @@ pub(super) extern "C" fn scriptsaber_reset_trails_v1(handle: u32, kind: u32) -> 
 }
 
 #[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn scriptsaber_particle_geometry_v1(
+    handle: u32,
+    kind: u32,
+    hand_code: u32,
+    frame: *const TrailFrame,
+    camera: *const ParticleCamera,
+    speed: f32,
+    player_color: u32,
+    vertices: *mut ParticleVertex,
+    vertex_capacity: u32,
+    indices: *mut u32,
+    index_capacity: u32,
+    counts: *mut ParticleCounts,
+) -> Status {
+    session(handle, |app| {
+        let frame = if frame.is_null() {
+            None
+        } else {
+            Some(unsafe { *buffer::read(frame)? })
+        };
+        let camera = unsafe { *buffer::read(camera)? };
+        let out = unsafe { Output::new(counts, 1)? };
+        let v = unsafe { Output::new(vertices, vertex_capacity)? };
+        let i = unsafe { Output::new(indices, index_capacity)? };
+        let commit = !vertices.is_null() && !indices.is_null();
+        let [r, g, b, _] = player_color.to_le_bytes();
+        let mut verts = [ParticleVertex::default(); 4 * scriptsaber_model::MAX_PARTICLES];
+        let mut ids = [0; 6 * scriptsaber_model::MAX_PARTICLES];
+        let nv = verts.len().min(v.capacity);
+        let ni = ids.len().min(i.capacity);
+        let counts = app.particle_geometry(
+            content_kind(kind)?,
+            hand(hand_code)?,
+            frame,
+            camera,
+            speed,
+            [r, g, b],
+            &mut verts[..nv],
+            &mut ids[..ni],
+            commit,
+        )?;
+        out.write(counts);
+        let n = (counts.additive + counts.alpha) as usize;
+        if nv < 4 * n || ni < 6 * n {
+            return Err(Status::BufferTooSmall);
+        }
+        v.copy(&verts[..4 * n]);
+        i.copy(&ids[..6 * n]);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn scriptsaber_trail_geometry_v1(
     handle: u32,
     kind: u32,

@@ -248,6 +248,30 @@ abi_structs! {
     }
 
     #[derive(Clone, Copy, Debug, Default)]
+    struct ParticleCamera {
+        position: [f32; 3] => "PositionX PositionY PositionZ",
+        right: [f32; 3] => "RightX RightY RightZ",
+        up: [f32; 3] => "UpX UpY UpZ",
+        forward: [f32; 3] => "ForwardX ForwardY ForwardZ",
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    struct ParticleVertex {
+        position: [f32; 3] => "PositionX PositionY PositionZ",
+        uv: [f32; 2] => "U V",
+        rgb: [f32; 3] => "R G B",
+        intensity: f32,
+        bloom: f32,
+        shape: u32,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    struct ParticleCounts {
+        additive: u32,
+        alpha: u32,
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
     struct TrailFrame {
         time: f32,
         bottom: [f32; 3] => "BottomX BottomY BottomZ",

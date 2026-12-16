@@ -554,6 +554,46 @@ namespace ScriptSaber.Interop
         [FieldOffset(80)] internal FrameEventState FullCombo;
     }
 
+    [StructLayout(LayoutKind.Explicit, Size = 48, Pack = 4)]
+    internal partial struct ParticleCamera
+    {
+        [FieldOffset(0)] internal float PositionX;
+        [FieldOffset(4)] internal float PositionY;
+        [FieldOffset(8)] internal float PositionZ;
+        [FieldOffset(12)] internal float RightX;
+        [FieldOffset(16)] internal float RightY;
+        [FieldOffset(20)] internal float RightZ;
+        [FieldOffset(24)] internal float UpX;
+        [FieldOffset(28)] internal float UpY;
+        [FieldOffset(32)] internal float UpZ;
+        [FieldOffset(36)] internal float ForwardX;
+        [FieldOffset(40)] internal float ForwardY;
+        [FieldOffset(44)] internal float ForwardZ;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 44, Pack = 4)]
+    internal partial struct ParticleVertex
+    {
+        [FieldOffset(0)] internal float PositionX;
+        [FieldOffset(4)] internal float PositionY;
+        [FieldOffset(8)] internal float PositionZ;
+        [FieldOffset(12)] internal float U;
+        [FieldOffset(16)] internal float V;
+        [FieldOffset(20)] internal float R;
+        [FieldOffset(24)] internal float G;
+        [FieldOffset(28)] internal float B;
+        [FieldOffset(32)] internal float Intensity;
+        [FieldOffset(36)] internal float Bloom;
+        [FieldOffset(40)] internal uint Shape;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 8, Pack = 4)]
+    internal partial struct ParticleCounts
+    {
+        [FieldOffset(0)] internal uint Additive;
+        [FieldOffset(4)] internal uint Alpha;
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 32, Pack = 4)]
     internal partial struct TrailFrame
     {
@@ -682,6 +722,8 @@ namespace ScriptSaber.Interop
         internal static extern Status EvaluateFrame(uint @handle, ContentKind @content_kind, in FrameSample @frame, EvaluatedPaint* @paints, uint @capacity, out uint @count);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_reset_trails_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status ResetTrails(uint @handle, ContentKind @content_kind);
+        [DllImport("scriptsaber", EntryPoint = "scriptsaber_particle_geometry_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern Status ParticleGeometry(uint @handle, ContentKind @content_kind, uint @hand, TrailFrame* @frame, in ParticleCamera @camera, float @speed, uint @player_color, ParticleVertex* @vertices, uint @vertex_capacity, uint* @indices, uint @index_capacity, out ParticleCounts @counts);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_trail_geometry_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern Status TrailGeometry(uint @handle, ContentKind @content_kind, uint @hand, uint @index, in TrailFrame @frame, TrailProjection* @projection, TrailSection* @sections, uint @capacity, out uint @count);
         [DllImport("scriptsaber", EntryPoint = "scriptsaber_trail_colors_v1", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -730,6 +772,7 @@ namespace ScriptSaber.Interop
             SongContext = Bind<SongContextFn>("scriptsaber_song_context_v1");
             EvaluateFrame = Bind<EvaluateFrameFn>("scriptsaber_evaluate_frame_v1");
             ResetTrails = Bind<ResetTrailsFn>("scriptsaber_reset_trails_v1");
+            ParticleGeometry = Bind<ParticleGeometryFn>("scriptsaber_particle_geometry_v1");
             TrailGeometry = Bind<TrailGeometryFn>("scriptsaber_trail_geometry_v1");
             TrailColors = Bind<TrailColorsFn>("scriptsaber_trail_colors_v1");
         }
@@ -881,6 +924,10 @@ namespace ScriptSaber.Interop
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status ResetTrailsFn(uint @handle, ContentKind @content_kind);
         internal readonly ResetTrailsFn ResetTrails;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate Status ParticleGeometryFn(uint @handle, ContentKind @content_kind, uint @hand, TrailFrame* @frame, in ParticleCamera @camera, float @speed, uint @player_color, ParticleVertex* @vertices, uint @vertex_capacity, uint* @indices, uint @index_capacity, out ParticleCounts @counts);
+        internal readonly ParticleGeometryFn ParticleGeometry;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate Status TrailGeometryFn(uint @handle, ContentKind @content_kind, uint @hand, uint @index, in TrailFrame @frame, TrailProjection* @projection, TrailSection* @sections, uint @capacity, out uint @count);

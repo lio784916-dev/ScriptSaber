@@ -5,6 +5,7 @@
 //!
 //! - `Geometry`、断面型と構築関数、メッシュの拡張トレイトは静的評価で使う。
 //! - `build_mesh` などは確定した定義から描画用メッシュを作る。
+//! - `particles` は手ごとの固定長履歴を更新し、カメラに正対する粒子を呼び出し側の配列に展開する。
 //! - `trail` はトレイルの断面生成と年齢に応じた色のサンプリングを提供する。
 //!
 //! # 不変条件
@@ -19,6 +20,7 @@
 mod extrusion;
 mod lathe;
 mod mesh;
+pub mod particles;
 pub mod trail;
 
 pub use extrusion::{Extrusion, ExtrusionError, Section, SectionPoint, append_cubic};

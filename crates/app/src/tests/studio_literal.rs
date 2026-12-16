@@ -31,6 +31,52 @@ fn at(app: &App, target: &str) -> [f32; 2] {
 }
 
 #[test]
+fn particles_follow_literal_drafts_through_commit_and_cancel() {
+    use super::preview_contract::draw;
+    use scriptsaber_model::FrameHand::Right;
+
+    let source = "let size = 2mm
+blade { let body = box(size, 2mm, 1m) }
+grip {} trail {}
+particles {
+    let dust = point(rate=0, lifetime=0.5s).onFrame {
+        self.rate(4)
+        self.color(#00FF00)
+    }
+}";
+    for (finish, expected) in [(Key::Enter, "8mm"), (Key::Escape, "2mm")] {
+        let mut app = App::new().unwrap();
+        assert_eq!(reply(&mut app, "open", source)["ok"], true);
+        app.step(0.).unwrap();
+        let particles = |app: &mut App, phase| {
+            draw(app, ContentKind::Preview, Right, 0.);
+            app.step(0.5).unwrap();
+            assert!(draw(app, ContentKind::Preview, Right, 0.) > 0, "{phase}");
+        };
+        particles(&mut app, "before editing");
+        let before = app.preview_mesh(0).unwrap().vertices[0].position;
+        let p = at(&app, "2mm");
+        input(
+            &mut app,
+            [
+                Input::Press(p),
+                Input::Release(p),
+                Input::Key(Key::EditValue),
+            ],
+        );
+        assert!(session(&app).is_editing());
+        particles(&mut app, "after starting the edit");
+        input(&mut app, [Input::Text("8".into())]);
+        assert_eq!(session(&app).current(), source);
+        assert_ne!(app.preview_mesh(0).unwrap().vertices[0].position, before);
+        particles(&mut app, "while displaying the changed value");
+        input(&mut app, [Input::Key(finish)]);
+        assert_eq!(session(&app).current(), source.replacen("2mm", expected, 1));
+        particles(&mut app, "after finishing the edit");
+    }
+}
+
+#[test]
 fn f2_previews_are_one_transaction_and_invalid_input_does_not_commit() {
     let mut app = setup();
     let p = at(&app, "2mm");

@@ -27,6 +27,7 @@ pub use scene::{
     ProjectedGrid, build, project_grid, projection,
 };
 pub use scriptsaber_abi::{HostKind, Pane};
+pub use scriptsaber_geometry::particles::{Particles, Sample as ParticleSample};
 
 const fn viewer_rgb(color: u32) -> [u8; 3] {
     let [r, g, b, _] = color.to_le_bytes();

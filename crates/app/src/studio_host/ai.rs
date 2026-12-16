@@ -24,6 +24,14 @@ impl App {
         if uses_world_preview(self.host) {
             return Err("AI commands require the desktop or web workspace".into());
         }
+        use scriptsaber_model::FrameNotification;
+        let trial = match command {
+            Command::Event(kind, hand) => Some(hand.map_or(FrameNotification::FullCombo, |hand| {
+                FrameNotification::Cut { kind, hand }
+            })),
+            Command::Combo(n) => Some(FrameNotification::Combo(n)),
+            _ => None,
+        };
         let name = command.name();
         let capture = matches!(command, Command::Capture(_));
         let remember = match command {
@@ -146,6 +154,11 @@ impl App {
         }
         if changes_preview && self.active_source().is_some() {
             self.step_source_preview();
+            if let Some(event) = trial {
+                self.publish_preview_content(true);
+                let time = self.active_source().unwrap().preview_time_s();
+                self.assembly.studio_notification(time, event)?;
+            }
         }
         if agent {
             self.ai.record_agent_activity(name, &detail);

@@ -5,7 +5,7 @@ use scriptsaber_model::{
     BladeColor, FramePaint, GradientStop, TrailColor, TrailDefinition, TrailSample,
 };
 
-mod curve;
+pub(crate) mod curve;
 
 use curve::{Curve, Pose, Vec3};
 

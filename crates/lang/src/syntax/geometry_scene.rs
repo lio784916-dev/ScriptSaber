@@ -1,10 +1,10 @@
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use crate::lexical::{missing_before_statement, token_span};
 use scriptsaber_geometry::{SectionPoint, build_mesh};
 use scriptsaber_model::{
-    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, MeshSource, SaberAdjustments,
-    TrailDefinition,
+    FrameProgram, MeshDefinition, MeshKind, MeshMaterial, MeshSource, ParticleEmitterDefinition,
+    SaberAdjustments, TrailDefinition,
 };
 
 use super::{
@@ -152,6 +152,8 @@ pub struct PartialGeometry {
     pub displayed_stop: usize,
     /// The scene at `displayed_stop`. Stop 0 is an empty scene.
     pub scene: GeometryScene,
+    /// Emitters from the successfully evaluated prefix, indexed by the frame program.
+    pub particles: Arc<[ParticleEmitterDefinition]>,
     /// The compiled predicates and handlers for the successfully evaluated prefix.
     pub frame: Option<SceneFrameProgram>,
 }
@@ -273,6 +275,7 @@ pub fn evaluate_geometry(
         halt,
         displayed_stop,
         scene,
+        particles: capture.particles,
         frame: capture.frame,
     })
 }
@@ -284,6 +287,7 @@ pub(super) struct SceneCapture<'a> {
     live_mesh_stops: HashMap<(MeshKind, &'a str), usize>,
     live_trail_stops: HashMap<String, usize>,
     live_trails: Vec<TrailDefinition>,
+    particles: Arc<[ParticleEmitterDefinition]>,
     frame: Option<SceneFrameProgram>,
 }
 
@@ -302,6 +306,7 @@ impl SceneCapture<'_> {
             live_mesh_stops: HashMap::new(),
             live_trail_stops: HashMap::new(),
             live_trails: Vec::new(),
+            particles: Arc::default(),
             frame: None,
         }
     }
@@ -391,12 +396,12 @@ impl<'a> Parser<'a> {
         &mut self,
         meshes: &[MeshDefinition],
         trails: &[TrailDefinition],
+        particles: &[ParticleEmitterDefinition],
         program: Option<&FrameProgram>,
     ) {
-        if let Some(capture) = &mut self.scene
-            && let Some(program) = program
-        {
-            capture.frame = Some(SceneFrameProgram {
+        if let Some(capture) = &mut self.scene {
+            capture.particles = Arc::from(particles);
+            capture.frame = program.map(|program| SceneFrameProgram {
                 program: program.clone(),
                 target_creation_stops: meshes
                     .iter()

@@ -424,6 +424,27 @@ typedef struct ScriptSaberSongContext {
     ScriptSaberFrameEventState events[5];
 } ScriptSaberSongContext;
 
+typedef struct ScriptSaberParticleCamera {
+    float position[3];
+    float right[3];
+    float up[3];
+    float forward[3];
+} ScriptSaberParticleCamera;
+
+typedef struct ScriptSaberParticleVertex {
+    float position[3];
+    float uv[2];
+    float rgb[3];
+    float intensity;
+    float bloom;
+    uint32_t shape;
+} ScriptSaberParticleVertex;
+
+typedef struct ScriptSaberParticleCounts {
+    uint32_t additive;
+    uint32_t alpha;
+} ScriptSaberParticleCounts;
+
 typedef struct ScriptSaberTrailFrame {
     float time;
     float bottom[3];
@@ -622,6 +643,21 @@ SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberSongContext, latest) == 4, "Script
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberSongContext, combo) == 8, "ScriptSaberSongContext.combo offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberSongContext, reserved) == 12, "ScriptSaberSongContext.reserved offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberSongContext, events) == 16, "ScriptSaberSongContext.events offset");
+SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberParticleCamera) == 48, "ScriptSaberParticleCamera size");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleCamera, position) == 0, "ScriptSaberParticleCamera.position offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleCamera, right) == 12, "ScriptSaberParticleCamera.right offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleCamera, up) == 24, "ScriptSaberParticleCamera.up offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleCamera, forward) == 36, "ScriptSaberParticleCamera.forward offset");
+SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberParticleVertex) == 44, "ScriptSaberParticleVertex size");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleVertex, position) == 0, "ScriptSaberParticleVertex.position offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleVertex, uv) == 12, "ScriptSaberParticleVertex.uv offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleVertex, rgb) == 20, "ScriptSaberParticleVertex.rgb offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleVertex, intensity) == 32, "ScriptSaberParticleVertex.intensity offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleVertex, bloom) == 36, "ScriptSaberParticleVertex.bloom offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleVertex, shape) == 40, "ScriptSaberParticleVertex.shape offset");
+SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberParticleCounts) == 8, "ScriptSaberParticleCounts size");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleCounts, additive) == 0, "ScriptSaberParticleCounts.additive offset");
+SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberParticleCounts, alpha) == 4, "ScriptSaberParticleCounts.alpha offset");
 SCRIPTSABER_STATIC_ASSERT(sizeof(ScriptSaberTrailFrame) == 32, "ScriptSaberTrailFrame size");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberTrailFrame, time) == 0, "ScriptSaberTrailFrame.time offset");
 SCRIPTSABER_STATIC_ASSERT(offsetof(ScriptSaberTrailFrame, bottom) == 4, "ScriptSaberTrailFrame.bottom offset");
@@ -850,6 +886,19 @@ ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_evaluate_frame_v1(
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_reset_trails_v1(
     uint32_t handle,
     uint32_t content_kind);
+ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_particle_geometry_v1(
+    uint32_t handle,
+    uint32_t content_kind,
+    uint32_t hand,
+    const ScriptSaberTrailFrame *frame,
+    const ScriptSaberParticleCamera *camera,
+    float speed,
+    uint32_t player_color,
+    ScriptSaberParticleVertex *vertices,
+    uint32_t vertex_capacity,
+    uint32_t *indices,
+    uint32_t index_capacity,
+    ScriptSaberParticleCounts *counts);
 ScriptSaberStatus SCRIPTSABER_CALL scriptsaber_trail_geometry_v1(
     uint32_t handle,
     uint32_t content_kind,
