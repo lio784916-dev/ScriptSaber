@@ -164,6 +164,19 @@ impl Parser<'_, '_> {
                 continue;
             }
             if let Some((brace, scope)) = self.block_header(start) {
+                if scope == Scope::Particles
+                    && self
+                        .document
+                        .blocks
+                        .iter()
+                        .any(|b| b.scope == Some(Scope::Particles))
+                {
+                    let keyword = self.tokens[start].range.clone();
+                    self.issue(
+                        keyword.clone(),
+                        Problem::new(keyword, "duplicate `particles` block"),
+                    );
+                }
                 if scope == Scope::Adjust {
                     if has_adjust {
                         let keyword = self.tokens[start].range.clone();
@@ -410,6 +423,27 @@ impl Parser<'_, '_> {
         scope: Scope,
         owner: usize,
     ) -> bool {
+        if scope == Scope::Particles
+            && self
+                .document
+                .declarations
+                .iter()
+                .filter(|d| {
+                    d.owner == Some(owner)
+                        && d.value_type == ValueType::Particle
+                        && d.deleted_at.is_none()
+                })
+                .count()
+                >= scriptsaber_model::MAX_PARTICLE_EMITTERS
+        {
+            self.issue(
+                statement.clone(),
+                Problem::new(
+                    self.tokens[start].range.clone(),
+                    "too many live particle emitters",
+                ),
+            );
+        }
         let handler = (start + 4..end.saturating_sub(1))
             .find(|&index| self.symbol(index, '.') && self.word(index + 1, "onFrame"));
         let Some(suffix) = handler else {
@@ -421,6 +455,7 @@ impl Parser<'_, '_> {
         });
         let receiver = match binding.map(|binding| binding.value_type) {
             Some(ValueType::Mesh) => ValueType::FrameMesh,
+            Some(ValueType::Particle) => ValueType::FrameParticle,
             Some(ValueType::Trail) if !self.word(start + 3, "stock") => ValueType::FrameTrail,
             Some(ValueType::Unknown) | None => return incomplete,
             _ => {
@@ -669,7 +704,7 @@ impl Parser<'_, '_> {
         if let Some(binding) = binding
             && matches!(
                 binding.value_type,
-                ValueType::Mesh | ValueType::Trail | ValueType::Unknown
+                ValueType::Mesh | ValueType::Trail | ValueType::Particle | ValueType::Unknown
             )
         {
             self.document.references.push(Reference {
@@ -693,6 +728,7 @@ impl Parser<'_, '_> {
             Problem::new(
                 name.range.clone(),
                 match scope {
+                    Scope::Particles => format!("unknown particle emitter {}", name.text),
                     Scope::Trail => format!("unknown trail '{}'", name.text),
                     _ => format!("unknown mesh '{}'", name.text),
                 },
@@ -726,7 +762,7 @@ impl Parser<'_, '_> {
             .editable_literals
             .extend(infer.editable_literals);
         match result {
-            Ok(_) if self.word(start + 2, "color") => {}
+            Ok(_) if self.word(start + 2, "color") || self.word(start + 2, "rate") => {}
             Ok(_) => self.issue(
                 statement,
                 Problem::new(
@@ -775,6 +811,7 @@ impl Parser<'_, '_> {
         let (brace, scope) = match self.tokens.get(index)?.text {
             "blade" => (index + 1, Scope::Blade),
             "grip" => (index + 1, Scope::Grip),
+            "particles" => (index + 1, Scope::Particles),
             "trail" => (index + 1, Scope::Trail),
             "adjust" => (index + 1, Scope::Adjust),
             _ => return None,
@@ -860,7 +897,7 @@ impl Parser<'_, '_> {
             || self.word(index, "let")
                 && self.let_header(index, limit)
                 && ((self.tokens.get(index + 3).is_some_and(|head| {
-                    matches!(head.text, "path2" | "plane" | "line")
+                    matches!(head.text, "path2" | "plane" | "line" | "point" | "sphere")
                         || mesh_constructor(head.text).is_some()
                 }) && self.symbol(index + 4, '('))
                     || (self.symbol(index + 4, '.')
@@ -884,10 +921,20 @@ impl Parser<'_, '_> {
         match self.tokens[index].text {
             "let" | "param" if scope == Scope::Global => self.let_header(index, limit) || partial,
             "let" => self.let_header(index, limit) || partial,
-            "delete" if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) => {
+            "delete"
+                if matches!(
+                    scope,
+                    Scope::Blade | Scope::Grip | Scope::Trail | Scope::Particles
+                ) =>
+            {
                 (next_word && !self.let_header(index + 1, limit)) || partial
             }
-            "event" if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) => {
+            "event"
+                if matches!(
+                    scope,
+                    Scope::Blade | Scope::Grip | Scope::Trail | Scope::Particles
+                ) =>
+            {
                 at_statement_level && (self.let_header(index, limit) || partial)
             }
             "self" if scope == Scope::Frame => self.symbol(index + 1, '.'),
@@ -961,6 +1008,12 @@ fn check_bound_value(
             }
             _ => false,
         },
+        Scope::Particles => {
+            value.ty == ValueType::Particle
+                && head(0)
+                    .and_then(scriptsaber_model::catalog::particle_source)
+                    .is_some()
+        }
         Scope::Trail => value.ty == ValueType::Trail,
         Scope::Adjust => false,
         Scope::Frame => matches!(

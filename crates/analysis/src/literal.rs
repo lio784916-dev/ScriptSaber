@@ -39,6 +39,9 @@ pub(super) fn enum_candidates(
     parameter: &ParameterHint,
 ) -> &'static [&'static str] {
     match parameter.value_type {
+        _ if operation.result == ValueType::Particle => {
+            scriptsaber_model::catalog::particle_choices(parameter.name)
+        }
         _ if operation.result == ValueType::Trail && parameter.name == "blend" => {
             &["additive", "alpha"]
         }

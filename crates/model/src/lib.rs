@@ -20,6 +20,8 @@
 
 pub mod catalog;
 mod definition;
+mod particles;
+pub use particles::*;
 mod frame;
 pub mod frame_bytecode;
 mod surface;

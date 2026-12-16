@@ -508,6 +508,8 @@ fn operation(index: usize, step: &GeometryStep) -> Value {
         GeometryChange::Mesh { .. } => "mesh",
         GeometryChange::Delete => "delete",
         GeometryChange::Trail { .. } => "trail",
+        GeometryChange::Particle => "particle",
+        GeometryChange::ParticleDeleted => "particle-delete",
         GeometryChange::TrailDeleted => "trail-delete",
         GeometryChange::Texture(_) => "texture",
         GeometryChange::Material => "material",

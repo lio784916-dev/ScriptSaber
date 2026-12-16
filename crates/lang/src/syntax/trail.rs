@@ -431,7 +431,7 @@ impl<'a> Parser<'a> {
         Ok((arguments, shared))
     }
 
-    fn gradient_stops(
+    pub(super) fn gradient_stops(
         &mut self,
         resolve: &ResolveNumber<'_>,
         globals: &HashMap<&'a str, GlobalValue>,
@@ -478,7 +478,7 @@ impl<'a> Parser<'a> {
         Ok(stops)
     }
 
-    fn trail_scalar(
+    pub(super) fn trail_scalar(
         &self,
         number: Number,
         start: usize,

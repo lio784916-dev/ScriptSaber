@@ -15,6 +15,7 @@ pub enum FrameTarget {
     Mesh(usize),
     /// Zero-based index into [`crate::SaberDefinition::trails`].
     Trail(usize),
+    Particle(usize),
 }
 
 /// A fixed-capacity gradient payload in a frame update.
@@ -45,11 +46,12 @@ impl FrameGradient {
     }
 }
 
-/// The color payload of one frame update.
+/// The property payload of one frame update.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FramePaint {
     Solid([u8; 3]),
     Gradient(FrameGradient),
+    Rate(f32),
 }
 
 impl Default for FramePaint {
@@ -58,7 +60,7 @@ impl Default for FramePaint {
     }
 }
 
-/// One ordered color update for a mesh or trail.
+/// One ordered property update.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameUpdate {
     pub target: FrameTarget,
@@ -80,7 +82,7 @@ pub struct FrameProgram {
     bytes: Vec<u8>,
     update_count: usize,
     input_mask: u32,
-    event_kinds: [u32; 3],
+    event_kinds: [u32; 4],
     condition_start: usize,
 }
 
@@ -107,7 +109,7 @@ impl FrameProgram {
         bytes: Vec<u8>,
         update_count: usize,
         input_mask: u32,
-        event_kinds: [u32; 3],
+        event_kinds: [u32; 4],
         condition_start: usize,
     ) -> Self {
         Self {
@@ -163,18 +165,19 @@ impl fmt::Display for FrameEvaluationError {
 
 impl Error for FrameEvaluationError {}
 
-/// The three independently selectable parts of a saber.
+/// The independently selectable parts of a saber.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FramePart {
     Blade,
     Grip,
     Trail,
+    Particles,
 }
 
 impl FramePart {
     pub fn from_code(code: u8) -> Option<Self> {
-        [Self::Blade, Self::Grip, Self::Trail]
+        [Self::Blade, Self::Grip, Self::Trail, Self::Particles]
             .get(usize::from(code))
             .copied()
     }

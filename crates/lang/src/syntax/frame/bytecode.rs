@@ -8,6 +8,7 @@ use scriptsaber_model::{
 pub(super) enum Target {
     Mesh(u8),
     Trail(u8),
+    Particle(u8),
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +88,7 @@ pub(super) enum Instruction {
 
 pub(super) enum Paint {
     Color(Operand),
+    Rate(Operand),
     Gradient {
         stops: [GradientStopOperand; MAX_GRADIENT_STOPS],
         count: u8,
@@ -96,15 +98,17 @@ pub(super) enum Paint {
 pub(super) fn compile_frame_program(
     mesh_count: usize,
     trail_count: usize,
+    particle_count: usize,
+    bursts: bool,
     instructions: &[Instruction],
     conditions: &[EventCondition],
-    event_kinds: [u32; 3],
+    event_kinds: [u32; 4],
 ) -> Option<FrameProgram> {
     let update_count = instructions
         .iter()
         .filter(|op| matches!(op, Instruction::Update { .. }))
         .count();
-    if update_count == 0 && conditions.is_empty() {
+    if update_count == 0 && conditions.is_empty() && !bursts {
         return None;
     }
     let mut bytes = PROGRAM_HEADER.to_vec();
@@ -114,6 +118,8 @@ pub(super) fn compile_frame_program(
         instructions.len() as u8,
         update_count as u8,
         conditions.len() as u8,
+        particle_count as u8,
+        bursts as u8,
     ]);
     encode_instructions(&mut bytes, instructions);
     for condition in conditions {
@@ -123,7 +129,7 @@ pub(super) fn compile_frame_program(
     Some(checked_program(bytes, event_kinds).expect("checked frame instructions"))
 }
 
-fn checked_program(bytes: Vec<u8>, event_kinds: [u32; 3]) -> Option<FrameProgram> {
+fn checked_program(bytes: Vec<u8>, event_kinds: [u32; 4]) -> Option<FrameProgram> {
     let (update_count, input_mask, condition_start) = validate_bytecode(&bytes)?;
     Some(FrameProgram::from_validated_bytecode(
         bytes,
@@ -193,6 +199,10 @@ fn encode_instructions(bytes: &mut Vec<u8>, instructions: &[Instruction]) {
                 }
             }
             Instruction::Update { target, paint } => match paint {
+                Paint::Rate(value) => {
+                    encode_target(bytes, RATE, *target);
+                    encode_operand(bytes, *value);
+                }
                 Paint::Color(value) => {
                     encode_target(bytes, COLOR, *target);
                     encode_operand(bytes, *value);
@@ -219,6 +229,7 @@ fn encode_branch(bytes: &mut Vec<u8>, branch: &Branch) {
 fn encode_target(bytes: &mut Vec<u8>, opcode: u8, target: Target) {
     match target {
         Target::Mesh(index) => bytes.extend([opcode, MESH, index]),
+        Target::Particle(index) => bytes.extend([opcode, PARTICLE, index]),
         Target::Trail(index) => bytes.extend([opcode, TRAIL, index]),
     }
 }

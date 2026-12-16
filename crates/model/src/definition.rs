@@ -5,6 +5,7 @@ use crate::{Dimension, FrameProgram, MeshMaterial};
 pub struct SaberDefinition {
     meshes: Vec<MeshDefinition>,
     trails: Vec<TrailDefinition>,
+    particles: Vec<crate::ParticleEmitterDefinition>,
     frame: Option<FrameProgram>,
     parameters: Vec<ParameterDefinition>,
     parameter_values: Vec<f64>,
@@ -246,10 +247,15 @@ pub enum MeshKind {
 }
 
 impl SaberDefinition {
+    pub fn particles(&self) -> &[crate::ParticleEmitterDefinition] {
+        &self.particles
+    }
     /// ソースの検証を終えた要素から定義を組み立てる。クレートの不変条件を満たすこと。
+    #[allow(clippy::too_many_arguments)]
     pub fn from_validated_parts(
         meshes: Vec<MeshDefinition>,
         trails: Vec<TrailDefinition>,
+        particles: Vec<crate::ParticleEmitterDefinition>,
         frame: Option<FrameProgram>,
         parameters: Vec<ParameterDefinition>,
         parameter_values: Vec<f64>,
@@ -259,6 +265,7 @@ impl SaberDefinition {
         Self {
             meshes,
             trails,
+            particles,
             frame,
             parameters,
             parameter_values,

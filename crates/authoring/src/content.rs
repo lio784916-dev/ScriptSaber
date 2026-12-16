@@ -173,6 +173,7 @@ pub fn trail_paint(paints: &[ContentPaint], index: u32) -> Option<TrailColor> {
 pub(crate) fn frame_trail_color(paint: &FramePaint) -> TrailColor {
     match paint {
         FramePaint::Solid(color) => TrailColor::Solid(BladeColor::FixedSrgb(*color)),
+        FramePaint::Rate(_) => unreachable!("particle rate in color update"),
         FramePaint::Gradient(gradient) => TrailColor::Gradient(gradient.stops().to_vec()),
     }
 }

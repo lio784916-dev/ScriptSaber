@@ -381,7 +381,7 @@ impl Assembly {
                     {
                         paints.push((scriptsaber_abi::PAINT_TRAIL, index as u32, update.paint));
                     }
-                    FrameTarget::Trail(_) => {}
+                    FrameTarget::Trail(_) | FrameTarget::Particle(_) => {}
                 }
             }
         }

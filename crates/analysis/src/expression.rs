@@ -339,8 +339,10 @@ impl<'a, 's> Infer<'a, 's> {
         }
         if token.text == "gradient"
             && self.scope.is_frame_expression()
-            && self.owner.and_then(|owner| self.blocks[owner].receiver)
-                == Some(ValueType::FrameTrail)
+            && self
+                .owner
+                .and_then(|owner| self.blocks[owner].receiver)
+                .is_some_and(|v| matches!(v, ValueType::FrameTrail | ValueType::FrameParticle))
         {
             return self.gradient(depth + 1);
         }
@@ -360,7 +362,12 @@ impl<'a, 's> Infer<'a, 's> {
             if token.text == "matcap" {
                 return Err(Problem::new(token.range.clone(), REMOVED_MATCAP));
             }
-            let op = operation(None, token.text).ok_or_else(|| {
+            let op = if self.scope == Scope::Particles {
+                scriptsaber_model::catalog::particle_source(token.text)
+            } else {
+                operation(None, token.text)
+            }
+            .ok_or_else(|| {
                 Problem::new(
                     token.range.clone(),
                     format!("unknown operation `{}`", token.text),
@@ -389,7 +396,8 @@ impl<'a, 's> Infer<'a, 's> {
 
         if let Some(binding) = self.bindings.iter().rev().find(|binding| {
             binding.name == token.text
-                && (self.scope != Scope::Trail || binding.scope == Scope::Global)
+                && (!matches!(self.scope, Scope::Trail | Scope::Particles)
+                    || binding.scope == Scope::Global)
                 && visible_in(binding, self.owner, token.range.start, self.blocks)
         }) {
             self.references.push(Reference {
@@ -690,6 +698,10 @@ impl<'a, 's> Infer<'a, 's> {
             self.punctuation(')')?;
             return Ok(Value::typed(operation.result));
         }
+        if operation.result == ValueType::Particle {
+            self.mesh_arguments(operation, depth)?;
+            return Ok(Value::typed(operation.result));
+        }
         if parameters[0].form == ParameterForm::NamedInAnyOrder {
             self.unordered_arguments(operation, depth)?;
             return Ok(Value::typed(operation.result));
@@ -796,6 +808,7 @@ impl<'a, 's> Infer<'a, 's> {
         let mut seen = vec![false; parameters.len()];
         let mut named = false;
         let mut position = 0;
+        let (mut bottom, mut top) = (0f32, 1f32);
         while !self.next_symbol(')') {
             let has_name = self
                 .tokens
@@ -846,7 +859,13 @@ impl<'a, 's> Infer<'a, 's> {
                     format!("duplicate argument `{}`", parameter.name),
                 ));
             }
-            self.argument(operation, parameter, depth)?;
+            if let Some(n) = self.argument(operation, parameter, depth)? {
+                match parameter.name {
+                    "bottom" => bottom = n as f32,
+                    "top" => top = n as f32,
+                    _ => {}
+                }
+            }
             if !self.consume(',') {
                 break;
             }
@@ -854,6 +873,9 @@ impl<'a, 's> Infer<'a, 's> {
                 return Err(self.expected("expected an argument after `,`"));
             }
             position += 1;
+        }
+        if operation.result == ValueType::Particle && bottom >= top {
+            return Err(self.expected("line requires bottom < top"));
         }
         if operation.name == "scale" && (seen.iter().all(|&present| !present) || (seen[0] && named))
         {
@@ -881,6 +903,8 @@ impl<'a, 's> Infer<'a, 's> {
         let candidates = enum_candidates(operation, parameter);
         if !candidates.is_empty() {
             let message = match parameter.value_type {
+                _ if parameter.name == "space" => "expected world or local",
+                _ if parameter.name == "shape" => "expected a particle shape",
                 ValueType::Axis => "expected a UV axis (u or v)",
                 ValueType::MirrorAxis => "expected mirror axis x, y, or z",
                 ValueType::BendAxis => "expected bend axis x or y",
@@ -888,7 +912,7 @@ impl<'a, 's> Infer<'a, 's> {
                 _ => "expected additive or alpha",
             };
             let token = if parameter.value_type == ValueType::Unknown {
-                self.word("expected a trail blend mode")?
+                self.word("expected an enumeration value")?
             } else {
                 let token = self.current().ok_or_else(|| self.expected(message))?;
                 self.index += 1;
@@ -906,7 +930,7 @@ impl<'a, 's> Infer<'a, 's> {
             );
             return Ok(None);
         }
-        if operation.result == ValueType::Trail
+        if matches!(operation.result, ValueType::Trail | ValueType::Particle)
             && parameter.name == "color"
             && self.current().is_some_and(|token| token.text == "gradient")
             && self
@@ -916,6 +940,10 @@ impl<'a, 's> Infer<'a, 's> {
         {
             self.index += 1;
             self.gradient(depth)?;
+            return Ok(None);
+        }
+        if operation.name == "burst" && parameter.name == "on" {
+            self.particle_event()?;
             return Ok(None);
         }
         let literal_start = self.editable_literals.len();
@@ -982,21 +1010,24 @@ impl<'a, 's> Infer<'a, 's> {
                 ));
             }
         }
-        if let (Some(bounds), Some(number)) = (parameter.range, value.number) {
-            let below = bounds
-                .min
-                .is_some_and(|min| number < min || (number == min && !bounds.min_inclusive));
-            let above = bounds
-                .max
-                .is_some_and(|max| number > max || (number == max && !bounds.max_inclusive));
-            if below || above {
-                return Err(Problem::new(
-                    range,
-                    format!("`{}` is outside its allowed range", parameter.name),
-                ));
-            }
+        if let (Some(bounds), Some(number)) = (parameter.range, value.number)
+            && !bounds.contains(number)
+        {
+            return Err(Problem::new(
+                range,
+                format!("`{}` is outside its allowed range", parameter.name),
+            ));
         }
-        if matches!(parameter.name, "seed" | "repeat")
+        if operation.result == ValueType::Particle
+            && matches!(parameter.name, "seed" | "count")
+            && value
+                .number
+                .is_none_or(|v| !scriptsaber_model::catalog::valid_particle_integer(v))
+        {
+            return Err(Problem::new(range, "expected integer"));
+        }
+        if operation.result != ValueType::Particle
+            && matches!(parameter.name, "seed" | "repeat")
             && !matches!(tokens, [token] if token.text.bytes().all(|byte| byte.is_ascii_digit()))
         {
             return Err(Problem::new(
@@ -1020,7 +1051,9 @@ impl<'a, 's> Infer<'a, 's> {
                 return Err(Problem::new(range, "size is unrepresentable"));
             }
         }
-        if (parameter.is_subdivision() || matches!(parameter.name, "seed" | "repeat"))
+        if (parameter.is_subdivision()
+            || operation.result == ValueType::Particle && parameter.name == "count"
+            || matches!(parameter.name, "seed" | "repeat"))
             && let [literal] = &mut self.editable_literals[literal_start..]
             && literal.range == range
             && let LiteralValue::Number { integer, .. } = &mut literal.value
@@ -1028,6 +1061,34 @@ impl<'a, 's> Infer<'a, 's> {
             *integer = true;
         }
         Ok(value.number)
+    }
+
+    fn particle_event(&mut self) -> Result<(), Problem> {
+        let event = self.word("expected event")?;
+        if event.text == "events" {
+            self.punctuation('.')?;
+            let kind = self.word("expected event")?;
+            if FrameEvent::from_name(kind.text).is_none_or(|e| e == FrameEvent::None) {
+                return Err(Problem::new(kind.range.clone(), "expected built-in event"));
+            }
+            return Ok(());
+        }
+        let binding = self
+            .bindings
+            .iter()
+            .rev()
+            .find(|binding| {
+                binding.name == event.text
+                    && binding.scope == Scope::Particles
+                    && binding.value_type == ValueType::EventHistory
+                    && visible_in(binding, self.owner, event.range.start, self.blocks)
+            })
+            .ok_or_else(|| Problem::new(event.range.clone(), "unknown particle event"))?;
+        self.references.push(Reference {
+            range: event.range.clone(),
+            declaration: binding.range.clone(),
+        });
+        Ok(())
     }
 
     fn previous_end(&self) -> usize {
@@ -1101,7 +1162,8 @@ pub(super) fn accepts_static_expression(
     parameter: &ParameterHint,
     tokens: &[&Token<'_>],
 ) -> bool {
-    parameter.is_subdivision()
+    operation.result == ValueType::Particle
+        || parameter.is_subdivision()
         || (operation.name == "move" && matches!(parameter.name, "radius" | "angle"))
         || matches!(
             operation.name,
@@ -1147,7 +1209,8 @@ fn valid_color_argument(operation: &Operation, tokens: &[&Token<'_>]) -> bool {
             matches!(
                 operation.receiver,
                 Some(ValueType::Material | ValueType::Mesh)
-            ) || (operation.receiver.is_none() && matches!(operation.name, "plane" | "line"))
+            ) || operation.result == ValueType::Particle
+                || (operation.receiver.is_none() && matches!(operation.name, "plane" | "line"))
         }
         _ => false,
     }

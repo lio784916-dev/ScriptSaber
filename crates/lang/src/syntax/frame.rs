@@ -91,10 +91,13 @@ pub(super) struct FrameSource<'a> {
     events: HashMap<(FramePart, &'a str), u8>,
     conditions: Vec<EventCondition>,
     handlers: Vec<Handler<'a>>,
-    condition_event_kinds: [u32; 3],
+    condition_event_kinds: [u32; 4],
 }
 
 impl<'a> FrameSource<'a> {
+    pub(super) fn particle_event(&self, name: &'a str) -> Option<u8> {
+        self.events.get(&(FramePart::Particles, name)).copied()
+    }
     pub(super) fn has_event(&self, part: FramePart, name: &'a str) -> bool {
         self.events.contains_key(&(part, name))
     }
@@ -108,6 +111,7 @@ impl<'a> FrameSource<'a> {
         self,
         meshes: &[MeshDefinition],
         trails: &[TrailDefinition],
+        particles: &[scriptsaber_model::ParticleEmitterDefinition],
     ) -> Option<FrameProgram> {
         let mut combined = Vec::new();
         let mut event_kinds = self.condition_event_kinds;
@@ -118,7 +122,14 @@ impl<'a> FrameSource<'a> {
             event_kinds: handler_event_kinds,
         } in self.handlers
         {
-            let target = if part == FramePart::Trail {
+            let target = if part == FramePart::Particles {
+                Target::Particle(
+                    particles
+                        .iter()
+                        .position(|p| p.name == name)
+                        .expect("surviving emitter") as u8,
+                )
+            } else if part == FramePart::Trail {
                 let index = trails
                     .iter()
                     .position(|trail| trail.name() == name)
@@ -150,9 +161,18 @@ impl<'a> FrameSource<'a> {
             combined.extend(instructions);
             event_kinds[part as usize] |= handler_event_kinds;
         }
+        let mut bursts = false;
+        for burst in particles.iter().flat_map(|p| &p.bursts) {
+            bursts = true;
+            if let scriptsaber_model::ParticleEvent::BuiltIn(kind) = burst.on {
+                event_kinds[FramePart::Particles as usize] |= kind.kind_mask();
+            }
+        }
         compile_frame_program(
             meshes.len(),
             trails.len(),
+            particles.len(),
+            bursts,
             &combined,
             &self.conditions,
             event_kinds,
@@ -295,7 +315,7 @@ impl<'a> FrameCompiler<'_, 'a> {
                     self.locals.insert(name, value);
                     self.parser.restore_operation(previous);
                 }
-                "self" => self.color_update()?,
+                "self" => self.property_update()?,
                 _ => {
                     return Err(self
                         .parser
@@ -305,14 +325,37 @@ impl<'a> FrameCompiler<'_, 'a> {
         }
     }
 
-    fn color_update(&mut self) -> Result<(), Diagnostic> {
+    fn property_update(&mut self) -> Result<(), Diagnostic> {
         self.parser.punctuation('.')?;
         let (method, start, previous) = self.parser.nested_method()?;
+        if method == "rate" && self.part == FramePart::Particles {
+            self.parser.punctuation('(')?;
+            let rate = self.expression(0)?;
+            if rate.dimension() != Some(Dimension::Scalar) {
+                return Err(self.parser.error(start, "rate requires a unitless number"));
+            }
+            self.parser.punctuation(')')?;
+            self.parser.restore_operation(previous);
+            self.instructions.push(Instruction::Update {
+                target: Target::Particle(0),
+                paint: Paint::Rate(rate.operand),
+            });
+            return Ok(());
+        }
         if method != "color" {
-            return Err(self.parser.error(start, "expected `color`"));
+            return Err(self.parser.error(
+                start,
+                if self.part == FramePart::Particles {
+                    "expected `rate` or `color`"
+                } else {
+                    "expected `color`"
+                },
+            ));
         }
         // The owner is resolved against the final scene after all deletes.
-        let target = if self.part == FramePart::Trail {
+        let target = if self.part == FramePart::Particles {
+            Target::Particle(0)
+        } else if self.part == FramePart::Trail {
             Target::Trail(0)
         } else {
             Target::Mesh(0)
@@ -323,7 +366,7 @@ impl<'a> FrameCompiler<'_, 'a> {
         let head = self.parser.take_word();
         self.parser.skip_trivia();
         let paint = if head == "gradient" {
-            if self.part != FramePart::Trail {
+            if !matches!(self.part, FramePart::Trail | FramePart::Particles) {
                 return Err(self
                     .parser
                     .error(start, "gradients are only supported on trail color updates"));

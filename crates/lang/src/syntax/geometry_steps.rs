@@ -54,6 +54,8 @@ pub enum GeometryChange {
     },
     /// A trail binding removed by `delete`.
     TrailDeleted,
+    Particle,
+    ParticleDeleted,
     /// A texture constructor or a transformation of a noise pattern.
     Texture(TextureValue),
     /// A standalone material constructor or property update.
@@ -491,6 +493,25 @@ impl<'a> Parser<'a> {
         self.record_scene_meshes(meshes, current);
     }
 
+    pub(super) fn record_particle(
+        &mut self,
+        start: usize,
+        action: &str,
+        name: &str,
+        meshes: &[MeshDefinition],
+        change: GeometryChange,
+    ) {
+        self.record_scene_meshes(meshes, None);
+        if let Some(trace) = &mut self.geometry_trace {
+            trace.push_target(
+                self.source,
+                start..self.offset,
+                action,
+                format!("particles.{name}").into(),
+                change,
+            )
+        }
+    }
     pub(super) fn record_trail(
         &mut self,
         offset: usize,

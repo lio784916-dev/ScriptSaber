@@ -278,6 +278,7 @@ impl Session {
                         frame.meshes.get(index).copied().flatten()? as u32,
                         update.paint,
                     )),
+                    FrameTarget::Particle(_) => None,
                     FrameTarget::Trail(index) => {
                         let index = frame.trails.get(index).copied().flatten()?;
                         (!trails.get(index)?.definition.has_color_override).then_some((
@@ -322,6 +323,7 @@ fn frame_updates(
                     meshes.insert(frame.target_creation_stops[index], color);
                 }
             }
+            FrameTarget::Particle(_) => {}
             FrameTarget::Trail(index) => {
                 trails.insert(
                     frame.trail_target_creation_stops[index],

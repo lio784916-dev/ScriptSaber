@@ -112,6 +112,8 @@ pub enum ValueType {
     FrameMesh,
     FrameTrail,
     Trail,
+    Particle,
+    FrameParticle,
 }
 
 impl ValueType {
@@ -153,6 +155,8 @@ impl ValueType {
             Self::FrameMesh => "frame mesh",
             Self::FrameTrail => "frame trail",
             Self::Trail => "trail",
+            Self::Particle => "particle",
+            Self::FrameParticle => "frame particle",
         }
     }
 }
@@ -198,6 +202,16 @@ pub struct ValueRange {
     pub max: Option<f64>,
     pub min_inclusive: bool,
     pub max_inclusive: bool,
+}
+
+impl ValueRange {
+    pub fn contains(self, number: f64) -> bool {
+        self.min
+            .is_none_or(|min| number > min || number == min && self.min_inclusive)
+            && self
+                .max
+                .is_none_or(|max| number < max || number == max && self.max_inclusive)
+    }
 }
 
 pub struct Operation {
@@ -395,6 +409,81 @@ use ValueType::{
     Pivot, Point2, Saber, TextureNamespace, Trail,
 };
 
+const fn particle_parameters(first: ParameterHint, second: ParameterHint) -> [ParameterHint; 21] {
+    use crate::*;
+    [
+        first,
+        second,
+        optional_named("x", LENGTH),
+        optional_named("y", LENGTH),
+        between(optional_named("rate", SCALAR), 0., MAX_PARTICLE_RATE as f64),
+        optional_named("seed", SCALAR),
+        optional_named("space", ValueType::Unknown),
+        positive(
+            optional_named("lifetime", TIME),
+            Some(MAX_PARTICLE_LIFETIME_S),
+        ),
+        between(
+            optional_named("speed", Number(Dimension::Speed)),
+            0.,
+            MAX_PARTICLE_SPEED_MPS,
+        ),
+        between(optional_named("inherit", SCALAR), 0., 1.),
+        between(
+            optional_named("gravity", SCALAR),
+            -MAX_PARTICLE_GRAVITY,
+            MAX_PARTICLE_GRAVITY,
+        ),
+        between(optional_named("drag", SCALAR), 0., MAX_PARTICLE_DRAG),
+        optional_named("shape", ValueType::Unknown),
+        positive(optional_named("size", LENGTH), Some(MAX_PARTICLE_SIZE_M)),
+        between(optional_named("endSize", LENGTH), 0., MAX_PARTICLE_SIZE_M),
+        between(optional_named("stretch", SCALAR), 0., MAX_PARTICLE_STRETCH),
+        optional_named("color", Color),
+        between(optional_named("opacity", SCALAR), 0., 1.),
+        between(optional_named("emission", SCALAR), 0., MAX_EMISSION as f64),
+        between(optional_named("bloom", SCALAR), 0., 1.),
+        optional_named("blend", ValueType::Unknown),
+    ]
+}
+const LINE_PARTICLES: [ParameterHint; 21] = particle_parameters(
+    optional_named("bottom", LENGTH),
+    optional_named("top", LENGTH),
+);
+const SPHERE_PARTICLES: [ParameterHint; 21] = particle_parameters(
+    positive(
+        ParameterHint {
+            form: ParameterForm::PositionalOrNamed,
+            ..named("radius", LENGTH)
+        },
+        Some(crate::MAX_PARTICLE_RADIUS_M),
+    ),
+    optional_named("z", LENGTH),
+);
+pub const PARTICLE_SOURCES: &[Operation] = &[
+    call(
+        None,
+        "point",
+        ValueType::Particle,
+        SPHERE_PARTICLES.split_at(1).1,
+    ),
+    call(None, "line", ValueType::Particle, &LINE_PARTICLES),
+    call(None, "sphere", ValueType::Particle, &SPHERE_PARTICLES),
+];
+pub fn particle_source(name: &str) -> Option<&'static Operation> {
+    PARTICLE_SOURCES.iter().find(|o| o.name == name)
+}
+pub fn valid_particle_integer(value: f64) -> bool {
+    value.fract() == 0. && value >= i64::MIN as f64 && value < -(i64::MIN as f64)
+}
+pub fn particle_choices(name: &str) -> &'static [&'static str] {
+    match name {
+        "space" => &["world", "local"],
+        "shape" => &["soft", "circle", "diamond", "spark", "ring"],
+        "blend" => &["additive", "alpha"],
+        _ => &[],
+    }
+}
 pub const OPERATIONS: &[Operation] = &[
     call(Some(Events), "latest", Event, &[]),
     property(Events, "combo", SCALAR),
@@ -695,6 +784,37 @@ pub const OPERATIONS: &[Operation] = &[
     ),
     call(Some(FrameMesh), "color", FrameMesh, COLOR),
     call(Some(FrameTrail), "color", FrameTrail, COLOR),
+    call(
+        Some(ValueType::FrameParticle),
+        "color",
+        ValueType::FrameParticle,
+        COLOR,
+    ),
+    call(
+        Some(ValueType::FrameParticle),
+        "rate",
+        ValueType::FrameParticle,
+        &[positional("rate", SCALAR)],
+    ),
+    call(
+        Some(ValueType::Particle),
+        "burst",
+        ValueType::Particle,
+        &[
+            ParameterHint {
+                optional: false,
+                ..optional_named("on", ValueType::EventHistory)
+            },
+            between(
+                ParameterHint {
+                    optional: false,
+                    ..optional_named("count", SCALAR)
+                },
+                1.,
+                crate::MAX_PARTICLE_BURST as f64,
+            ),
+        ],
+    ),
     call(
         Some(SCALAR),
         "clamp",

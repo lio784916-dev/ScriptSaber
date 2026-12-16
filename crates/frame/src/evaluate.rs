@@ -98,10 +98,27 @@ pub(crate) fn evaluate_with_history(
         selected,
     )
     .ok_or(FrameEvaluationError::UnrepresentableNumber)?;
+    // Keep the last write to each emitter property in program order.
+    let mut seen = [[false; 2]; scriptsaber_model::MAX_PARTICLE_EMITTERS];
+    let mut first = count;
+    for i in (0..count).rev() {
+        let update = scratch[i];
+        if let FrameTarget::Particle(index) = update.target {
+            let property = usize::from(matches!(update.paint, FramePaint::Rate(_)));
+            if std::mem::replace(&mut seen[index][property], true) {
+                continue;
+            }
+        }
+        first -= 1;
+        if first != i {
+            scratch[first] = update;
+        }
+    }
+    let count = count - first;
     let output = updates
         .get_mut(..count)
         .ok_or(FrameEvaluationError::BufferTooSmall { required: count })?;
-    output.copy_from_slice(&scratch[..count]);
+    output.copy_from_slice(&scratch[first..first + count]);
     Ok(count)
 }
 
@@ -129,7 +146,7 @@ pub(crate) fn predicates(
 ) -> Result<(), FrameEvaluationError> {
     let mut bytes = program.predicate_bytecode();
     let mut scratch = [];
-    let mut evaluation = Evaluation::new(context, &[], &mut scratch, [0; 5]);
+    let mut evaluation = Evaluation::new(context, &[], &mut scratch, [0; 7]);
     evaluation.in_condition = true;
     for truth in truths {
         if bytes.is_empty() {
@@ -161,19 +178,33 @@ fn run_program(
     selected: Option<FramePart>,
 ) -> Option<(usize, u32, usize)> {
     let (&header, mut bytes) = read_header(program)?;
-    let [mesh_count, trail_count, steps, max_updates, conditions] = header.map(usize::from);
+    let [
+        mesh_count,
+        trail_count,
+        steps,
+        max_updates,
+        conditions,
+        particle_count,
+        bursts,
+    ] = header.map(usize::from);
     if mesh_count > MAX_MESHES
         || trail_count > MAX_TRAILS
         || steps > MAX_FRAME_STEPS
         || max_updates > steps
         || conditions > MAX_FRAME_STEPS
-        || (max_updates == 0 && conditions == 0)
+        || particle_count > scriptsaber_model::MAX_PARTICLE_EMITTERS
+        || bursts > 1
+        || bursts > particle_count
+        || (max_updates == 0 && conditions == 0 && bursts == 0)
     {
         return None;
     }
 
     let mut evaluation = Evaluation::new(context, part_events, output, header);
     evaluation.selected = selected;
+    if bursts != 0 {
+        evaluation.input_mask |= FRAME_INPUT_EVENTS;
+    }
     evaluation.remaining_steps = evaluation.remaining_steps.checked_sub(conditions)?;
     evaluation.steps(&mut bytes, steps, 0, 0, active)?;
     let condition_start = program.len() - bytes.len();
@@ -198,6 +229,7 @@ struct Evaluation<'a> {
     output: &'a mut [FrameUpdate],
     mesh_count: usize,
     trail_count: usize,
+    particle_count: usize,
     max_updates: usize,
     condition_count: usize,
     event_parts: [Option<FramePart>; MAX_FRAME_STEPS],
@@ -216,15 +248,24 @@ impl<'a> Evaluation<'a> {
         context: &'a FrameContext,
         part_events: &'a [FrameEventState],
         output: &'a mut [FrameUpdate],
-        header: [u8; 5],
+        header: [u8; 7],
     ) -> Self {
-        let [mesh_count, trail_count, _, max_updates, condition_count] = header.map(usize::from);
+        let [
+            mesh_count,
+            trail_count,
+            _,
+            max_updates,
+            condition_count,
+            particle_count,
+            _,
+        ] = header.map(usize::from);
         Self {
             context,
             part_events,
             output,
             mesh_count,
             trail_count,
+            particle_count,
             max_updates,
             condition_count,
             event_parts: [None; MAX_FRAME_STEPS],
@@ -368,7 +409,7 @@ impl<'a> Evaluation<'a> {
                     FrameValue::Color(u32::from_be_bytes([0, r, g, b]))
                 }
                 MATCH => self.evaluate_match(bytes, slots, depth, active)?,
-                COLOR | GRADIENT if depth == 0 && !self.in_condition => {
+                COLOR | GRADIENT | RATE if depth == 0 && !self.in_condition => {
                     self.write_update(bytes, slots, opcode)?;
                     continue;
                 }
@@ -438,19 +479,32 @@ impl<'a> Evaluation<'a> {
         let kind = take_byte(bytes)?;
         let index = usize::from(take_byte(bytes)?);
         let target = match kind {
-            MESH if self.part != Some(FramePart::Trail)
+            MESH if matches!(self.part, Some(FramePart::Blade | FramePart::Grip))
                 && index < self.mesh_count
                 && opcode == COLOR =>
             {
                 FrameTarget::Mesh(index)
             }
-            TRAIL if self.part == Some(FramePart::Trail) && index < self.trail_count => {
+            PARTICLE if self.part == Some(FramePart::Particles) && index < self.particle_count => {
+                FrameTarget::Particle(index)
+            }
+            TRAIL
+                if opcode != RATE
+                    && self.part == Some(FramePart::Trail)
+                    && index < self.trail_count =>
+            {
                 FrameTarget::Trail(index)
             }
             _ => return None,
         };
         let values = &self.values[..slots];
-        let paint = if opcode == COLOR {
+        let paint = if opcode == RATE {
+            FramePaint::Rate(
+                read_operand(bytes, values)?
+                    .number()?
+                    .clamp(0., scriptsaber_model::MAX_PARTICLE_RATE as f64) as f32,
+            )
+        } else if opcode == COLOR {
             let [_, r, g, b] = read_operand(bytes, values)?.color()?.to_be_bytes();
             FramePaint::Solid([r, g, b])
         } else {
@@ -512,7 +566,7 @@ fn mix(from: u32, to: u32, amount: f64) -> [u8; 3] {
     [channel(ar, br), channel(ag, bg), channel(ab, bb)]
 }
 
-fn read_header(bytes: &[u8]) -> Option<(&[u8; 5], &[u8])> {
+fn read_header(bytes: &[u8]) -> Option<(&[u8; 7], &[u8])> {
     bytes.strip_prefix(&PROGRAM_HEADER)?.split_first_chunk()
 }
 

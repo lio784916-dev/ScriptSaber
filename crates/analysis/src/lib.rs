@@ -38,6 +38,7 @@ pub enum Scope {
     Blade,
     Grip,
     Trail,
+    Particles,
     Adjust,
     Frame,
     Condition,

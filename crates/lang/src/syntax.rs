@@ -21,6 +21,7 @@ mod geometry_scene;
 mod geometry_steps;
 mod number;
 mod parameter;
+mod particles;
 mod static_scene;
 mod surface;
 mod trail;
@@ -207,6 +208,8 @@ impl<'a> Parser<'a> {
         let mut has_blade = false;
         let mut has_grip = false;
         let mut has_trail = false;
+        let mut particles = Vec::new();
+        let mut has_particles = false;
         let mut metadata_json = None;
         let mut globals = HashMap::new();
         let mut meshes = Vec::new();
@@ -303,13 +306,18 @@ impl<'a> Parser<'a> {
                         self.trail_block(&globals, &meshes, &mut trails)?;
                         has_trail = true;
                     }
-                    name @ ("blade" | "grip" | "trail") => {
+                    "particles" if !has_particles => {
+                        self.punctuation('{')?;
+                        self.particle_block(&globals, &mut particles, &meshes)?;
+                        has_particles = true;
+                    }
+                    name @ ("blade" | "grip" | "trail" | "particles") => {
                         return Err(self.error(start, format!("duplicate `{name}` block")));
                     }
                     _ => {
                         return Err(self.error(
                             start,
-                            "expected `let`, `param`, `meta`, `adjust`, `blade`, `grip`, or `trail`",
+                            "expected `let`, `param`, `meta`, `adjust`, `blade`, `grip`, `trail`, or `particles`",
                         ));
                     }
                 }
@@ -330,12 +338,13 @@ impl<'a> Parser<'a> {
             }
             Ok(())
         })();
-        let frame = std::mem::take(&mut self.frames).compile(&meshes, &trails);
+        let frame = std::mem::take(&mut self.frames).compile(&meshes, &trails, &particles);
         self.record_scene_frame(&meshes, &trails, frame.as_ref());
         result?;
         Ok(SaberDefinition::from_validated_parts(
             meshes,
             trails,
+            particles,
             frame,
             parameters,
             parameter_values,

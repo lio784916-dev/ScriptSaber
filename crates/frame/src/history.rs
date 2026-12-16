@@ -216,6 +216,32 @@ pub(crate) fn shared_frame_history(
 }
 
 impl<'a> FrameHistory<'a> {
+    /// Cumulative firings since reset. Sample differences between consecutive frames.
+    pub fn burst_firings(
+        &self,
+        hand: FrameHand,
+        on: scriptsaber_model::ParticleEvent,
+    ) -> Option<u32> {
+        use scriptsaber_model::ParticleEvent;
+        if self
+            .selected
+            .is_some_and(|part| part != FramePart::Particles)
+        {
+            return None;
+        }
+        match on {
+            ParticleEvent::BuiltIn(kind) => Some(
+                self.song
+                    .context_masked(self.song.time(), hand, 0., self.mask)?
+                    .state(kind)?
+                    .count,
+            ),
+            ParticleEvent::Author(index) => {
+                Some(self.hands[hand as usize].events.get(index as usize)?.count)
+            }
+        }
+    }
+
     fn start(
         program: HistoryProgram<'a>,
         selected: Option<FramePart>,

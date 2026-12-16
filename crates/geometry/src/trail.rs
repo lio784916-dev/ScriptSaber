@@ -418,6 +418,7 @@ pub fn sample_frame_color(
         FramePaint::Solid(rgb) => {
             resolved_color(BladeColor::FixedSrgb(*rgb), player_color_srgb, emission)
         }
+        FramePaint::Rate(_) => unreachable!("particle rate in color update"),
         FramePaint::Gradient(stops) => {
             sample_gradient(stops.stops(), age, player_color_srgb, emission)
         }

@@ -4,7 +4,7 @@ use scriptsaber_model::{
     FramePart, FrameProgram, FrameTarget, FrameUpdate, frame_bytecode::*,
 };
 
-fn checked_program(bytes: Vec<u8>, event_kinds: [u32; 3]) -> FrameProgram {
+fn checked_program(bytes: Vec<u8>, event_kinds: [u32; 4]) -> FrameProgram {
     let (updates, inputs, predicates) = validate_bytecode(&bytes).expect("valid test bytecode");
     FrameProgram::from_validated_bytecode(bytes, updates, inputs, event_kinds, predicates)
 }
@@ -20,7 +20,7 @@ fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
     let huge = 1e308_f64;
     for (first, second, speed) in [(tiny, huge, f32::MAX), (huge, tiny, f32::from_bits(1))] {
         let mut bytes = PROGRAM_HEADER.to_vec();
-        bytes.extend([1, 0, 8, 2, 0]);
+        bytes.extend([1, 0, 8, 2, 0, 0, 0]);
         bytes.extend([HANDLER, FramePart::Blade as u8, COLOR, MESH, 0]);
         rgb(&mut bytes, 0xAB_CDEF);
         bytes.push(SPEED);
@@ -32,7 +32,7 @@ fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
         rgb(&mut bytes, 0);
         rgb(&mut bytes, MAX_RGB);
         bytes.extend([REGISTER, 3, COLOR, MESH, 0, REGISTER, 4]);
-        let program = checked_program(bytes, [0; 3]);
+        let program = checked_program(bytes, [0; 4]);
         let sentinel = FrameUpdate {
             target: FrameTarget::Mesh(usize::MAX),
             paint: FramePaint::Solid([255; 3]),
@@ -67,7 +67,7 @@ fn failed_evaluations_preserve_the_entire_rust_output_buffer() {
         assert_eq!(
             updates.map(|update| match update.paint {
                 FramePaint::Solid(color) => color,
-                FramePaint::Gradient(_) => panic!("expected solid updates"),
+                _ => panic!("expected solid updates"),
             }),
             [[0xAB, 0xCD, 0xEF], [0, 0, 0]]
         );
@@ -111,6 +111,8 @@ fn inconsistent_event_contexts_leave_output_untouched() {
         2,
         1,
         0,
+        0,
+        0,
         HANDLER,
         FramePart::Blade as u8,
         COLOR,
@@ -118,7 +120,7 @@ fn inconsistent_event_contexts_leave_output_untouched() {
         0,
     ]);
     rgb(&mut bytes, 0xAB_CDEF);
-    let program = checked_program(bytes, [0; 3]);
+    let program = checked_program(bytes, [0; 4]);
     let none = FrameEventState::default();
     let event = FrameEventState::new(1.0, 1);
     let mut states = [none; FrameEvent::KINDS.len()];
@@ -172,7 +174,7 @@ fn aggregates_by_hand_with_shared_priority_order_and_song_seconds() {
     assert_eq!(right.events[2], FrameEventState::new(0.0, 1));
 
     let mut bytes = PROGRAM_HEADER.to_vec();
-    bytes.extend([1, 0, 4, 1, 0]);
+    bytes.extend([1, 0, 4, 1, 0, 0, 0]);
     bytes.extend([
         HANDLER,
         FramePart::Blade as u8,
@@ -196,7 +198,7 @@ fn aggregates_by_hand_with_shared_priority_order_and_song_seconds() {
     bytes.extend([WILDCARD, 0]);
     rgb(&mut bytes, 0);
     bytes.extend([COLOR, MESH, 0, REGISTER, 1]);
-    let program = checked_program(bytes, [event_kinds, 0, 0]);
+    let program = checked_program(bytes, [event_kinds, 0, 0, 0]);
     let color = |context: FrameContext| {
         let mut updates = [FrameUpdate::default()];
         assert_eq!(program.evaluate_with_context(&context, &mut updates), Ok(1));

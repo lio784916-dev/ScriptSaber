@@ -8,7 +8,8 @@ use scriptsaber_model::{
     Binary, Dimension, ValueType,
     ValueType::{
         ClosedPath2, Color, ColorTexture, Context, Event, EventHistory, Events, FrameMesh,
-        FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, TextureNamespace, Trail,
+        FrameParticle, FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Particle, Path2,
+        TextureNamespace, Trail,
     },
     catalog::{OPERATIONS, Operation, ParameterForm, ParameterHint, mesh_constructor, operation},
 };
@@ -106,17 +107,35 @@ impl Analysis<'_> {
 
         if scope == Scope::Global && tokens.is_empty() {
             candidates.push(
+                "particles",
+                "particles { }",
+                CompletionKind::Operation,
+                ValueType::Unknown,
+            );
+            candidates.push(
                 "adjust",
                 "adjust { }",
                 CompletionKind::Operation,
                 ValueType::Unknown,
             );
         } else if tokens.last().is_some_and(|token| token.text == ".") {
-            let receiver = self.receiver_type(&tokens, tokens.len() - 1);
+            let receiver = if scope == Scope::Particles
+                && tokens
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .is_some_and(|t| t.text == "events")
+            {
+                Events
+            } else {
+                self.receiver_type(&tokens, tokens.len() - 1)
+            };
             self.member_candidates(scope, receiver, &mut candidates);
             if matches!(
                 (scope, receiver),
-                (Scope::Blade | Scope::Grip, Mesh) | (Scope::Trail, Trail)
+                (Scope::Blade | Scope::Grip, Mesh)
+                    | (Scope::Trail, Trail)
+                    | (Scope::Particles, Particle)
             ) && tokens
                 .iter()
                 .rev()
@@ -130,10 +149,18 @@ impl Analysis<'_> {
                     receiver,
                 );
             }
-        } else if matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail)
-            && matches!(tokens.as_slice(), [word] if word.text == "delete")
+        } else if matches!(
+            scope,
+            Scope::Blade | Scope::Grip | Scope::Trail | Scope::Particles
+        ) && matches!(tokens.as_slice(), [word] if word.text == "delete")
         {
-            let expected = if scope == Scope::Trail { Trail } else { Mesh };
+            let expected = if scope == Scope::Particles {
+                Particle
+            } else if scope == Scope::Trail {
+                Trail
+            } else {
+                Mesh
+            };
             for declaration in self.visible_declarations(candidates.replacement.start) {
                 if declaration.scope == scope && declaration.value_type == expected {
                     candidates.push(
@@ -153,10 +180,18 @@ impl Analysis<'_> {
                 offset,
                 &mut candidates,
             );
-        } else if tokens.is_empty() && matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail) {
+        } else if tokens.is_empty()
+            && matches!(
+                scope,
+                Scope::Blade | Scope::Grip | Scope::Trail | Scope::Particles
+            )
+        {
             candidates.push("event", "event ", CompletionKind::Operation, EventHistory);
         } else if matches!(tokens.as_slice(), [keyword, _, equals] if keyword.text == "event" && equals.text == "=")
-            && matches!(scope, Scope::Blade | Scope::Grip | Scope::Trail)
+            && matches!(
+                scope,
+                Scope::Blade | Scope::Grip | Scope::Trail | Scope::Particles
+            )
         {
             candidates.push(
                 "when",
@@ -209,7 +244,13 @@ impl Analysis<'_> {
             }
         } else if matches!(tokens.as_slice(), [keyword, _, equals] if keyword.text == "let" && equals.text == "=")
         {
-            for operation in OPERATIONS.iter().filter(|operation| {
+            for operation in (if scope == Scope::Particles {
+                scriptsaber_model::catalog::PARTICLE_SOURCES
+            } else {
+                OPERATIONS
+            })
+            .iter()
+            .filter(|operation| {
                 is_constructor(operation.name, scope) && operation.receiver.is_none()
             }) {
                 candidates.push(
@@ -239,7 +280,7 @@ impl Analysis<'_> {
                     Scope::Blade | Scope::Grip => {
                         matches!(declaration.value_type, Path2 | ClosedPath2 | Number(_))
                     }
-                    Scope::Trail | Scope::Adjust => false,
+                    Scope::Trail | Scope::Particles | Scope::Adjust => false,
                     Scope::Frame | Scope::Condition => false,
                 };
                 if valid {
@@ -387,6 +428,9 @@ impl Analysis<'_> {
     ) {
         for operation in OPERATIONS.iter().filter(|operation| {
             operation.receiver == Some(receiver)
+                && (scope != Scope::Particles
+                    || receiver != Events
+                    || operation.result == EventHistory)
                 && (receiver != Context || !scope.is_frame_expression())
                 && (receiver != EventHistory
                     || HistoryOrigin::BuiltIn
@@ -436,7 +480,11 @@ impl Analysis<'_> {
             } else if is_constructor(name.text, scope)
                 || (name.text == "mix" && scope.is_frame_expression())
             {
-                operation(None, name.text)
+                if scope == Scope::Particles {
+                    scriptsaber_model::catalog::particle_source(name.text)
+                } else {
+                    operation(None, name.text)
+                }
             } else {
                 None
             };
@@ -516,7 +564,17 @@ impl Analysis<'_> {
         if !binding_slot {
             return;
         }
-        let trail = call.operation.result == Trail;
+        let trail = matches!(call.operation.result, Trail | Particle);
+        if expected_type == EventHistory {
+            candidates.push("events", "events", CompletionKind::Value, Events);
+            for d in self
+                .visible_declarations(offset)
+                .filter(|d| d.value_type == EventHistory)
+            {
+                candidates.push(&d.name, &d.name, CompletionKind::Binding, EventHistory);
+            }
+            return;
+        }
         let values = super::literal::enum_candidates(call.operation, parameter);
         for value in values {
             candidates.push(value, value, CompletionKind::Value, expected_type);
@@ -527,11 +585,15 @@ impl Analysis<'_> {
         if trail && expected_type == Color {
             candidates.push("gradient", "gradient", CompletionKind::Operation, Color);
         }
-        if expected_type == Color && matches!(call.operation.receiver, Some(FrameMesh | FrameTrail))
+        if expected_type == Color
+            && matches!(
+                call.operation.receiver,
+                Some(FrameMesh | FrameTrail | FrameParticle)
+            )
         {
             candidates.push("if", "if", CompletionKind::Operation, Color);
             candidates.push("mix", "mix", CompletionKind::Operation, Color);
-            if call.operation.receiver == Some(FrameTrail) {
+            if matches!(call.operation.receiver, Some(FrameTrail | FrameParticle)) {
                 candidates.push("gradient", "gradient", CompletionKind::Operation, Color);
             }
         }
@@ -616,6 +678,7 @@ fn is_constructor(name: &str, scope: Scope) -> bool {
     match scope {
         Scope::Global => name == "material",
         Scope::Blade | Scope::Grip => name == "path2" || mesh_constructor(name).is_some(),
+        Scope::Particles => scriptsaber_model::catalog::particle_source(name).is_some(),
         Scope::Trail => matches!(name, "plane" | "line"),
         Scope::Adjust | Scope::Frame | Scope::Condition => false,
     }

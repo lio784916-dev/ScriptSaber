@@ -95,6 +95,8 @@ fn type_name(value_type: ValueType) -> &'static str {
         ValueType::FrameMesh => "FrameMesh",
         ValueType::FrameTrail => "FrameTrail",
         ValueType::Bool => "Bool",
+        ValueType::Particle => "Particle",
+        ValueType::FrameParticle => "FrameParticle",
         ValueType::Trail => "Trail",
     }
 }
@@ -117,6 +119,7 @@ fn scope_name(scope: Scope) -> &'static str {
         Scope::Global => "global",
         Scope::Blade => "blade",
         Scope::Grip => "grip",
+        Scope::Particles => "particles",
         Scope::Trail => "trail",
         Scope::Adjust => "adjust",
         Scope::Frame => "frame",

@@ -81,11 +81,15 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
         Arc::ptr_eq(&left.target, &right.target)
             && !matches!(
                 left.change,
-                GeometryChange::Delete | GeometryChange::TrailDeleted
+                GeometryChange::Delete
+                    | GeometryChange::TrailDeleted
+                    | GeometryChange::ParticleDeleted
             )
             && !matches!(
                 right.change,
-                GeometryChange::Delete | GeometryChange::TrailDeleted
+                GeometryChange::Delete
+                    | GeometryChange::TrailDeleted
+                    | GeometryChange::ParticleDeleted
             )
     });
     for (index, chain) in chains.enumerate() {
@@ -93,7 +97,9 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
         let name = &step.target[..];
         match &step.change {
             GeometryChange::Texture(_) | GeometryChange::Material => {}
-            GeometryChange::Delete | GeometryChange::TrailDeleted => {
+            GeometryChange::Delete
+            | GeometryChange::TrailDeleted
+            | GeometryChange::ParticleDeleted => {
                 live.remove(name);
             }
             change => {
@@ -135,7 +141,10 @@ pub fn view(steps: &[GeometryStep], stop: usize) -> Value {
                 meshes.push(mesh);
             }
             GeometryChange::Delete => unreachable!("deleted geometry is removed from the view"),
-            GeometryChange::Trail { .. } | GeometryChange::TrailDeleted => {}
+            GeometryChange::Particle
+            | GeometryChange::Trail { .. }
+            | GeometryChange::TrailDeleted
+            | GeometryChange::ParticleDeleted => {}
             GeometryChange::Texture(_) | GeometryChange::Material => {
                 unreachable!("surface bindings are excluded from the geometry view")
             }

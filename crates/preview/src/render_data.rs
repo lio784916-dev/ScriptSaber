@@ -70,6 +70,7 @@ fn color_stop(age: f32, source: BladeColor) -> ColorStop {
 fn frame_paint(paint: FramePaint) -> PaintInfo {
     match paint {
         FramePaint::Solid(color) => solid(BladeColor::FixedSrgb(color)),
+        FramePaint::Rate(_) => unreachable!("particle rate in color update"),
         FramePaint::Gradient(stops) => gradient(stops.stops()),
     }
 }
