@@ -7,9 +7,8 @@ use std::ops::Range;
 use scriptsaber_model::{
     Binary, Dimension, ValueType,
     ValueType::{
-        Axis, ClosedPath2, Color, ColorTexture, Context, Event, EventHistory, Events, FrameMesh,
-        FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, Pivot, TextureNamespace,
-        Trail,
+        ClosedPath2, Color, ColorTexture, Context, Event, EventHistory, Events, FrameMesh,
+        FrameTrail, Material, Mesh, Noise, NormalTexture, Number, Path2, TextureNamespace, Trail,
     },
     catalog::{OPERATIONS, Operation, ParameterForm, ParameterHint, mesh_constructor, operation},
 };
@@ -518,10 +517,11 @@ impl Analysis<'_> {
             return;
         }
         let trail = call.operation.result == Trail;
+        let values = super::literal::enum_candidates(call.operation, parameter);
+        for value in values {
+            candidates.push(value, value, CompletionKind::Value, expected_type);
+        }
         if trail && parameter.name == "blend" {
-            for mode in ["additive", "alpha"] {
-                candidates.push(mode, mode, CompletionKind::Value, ValueType::Unknown);
-            }
             return;
         }
         if trail && expected_type == Color {
@@ -534,17 +534,6 @@ impl Analysis<'_> {
             if call.operation.receiver == Some(FrameTrail) {
                 candidates.push("gradient", "gradient", CompletionKind::Operation, Color);
             }
-        }
-        if expected_type == Pivot {
-            candidates.push("center", "center", CompletionKind::Value, Pivot);
-        }
-        if expected_type == Axis {
-            for axis in ["u", "v"] {
-                candidates.push(axis, axis, CompletionKind::Value, Axis);
-            }
-        }
-        for axis in expected_type.transform_axes() {
-            candidates.push(axis, axis, CompletionKind::Value, expected_type);
         }
         if expected_type == Mesh && call.operation.name == "merge" {
             let used = &call.starts[..call.starts.len() - 1];

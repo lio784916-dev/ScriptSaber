@@ -15,7 +15,7 @@ use scriptsaber_lang::{
 use scriptsaber_model::catalog::{ADJUSTMENT_FIELDS, frame_reserved};
 
 use super::{
-    AnalysisDiagnostic, Block, Declaration, Reference, Scope,
+    AnalysisDiagnostic, Block, Declaration, EditableLiteral, Reference, Scope,
     expression::{Infer, Problem, Value},
     make_diagnostic, scope_context, visible,
 };
@@ -24,6 +24,7 @@ use super::{
 pub(super) struct Document {
     pub declarations: Vec<Declaration>,
     pub references: Vec<Reference>,
+    pub editable_literals: Vec<EditableLiteral>,
     pub blocks: Vec<Block>,
     pub statements: Vec<Range<usize>>,
     issues: Vec<(Range<usize>, Problem)>,
@@ -273,7 +274,16 @@ impl Parser<'_, '_> {
                 let span = at..self.tokens[key_end - 1].range.end;
                 self.issue(statement, Problem::new(span, "duplicate adjustment key"));
             } else {
-                match recover_adjustment_entry(self.source, entry.clone()) {
+                let value_tokens = &self.tokens[(key_end + 1).min(next)..next];
+                let parsed = recover_adjustment_entry(self.source, entry.clone());
+                if parsed.is_ok() {
+                    Self::record_value_literals(
+                        &mut self.document.editable_literals,
+                        value_tokens,
+                        Scope::Adjust,
+                    );
+                }
+                match parsed {
                     Ok(Some(parameter)) => self.parameter_adjustments.push((statement, parameter)),
                     Ok(None) => {}
                     Err(error) => {
@@ -515,6 +525,34 @@ impl Parser<'_, '_> {
         } else if parameter {
             let source = &self.source[..statement.end];
             let parsed = parameter_at(source, statement.start);
+            Self::record_value_literals(
+                &mut self.document.editable_literals,
+                tokens,
+                Scope::Global,
+            );
+            if end < self.tokens.len()
+                && self.tokens[end].range.start < statement.end
+                && self.word(end, "range")
+            {
+                let tuples = self.tokens[end..]
+                    .iter()
+                    .copied()
+                    .take_while(|token| token.range.start < statement.end && token.text != "label")
+                    .collect::<Vec<_>>();
+                for tuple in tuples.split(|token| token.text == "step") {
+                    if tuple.len() >= 3 && tuple[tuple.len() - 1].text == ")" {
+                        let start = usize::from(tuple[0].text == "range") + 1;
+                        let arguments = &tuple[start..tuple.len() - 1];
+                        for value in arguments.split(|token| token.text == ",") {
+                            Self::record_value_literals(
+                                &mut self.document.editable_literals,
+                                value,
+                                Scope::Global,
+                            );
+                        }
+                    }
+                }
+            }
             self.parameters.insert(
                 name.text,
                 (name.range.clone(), parsed.as_ref().ok().cloned()),
@@ -554,6 +592,9 @@ impl Parser<'_, '_> {
             );
             let result = infer.finish();
             self.document.references.extend(infer.references);
+            self.document
+                .editable_literals
+                .extend(infer.editable_literals);
             for (index, end) in infer.consumed_meshes {
                 self.document.declarations[index].deleted_at = Some(end);
             }
@@ -659,6 +700,17 @@ impl Parser<'_, '_> {
         );
     }
 
+    fn record_value_literals(
+        literals: &mut Vec<EditableLiteral>,
+        tokens: &[&Token<'_>],
+        scope: Scope,
+    ) {
+        let Some(last) = tokens.last() else { return };
+        let mut infer = Infer::new(tokens, last.range.end, scope, None, &[], &[]);
+        let _ = infer.finish();
+        literals.extend(infer.editable_literals);
+    }
+
     fn frame_update(&mut self, start: usize, end: usize, statement: Range<usize>, owner: usize) {
         let mut infer = Infer::new(
             &self.tokens[start..end],
@@ -670,6 +722,9 @@ impl Parser<'_, '_> {
         );
         let result = infer.finish();
         self.document.references.extend(infer.references);
+        self.document
+            .editable_literals
+            .extend(infer.editable_literals);
         match result {
             Ok(_) if self.word(start + 2, "color") => {}
             Ok(_) => self.issue(

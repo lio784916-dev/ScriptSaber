@@ -8,7 +8,10 @@ use scriptsaber_model::{
     catalog::{Operation, ParameterForm, ParameterHint, REMOVED_MATCAP, operation},
 };
 
-use super::{Block, Declaration, Reference, Scope, visible_in};
+use super::{
+    Block, Declaration, EditableLiteral, LiteralValue, Reference, Scope, literal::enum_candidates,
+    visible_in,
+};
 
 const MAX_LEVELS: usize = 64;
 
@@ -64,6 +67,7 @@ pub(super) struct Infer<'a, 's> {
     bindings: &'a [Declaration],
     blocks: &'a [Block],
     pub references: Vec<Reference>,
+    pub editable_literals: Vec<EditableLiteral>,
     pub consumed_meshes: Vec<(usize, usize)>,
 }
 
@@ -85,6 +89,7 @@ impl<'a, 's> Infer<'a, 's> {
             bindings,
             blocks,
             references: Vec::new(),
+            editable_literals: Vec::new(),
             consumed_meshes: Vec::new(),
         }
     }
@@ -282,7 +287,18 @@ impl<'a, 's> Infer<'a, 's> {
                 self.index += 1;
                 self.number(number, Some(token))
             }
-            TokenKind::Color if valid_color(token.text) => Ok(Value::typed(ValueType::Color)),
+            TokenKind::Color if valid_color(token.text) => {
+                let rgb = [1, 3, 5].map(|start| {
+                    u8::from_str_radix(&token.text[start..start + 2], 16)
+                        .expect("validated hexadecimal channel")
+                });
+                self.record_literal(
+                    token.range.clone(),
+                    ValueType::Color,
+                    LiteralValue::Color(rgb),
+                );
+                Ok(Value::typed(ValueType::Color))
+            }
             TokenKind::Color => Err(Problem::new(token.range.clone(), "expected `#RRGGBB`")),
             TokenKind::Symbol('(') => self.group(depth + 1),
             TokenKind::Word => self.named_atom(token, depth),
@@ -291,11 +307,20 @@ impl<'a, 's> Infer<'a, 's> {
     }
 
     fn named_atom(&mut self, token: &'a Token<'s>, depth: usize) -> Result<Value, Problem> {
+        if matches!(self.scope, Scope::Adjust | Scope::Condition | Scope::Frame)
+            && matches!(token.text, "true" | "false")
+        {
+            self.record_literal(
+                token.range.clone(),
+                ValueType::Bool,
+                LiteralValue::Bool(token.text == "true"),
+            );
+            return Ok(Value::typed(ValueType::Bool));
+        }
         if self.scope.is_frame_expression() {
             match token.text {
                 "match" => return self.match_value(token, depth + 1),
                 "if" => return self.if_value(token, depth + 1),
-                "true" | "false" => return Ok(Value::typed(ValueType::Bool)),
                 "self" if self.scope == Scope::Frame => {
                     return Ok(Value::typed(
                         self.owner
@@ -575,7 +600,7 @@ impl<'a, 's> Infer<'a, 's> {
         Ok(Value::typed(ValueType::Color))
     }
 
-    fn number(&self, token: &Token<'_>, sign: Option<&Token<'_>>) -> Result<Value, Problem> {
+    fn number(&mut self, token: &Token<'_>, sign: Option<&Token<'_>>) -> Result<Value, Problem> {
         let unit_start = token
             .text
             .find(|ch: char| ch.is_ascii_alphabetic())
@@ -598,7 +623,24 @@ impl<'a, 's> Infer<'a, 's> {
         } else {
             value
         };
+        self.record_literal(
+            start..token.range.end,
+            ValueType::Number(unit.dimension),
+            LiteralValue::Number {
+                value,
+                unit: unit.suffix,
+                integer: false,
+            },
+        );
         Ok(Value::numeric(unit.dimension, Some(value)))
+    }
+
+    fn record_literal(&mut self, range: Range<usize>, value_type: ValueType, value: LiteralValue) {
+        self.editable_literals.push(EditableLiteral {
+            range,
+            value_type,
+            value,
+        });
     }
 
     fn group(&mut self, depth: usize) -> Result<Value, Problem> {
@@ -826,65 +868,47 @@ impl<'a, 's> Infer<'a, 's> {
     ) -> Result<Option<f64>, Problem> {
         let start = self.position();
         let first = self.index;
-        if operation.result == ValueType::Trail {
-            match parameter.name {
-                "blend" => {
-                    let blend = self.word("expected a trail blend mode")?;
-                    if !matches!(blend.text, "additive" | "alpha") {
-                        return Err(Problem::new(
-                            blend.range.clone(),
-                            "expected additive or alpha",
-                        ));
-                    }
-                    return Ok(None);
-                }
-                "color"
-                    if self.current().is_some_and(|token| token.text == "gradient")
-                        && self
-                            .tokens
-                            .get(first + 1)
-                            .is_some_and(|token| token.text == "(") =>
-                {
-                    self.index += 1;
-                    self.gradient(depth)?;
-                    return Ok(None);
-                }
-                _ => {}
-            }
-        }
-        if parameter.value_type == ValueType::Axis {
-            if self
-                .current()
-                .is_some_and(|token| matches!(token.text, "u" | "v"))
-            {
-                self.index += 1;
-                return Ok(None);
-            }
-            return Err(self.expected("expected a UV axis (u or v)"));
-        }
-        let axes = parameter.value_type.transform_axes();
-        if !axes.is_empty() {
-            let mirror = parameter.value_type == ValueType::MirrorAxis;
-            if self
-                .current()
-                .is_some_and(|token| axes.contains(&token.text))
-            {
-                self.index += 1;
-                return Ok(None);
-            }
-            return Err(self.expected(if mirror {
-                "expected mirror axis x, y, or z"
+        let candidates = enum_candidates(operation, parameter);
+        if !candidates.is_empty() {
+            let message = match parameter.value_type {
+                ValueType::Axis => "expected a UV axis (u or v)",
+                ValueType::MirrorAxis => "expected mirror axis x, y, or z",
+                ValueType::BendAxis => "expected bend axis x or y",
+                ValueType::Pivot => "expected rotation pivot center",
+                _ => "expected additive or alpha",
+            };
+            let token = if parameter.value_type == ValueType::Unknown {
+                self.word("expected a trail blend mode")?
             } else {
-                "expected bend axis x or y"
-            }));
-        }
-        if parameter.value_type == ValueType::Pivot {
-            if self.current().is_some_and(|token| token.text == "center") {
+                let token = self.current().ok_or_else(|| self.expected(message))?;
                 self.index += 1;
-                return Ok(None);
-            }
-            return Err(self.expected("expected rotation pivot center"));
+                token
+            };
+            let value = candidates
+                .iter()
+                .copied()
+                .find(|candidate| *candidate == token.text)
+                .ok_or_else(|| Problem::new(token.range.clone(), message))?;
+            self.record_literal(
+                token.range.clone(),
+                parameter.value_type,
+                LiteralValue::Enum { value, candidates },
+            );
+            return Ok(None);
         }
+        if operation.result == ValueType::Trail
+            && parameter.name == "color"
+            && self.current().is_some_and(|token| token.text == "gradient")
+            && self
+                .tokens
+                .get(first + 1)
+                .is_some_and(|token| token.text == "(")
+        {
+            self.index += 1;
+            self.gradient(depth)?;
+            return Ok(None);
+        }
+        let literal_start = self.editable_literals.len();
         let value = self.expression(depth)?;
         let range = start..self.previous_end();
         if !parameter.accepts(value.ty) {
@@ -985,6 +1009,13 @@ impl<'a, 's> Infer<'a, 's> {
             if centered && !scriptsaber_model::valid_dimension(meters, true) {
                 return Err(Problem::new(range, "size is unrepresentable"));
             }
+        }
+        if (parameter.is_subdivision() || matches!(parameter.name, "seed" | "repeat"))
+            && let [literal] = &mut self.editable_literals[literal_start..]
+            && literal.range == range
+            && let LiteralValue::Number { integer, .. } = &mut literal.value
+        {
+            *integer = true;
         }
         Ok(value.number)
     }

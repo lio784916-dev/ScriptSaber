@@ -25,6 +25,9 @@ use scriptsaber_lang::{
 pub mod completion;
 mod document;
 mod expression;
+mod literal;
+
+pub use literal::{EditableLiteral, LiteralValue};
 
 use expression::Infer;
 
@@ -106,6 +109,7 @@ pub struct Analysis<'a> {
     diagnostics: Vec<AnalysisDiagnostic>,
     declarations: Vec<Declaration>,
     references: Vec<Reference>,
+    editable_literals: Vec<EditableLiteral>,
     blocks: Vec<Block>,
     statements: Vec<Range<usize>>,
 }
@@ -124,6 +128,7 @@ pub fn analyze(source: &str) -> Analysis<'_> {
         diagnostics: Vec::new(),
         declarations: Vec::new(),
         references: Vec::new(),
+        editable_literals: Vec::new(),
         blocks: Vec::new(),
         statements: Vec::new(),
     };
@@ -143,6 +148,10 @@ pub fn analyze(source: &str) -> Analysis<'_> {
     }
     analysis.declarations = result.declarations;
     analysis.references = result.references;
+    analysis.editable_literals = result.editable_literals;
+    analysis
+        .editable_literals
+        .sort_by_key(|value| value.range.start);
     analysis.blocks = result.blocks;
     analysis.statements = result.statements;
     analysis
@@ -175,6 +184,24 @@ impl Analysis<'_> {
     /// Resolved uses of declarations in this source version.
     pub fn references(&self) -> &[Reference] {
         &self.references
+    }
+
+    /// Editable literals in source order.
+    pub fn editable_literals(&self) -> &[EditableLiteral] {
+        &self.editable_literals
+    }
+
+    /// The editable literal containing a zero-based UTF-8 byte position.
+    pub fn editable_literal_at(&self, offset: usize) -> Option<&EditableLiteral> {
+        if !self.source.is_char_boundary(offset) {
+            return None;
+        }
+        let index = self
+            .editable_literals
+            .partition_point(|value| value.range.end <= offset);
+        self.editable_literals
+            .get(index)
+            .filter(|value| value.range.contains(&offset))
     }
 
     /// The scope at a UTF-8 cursor boundary, if the document establishes it.
