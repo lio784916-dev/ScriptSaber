@@ -47,6 +47,7 @@ Runtime::Runtime()
       IMPORT(preview_grid, preview_grid_lines), IMPORT(set_preview_player_colors, set_preview_player_colors),
       IMPORT(preview_mesh, preview_mesh), IMPORT(preview_material, preview_material),
       IMPORT(preview_mesh_inverse, preview_mesh_inverse), IMPORT(preview_trail, preview_trail_vertices),
+      IMPORT(particle_geometry, particle_geometry),
       IMPORT(register_catalog_source, register_catalog_source),
       IMPORT(register_adjusted_source, register_adjusted_source),
       IMPORT(catalog_list, catalog_list), IMPORT(viewer_state, viewer_state),
@@ -232,6 +233,14 @@ ScriptSaberPreviewRigidTransform Runtime::preview_mesh_inverse(uint32_t index) {
     ScriptSaberPreviewRigidTransform result{};
     check(preview_mesh_inverse_(id_, index, &result), "Read inverse placement");
     return result;
+}
+
+ScriptSaberParticleCounts Runtime::particles(uint32_t hand, const ScriptSaberParticleCamera& camera,
+    ScriptSaberParticleVertex* vertices, uint32_t* indices, uint32_t capacity) {
+    ScriptSaberParticleCounts counts{};
+    check(particle_geometry_(id_, SCRIPTSABER_CONTENT_PREVIEW, hand, nullptr, &camera, 0, 0,
+                             vertices, capacity * 4, indices, capacity * 6, &counts), "Read preview particles");
+    return counts;
 }
 
 PreviewTrailData Runtime::preview_trail(uint32_t index) {

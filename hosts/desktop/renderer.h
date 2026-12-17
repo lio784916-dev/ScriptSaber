@@ -97,6 +97,12 @@ private:
     uint32_t atlas_generation_ = 0;
     uint32_t scene_generation_ = 0;
     uint32_t ui_vertices_ = 0;
+    void update_particles(Runtime& runtime);
+    winrt::com_ptr<ID3D11VertexShader> particle_vs_;
+    winrt::com_ptr<ID3D11PixelShader> particle_ps_;
+    winrt::com_ptr<ID3D11InputLayout> particle_layout_;
+    Geometry particles_;
+    uint32_t additive_indices_ = 0;
     Geometry ui_;
     std::vector<ScriptSaberUiDrawBatch> batches_;
     std::vector<FontPage> atlas_;

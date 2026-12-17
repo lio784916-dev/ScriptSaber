@@ -279,6 +279,41 @@ float4 ps(Pixel input) : SV_Target {
 }
 )";
 
+constexpr char particle_shader[] = R"(
+cbuffer Scene : register(b0) { row_major float4x4 viewProjection; };
+struct Pixel {
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+    float4 color : COLOR;
+    nointerpolation uint shape : TEXCOORD1;
+};
+Pixel vs(float3 pos : POSITION, float2 uv : TEXCOORD0, float4 color : COLOR, uint shape : TEXCOORD1) {
+    Pixel output;
+    output.pos = mul(float4(pos, 1), viewProjection);
+    output.uv = uv;
+    output.color = color;
+    output.shape = shape;
+    return output;
+}
+float4 ps(Pixel input) : SV_Target {
+    float2 uv = input.uv;
+    float r = length(uv), fw = max(fwidth(r), 0.01);
+    float d = abs(uv.x) + abs(uv.y), dfw = max(fwidth(d), 0.01);
+    float q = max(1 - dot(uv, uv), 0);
+    float mask = q * q;
+    if (input.shape == 1) mask = 1 - smoothstep(1 - fw, 1, r);
+    if (input.shape == 2) mask = 1 - smoothstep(1 - dfw, 1, d);
+    if (input.shape == 3) mask = pow(q, 1.5);
+    if (input.shape == 4) mask = 1 - smoothstep(0.19 - fw, 0.19 + fw, abs(r - 0.81));
+    return float4(input.color.rgb, 1) * (input.color.a * mask);
+}
+)";
+
+XMMATRIX preview_view(const ScriptSaberPreviewScene& scene) {
+    auto vector = [](const float* p) { return XMVectorSet(p[0], p[1], p[2], 0); };
+    return XMMatrixLookAtRH(vector(scene.eye_m), vector(scene.target_m), vector(scene.up));
+}
+
 constexpr char trail_shader[] = R"(
 cbuffer Scene : register(b0) { row_major float4x4 viewProjection; };
 struct Pixel { float4 pos : SV_Position; float4 color : COLOR; };
@@ -503,6 +538,13 @@ Renderer::Renderer(HWND window) {
         check_hresult(device_->CreatePixelShader(frag->GetBufferPointer(), frag->GetBufferSize(), nullptr,
                                                   preview_ps_[features].put()), "Create material variant");
     }
+    const D3D11_INPUT_ELEMENT_DESC particle_elements[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(ScriptSaberParticleVertex, position)},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(ScriptSaberParticleVertex, uv)},
+        {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(ScriptSaberParticleVertex, rgb)},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32_UINT, 0, offsetof(ScriptSaberParticleVertex, shape)},
+    };
+    pipeline(particle_shader, particle_elements, particle_vs_, particle_ps_, particle_layout_);
     pipeline(trail_shader, trail_elements, trail_vs_, trail_ps_, trail_layout_);
     ui_constants_ = buffer(device_.get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(float) * 4, nullptr);
     preview_constants_ = buffer(device_.get(), D3D11_BIND_CONSTANT_BUFFER, sizeof(PreviewConstants), nullptr);
@@ -635,7 +677,70 @@ void Renderer::update(Runtime& runtime, const ScriptSaberStepInfo& step, ScriptS
         }
         trails_.push_back({upload(vertices.data(), vertices.size() * sizeof(TrailVertex), data.indices), data.info});
     }
+    if (scene_.visible) update_particles(runtime);
     scene_generation_ = step.scene_generation;
+}
+
+void Renderer::update_particles(Runtime& runtime) {
+    XMFLOAT4X4 view;
+    XMStoreFloat4x4(&view, preview_view(scene_));
+    ScriptSaberParticleCamera camera{};
+    for (int i = 0; i < 3; ++i) {
+        camera.position[i] = scene_.eye_m[i];
+        camera.right[i] = view.m[i][0];
+        camera.up[i] = view.m[i][1];
+        camera.forward[i] = -view.m[i][2];
+    }
+    constexpr uint32_t capacity = 256;
+    ScriptSaberParticleVertex vertices[8 * capacity];
+    uint32_t indices[12 * capacity];
+    uint32_t total = 0;
+    additive_indices_ = 0;
+    for (auto hand : {SCRIPTSABER_HAND_LEFT, SCRIPTSABER_HAND_RIGHT}) {
+        auto first = indices + total * 6;
+        auto counts = runtime.particles(hand, camera, vertices + total * 4, first, capacity);
+        auto end = first + (counts.additive + counts.alpha) * 6;
+        for (auto id = first; id != end; ++id) *id += total * 4;
+        // Merge the two back-to-front alpha runs after both additive runs.
+        auto dest = indices + additive_indices_;
+        if (dest != first) {
+            uint32_t left[6 * capacity];
+            auto limit = std::copy(dest, first, left);
+            auto right = first + counts.additive * 6;
+            dest = std::copy(first, right, dest);
+            auto distance_sq = [&](uint32_t id) {
+                const auto a = vertices[id].position;
+                const auto b = vertices[id + 2].position;
+                float sum = 0;
+                for (int i = 0; i < 3; ++i) {
+                    float d = (a[i] + b[i]) * 0.5f - camera.position[i];
+                    sum += d * d;
+                }
+                return sum;
+            };
+            for (auto next = left; next != limit;) {
+                auto& source = right != end && distance_sq(*right) > distance_sq(*next) ? right : next;
+                dest = std::copy_n(source, 6, dest);
+                source += 6;
+            }
+        }
+        additive_indices_ += counts.additive * 6;
+        total += counts.additive + counts.alpha;
+    }
+    particles_.count = total * 6;
+    if (!total) return;
+    auto write = [&](auto& dest, UINT bind, UINT size, const void* data, size_t bytes) {
+        if (!dest) {
+            D3D11_BUFFER_DESC desc{size, D3D11_USAGE_DYNAMIC, bind, D3D11_CPU_ACCESS_WRITE};
+            check_hresult(device_->CreateBuffer(&desc, nullptr, dest.put()), "Create particle buffer");
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check_hresult(context_->Map(dest.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "Map particle buffer");
+        memcpy(mapped.pData, data, bytes);
+        context_->Unmap(dest.get(), 0);
+    };
+    write(particles_.vertices, D3D11_BIND_VERTEX_BUFFER, sizeof(vertices), vertices, total * 4 * sizeof(*vertices));
+    write(particles_.indices, D3D11_BIND_INDEX_BUFFER, sizeof(indices), indices, particles_.count * sizeof(*indices));
 }
 
 void Renderer::draw_geometry(const Geometry& geometry, uint32_t stride, uint32_t offset, uint32_t count) {
@@ -687,23 +792,19 @@ void Renderer::draw_preview(float dpi, const Surface& surface) {
     auto cb = preview_constants_.get();
     context_->VSSetConstantBuffers(0, 1, &cb);
     context_->PSSetConstantBuffers(0, 1, &cb);
-    const auto eye = scene_.eye_m;
-    const auto target = scene_.target_m;
-    const auto up = scene_.up;
-    const auto view = XMMatrixLookAtRH(XMVectorSet(eye[0], eye[1], eye[2], 0), XMVectorSet(target[0], target[1], target[2], 0),
-                                        XMVectorSet(up[0], up[1], up[2], 0));
+    const auto view = preview_view(scene_);
     const auto projection = XMMatrixPerspectiveFovRH(scene_.fov_y_radians, viewport.Width / viewport.Height,
                                                       scene_.near_m, scene_.far_m);
     PreviewConstants constants{};
     XMStoreFloat4x4(&constants.view_projection, view * projection);
     XMStoreFloat4x4(&constants.view_matrix, view);
+    context_->UpdateSubresource(cb, 0, nullptr, &constants, 0, 0);
     if (grid_) {
         context_->OMSetRenderTargets(1, &color, nullptr);
         context_->OMSetBlendState(overlay_.get(), nullptr, UINT_MAX);
         context_->IASetInputLayout(trail_layout_.get());
         context_->VSSetShader(trail_vs_.get(), nullptr, 0);
         context_->PSSetShader(trail_ps_.get(), nullptr, 0);
-        context_->UpdateSubresource(preview_constants_.get(), 0, nullptr, &constants, 0, 0);
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
         UINT stride = sizeof(TrailVertex), offset = 0;
         auto vertices = grid_.get();
@@ -749,6 +850,15 @@ void Renderer::draw_preview(float dpi, const Surface& surface) {
     for (const auto& trail : trails_) {
         context_->OMSetBlendState(trail.info.blend == SCRIPTSABER_BLEND_ALPHA ? overlay_.get() : additive_.get(), nullptr, UINT_MAX);
         draw_geometry(trail.geometry, sizeof(TrailVertex), 0, trail.geometry.count);
+    }
+    if (particles_.count) {
+        context_->IASetInputLayout(particle_layout_.get());
+        context_->VSSetShader(particle_vs_.get(), nullptr, 0);
+        context_->PSSetShader(particle_ps_.get(), nullptr, 0);
+        context_->OMSetBlendState(additive_.get(), nullptr, UINT_MAX);
+        draw_geometry(particles_, sizeof(ScriptSaberParticleVertex), 0, additive_indices_);
+        context_->OMSetBlendState(overlay_.get(), nullptr, UINT_MAX);
+        draw_geometry(particles_, sizeof(ScriptSaberParticleVertex), additive_indices_, particles_.count - additive_indices_);
     }
     context_->OMSetDepthStencilState(nullptr, 0);
 }

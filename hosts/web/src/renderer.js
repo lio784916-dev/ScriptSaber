@@ -1,4 +1,4 @@
-import { BLEND_ALPHA, MeshVertex, NO_ATLAS_PAGE, PreviewTrailVertex, UiVertex } from "./abi.generated.js";
+import { BLEND_ALPHA, ParticleVertex, MeshVertex, NO_ATLAS_PAGE, PreviewTrailVertex, UiVertex } from "./abi.generated.js";
 import * as shader from "./shaders.js";
 
 
@@ -82,10 +82,15 @@ const normalize = v => {
   return length > 0 ? Array.from(v, value => value / length) : [0, 0, 0];
 };
 
-function matrices(scene, aspect) {
+function cameraBasis(scene) {
   const back = normalize(scene.eyeM.map((value, axis) => value - scene.targetM[axis]));
   const right = normalize(cross(scene.up, back));
   const up = cross(back, right);
+  return { right, up, back };
+}
+
+function matrices(scene, aspect) {
+  const { right, up, back } = cameraBasis(scene);
   const focal = 1 / Math.tan(scene.fov / 2);
   const a = (scene.farM + scene.nearM) / (scene.nearM - scene.farM);
   const b = (2 * scene.farM * scene.nearM) / (scene.nearM - scene.farM);
@@ -218,6 +223,12 @@ export class Renderer {
     this.surfaces = Array.from({ length: 6 }, (_, features) =>
       program(gl, shader.surfaceVertex, shader.surfaceFragment(features)));
     this.trail = program(gl, shader.trailVertex, shader.trailFragment);
+    this.particle = program(gl, shader.particleVertex, shader.particleFragment);
+    this.particles = createGeometry(gl, ParticleVertex.size, [
+      [3, gl.FLOAT, ParticleVertex.position], [2, gl.FLOAT, ParticleVertex.uv],
+      [3, gl.FLOAT, ParticleVertex.rgb], [1, gl.FLOAT, ParticleVertex.intensity],
+      [1, gl.FLOAT, ParticleVertex.bloom], [1, gl.UNSIGNED_INT, ParticleVertex.shape],
+    ]);
     this.blur = program(gl, shader.fullscreenVertex, shader.blurFragment);
     this.composite = program(gl, shader.fullscreenVertex, shader.compositeFragment);
     this.uiGeometry = createGeometry(gl, UiVertex.size, [
@@ -267,6 +278,12 @@ export class Renderer {
   updateScene(runtime) {
     const gl = this.gl;
     const scene = this.scene = runtime.scene();
+    if (scene.visible) {
+      const { right, up, back } = cameraBasis(scene);
+      const data = runtime.particles({ position: scene.eyeM, right, up, forward: back.map(x => -x) });
+      this.particles.upload(data);
+      this.particles.additive = data.additive;
+    }
     const lines = runtime.grid(scene.gridCount).reverse();
     const gridVertices = new ArrayBuffer(lines.length * 2 * PreviewTrailVertex.size);
     const word = Uint32Array.BYTES_PER_ELEMENT;
@@ -420,12 +437,27 @@ export class Renderer {
       trail.draw();
       gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     }
+    const { count, additive } = this.particles;
+    if (count) {
+      const p = this.particle.use();
+      setCamera(p);
+      // Bloom writes zero alpha, so ONE_MINUS_SRC_ALPHA preserves its destination.
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (additive) {
+        gl.uniform1i(p.uAlpha, 0);
+        this.particles.draw(0, additive);
+      }
+      if (count > additive) {
+        gl.uniform1i(p.uAlpha, 1);
+        this.particles.draw(additive, count - additive);
+      }
+    }
     gl.depthMask(true);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
     target.resolve();
 
-    const glow = this.meshes.some(mesh => mesh.material.bloom > 0) || this.trails.some(trail => trail.count > 0);
+    const glow = count > 0 || this.meshes.some(mesh => mesh.material.bloom > 0) || this.trails.some(trail => trail.count > 0);
     gl.bindVertexArray(this.emptyVao);
     if (glow) {
       gl.viewport(0, 0, target.blurWidth, target.blurHeight);

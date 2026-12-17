@@ -1,4 +1,5 @@
 import {
+  ParticleCamera, ParticleCounts, ParticleVertex, CONTENT_PREVIEW, HAND_LEFT, HAND_RIGHT,
   ActionInfo, AtlasInfo, InputEvent, MaterialInfo, MeshInfo, MeshVertex, PreviewGridLine,
   PreviewRigidTransform, PreviewScene, PreviewTrailInfo, PreviewTrailVertex, StepInfo, UiDrawBatch, UiMeshInfo, UiVertex,
   BUFFER_TOO_SMALL as SMALL, HOST_WEB, INVALID_SOURCE, NOT_FOUND, OK, PANE_MAIN,
@@ -244,6 +245,56 @@ export class Runtime {
 
   mesh(index) {
     return this.geometry("preview_mesh", index, MeshVertex.size, MeshInfo);
+  }
+
+  particles(camera) {
+    const capacity = 256;
+    const view = this.region("particleCamera", ParticleCamera.size);
+    const counts = this.region("particleCounts", ParticleCounts.size);
+    const vertices = this.region("particleVertices", 8 * capacity * ParticleVertex.size);
+    const indices = this.region("particleIndices", 12 * capacity * WORD);
+    for (const key of ["position", "right", "up", "forward"]) {
+      this.floats(view + ParticleCamera[key], 3).set(camera[key]);
+    }
+    let total = 0, additive = 0;
+    for (const hand of [HAND_LEFT, HAND_RIGHT]) {
+      check(this.call("particle_geometry", CONTENT_PREVIEW, hand, 0, view, 0, 0,
+        vertices + total * 4 * ParticleVertex.size, capacity * 4,
+        indices + total * 6 * WORD, capacity * 6, counts), "preview particles");
+      const add = this.words(counts + ParticleCounts.additive, 1)[0];
+      const alpha = this.words(counts + ParticleCounts.alpha, 1)[0];
+      const ids = this.words(indices, (total + add + alpha) * 6);
+      for (let i = total * 6; i < ids.length; i++) ids[i] += total * 4;
+      if (total > additive && add + alpha) {
+        // Keep the left alpha run while moving right additive indices ahead of it.
+        const left = this.leftAlpha ??= new Uint32Array(capacity * 6);
+        left.set(ids.subarray(additive * 6, total * 6));
+        let right = (total + add) * 6;
+        ids.copyWithin(additive * 6, total * 6, right);
+        const points = this.floats(vertices, word((total + add + alpha) * 4 * ParticleVertex.size));
+        const distanceSq = id => {
+          const start = word(id * ParticleVertex.size + ParticleVertex.position);
+          let sum = 0;
+          for (let i = start; i < start + 3; i++) {
+            const d = (points[i] + points[i + word(2 * ParticleVertex.size)]) / 2 - camera.position[i - start];
+            sum += d * d;
+          }
+          return sum;
+        };
+        for (let next = 0, dest = (additive + add) * 6; next < (total - additive) * 6; dest += 6) {
+          if (right < ids.length && distanceSq(ids[right]) > distanceSq(left[next])) {
+            ids.copyWithin(dest, right, right + 6);
+            right += 6;
+          } else {
+            for (let j = 0; j < 6; j++) ids[dest + j] = left[next++];
+          }
+        }
+      }
+      additive += add;
+      total += add + alpha;
+    }
+    return { vertices: this.bytes(vertices, total * 4 * ParticleVertex.size),
+      indices: this.words(indices, total * 6), additive: additive * 6 };
   }
 
   trail(index) {

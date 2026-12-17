@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkParticles } from "./particles.mjs";
 import { chromium } from "playwright";
 import * as abi from "../src/abi.generated.js";
 import { checkStartupEscape, installProbe, measureScreenshot, measureSphereSrgb } from "./probe.mjs";
@@ -430,6 +431,7 @@ trail {}
 
   stage = "surface-reference";
   await checkTrails(page, check);
+  await checkParticles(page, check);
   const optics = await measureOptics(page);
   const pc = [];
   for (const filename of (process.env.SCRIPTSABER_PC_SURFACE_RESULTS ?? "").split(delimiter).filter(Boolean)) {

@@ -69,6 +69,8 @@ public:
     MeshData mesh(uint32_t index);
     ScriptSaberMaterialInfo preview_material(uint32_t index);
     ScriptSaberPreviewRigidTransform preview_mesh_inverse(uint32_t index);
+    ScriptSaberParticleCounts particles(uint32_t hand, const ScriptSaberParticleCamera& camera,
+        ScriptSaberParticleVertex* vertices, uint32_t* indices, uint32_t capacity);
     PreviewTrailData preview_trail(uint32_t index);
 
 private:
@@ -96,6 +98,7 @@ private:
     decltype(&scriptsaber_preview_mesh_v1) preview_mesh_;
     decltype(&scriptsaber_preview_material_v1) preview_material_;
     decltype(&scriptsaber_preview_mesh_inverse_v1) preview_mesh_inverse_;
+    decltype(&scriptsaber_particle_geometry_v1) particle_geometry_;
     decltype(&scriptsaber_preview_trail_vertices_v1) preview_trail_;
     decltype(&scriptsaber_register_catalog_source_v1) register_catalog_source_;
     decltype(&scriptsaber_register_adjusted_source_v1) register_adjusted_source_;

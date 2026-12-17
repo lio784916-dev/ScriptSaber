@@ -238,6 +238,49 @@ void main() {
 }
 `;
 
+export const particleVertex = `#version 300 es
+layout(location=0) in vec3 position;
+layout(location=1) in vec2 uv;
+layout(location=2) in vec3 rgb;
+layout(location=3) in float intensity;
+layout(location=4) in float bloom;
+layout(location=5) in uint shape;
+uniform mat4 uViewProjection;
+out vec2 vUv;
+out vec4 vColor;
+out float vBloom;
+flat out highp uint vShape;
+void main() {
+  gl_Position = uViewProjection * vec4(position, 1.0);
+  vUv = uv;
+  vColor = vec4(rgb, intensity);
+  vBloom = bloom;
+  vShape = shape;
+}`;
+
+export const particleFragment = `#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec4 vColor;
+in float vBloom;
+flat in highp uint vShape;
+uniform bool uAlpha;
+layout(location=0) out vec4 sceneColor;
+layout(location=1) out vec4 bloomColor;
+void main() {
+  float r = length(vUv), fw = max(fwidth(r), 0.01);
+  float d = abs(vUv.x) + abs(vUv.y), dfw = max(fwidth(d), 0.01);
+  float q = max(1.0 - dot(vUv, vUv), 0.0);
+  float mask = q * q;
+  if (vShape == 1u) mask = 1.0 - smoothstep(1.0 - fw, 1.0, r);
+  if (vShape == 2u) mask = 1.0 - smoothstep(1.0 - dfw, 1.0, d);
+  if (vShape == 3u) mask = pow(q, 1.5);
+  if (vShape == 4u) mask = 1.0 - smoothstep(0.19 - fw, 0.19 + fw, abs(r - 0.81));
+  float intensity = vColor.a * mask;
+  sceneColor = vec4(vColor.rgb * intensity, uAlpha ? intensity : 0.0);
+  bloomColor = vec4(sceneColor.rgb * vBloom, 0.0);
+}`;
+
 export const trailVertex = `#version 300 es
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec4 aColor;

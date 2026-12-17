@@ -75,6 +75,7 @@ export function installProbe(abi) {
         && this.getParameter(this.BLEND_EQUATION_RGB) === this.FUNC_ADD;
       const key = cull && depth && !blend ? "surface"
         : trail && color && bloom && dst === this.ONE ? "additive"
+        : trail && color && bloom && dst === this.ONE_MINUS_SRC_ALPHA ? "particles"
         : trail && color && !bloom && dst === this.ONE_MINUS_SRC_ALPHA ? "alpha"
         : trail && !color && bloom && dst === this.ONE ? "bloomOnly"
         : "invalid";

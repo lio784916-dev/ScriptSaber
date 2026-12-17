@@ -197,6 +197,54 @@ function Test-AiGuide {
     }
 }
 
+function Test-Particles {
+    param([string]$Options)
+    Add-Type -AssemblyName System.Drawing
+    function GreenPixels([string]$Name) {
+        $image = [Drawing.Bitmap]::new("$repo/$output/$Name.png")
+        try {
+            $count = 0
+            for ($y = 0; $y -lt $image.Height; $y += 3) {
+                for ($x = 0; $x -lt $image.Width; $x += 3) {
+                    $p = $image.GetPixel($x, $y)
+                    if ($p.G -gt 180 -and $p.R -lt 110 -and $p.B -lt 110) { $count++ }
+                }
+            }
+            return $count
+        } finally { $image.Dispose() }
+    }
+    $source = 'blade {let body=box(2mm,2mm,1m)} grip {} trail {} particles {let dust=point(y=80mm,z=300mm,rate=RATE,size=140mm,color=#00FF00,lifetime=2s,shape=circle,blend=alpha).burst(on=events.noteCut,count=1)}'
+    foreach ($rate in 0, 60) {
+        $path = "$output/dust-$rate.scriptsaber"
+        [IO.File]::WriteAllText("$repo/$path", $source.Replace('RATE', "$rate"))
+        $commands = @("ai write --file $path", 'ai swing play 60 advance 0.25',
+            "capture $output/swing-$rate.png", "ai capture hand both --out $output/dust-$rate.png")
+        if (!$rate) {
+            $commands += 'ai event note-cut left', "ai capture hand both --out $output/burst.png"
+        }
+        $null = Invoke-Desktop $Options "dust-$rate" ($commands -join ' --then ')
+    }
+    foreach ($name in 'burst', 'dust-60', 'swing-60') {
+        $baseline = if ($name -eq 'swing-60') { 'swing-0' } else { 'dust-0' }
+        $delta = (GreenPixels $name) - (GreenPixels $baseline)
+        if ($delta -lt 10) { throw "Particle capture $name gained only $delta green samples" }
+    }
+
+    # Seed the constant buffer with a different camera before entering the mesh-free preview.
+    $commands = @("ai write --file $output/dust-0.scriptsaber", "ai capture zoom 16 --out $output/dust-zoom.png",
+        (Click 448 684 1280 720), "ai capture mode 3d step 0 --out $output/dust-checker-0.png",
+        'ai event note-cut left', "ai capture mode 3d step 0 --out $output/dust-checker-burst.png")
+    $captures = @(Invoke-Desktop $Options 'dust-checker' ($commands -join ' --then '))
+    foreach ($index in 3, 5) {
+        $status = $captures[$index].status
+        if (!$status.previewVisible -or $status.previewGridLines -ne 0 -or $status.previewMeshes.Count -ne 0) {
+            throw 'Particle-only capture requires a visible preview without grid lines or meshes'
+        }
+    }
+    $delta = (GreenPixels 'dust-checker-burst') - (GreenPixels 'dust-checker-0')
+    if ($delta -lt 10) { throw "Particle-only checker capture gained only $delta green samples" }
+}
+
 function Test-AiCommands {
     param([string]$HostOptions, [string]$Label)
     $captureOptions = 'view iso focus grip.handle zoom 1.5 mode 3d step last swing 60 0.25 highlight'
@@ -371,6 +419,7 @@ try {
         $source[6].status.viewer.source.displayMode -ne 'preview' -or !$source[6].status.previewVisible) {
         throw 'Source commands failed'
     }
+    Test-Particles "$batch --size 1280 720"
     Test-AiCommands "$batch --size 1280 720 --dpi 1.25" 'batch-ai'
     $clock = @(Invoke-Desktop $batch 'preview-clock' 'ai swing play 15 advance 0.25 --then frame 3 2 --then reset-song')
     foreach ($index in 0..2) {
