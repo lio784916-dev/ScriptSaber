@@ -31,6 +31,7 @@ internal static class ShaderBundleBuild
         new ShaderSpec("Surface", new[] { "Surface" },
             new[] { "SS_COLOR_NOISE" }, new[] { "SS_NORMAL_NOISE", "SS_UNLIT" }),
         new ShaderSpec("Trail", new[] { "Color", "Bloom" }, new[] { "EXHIBIT_RIBBON" }),
+        new ShaderSpec("Particle", new[] { "Particle" }),
         new ShaderSpec("Ui", new[] { "UI" }),
     };
     internal const string BundleName = "scriptsaber-shaders.bundle";

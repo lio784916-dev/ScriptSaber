@@ -9,7 +9,7 @@ using UnityEngine.SceneManagement;
 namespace ScriptSaber.Unity
 {
     /// <summary>
-    /// Loads the surface, trail, and viewer shaders from the single embedded shader bundle.
+    /// Loads the surface, trail, particle, and viewer shaders from the single embedded shader bundle.
     /// </summary>
     internal sealed class SaberShaders : IDisposable
     {
@@ -30,7 +30,7 @@ namespace ScriptSaber.Unity
         private Shader? ui;
         private AssetBundle? bundle;
         private Shader? surface;
-        private Shader? trail;
+        private Shader? trail, particle;
         private Cubemap? notesReflection;
         private Vector4 reflectionDecode;
         private bool searchedForReflection;
@@ -120,6 +120,19 @@ namespace ScriptSaber.Unity
             material.SetVector(ReflectionParams, new Vector4(cube.mipmapCount - 1, ReflectionGain, 0f, 0f));
         }
 
+        internal Material CreateParticleMaterial(bool overlay)
+        {
+            EnsureLoaded();
+            var material = new Material(particle!);
+            material.SetFloat("_GammaOutput", QualitySettings.activeColorSpace == ColorSpace.Gamma ? 1f : 0f);
+            material.SetFloat("_Overlay", overlay ? 1f : 0f);
+            material.SetFloat("_DstBlend", (float)(overlay ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
+            material.SetFloat("_ColorMask", (float)(overlay
+                ? ColorWriteMask.Red | ColorWriteMask.Green | ColorWriteMask.Blue : ColorWriteMask.All));
+            material.renderQueue = (int)RenderQueue.Transparent + (overlay ? 2 : 1);
+            return material;
+        }
+
         internal Material CreateTrailMaterial(string name, bool alphaBlend)
         {
             EnsureLoaded();
@@ -170,6 +183,7 @@ namespace ScriptSaber.Unity
             {
                 Shader surfaceCandidate = LoadShader(loaded, SurfaceAssetName, SurfaceShaderName);
                 Shader trailCandidate = LoadShader(loaded, TrailAssetName, TrailShaderName);
+                particle = LoadShader(loaded, "scriptsaber/particle.shader", "ScriptSaber/Particle");
                 ui = LoadShader(loaded, "scriptsaber/ui.shader", "ScriptSaber/Ui");
                 bundle = loaded;
                 surface = surfaceCandidate;
@@ -260,7 +274,7 @@ namespace ScriptSaber.Unity
                 bundle.Unload(true);
             bundle = null;
             surface = null;
-            trail = null;
+            trail = particle = null;
             ui = null;
             notesReflection = null;
             waitingForReflection.Clear();

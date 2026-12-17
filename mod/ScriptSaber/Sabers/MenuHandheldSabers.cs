@@ -14,6 +14,7 @@ namespace ScriptSaber.Sabers
     {
         private readonly SaberShaders shaders;
         private readonly Logger logger;
+        private SaberParticleVisual? particles;
         private readonly SaberTrailOrder trailOrder = new SaberTrailOrder();
         private MenuPlayerController? player;
         private Hand? left, right;
@@ -31,11 +32,7 @@ namespace ScriptSaber.Sabers
         {
             if (step.PreviewHandheld == 0)
             {
-                if (left != null || right != null)
-                {
-                    ClearHands();
-                    runtime.ResetTrails(ContentKind.Preview);
-                }
+                if (left != null || right != null) ClearHands();
                 return;
             }
 
@@ -53,6 +50,8 @@ namespace ScriptSaber.Sabers
                 runtime.ResetTrails(ContentKind.Preview);
                 left = new Hand(player.leftController, runtime, RuntimeSession.Left, leftColor, shaders);
                 right = new Hand(player.rightController, runtime, RuntimeSession.Right, rightColor, shaders);
+                particles ??= new SaberParticleVisual(shaders, left.Visual.Layer);
+                left.Visual.Particles = right.Visual.Particles = particles;
                 left.Visual.Show();
                 right.Visual.Show();
                 trailOrder.Resize(left.Visual.Trails.Count + right.Visual.Trails.Count);
@@ -86,6 +85,8 @@ namespace ScriptSaber.Sabers
         private void ClearHands()
         {
             left?.Dispose();
+            particles?.Dispose();
+            particles = null;
             right?.Dispose();
             left = right = null;
             trailOrder.Resize(0);

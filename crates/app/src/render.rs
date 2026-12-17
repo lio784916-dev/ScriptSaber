@@ -301,7 +301,10 @@ impl App {
     pub fn reset_trails(&mut self, kind: ContentKind) {
         match kind {
             ContentKind::Active => self.assembly.trails.reset(),
-            ContentKind::Preview => self.preview_playback.reset(),
+            ContentKind::Preview => {
+                self.preview_playback.reset();
+                self.assembly.reset_particles(true);
+            }
         }
     }
 

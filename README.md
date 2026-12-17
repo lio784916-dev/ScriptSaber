@@ -57,6 +57,8 @@ docs/                        ビジョン・タスク・仕様・開発手順
 tools/                       ビルド・梱包・検証用スクリプト
 ```
 
+[Astral Hilt](examples/astral-hilt.scriptsaber) を振ると、軌道に残った星屑が白く変わりながら消えます。
+
 [内蔵作例一覧](examples/) の [Invert](examples/invert.scriptsaber) は、黒い刀身を複製して膨らませ、裏返した背面だけで輪郭を光らせる例です。
 
 ## ビルド・テスト・配布

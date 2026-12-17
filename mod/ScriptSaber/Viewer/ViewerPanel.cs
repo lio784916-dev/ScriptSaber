@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using ScriptSaber.Interop;
 using ScriptSaber.Unity;
+using ScriptSaber.Sabers;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
@@ -18,6 +19,7 @@ namespace ScriptSaber.Viewer
         private readonly List<Material> materials = new List<Material>();
         private readonly List<(SaberPartVisual visual, MeshBuffer source, UnityMeshAdapter writer)> exhibitParts =
             new List<(SaberPartVisual, MeshBuffer, UnityMeshAdapter)>();
+        private SaberParticleVisual? exhibitParticles;
         private readonly List<PreviewRibbon> exhibitTrails = new List<PreviewRibbon>();
         private ViewerSession session = null!;
         private SaberShaders shaders = null!;
@@ -193,7 +195,7 @@ namespace ScriptSaber.Viewer
                 SetPreview();
                 sceneGeneration = step.SceneGeneration;
             }
-            if (TargetPane == Pane.Main && exhibit.activeSelf) PositionExhibit();
+            if (TargetPane == Pane.Main && exhibit.activeSelf) PositionExhibit(step.PreviewHandheld == 0);
         }
 
         private void SetMesh()
@@ -292,7 +294,7 @@ namespace ScriptSaber.Viewer
             }
         }
 
-        private void PositionExhibit()
+        private void PositionExhibit(bool drawParticles)
         {
             var scene = modelScene;
             Rect rect = bounds.rect;
@@ -316,8 +318,14 @@ namespace ScriptSaber.Viewer
             Vector3 center = new Vector3(scene.FitCenterXM, scene.FitCenterYM, scene.FitCenterZM);
             exhibit.transform.localScale = Vector3.one * scale;
             exhibit.transform.SetPositionAndRotation(anchor - rotation * (center * scale), rotation);
-            if (exhibitTrails.Count == 0) return;
             var camera = Camera.main;
+            if (drawParticles && camera != null)
+            {
+                exhibitParticles ??= new SaberParticleVisual(shaders, exhibit.layer, exhibit.transform);
+                exhibitParticles.Exhibit(Runtime, camera);
+            }
+            else exhibitParticles?.Clear();
+            if (exhibitTrails.Count == 0) return;
             var eye = camera != null ? camera.transform.position : anchor - tangent * Vector3.forward;
             foreach (var ribbon in exhibitTrails) ribbon.MeasureDistance(eye);
             // Keep definition indices stable when the camera moves or two centers tie.
@@ -575,6 +583,7 @@ namespace ScriptSaber.Viewer
             exhibitGrid?.Dispose();
             materialPreview?.Dispose();
             foreach (var part in exhibitParts) part.visual.Dispose();
+            exhibitParticles?.Dispose();
             foreach (var ribbon in exhibitTrails) ribbon.Dispose();
             foreach (var material in materials) Destroy(material);
             if (mesh != null) Destroy(mesh);

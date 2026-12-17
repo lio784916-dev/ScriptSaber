@@ -27,6 +27,7 @@ namespace ScriptSaber.Sabers
         private readonly Func<ActionKind, byte[], (uint Result, byte[]? Response)> respond;
         private RuntimeSession? gameplay;
         private bool hasGameplaySaber;
+        private SaberParticleVisual? particles;
         private readonly SaberTrailOrder trailOrder = new SaberTrailOrder();
         private int? gameplaySceneHandle;
         private bool standardLevelIsSolo;
@@ -268,6 +269,8 @@ namespace ScriptSaber.Sabers
         {
             // Model initialization and ComboController.Start can run in either order.
             if (gameplayEvents == null || saberA == null || saberB == null) return;
+            particles ??= new SaberParticleVisual(shaders, saberA.Layer);
+            saberA.Particles = saberB.Particles = particles;
             saberA.Show();
             saberB.Show();
             logger.Info(
@@ -286,6 +289,8 @@ namespace ScriptSaber.Sabers
         private void ClearSaber()
         {
             gameplayEvents?.Dispose();
+            particles?.Dispose();
+            particles = null;
             gameplayEvents = null;
             saberA?.Dispose();
             saberB?.Dispose();

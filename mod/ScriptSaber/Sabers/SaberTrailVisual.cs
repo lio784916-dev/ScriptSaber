@@ -142,17 +142,7 @@ namespace ScriptSaber.Sabers
 
         internal unsafe void Update(Vector3 bottom, Quaternion rotation, float time, Camera? camera, FrameSample? sample)
         {
-            var pose = new TrailFrame
-            {
-                Time = time,
-                BottomX = bottom.x,
-                BottomY = bottom.y,
-                BottomZ = bottom.z,
-                RotationX = rotation.x,
-                RotationY = rotation.y,
-                RotationZ = rotation.z,
-                RotationW = rotation.w,
-            };
+            var pose = SaberVisual.PoseAt(bottom, rotation, time);
             TrailProjection projection = default;
             if (camera != null)
             {

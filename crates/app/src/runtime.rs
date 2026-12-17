@@ -362,7 +362,7 @@ impl Assembly {
         self.studio_particles.is_some()
     }
 
-    fn reset_particles(&mut self, preview: bool) {
+    pub(crate) fn reset_particles(&mut self, preview: bool) {
         let history = self.programs[FramePart::Particles as usize]
             .as_ref()
             .map(|p| {

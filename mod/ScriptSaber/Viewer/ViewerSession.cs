@@ -27,6 +27,7 @@ namespace ScriptSaber.Viewer
         private (uint Left, uint Right)? colors;
         private uint atlasGeneration;
         private bool presented, textFocused;
+        private bool previewHandheld;
 
         internal RuntimeSession? Runtime => runtime;
         internal Texture2D? AtlasTexture(uint page) => page < atlas.Count ? atlas[(int)page].Texture : null;
@@ -82,6 +83,13 @@ namespace ScriptSaber.Viewer
                 textFocused = step.TextFocused != 0;
                 if (step.AtlasGeneration != atlasGeneration)
                     UpdateAtlas(runtime, step);
+                bool nextHandheld = step.PreviewHandheld != 0;
+                if (previewHandheld != nextHandheld)
+                {
+                    // Both renderers share the native Preview history.
+                    runtime.ResetTrails(ContentKind.Preview);
+                    previewHandheld = nextHandheld;
+                }
                 foreach (var panel in panels)
                     panel.Draw(step);
                 if (handheld != null && colors is (uint left, uint right))
@@ -145,6 +153,7 @@ namespace ScriptSaber.Viewer
             registeredAdjusted.Clear();
             atlasGeneration = 0;
             textFocused = false;
+            previewHandheld = false;
             colors = null;
         }
     }

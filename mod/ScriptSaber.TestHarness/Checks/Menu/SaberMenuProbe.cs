@@ -916,7 +916,8 @@ namespace ScriptSaber.TestHarness.Checks.Menu
         private static Transform Grid(ViewerPanel panel) => Exhibit(panel).Find("ScriptSaber world grid");
 
         private static MeshRenderer[] ExhibitRenderers(ViewerPanel panel) => Exhibit(panel).GetComponentsInChildren<MeshRenderer>()
-            .Where(part => part.transform != Grid(panel) && part.enabled && !part.forceRenderingOff).ToArray();
+            .Where(part => part.transform != Grid(panel) && part.name != SaberParticleVisual.ObjectName
+                && part.enabled && !part.forceRenderingOff).ToArray();
 
         private static void VerifySelection(ViewerPanel panel, byte[] source, bool adjusted)
         {

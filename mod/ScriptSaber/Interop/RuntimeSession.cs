@@ -253,6 +253,19 @@ namespace ScriptSaber.Interop
             }
         }
 
+        internal ParticleCounts Particles(ContentKind content, uint hand, TrailFrame? pose,
+            in ParticleCamera camera, float speed, uint player, ParticleVertex[] vertices, int[] indices)
+        {
+            TrailFrame frame = pose.GetValueOrDefault();
+            fixed (ParticleVertex* v = vertices)
+            fixed (int* i = indices)
+            {
+                Check(native.ParticleGeometry(handle, content, hand, pose.HasValue ? &frame : null,
+                    in camera, speed, player, v, (uint)vertices.Length, (uint*)i, (uint)indices.Length, out var counts));
+                return counts;
+            }
+        }
+
         internal int Geometry(ContentKind content, uint hand, uint index, TrailFrame frame, TrailProjection* projection, TrailSection[] sections)
         {
             // The non-null buffer commits an initial pose even when there is no section yet.

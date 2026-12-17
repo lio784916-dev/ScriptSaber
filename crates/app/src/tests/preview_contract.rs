@@ -423,6 +423,56 @@ fn first_studio_burst_after_song_reset_does_not_require_an_intermediate_draw() {
 }
 
 #[test]
+fn preview_trail_reset_discards_particle_motion_and_baselines_bursts() {
+    use ContentKind::Preview;
+    use FrameHand::Left;
+    use scriptsaber_abi::{ParticleCamera, ParticleVertex, TrailFrame};
+
+    let source = "blade { let body=box(2mm,2mm,1m) } grip {} trail {} particles {
+        let dust=point(rate=4,lifetime=2s,space=world).burst(on=events.noteCut,count=3)
+    }";
+    let mut app = App::new().unwrap();
+    run(&mut app, "ai write", source);
+    app.step(0.).unwrap();
+    let draw = |app: &mut App, time, x| {
+        app.particle_geometry(
+            Preview,
+            Left,
+            Some(TrailFrame {
+                time,
+                bottom: [x, 0., 0.],
+                rotation: [0., 0., 0., 1.],
+            }),
+            ParticleCamera {
+                right: [1., 0., 0.],
+                up: [0., 1., 0.],
+                forward: [0., 0., 1.],
+                ..Default::default()
+            },
+            0.,
+            [255; 3],
+            &mut [ParticleVertex::default(); 1024],
+            &mut [0; 1536],
+            true,
+        )
+        .unwrap()
+        .additive
+    };
+    assert_eq!(draw(&mut app, 0., 0.), 0);
+    run(&mut app, "ai event note-cut left", "");
+    app.step(0.25).unwrap();
+    assert_eq!(draw(&mut app, 0.25, 0.25), 4);
+
+    app.reset_trails(Preview);
+    assert_eq!(draw(&mut app, 1000., 10.), 0);
+    assert_eq!(draw(&mut app, 1000.25, 10.25), 1);
+
+    app.reset_trails(Preview);
+    assert_eq!(draw(&mut app, 0.25, 0.25), 0);
+    assert_eq!(draw(&mut app, 0.5, 0.5), 1);
+}
+
+#[test]
 fn particle_trials_are_separate_from_active_and_reset_with_song() {
     let source="blade {let body=box(2mm,2mm,1m)} grip {} trail {} particles {
  event hit=when events.noteCut.count>0
@@ -502,4 +552,48 @@ fn viewer_song_reset_clears_trials_and_allows_an_immediate_new_burst() {
         0xff00ff00
     );
     assert_eq!(draw(&mut app, Preview, Right, 0.), 3);
+}
+
+#[test]
+fn astral_hilt_leaves_fading_stars_on_the_swing_path() {
+    use scriptsaber_abi::{ParticleCamera, ParticleVertex, TrailFrame};
+    let source = include_bytes!("../../../../examples/astral-hilt.scriptsaber");
+    let work = scriptsaber_authoring::catalog::Work::read(source).unwrap();
+    let mut app = App::new().unwrap();
+    app.assembly.rebuild(Some(work), true, 31, true).unwrap();
+    let mut sample = |hand, time, x, speed| {
+        let mut vertices = [ParticleVertex::default(); 1024];
+        let counts = app
+            .particle_geometry(
+                ContentKind::Active,
+                hand,
+                Some(TrailFrame {
+                    time,
+                    bottom: [x, 0., 0.],
+                    rotation: [0., 0., 0., 1.],
+                }),
+                ParticleCamera {
+                    right: [1., 0., 0.],
+                    up: [0., 1., 0.],
+                    forward: [0., 0., 1.],
+                    ..Default::default()
+                },
+                speed,
+                [255, 0, 0],
+                &mut vertices,
+                &mut [0; 1536],
+                true,
+            )
+            .unwrap();
+        (counts.additive, vertices[0])
+    };
+    use FrameHand::{Left, Right};
+    assert_eq!(sample(Left, 0., 0., 0.).0, 0);
+    assert_eq!(sample(Right, 0., 0., 5.).0, 0);
+    let idle = sample(Left, 0.25, 0., 0.).0;
+    let (moving, first) = sample(Right, 0.25, 1., 5.);
+    assert!(idle > 0 && moving > idle);
+    assert!(first.position[0] < 0.5);
+    let (_, older) = sample(Right, 0.35, 1., 0.);
+    assert!(older.intensity < first.intensity && older.rgb[1] > first.rgb[1]);
 }

@@ -37,6 +37,7 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
         public List<object> Samples { get; } = new List<object>();
         public List<Sweep> Sweeps { get; } = new List<Sweep>();
         public TrailTiming TrailTiming { get; } = new TrailTiming();
+        public ParticleCapacity ParticleCapacity { get; } = new ParticleCapacity();
         public TrailCapacity TrailCapacity { get; } = new TrailCapacity();
 
         internal SmokeInputs()
@@ -331,6 +332,7 @@ namespace ScriptSaber.TestHarness.Checks.Smoke
                 && Resets.Count == ExpectedResets.Count;
             assertions["runtimeClocks"] = FirstClockMismatch == null;
             assertions["runtimeColors"] = FirstColorMismatch == null;
+            assertions["smokeParticleCapacity"] = ParticleCapacity.Matches;
             assertions["smokeTrailCapacity"] = TrailCapacity.Matches;
             assertions["smokeTrailAllocations"] = TrailTiming.Small.Calls + TrailTiming.Large.Calls > 0
                 && (TrailTiming.Small.ManagedBytes ?? 0) == 0 && (TrailTiming.Large.ManagedBytes ?? 0) == 0;

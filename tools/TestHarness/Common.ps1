@@ -505,7 +505,7 @@ function Assert-CaseResult($Result, $Done, [string] $InputSnapshot, [int] $Proce
             'gameNoteNotifications', 'eventFrames', 'eventRenderers', 'eventPixels')
         if ($EventCheck -ceq 'Smoke') {
             $gates += @('runtimeNotifications', 'runtimeResets', 'runtimeClocks', 'runtimeColors',
-                'smokeTrailCapacity', 'smokeTrailAllocations', 'smokeTrailMesh', 'smokeTrailPixels')
+                'smokeParticleCapacity', 'smokeTrailCapacity', 'smokeTrailAllocations', 'smokeTrailMesh', 'smokeTrailPixels')
             if (-not $GameVersion) { throw 'Smoke requires the verified game version.' }
             if ([version]$GameVersion -lt [version]'1.39.1') {
                 $gates += @('handheldInitial', 'handheldReturned')

@@ -132,3 +132,12 @@ trail {
     let coreTrail = plane(duration = 55ms, bottom = 40mm, top = 995mm, color = #EAF4FF, opacity = 0.1, emission = 1.8, blend = additive)
     let tip = line(duration = 190ms, z = 998mm, width = 7mm, color = #FFFFFF, opacity = 0.85, emission = 2.0, blend = additive)
 }
+
+particles {
+    let stardust = line(bottom = 120mm, top = 980mm, space = world,
+        lifetime = 520ms, speed = 0.16m / 1s, drag = 3.5, gravity = -0.1, inherit = 0.15,
+        shape = diamond, size = 11mm, endSize = 0mm, blend = additive,
+        color = gradient(0 context.playerColor, 1 #FFFFFF), opacity = 0.55, emission = 1.6, bloom = 0.7)
+        .burst(on = events.noteCut, count = 12)
+        .onFrame { self.rate((saber.speed / (0.08m / 1s)).clamp(4, 128)) }
+}

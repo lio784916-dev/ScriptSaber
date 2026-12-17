@@ -23,6 +23,15 @@ namespace ScriptSaber.Sabers
         private readonly Color[] appliedColors;
         private EvaluatedPaint[] paints = new EvaluatedPaint[AbiConstants.MAX_FRAME_STEPS];
         private Camera? trailCamera;
+        internal SaberParticleVisual? Particles { get; set; }
+        internal int Layer => root.layer;
+
+        internal static TrailFrame PoseAt(Vector3 bottom, Quaternion rotation, float time) => new TrailFrame
+        {
+            Time = time,
+            BottomX = bottom.x, BottomY = bottom.y, BottomZ = bottom.z,
+            RotationX = rotation.x, RotationY = rotation.y, RotationZ = rotation.z, RotationW = rotation.w,
+        };
 
         internal SaberVisual(Transform parent, Pose bladePose, Renderer[] standardRenderers, int layer,
             Color playerColor, RuntimeSession runtime, ContentKind content, uint hand, SaberShaders shaders)
@@ -139,7 +148,10 @@ namespace ScriptSaber.Sabers
         internal void Update(FrameSample frame, float trailTime, Vector3 bottom, Vector3 top)
         {
             if (!Shown || !root.activeInHierarchy)
+            {
+                Particles?.Clear();
                 return;
+            }
 
             Status status = Runtime.Evaluate(frame, ref paints, content, out int count);
             FrameSample? trailFrame = frame;
@@ -175,23 +187,31 @@ namespace ScriptSaber.Sabers
                 appliedColors[index] = frameColors[index];
             }
 
-            Camera? camera = trails.Count == 0 ? null : TrailCamera;
-            if (trails.Count > 0 && !float.IsNaN(trailTime))
+            Camera? camera = TrailCamera;
+            if (!float.IsNaN(trailTime))
             {
                 // Match the observed blade axis while retaining the model's roll.
                 Vector3 axis = top - bottom;
                 Quaternion model = root.transform.rotation;
-                Quaternion rotation = axis.sqrMagnitude > 1e-8f && !float.IsInfinity(axis.sqrMagnitude)
+                bool valid = axis.sqrMagnitude > 1e-8f && !float.IsInfinity(axis.sqrMagnitude);
+                Quaternion rotation = valid
                     ? Quaternion.FromToRotation(model * Vector3.forward, axis) * model
                     : default;
                 foreach (var trail in trails)
                     trail.Update(bottom, rotation, trailTime, camera, trailFrame);
+                if (camera != null && valid)
+                    Particles?.Update(Runtime, content, HandIndex, PoseAt(bottom, rotation,
+                        content == ContentKind.Active ? (float)frame.Time : trailTime),
+                        camera, frame.Speed, playerColor);
+                else Particles?.Clear();
             }
+            else Particles?.Clear();
             AppliedFrame = frame;
         }
 
         internal void ClearTrails()
         {
+            Particles?.Clear();
             foreach (var trail in trails) trail.Clear();
         }
 
@@ -208,6 +228,7 @@ namespace ScriptSaber.Sabers
 
         internal virtual void Hide()
         {
+            Particles?.Clear();
             if (root != null) root.SetActive(false);
             foreach (var trail in trails) trail.SetVisible(false);
             if (!Shown) return;
